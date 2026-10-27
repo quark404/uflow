@@ -9,3 +9,16 @@ checkpoints/
 *.safetensors
 *.pt
 tmp*/
+*.log
+*.ckpt
+*.pth
+.env
+.env.*
+!.env.example
+.cache/
+.hf_home/
+.python_user/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+training_submit/*.local.json

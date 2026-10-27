@@ -1,0 +1,34 @@
+{
+    "job_name": "juice_base_vl_smoke_8gpu",
+    "workspace_folder": "outputs/cluster_submit/base_vl_smoke_8gpu",
+    "docker_image": "docker.hobot.cc/imagesys/robotlab-mani:ubuntu2204-gcc11.4-cu128-nccl2277-torch280-erdma",
+    "input_bucket": "robot_lab,robot_lab2",
+    "output_bucket": null,
+    "num_workers": 1,
+    "gpu_per_worker": 8,
+    "wall_time": 60,
+    "execute": false,
+    "env": {
+        "JUICE_CLUSTER_IO_CONFIRMED": "0"
+    },
+    "cmd": [
+        "ulimit -n 65536",
+        "cd \"${WORKING_PATH}\"",
+        "mkdir -p data && if [ -f dataset_info.json ]; then mv dataset_info.json data/dataset_info.json; fi",
+        "export PYTHONPATH=\"${WORKING_PATH}:${PYTHONPATH:-}\"",
+        "export PYTHONDONTWRITEBYTECODE=1"
+    ],
+    "python_launcher": "torchrun",
+    "python_executable": "training_submit/smoke_8gpu.py",
+    "to_upload": [
+        "juice",
+        "scripts",
+        "configs",
+        "data/dataset_info.json",
+        "training_submit",
+        "pyproject.toml",
+        "README.md"
+    ],
+    "queue_name": "project-h20-horizon-labs-acloud",
+    "project_id": "horizon-labs"
+}

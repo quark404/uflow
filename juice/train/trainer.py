@@ -50,6 +50,7 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
     if cfg.action_representation == "x_tokenizer" and action_codec is None:
         raise ValueError("build_model requires the frozen codec to resolve its latent dimensions")
     return MMRiT(MMRiTConfig(image_latent_dim=IMAGE_SPACES[cfg.image_space].latent_dim,
+        hidden_size=cfg.hidden_size, depth=cfg.depth, num_heads=cfg.num_heads, head_dim=cfg.head_dim,
         action_dim=action_codec.latent_dim if action_codec else cfg.action_dim, action_adapter=cfg.action_adapter, action_hidden_dim=cfg.action_hidden_dim,
         action_mode=cfg.action_mode, action_fields=cfg.action_fields, action_layouts=cfg.action_layouts,
         action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}))
@@ -133,7 +134,8 @@ def _save(payload: dict, path: Path) -> None:
 
 def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = None) -> None:
     distributed = "RANK" in os.environ
-    if distributed:
+    owns_process_group = distributed and not dist.is_initialized()
+    if owns_process_group:
         dist.init_process_group("nccl")
     rank = dist.get_rank() if distributed else 0
     world = dist.get_world_size() if distributed else 1
@@ -272,4 +274,5 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
         log_file.close()
     if distributed:
         dist.barrier()
-        dist.destroy_process_group()
+        if owns_process_group:
+            dist.destroy_process_group()

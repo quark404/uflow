@@ -16,6 +16,13 @@ pixels. A small parallel text head (the parallel decoder of the paper) changes t
 
 This repository holds the code for inference, evaluation, training (all stages) and data preparation.
 
+## 当前开发入口
+
+- 开发仓库：`robot-lab-gitlab-internal.hobot.cc/robot-lab-internal/uflow`，统一使用 `JUICE-base` 分支；不再向 GitHub 同步。
+- 当前先跑通 Vision–Language base 训练；说明见 `readme-base.md`，数据见 `data/README.md`，集群提交见 `training_submit/README.md`。
+- 只提交代码、配置模板和文档；不提交数据、模型、运行日志或密钥。`/horizon-bucket` 只读，训练只在集群执行。
+- 本地 `JUICE-base` 跟踪 `origin/JUICE-base`；日常同步使用 `git pull --ff-only` / `git push`，提交前先检查 `git diff --cached`。
+
 ## Native Joint Flow VLA：无 State 连续 Action Baseline
 
 本分支在原 JUICE 图文模型上增加可选 **Action 第三流**。当前视觉 `I_t` 和任务指令 `L_inst` 为条件；Future Vision、Language Plan、Action 为可选目标。**没有机器人 State/proprioception/sensor 输入。** 当前视觉与未来视觉、Instruction 与 Plan 分开编码，避免标签泄漏。

@@ -17,13 +17,17 @@ from juice.representations import IMAGE_SPACES, TEXT_CANVAS
 @dataclass
 class TrainConfig:
     run_name: str
-    train_manifests: list[str]           # manifest files (one .tar shard path per line)
-    train_manifest_counts: list[int]     # samples per manifest (balances the data workers)
+    train_manifests: list[str] = field(default_factory=list)
+    train_manifest_counts: list[int] = field(default_factory=list)
 
     # Model and initialization
     image_space: str = "siglip2"         # "siglip2" or "webssl_dino"
     init_from: str | None = None         # model folder (model.safetensors) or a training checkpoint
     output_dir: str = "outputs/train"
+    hidden_size: int = 1792
+    depth: int = 26
+    num_heads: int = 28
+    head_dim: int = 64
 
     # Data
     image_size: int = 224
@@ -32,6 +36,9 @@ class TrainConfig:
     num_workers: int = 8                 # data workers per GPU
     prefetch: int = 4
     wds_shard_seed: int = 4242
+    dataset_info_path: str = "data/dataset_info.json"
+    train_datasets: list[str] = field(default_factory=list)
+    train_dataset_samples: list[int] = field(default_factory=list)
 
     # Objective (juice/train/loss.py)
     task_mixture: list[float] = field(default_factory=lambda: [0.556, 0.222, 0.222])  # joint, t2i, i2t
@@ -96,6 +103,12 @@ class TrainConfig:
     save_keep: int = 3
 
     def __post_init__(self) -> None:
+        for name in ("hidden_size", "depth", "num_heads", "head_dim"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.hidden_size % 4:
+            raise ValueError("hidden_size must be divisible by 4 for image position embeddings")
         from juice.action_schema import validate_action_mode
         validate_action_mode(self)
         if self.action_representation not in ("continuous", "x_tokenizer"):
@@ -123,6 +136,25 @@ class TrainConfig:
             raise ValueError(f"image_space must be one of {sorted(IMAGE_SPACES)}, got {self.image_space!r}")
         if len(self.train_manifests) != len(self.train_manifest_counts):
             raise ValueError("train_manifests and train_manifest_counts must have the same length")
+        if not isinstance(self.train_datasets, list) or not isinstance(self.train_dataset_samples, list):
+            raise ValueError("train_datasets and train_dataset_samples must be lists")
+        if self.train_datasets:
+            if not isinstance(self.dataset_info_path, str) or not self.dataset_info_path:
+                raise ValueError("dataset_info_path must be a nonempty path")
+            if self.train_manifests or self.train_manifest_counts:
+                raise ValueError("use train_datasets or train_manifests, not both")
+            if self.action_dim or self.img_known_inpaint:
+                raise ValueError("train_datasets supports image-caption Base training, not VLA or inpainting")
+            if any(not isinstance(name, str) or not name for name in self.train_datasets):
+                raise ValueError("train_datasets must contain nonempty dataset names")
+            if len(set(self.train_datasets)) != len(self.train_datasets):
+                raise ValueError("train_datasets contains duplicate dataset names")
+        if self.train_dataset_samples:
+            if len(self.train_dataset_samples) != len(self.train_datasets):
+                raise ValueError("train_dataset_samples must match train_datasets")
+            if any(not isinstance(count, int) or isinstance(count, bool) or count < 0
+                   for count in self.train_dataset_samples):
+                raise ValueError("train_dataset_samples must be integers >= 0 (0 means all)")
         if len(self.task_mixture) != 3 or min(self.task_mixture) < 0 or sum(self.task_mixture) <= 0:
             raise ValueError(f"task_mixture must be 3 non-negative weights, got {self.task_mixture}")
         for name in list(self.qa_span_regimes) + list(self.img_known_regimes):

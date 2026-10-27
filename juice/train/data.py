@@ -1,4 +1,4 @@
-"""Training data: a seeded, repeating stream over WebDataset shards.
+"""Training data: seeded, repeating WebDataset or original image-caption streams.
 
 Shards. Each manifest file lists .tar shards (one path per line; relative paths start
 at the manifest's folder). A sample holds an image (jpg/jpeg/png/webp/bmp), a caption
@@ -173,23 +173,19 @@ def _identity(src):
     yield from src
 
 
-class ShardStream(IterableDataset):
-    def __init__(self, cfg, rank: int, world_size: int, tokenizer, resume_key: int = 0):
+class ImageTextProcessor:
+    def __init__(self, cfg, tokenizer):
         super().__init__()
         from torchvision import transforms
 
-        self.cfg, self.rank, self.world_size, self.tokenizer = cfg, rank, world_size, tokenizer
-        self.shards, weights = resolve_shards(list(cfg.train_manifests), list(cfg.train_manifest_counts))
-        self.weight = dict(zip(self.shards, weights))
-        # A resumed run draws a new permutation instead of replaying the samples it has seen.
-        self.stream_seed = int(cfg.seed) + int(resume_key) * 7_368_787
+        self.cfg, self.tokenizer = cfg, tokenizer
         self.transform = transforms.Compose([
             transforms.Resize(cfg.image_size, interpolation=transforms.InterpolationMode.BICUBIC),
             transforms.CenterCrop(cfg.image_size),
             transforms.PILToTensor(),
         ])
 
-    def process(self, sample: dict) -> dict:
+    def __call__(self, sample: dict) -> dict:
         caption = _caption(sample)
         tok = self.tokenizer(caption, max_length=self.cfg.text_canvas, padding="max_length",
                              truncation=True, return_tensors="pt")
@@ -209,6 +205,16 @@ class ShardStream(IterableDataset):
             out["img_input"] = self.transform(input_image.convert("RGB"))
             out["img_known_patches"] = torch.tensor([int(v) for v in known], dtype=torch.bool)
         return out
+
+
+class ShardStream(IterableDataset):
+    def __init__(self, cfg, rank: int, world_size: int, tokenizer, resume_key: int = 0):
+        super().__init__()
+        self.cfg, self.rank, self.world_size = cfg, rank, world_size
+        self.shards, weights = resolve_shards(list(cfg.train_manifests), list(cfg.train_manifest_counts))
+        self.weight = dict(zip(self.shards, weights))
+        self.stream_seed = int(cfg.seed) + int(resume_key) * 7_368_787
+        self.process = ImageTextProcessor(cfg, tokenizer)
 
     def _slot(self) -> tuple[int, int]:
         info = torch.utils.data.get_worker_info()
@@ -266,8 +272,13 @@ def collate(batch: list[dict]) -> dict:
 def make_loader(cfg, rank: int, world_size: int, tokenizer, resume_key: int = 0) -> DataLoader:
     generator = torch.Generator()
     generator.manual_seed(int(cfg.wds_shard_seed) * 100_003 + rank)
+    if cfg.train_datasets:
+        from juice.train.raw_data import ImageCaptionStream
+        stream = ImageCaptionStream(cfg, rank, world_size, tokenizer, resume_key)
+    else:
+        stream = ShardStream(cfg, rank, world_size, tokenizer, resume_key)
     return DataLoader(
-        ShardStream(cfg, rank, world_size, tokenizer, resume_key),
+        stream,
         batch_size=cfg.micro_batch_size, num_workers=cfg.num_workers, collate_fn=collate,
         pin_memory=False, persistent_workers=cfg.num_workers > 0,
         prefetch_factor=cfg.prefetch if cfg.num_workers > 0 else None,

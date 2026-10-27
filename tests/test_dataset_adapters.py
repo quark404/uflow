@@ -1,0 +1,263 @@
+"""CPU tests for read-only dataset adapters, sampling and loader compatibility."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import tarfile
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+import torch
+from PIL import Image
+
+from juice.data.adapters.allava import allava_caption
+from juice.data.adapters import ADAPTERS, DatasetAdapter
+from juice.data.adapters.image_caption import image_caption
+from juice.data.catalog import load_image_captions, sample_dataset, source_path
+from juice.data.json_reader import iter_annotations, iter_json_array
+from juice.train.config import TrainConfig
+from juice.train.data import make_loader
+from juice.train.raw_data import ImageCaptionStream
+
+
+class TinyTokenizer:
+    def __call__(self, text, max_length, **kwargs):
+        tokens = [sum(word.encode()) % 100 + 2 for word in text.split()][:max_length - 1] + [1]
+        mask = [1] * len(tokens) + [0] * (max_length - len(tokens))
+        tokens += [0] * (max_length - len(tokens))
+        return {"input_ids": torch.tensor([tokens]), "attention_mask": torch.tensor([mask])}
+
+
+class JsonReaderTest(unittest.TestCase):
+    def test_chunk_boundaries_and_unicode(self):
+        rows = [{"caption": "图文 with \\\" escapes", "nested": [1, {"key": "value"}]}, {"image": "a.png"}]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "source.json"
+            path.write_text("\ufeff " + json.dumps(rows, ensure_ascii=False) + "\n", encoding="utf-8")
+            for chunk_size in (1, 2, 7, 64, 1024):
+                with self.subTest(chunk_size=chunk_size):
+                    self.assertEqual(list(iter_json_array(path, chunk_size)), rows)
+
+    def test_empty_array(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "source.json"
+            path.write_text(" [ ] \n")
+            self.assertEqual(list(iter_json_array(path, 1)), [])
+
+    def test_invalid_array_fails(self):
+        invalid = ("", "{}", "[{}", "[{},]", "[{} {}]", "[3]", "[{}] extra", '[{"bad":]')
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "source.json"
+            for payload in invalid:
+                with self.subTest(payload=payload):
+                    path.write_text(payload)
+                    with self.assertRaises(ValueError):
+                        list(iter_json_array(path, 2))
+
+    def test_jsonl_and_invalid_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "source.jsonl"
+            path.write_text('\n{"image":"a.png"}\n\n{"caption":"text"}\n')
+            self.assertEqual(len(list(iter_annotations(path))), 2)
+            for payload in ('{"broken":', '[]'):
+                path.write_text(payload)
+                with self.assertRaises(ValueError):
+                    list(iter_annotations(path))
+
+
+class AdapterTest(unittest.TestCase):
+    def test_allava_caption_precedes_prompt_and_answer(self):
+        row = {"image": "a.png", "caption": " actual caption ", "conversations": [
+            {"from": "human", "value": "<image> Describe this"}, {"from": "gpt", "value": "other answer"}]}
+        self.assertEqual(allava_caption(row), ("a.png", "actual caption"))
+
+    def test_single_assistant_fallback(self):
+        row = {"image": "a.png", "conversations": [
+            {"from": "human", "value": "<image> Describe this"}, {"from": "gpt", "value": "a cat"}]}
+        self.assertEqual(allava_caption(row), ("a.png", "a cat"))
+        row["conversations"].append({"from": "gpt", "value": "second turn"})
+        self.assertIsNone(allava_caption(row))
+
+    def test_invalid_captions_are_not_stringified(self):
+        for caption in (None, [], {}, "", "   "):
+            self.assertIsNone(allava_caption({"image": "a.png", "caption": caption}))
+
+    def test_source_path_cannot_escape_root(self):
+        with self.assertRaises(ValueError):
+            source_path(Path("/data/source"), "../../elsewhere/image.png")
+
+
+class DirectDataTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.rows = []
+        for index in range(16):
+            image_path = self.source / f"image_{index}.png"
+            Image.new("RGB", (40, 32), (index, 20, 30)).save(image_path)
+            self.rows.append({"id": str(index), "image": image_path.name, "caption": f"image number {index}"})
+        self.annotation = self.source / "captions.json"
+        self.annotation.write_text(json.dumps(self.rows))
+        self.spec = {"adapter": "allava_caption", "root": str(self.source),
+                     "annotation": "captions.json", "image_root": "."}
+        self.catalog = self.root / "dataset_info.json"
+        self.catalog.write_text(json.dumps({"version": 1, "datasets": {"example": self.spec}}))
+        self.cfg = TrainConfig(run_name="test", dataset_info_path=str(self.catalog),
+                               train_datasets=["example"], train_dataset_samples=[8],
+                               num_workers=0, micro_batch_size=2, image_size=24, text_canvas=8)
+
+    def test_seeded_sampling_and_full_dataset(self):
+        first, summary = sample_dataset("example", self.spec, 8, 123)
+        again, _ = sample_dataset("example", self.spec, 8, 123)
+        different, _ = sample_dataset("example", self.spec, 8, 456)
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, different)
+        self.assertEqual(summary["selected"], 8)
+        self.assertEqual(summary["eligible"], 16)
+        self.assertEqual(len(sample_dataset("example", self.spec, 0, 123)[0]), 16)
+        with self.assertRaises(ValueError):
+            sample_dataset("example", self.spec, 17, 123)
+
+    def test_filter_invalid_and_duplicate_paths(self):
+        self.annotation.write_text(json.dumps(self.rows + [self.rows[0], {"image": "other.png", "caption": None}]))
+        records, summary = sample_dataset("example", self.spec, 0, 1)
+        self.assertEqual(len(records), 16)
+        self.assertEqual(summary["duplicate_paths"], 1)
+        self.assertEqual(summary["invalid"], 1)
+
+    def test_vflan_image_root_and_plain_jsonl(self):
+        nested = self.source / "vflan"
+        nested.mkdir()
+        annotation = nested / "captions.jsonl"
+        annotation.write_text(json.dumps({"image": "images/a.png", "caption": "plain caption"}) + "\n")
+        spec = dict(self.spec, adapter="image_caption", annotation="vflan/captions.jsonl", image_root="vflan")
+        records, _ = sample_dataset("vflan", spec, 0, 1)
+        self.assertEqual(records[0].image, nested / "images/a.png")
+
+    def test_unknown_dataset_adapter_and_bad_catalog(self):
+        with self.assertRaisesRegex(ValueError, "unknown dataset"):
+            load_image_captions(replace(self.cfg, train_datasets=["missing"]))
+        with self.assertRaisesRegex(ValueError, "unknown adapter"):
+            sample_dataset("example", dict(self.spec, adapter="missing"), 1, 1)
+        self.catalog.write_text('{"version": 2, "datasets": {}}')
+        with self.assertRaisesRegex(ValueError, "version"):
+            load_image_captions(self.cfg)
+
+    def test_adapter_can_read_a_different_file_format(self):
+        annotation = self.source / "captions.csv"
+        annotation.write_text("image,caption\nimage_0.png,a caption\n")
+
+        def read_csv(path):
+            with path.open(encoding="utf-8", newline="") as source:
+                yield from csv.DictReader(source)
+
+        spec = dict(self.spec, adapter="csv_example", annotation="captions.csv")
+        with mock.patch.dict(ADAPTERS, {"csv_example": DatasetAdapter(read_csv, image_caption)}):
+            records, _ = sample_dataset("example", spec, 0, 1)
+        self.assertEqual(records[0].image, self.source / "image_0.png")
+        self.assertEqual(records[0].caption, "a caption")
+
+    def test_rank_worker_partition_and_resume_membership(self):
+        cfg = replace(self.cfg, train_dataset_samples=[16], num_workers=2)
+        streams = [ImageCaptionStream(cfg, rank, 2, TinyTokenizer()) for rank in range(2)]
+        partitions = [set(stream.indices_for_slot(worker, 2)) for stream in streams for worker in range(2)]
+        self.assertEqual(set.union(*partitions), set(range(16)))
+        self.assertEqual(sum(map(len, partitions)), 16)
+        resumed = ImageCaptionStream(cfg, 0, 2, TinyTokenizer(), resume_key=50)
+        self.assertEqual(streams[0].records, resumed.records)
+        self.assertNotEqual(streams[0].indices_for_slot(0, 2), resumed.indices_for_slot(0, 2))
+
+    def test_too_few_samples_for_workers(self):
+        with self.assertRaisesRegex(ValueError, "slots"):
+            ImageCaptionStream(replace(self.cfg, num_workers=8), 0, 2, TinyTokenizer())
+
+    def test_real_dataloader_workers(self):
+        cfg = replace(self.cfg, num_workers=2)
+        iterator = iter(make_loader(cfg, 0, 1, TinyTokenizer()))
+        try:
+            for _ in range(3):
+                self.assertEqual(tuple(next(iterator)["pixel_values"].shape), (2, 3, 24, 24))
+        finally:
+            iterator._shutdown_workers()
+
+    def test_read_only_loading_and_repetition(self):
+        before = {path.relative_to(self.root): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+                  for path in self.root.rglob("*") if path.is_file()}
+        loader = make_loader(self.cfg, 0, 1, TinyTokenizer())
+        iterator = iter(loader)
+        for _ in range(6):
+            batch = next(iterator)
+            self.assertEqual(tuple(batch["pixel_values"].shape), (2, 3, 24, 24))
+            self.assertEqual(tuple(batch["input_ids"].shape), (2, 8))
+            self.assertTrue((batch["answer_tok_start"] == -1).all())
+        after = {path.relative_to(self.root): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+                 for path in self.root.rglob("*") if path.is_file()}
+        self.assertEqual(before, after)
+
+    def test_missing_image_reports_original_path(self):
+        self.annotation.write_text(json.dumps([{"image": "missing.png", "caption": "missing image"}]))
+        cfg = replace(self.cfg, train_dataset_samples=[1])
+        with self.assertRaisesRegex(RuntimeError, "missing.png"):
+            next(iter(make_loader(cfg, 0, 1, TinyTokenizer())))
+
+    def test_corrupt_image_reports_original_path(self):
+        (self.source / "broken.png").write_bytes(b"invalid image bytes")
+        self.annotation.write_text(json.dumps([{"image": "broken.png", "caption": "broken image"}]))
+        cfg = replace(self.cfg, train_dataset_samples=[1])
+        with self.assertRaisesRegex(RuntimeError, "broken.png"):
+            next(iter(make_loader(cfg, 0, 1, TinyTokenizer())))
+
+    def test_direct_and_webdataset_batches_match(self):
+        self.annotation.write_text(json.dumps(self.rows[:1]))
+        shard = self.root / "data.tar"
+        with tarfile.open(shard, "w") as archive:
+            for suffix, content in (("png", (self.source / self.rows[0]["image"]).read_bytes()),
+                                    ("txt", self.rows[0]["caption"].encode())):
+                member = tarfile.TarInfo(f"sample.{suffix}")
+                member.size = len(content)
+                archive.addfile(member, io.BytesIO(content))
+        manifest = self.root / "manifest.txt"
+        manifest.write_text("data.tar\n")
+        direct_cfg = replace(self.cfg, train_dataset_samples=[1], micro_batch_size=1)
+        shard_cfg = replace(direct_cfg, train_datasets=[], train_dataset_samples=[],
+                            train_manifests=[str(manifest)], train_manifest_counts=[1])
+        direct = next(iter(make_loader(direct_cfg, 0, 1, TinyTokenizer())))
+        packed = next(iter(make_loader(shard_cfg, 0, 1, TinyTokenizer())))
+        self.assertEqual(set(direct), set(packed))
+        for key in direct:
+            torch.testing.assert_close(direct[key], packed[key])
+
+    def test_multiple_datasets_and_no_sample_limit(self):
+        other = dict(self.spec, adapter="image_caption")
+        self.catalog.write_text(json.dumps({"version": 1, "datasets": {"example": self.spec, "other": other}}))
+        records, summaries = load_image_captions(replace(self.cfg, train_datasets=["example", "other"],
+                                                        train_dataset_samples=[4, 2]))
+        self.assertEqual(len(records), 6)
+        self.assertEqual([summary["selected"] for summary in summaries], [4, 2])
+        records, _ = load_image_captions(replace(self.cfg, train_dataset_samples=[]))
+        self.assertEqual(len(records), 16)
+
+    def test_invalid_training_combinations(self):
+        invalid = ({"train_manifests": ["data.txt"], "train_manifest_counts": [1]},
+                   {"train_dataset_samples": [1, 2]}, {"train_dataset_samples": [-1]},
+                   {"train_dataset_samples": [True]}, {"train_dataset_samples": [1.5]},
+                   {"train_datasets": ["example", "example"], "train_dataset_samples": [1, 1]},
+                   {"train_datasets": "example"}, {"train_dataset_samples": False},
+                   {"dataset_info_path": ""},
+                   {"action_dim": 7}, {"img_known_inpaint": True})
+        for updates in invalid:
+            with self.subTest(updates=updates), self.assertRaises(ValueError):
+                replace(self.cfg, **updates)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "datasets": {
+    "allava_caption_laion": {
+      "adapter": "allava_caption",
+      "root": "/horizon-bucket/robot_lab2/datasets/ALLaVA-4V",
+      "annotation": "allava_laion/ALLaVA-Caption-LAION-4V.json",
+      "image_root": ".",
+      "description": "Baseline: ALLaVA LAION image captions; original files are read-only."
+    },
+    "allava_caption_vflan": {
+      "adapter": "allava_caption",
+      "root": "/horizon-bucket/robot_lab2/datasets/ALLaVA-4V",
+      "annotation": "allava_vflan/ALLaVA-Caption-VFLAN-4V.json",
+      "image_root": "allava_vflan",
+      "description": "Alternative: ALLaVA VFLAN captions with a different image-path base."
+    }
+  }
+}

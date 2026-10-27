@@ -16,7 +16,9 @@ Nothing in this file is trained. The pixel decoders only make images visible.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 import torch
@@ -29,6 +31,17 @@ TEXT_ENCODER_REVISION = "0fc9ddf78a1e988dac52e2dac162b0ede4fd74ab"
 TEXT_CANVAS = 128          # text slots
 TEXT_LATENT_STD = 0.2      # scalar text codec: state = T5 state / 0.2
 EOS_ID, PAD_ID = 1, 0      # Flan-T5 special tokens
+
+
+def _local_dir(env_name: str) -> Path | None:
+    """A read-only local model directory override, selected by an environment variable."""
+    value = os.environ.get(env_name)
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    if not path.is_dir():
+        raise FileNotFoundError(f"{env_name}={value}: local model directory does not exist")
+    return path
 
 
 @dataclass(frozen=True)
@@ -101,9 +114,13 @@ def to_pil(images: torch.Tensor) -> list:
 class SigLIP2Encoder(nn.Module):
     def __init__(self, space: ImageSpace):
         super().__init__()
-        from transformers import SiglipModel
+        from transformers import SiglipVisionModel
 
-        self.vision = SiglipModel.from_pretrained(space.encoder_id, revision=space.encoder_revision).vision_model
+        local = _local_dir("JUICE_SIGLIP2_DIR")
+        if local is not None:
+            self.vision = SiglipVisionModel.from_pretrained(str(local), local_files_only=True)
+        else:
+            self.vision = SiglipVisionModel.from_pretrained(space.encoder_id, revision=space.encoder_revision)
 
     @torch.no_grad()
     def forward(self, images: torch.Tensor) -> torch.Tensor:
@@ -117,7 +134,11 @@ class WebSSLDinoEncoder(nn.Module):
         super().__init__()
         from transformers import Dinov2Model
 
-        self.vision = Dinov2Model.from_pretrained(space.encoder_id, revision=space.encoder_revision)
+        local = _local_dir("JUICE_DINO_DIR")
+        if local is not None:
+            self.vision = Dinov2Model.from_pretrained(str(local), local_files_only=True)
+        else:
+            self.vision = Dinov2Model.from_pretrained(space.encoder_id, revision=space.encoder_revision)
         self.register_buffer("pixel_mean", torch.tensor(space.pixel_mean).view(1, 3, 1, 1), persistent=False)
         self.register_buffer("pixel_std", torch.tensor(space.pixel_std).view(1, 3, 1, 1), persistent=False)
 
@@ -136,13 +157,19 @@ def build_image_encoder(space_name: str) -> nn.Module:
 
 
 def build_image_decoder(space_name: str) -> nn.Module:
-    from huggingface_hub import hf_hub_download
-
     from juice.rae_decoder import RAEDecoder
 
     space = IMAGE_SPACES[space_name]
-    config = hf_hub_download(space.decoder_repo, "config.json", revision=space.decoder_revision)
-    weights = hf_hub_download(space.decoder_repo, "model.pt", revision=space.decoder_revision)
+    local = _local_dir("JUICE_SIGLIP2_DECODER_DIR" if space_name == "siglip2" else "JUICE_DINO_DECODER_DIR")
+    if local is not None:
+        config, weights = local / "config.json", local / "model.pt"
+        if not config.is_file() or not weights.is_file():
+            raise FileNotFoundError(f"{local}: expected config.json and model.pt")
+    else:
+        from huggingface_hub import hf_hub_download
+
+        config = hf_hub_download(space.decoder_repo, "config.json", revision=space.decoder_revision)
+        weights = hf_hub_download(space.decoder_repo, "model.pt", revision=space.decoder_revision)
     return RAEDecoder.from_files(config, weights, space.latent_dim, space.pixel_mean, space.pixel_std)
 
 
@@ -179,6 +206,9 @@ def load_tokenizer(model_id: str = TEXT_ENCODER_ID, revision: str = TEXT_ENCODER
     """The Flan-T5 tokenizer alone (data loaders need no encoder)."""
     from transformers import AutoTokenizer
 
+    local = _local_dir("JUICE_T5_DIR")
+    if local is not None:
+        return AutoTokenizer.from_pretrained(str(local), local_files_only=True, model_max_length=canvas)
     return AutoTokenizer.from_pretrained(model_id, revision=revision, model_max_length=canvas)
 
 
@@ -190,7 +220,11 @@ class T5TextEncoder(nn.Module):
         from transformers import T5EncoderModel
 
         self.canvas = canvas
-        self.model = T5EncoderModel.from_pretrained(model_id, revision=revision).eval().requires_grad_(False)
+        local = _local_dir("JUICE_T5_DIR")
+        if local is not None:
+            self.model = T5EncoderModel.from_pretrained(str(local), local_files_only=True).eval().requires_grad_(False)
+        else:
+            self.model = T5EncoderModel.from_pretrained(model_id, revision=revision).eval().requires_grad_(False)
         self.tokenizer = load_tokenizer(model_id, revision, canvas)
 
     def tokenize(self, texts: list[str]) -> TextBatch:

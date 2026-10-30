@@ -1,4 +1,4 @@
-"""Read original image paths; normalize to the same tensors as WebDataset."""
+"""Read file-backed or LMDB caption/VQA records into the shared training tensors."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from PIL import Image
 from torch.utils.data import IterableDataset
 
 from juice.data.catalog import load_image_captions
+from juice.data.lmdb_reader import ImageReader
 from juice.train.data import ImageTextProcessor
 
 
@@ -18,7 +19,7 @@ class ImageCaptionStream(IterableDataset):
         if not 0 <= rank < world_size:
             raise ValueError("rank must be within world_size")
         self.cfg, self.rank, self.world_size = cfg, rank, world_size
-        self.records, self.summaries = load_image_captions(cfg)
+        self.records, self.summaries = load_image_captions(cfg, tokenizer)
         self.processor = ImageTextProcessor(cfg, tokenizer)
         self.stream_seed = int(cfg.seed) + int(resume_key) * 7_368_787
         slots = world_size * max(cfg.num_workers, 1)
@@ -41,15 +42,16 @@ class ImageCaptionStream(IterableDataset):
             raise RuntimeError("no image-caption samples assigned to this worker")
         slot = self.rank * num_workers + worker_id
         cycle = 0
-        while True:
-            order = list(own)
-            random.Random(self.stream_seed + 104_729 * (slot + 1) + cycle * 1_000_003).shuffle(order)
-            for index in order:
-                record = self.records[index]
-                try:
-                    with Image.open(record.image) as image:
-                        sample = self.processor({"png": image, "txt": record.caption})
-                except (OSError, ValueError, Image.DecompressionBombError) as error:
-                    raise RuntimeError(f"{record.dataset}/{record.source_id}: cannot read {record.image}") from error
-                yield sample
-            cycle += 1
+        with ImageReader() as reader:
+            while True:
+                order = list(own)
+                random.Random(self.stream_seed + 104_729 * (slot + 1) + cycle * 1_000_003).shuffle(order)
+                for index in order:
+                    record = self.records[index]
+                    try:
+                        with reader.read(record.image) as image:
+                            sample = self.processor({"png": image, "txt": record.caption, "json": record.metadata})
+                    except (OSError, ValueError, Image.DecompressionBombError) as error:
+                        raise RuntimeError(f"{record.dataset}/{record.source_id}: cannot read {record.image}") from error
+                    yield sample
+                cycle += 1

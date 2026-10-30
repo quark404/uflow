@@ -17,7 +17,7 @@ class PaddedActionTest(unittest.TestCase):
             image_space="siglip2", text_canvas=8)
 
     def test_mixed_width_dataset(self):
-        from tests.test_vla_data import record
+        from tests.helpers.vla import record
         examples = []
         for width in (7, 14):
             r = record()
@@ -33,7 +33,7 @@ class PaddedActionTest(unittest.TestCase):
         self.assertEqual([x.shape[-1] for x in native], [7, 14])
 
     def test_missing_labels_need_native_metadata(self):
-        from tests.test_vla_data import record
+        from tests.helpers.vla import record
         r = record()
         del r["action"]
         parsed = prepare_record(r, self.config())
@@ -50,7 +50,7 @@ class PaddedActionTest(unittest.TestCase):
         for x in (torch.zeros(4, 33), torch.zeros(4, 0)):
             with self.assertRaises(ValueError):
                 pad_actions(x, 32)
-        from tests.test_vla_data import record
+        from tests.helpers.vla import record
         for changes in ({"action": torch.zeros(4, 33)}, {"action_native_dim": 7},
                         {"action": torch.zeros(5, 3)}, {"action_native_dim": True}):
             with self.assertRaises(ValueError):
@@ -59,7 +59,7 @@ class PaddedActionTest(unittest.TestCase):
             TrainConfig(run_name="bad", train_manifests=[], train_manifest_counts=[], action_mode="padded", action_dim=7, action_native_dim=14)
 
     def test_loss_matches_fixed_and_native_sampling(self):
-        from tests.test_vla import batch, config
+        from tests.helpers.vla import batch, config
         fixed_cfg = MMRiTConfig(image_latent_dim=8, image_grid=2, text_dim=8, text_bottleneck_dim=4,
             hidden_size=16, depth=1, text_preamble_depth=1, num_heads=2, head_dim=8,
             time_tokens=1, action_dim=4)

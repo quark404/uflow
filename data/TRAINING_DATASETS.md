@@ -1,0 +1,66 @@
+# 训练数据版本台账
+
+更新日期：**2026-10-30**。本表回答“哪次训练选择了哪些数据”，与 [库存规模](../README.md#数据概况汇报口径)、[来源路径登记](dataset_info.json) 分开维护。下列 D00–D04 是配方编号，不是模型版本号；状态以表内核对时间和运行证据为准。
+
+**当前已提交的 4×8 H20 任务使用 D04：基础四源 VQA＋单图具身 Robo2VLM＋ABC-130K 全 train；不含 Cambrian、RoboVQA、其他轨迹或 caption。** 旧 D03 在尚未启动时停止；新任务使用独立冻结源码。
+
+本地仅作短时验证；32 卡任务须独立通过 100 步验收后才能继续长训。Robo2VLM 与未选用的视频数据 RoboVQA 是不同来源。运行状态只在下方台账维护，不由配置文件推断。
+
+## 数据配方
+
+“基础四源”按配置顺序固定为 VQAv2、GQA Balanced、TextVQA、A-OKVQA，登记名分别为 `bucket_vqav2_train`、`bucket_gqa_train`、`bucket_textvqa_train`、`bucket_aokvqa_train`。
+
+| 编号 | 用途 | VQA / Caption 选择 | 轨迹选择 |
+|---|---|---|---|
+| D00 | 早期小主干流程 smoke | ALLaVA LAION Caption，内存采样 10,000 条；无 VQA | 无 |
+| D01 | 2026-10-27 四卡 VQA debug | 基础四源，预算依次 65,536 / 131,072 / 16,384 / 8,192 QA，合计 221,184 | 无 |
+| D02 | 2026-10-28 四卡混训 100 步性能验证 | 基础四源，每源 1,024 QA，实际加载共 4,096 | ABC 英文 WAM 有界 debug，只取一条固定轨迹，七任务；不是全量性能验收 |
+| D03 | 2026-10-28 提交的 32 卡全量混训 | 基础四源 train 无采样上限，源标注共 1,438,414 QA，最终池以当次过滤结果为准 | ABC 英文 WAM 全 train 候选，106,165 条轨迹，七任务 |
+| D04 | 全量混训，本地短测与 32 卡训练 | 基础四源＋`bucket_robo2vlm_train`，五源无限额，源标注共 2,116,448 QA；最终池以当次过滤结果为准 | 与 D03 相同，ABC 全 train、英文 WAM、七任务 |
+
+`train_dataset_samples=0` 表示全候选读取并过滤，不是“选零条”，也不代表有限训练步数内已经看完全部数据。D03 的 ABC 全量构造共 **2,053,865,387 个有效任务窗口**，七任务明细见 [全量任务数量](../README.md#轨迹数据)；这是独立全量构造结果，不是已提交任务的实际曝光量。
+
+## 混训比例与任务规则
+
+D02–D04 共用以下任务规则；两次 D02 性能实验的数据选择相同，但损失归约实现不同，不应视为同一训练结果。
+
+- 域目标比例：`mixed_domain_cycle=[vqa, trajectory]`，按同大小 microbatch 交替，VQA / 轨迹各约 50%。
+- VQA 域内：D02 / D03 四源等权；D04 五源等权。不按来源 QA 数直接混合；D04 在总训练样本中的目标比例为通用 VQA 40%、Robo2VLM 10%、ABC 50%。
+- 轨迹域内：`action_policy`、`goal_prediction`、`world_model`、`joint_va`、`joint_la`、`joint_lv`、`joint_lva` 的权重均为 1；按任务类型平衡抽样，不按窗口数量比例抽样。实际曝光以日志为准。
+- VQA 与轨迹均为有放回抽样；step×global batch 是累计曝光次数，不是不同样本数或完整 epoch。1:1 是当前基线配比，不由原始任务数量决定，也不等于已验证的最优配比。
+- 主视角 `top`、224×224、动作/未来帧窗口 H16、anchor stride 1；语言联合任务受英文分段边界约束，目标图像预测使用其独立规则。
+- ABC 动作采用 HWM affine 归一化，再补零到 32 维。每次启动/恢复重新加载并执行语言、分词、长度和动作契约过滤，不保存可复用的筛选结果索引。
+
+## 实际运行对应关系
+
+下列本地/JFS证据路径以 `/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/` 为根；`config.json` 是当次实际配置，不用今天的 YAML 反推历史运行。历史集群状态不是实时查询结果。
+
+| 运行 / 任务 | 配方 | 已核对的结果 | 证据目录（相对上述根） |
+|---|---|---|---|
+| `aidc01-3fd55865d784`，2026-10-26 | D00 | 历史记录为 20 步＋恢复 2 步；非当前混训 | 旧 `/job_data` 路径及记录见 [集群历史](../training_submit/README.md#历史验收与故障结论2026-10-26)，未声称文件已迁至 JFS |
+| 四卡 VQA，2026-10-27 | D01 | `result.json`：step 233，按停止文件正常退出 | `juice_2p1b_vqa_h20_20261027_172746/` |
+| 四卡混训 micro1，2026-10-28 | D02 | `result.json`：完成 100 步；实际来源/任务见 `console.log` | `mixed_vqa_abc_100step_4h20_20261028/` |
+| 四卡混训 micro4，新归约，2026-10-28 | D02 | `result.json`：完成 100 步；实际来源/任务见 `console.log` | `domain_window_micro4_100step_20261028/train100/` |
+| `acloud-35aa076ca9ed`，2026-10-28 | D03 | 2026-10-29 回查仍未启动，随后停止并确认 `Stopped`；由 D04 替代 | `cluster_mixed_h20_20261028/submission/source/` |
+| GPU 6 准备阶段，2026-10-29 | D04 | 串行 VQA 读取较慢，进入 CUDA 前主动停止，训练 0 步；由下一行替代 | `uflow_full_vqa_abc_gpu6_smoke_20261029_191238/` |
+| GPU 4 单卡，2026-10-29 | D04 | 失败，0 步：全量准备约 80 分钟后，首个前向 OOM；另一进程占用同卡 51.25 GiB，未生成 checkpoint，不作为 micro4 性能结论 | `uflow_full_vqa_abc_single_gpu_smoke_20261029_193036/` |
+| GPU 0/2/3/4 四卡，2026-10-30 | D04 | **未通过**：11:25 正常退出，1 小时预算预留 10 分钟保存，在 step 92 触发 `time_budget`；全量准备 30 分 30 秒，平均 11.73 秒/步，峰值 allocated 88.00 GiB、无 OOM，已保存 step-92 checkpoint。4 rank×16 I/O、micro4 / accum4 / global64；评估见 `smoke_assessment.json`，未自动重启 | `uflow_full_vqa_abc_4gpu_smoke_20261030_103207/` |
+| 同四卡随机多轨迹优化，2026-10-30 | D04 有界诊断，不是全量验收 | ABC 全集中随机 2,048 条（188 种原始操作、654 包），五 VQA 源各 16,384 QA；七训练目标、1:1 域配比不变。每域每卡 workers8 / prefetch4，100 步完整循环均值 **2.38 秒**，无 OOM，正常退出、无 checkpoint；对照与统计见 `summary.json` | `step3s_diagnosis_20261030/` |
+| 全量读取优化验收，2026-10-30 | D04 全量 | 按窗口读取完成 100 步，完整循环均值 **3.012 秒**，仍未达到严格 <3 秒；无 OOM。之后一次复验因其他任务占用显存，在首步前 OOM，另一次在用户暂停时停止，均非成功结果 | `full_window_20261030/`；失败记录 `full_window_sampler_20261030/`，暂停记录 `full_runtime_20261030/` |
+| 首批预取与采样器优化，2026-10-30 | D04 全量 | 全量准备计数不变；15:02 因测试入口等待显存超时退出，训练 0 步，无 checkpoint，不作为性能结果 | `targeted_loading_20261030/` |
+| 新流水线四卡复验，2026-10-30 | D04 全量 | **通过**：15:49 完成 100 步，完整均值 **2.547 秒**；GPU 0/2/3/4 首轮无 OOM、无需重试，峰值 allocated/reserved 88.00/88.30 GiB。全量准备 32 分 19 秒；4 rank×16 I/O、workers8/prefetch4、micro4/accum4/global64，VQA/ABC 各曝光 3,200 样本。无 debug checkpoint，进程和四卡显存已释放 | `targeted_loading_retry_20261030_1510/attempt_01/summary.json` |
+| `acloud-01e39048a24d`，2026-10-29 | D04 | 10 月 30 日 11:19 监控回查仍为 `Queuing`；4×8 H20、32 rank×16 I/O、micro4 / accum4 / global512；先验收 100 步，严格 <4 秒/步通过后恢复长训，预算 24 小时 | `cluster_mixed_h20_d04_20261029_194352/submission/` |
+
+集群 D03 的冻结选择位于证据目录内的 `configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml`、`data/trajectory_tasks/abc130k_wam_full.yaml`、`data/trajectory_datasets/abc130k_wam.yaml`；来源路径在同一冻结目录的 `data/dataset_info.json`。任务预期输出目录为 `juice_vqa_abc130k_32h20_24h_20261028/`，本次检查仅见 `jfs_origin.json`，不能据此宣称已起训或已使用全量数据。
+
+当前 [32 卡配方](../configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml) 的 D04 已冻结并提交，包含 ABC 与 VQA 的有界 I/O 准备；训练输出为 `uflow_vqa_abc_robo2vlm_32h20_24h_20261029_194352/`。提交目录的 `monitor_summary.json` 保存持续回查结果，`monitor_result.json` 仅在任务终态后产生。排队不等于起训或验收通过。
+
+本次单卡使用独立 `smoke.yaml`，不能用其吞吐代替四卡或 32 卡验收。micro2/4/6/8 等容量试验不是新增数据配方；实际选择仍查各运行目录的 `config.json`，不能把模板当历史证据。
+
+## Cambrian 的位置与后续维护
+
+Cambrian 16 个 train 格式 LMDB 已完成转换并登记，但**尚未绑定任何上述 GPU 训练版本**；早期五源直读、前三源与 bucket 的联合读取都只是 CPU 数据检查。COCO review、caption、缺包的其他 19 个前缀均未进入 D03。
+
+下一版加入 Cambrian 前，先完成英文/长度过滤统计、重复及评测隔离检查，明确来源清单和配比，再新增配方编号；不能因为 `dataset_info.json` 多了登记项就称已用于训练。
+
+维护约定：每次正式提交追加“运行→配方”记录；来源、split、预算、比例或任务规则改变时新增配方编号。JFS 同步保留实际配置、来源登记与任务 YAML 的冻结源码、提交 ID；训练启动后的来源过滤统计/任务统计在 `console.log`，逐步曝光在训练日志。**配方归档只保存配置和统计，不保存筛选后的样本列表。** 已提交记录只追加核验结果，不用后续本地配置覆盖。

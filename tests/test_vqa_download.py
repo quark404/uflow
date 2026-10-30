@@ -2,6 +2,7 @@
 
 import hashlib
 from concurrent.futures import Future
+import fcntl
 import importlib.util
 import io
 import json
@@ -64,6 +65,103 @@ class VQADownloadTest(unittest.TestCase):
                 download.verify_file(path, {**entry, "bytes": len(payload) + 1})
             with self.assertRaises(ValueError):
                 download.verify_file(path, {**entry, "sha256": "0" * 64})
+
+    def make_chartqa_archive(self, root, linkname=None):
+        archive_path = root / "chartqa.tar.gz"
+        with tarfile.open(archive_path, "w:gz") as archive:
+            member = tarfile.TarInfo("chartqa/train/images")
+            member.type = tarfile.SYMTYPE
+            member.linkname = linkname or "/mnt/disks/storage/data/finetune_data/chartqa/train/png"
+            archive.addfile(member)
+            member = tarfile.TarInfo("chartqa/train/png/image.png")
+            member.size = 5
+            archive.addfile(member, io.BytesIO(b"image"))
+        return {"filename": archive_path.name, "bytes": archive_path.stat().st_size,
+                "sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest()}
+
+    def test_chartqa_skips_only_reviewed_unused_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "extracted").mkdir()
+            entry = self.make_chartqa_archive(root)
+            archive_path = root / entry["filename"]
+            result = download.extract_archive(archive_path, root, entry, mock.Mock())
+            self.assertEqual(result["extracted_files"], 1)
+            self.assertEqual(result["extracted_bytes"], 5)
+            self.assertEqual((root / "extracted/chartqa/train/png/image.png").read_bytes(), b"image")
+            alias = root / "extracted/chartqa/train/images"
+            self.assertFalse(alias.exists())
+            self.assertFalse(alias.is_symlink())
+            self.assertEqual(download.extract_archive(archive_path, root, entry, mock.Mock()), result)
+            self.assertEqual(list((root / ".extracting").iterdir()), [])
+
+    def test_chartqa_rejects_other_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, target, kind in [
+                ("chartqa/train/images", "/etc", tarfile.SYMTYPE),
+                ("chartqa/train/images", "png", tarfile.SYMTYPE),
+                ("chartqa/train/images", "../../../escape", tarfile.SYMTYPE),
+                ("chartqa/train/other", "/mnt/disks/storage/data/finetune_data/chartqa/train/png", tarfile.SYMTYPE),
+                ("chartqa/train/images", "/mnt/disks/storage/data/finetune_data/chartqa/train/png", tarfile.LNKTYPE),
+                ("chartqa/train/png", "/mnt/disks/storage/data/finetune_data/chartqa/train/png", tarfile.SYMTYPE),
+            ]:
+                member = tarfile.TarInfo(name)
+                member.type = kind
+                member.linkname = target
+                with self.subTest(name=name, target=target, kind=kind), self.assertRaises(ValueError):
+                    download.archive_filter(member, temporary, "chartqa")
+
+    def prepare_chartqa_retry(self, root):
+        (root / "extracted").mkdir()
+        entry = self.make_chartqa_archive(root)
+        download.write_json(root / "download_manifest.json",
+                            {"repo_id": download.REPO_ID, "revision": download.REVISION, "files": [entry]})
+        status = download.DownloadStatus(root, [entry], 4, 2)
+        status.update(entry["filename"], state="failed", error="old symlink failure")
+        return entry, status
+
+    def test_retry_chartqa_preserves_active_downloader_status(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            entry, status = self.prepare_chartqa_retry(root)
+            original_status = status.path.read_bytes()
+            with (root / "download.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(download.retry_extraction(root, "chartqa"), 0)
+                self.assertEqual(download.retry_extraction(root, "chartqa"), 0)
+            self.assertEqual(status.path.read_bytes(), original_status)
+            report = json.loads((root / "retry-chartqa.json").read_text())
+            self.assertEqual(report["state"], "complete")
+            self.assertEqual(report["sha256"], entry["sha256"])
+            self.assertEqual(report["original_error"], "old symlink failure")
+            self.assertIn("sha256_verified_at", report)
+            self.assertEqual(report["extracted_files"], 1)
+
+    def test_retry_refuses_active_source_and_duplicate_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            entry, status = self.prepare_chartqa_retry(root)
+            with (root / "retry-chartqa.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaises(SystemExit):
+                    download.retry_extraction(root, "chartqa")
+            for state in ["queued", "downloading", "waiting_to_extract", "extracting", "complete"]:
+                status.update(entry["filename"], state=state)
+                with self.subTest(state=state), self.assertRaises(ValueError):
+                    download.retry_extraction(root, "chartqa")
+            self.assertFalse((root / "retry-chartqa.json").exists())
+
+    def test_retry_refuses_corrupt_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            entry, status = self.prepare_chartqa_retry(root)
+            archive_path = root / entry["filename"]
+            payload = archive_path.read_bytes()
+            archive_path.write_bytes(bytes([payload[0] ^ 255]) + payload[1:])
+            with mock.patch.object(download, "extract_archive") as extract:
+                self.assertEqual(download.retry_extraction(root, "chartqa"), 1)
+                extract.assert_not_called()
+            self.assertEqual(json.loads((root / "retry-chartqa.json").read_text())["state"], "failed")
 
     def test_extract_and_restart(self):
         with tempfile.TemporaryDirectory() as temporary:

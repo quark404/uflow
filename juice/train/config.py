@@ -1,11 +1,12 @@
 """Training configuration: one flat dataclass, loaded from a YAML file.
 
-The YAML files in configs/train/ hold the settings of the paper's runs. Unknown keys
-are an error, so a typo cannot silently fall back to a default.
+Configs select current mixed training or optional compatibility workflows.
+Unknown keys are an error, so a typo cannot silently fall back to a default.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -14,8 +15,28 @@ import yaml
 from juice.representations import IMAGE_SPACES, TEXT_CANVAS
 
 
+class YamlConfig:
+    """Strict YAML loading and serialization shared by training configurations."""
+
+    @classmethod
+    def from_yaml(cls, path: str | Path, **overrides):
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict) or any(not isinstance(key, str) for key in raw):
+            raise ValueError(f"{path}: expected a YAML mapping with string keys")
+        raw.update(overrides)
+        unknown = sorted(set(raw) - {item.name for item in fields(cls)})
+        if unknown:
+            raise ValueError(f"{path}: unknown config keys {unknown}")
+        return cls(**raw)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
 @dataclass
-class TrainConfig:
+class TrainConfig(YamlConfig):
     run_name: str
     train_manifests: list[str] = field(default_factory=list)
     train_manifest_counts: list[int] = field(default_factory=list)
@@ -39,6 +60,7 @@ class TrainConfig:
     dataset_info_path: str = "data/dataset_info.json"
     train_datasets: list[str] = field(default_factory=list)
     train_dataset_samples: list[int] = field(default_factory=list)
+    profile_steps: int = 0
 
     # Objective (juice/train/loss.py)
     task_mixture: list[float] = field(default_factory=lambda: [0.556, 0.222, 0.222])  # joint, t2i, i2t
@@ -64,6 +86,12 @@ class TrainConfig:
     # Opt-in robotic VLA workflow. Legacy configs remain unchanged.
     action_dim: int = 0
     action_horizon: int = 16
+    trajectory_config: str | None = None
+    data_preparation_threads: int = 4
+    data_preparation_readahead: bool = True
+    mixed_training: bool = False
+    mixed_domain_cycle: list[str] = field(default_factory=lambda: ["vqa", "trajectory"])
+    vqa_source_weights: list[float] = field(default_factory=list)
     action_adapter: str = "continuous"
     action_hidden_dim: int = 256
     init_backbone_only: bool = False  # explicitly discard Action weights when migrating layouts
@@ -74,9 +102,13 @@ class TrainConfig:
     x_tokenizer_robot_type_id: int = 0  # checkpoint registry: Unknown=0; explicit override per record
     action_native_dim: int | None = None  # padded mode fallback for unlabeled inference records
     action_mode: str = "fixed"
+    action_normalization: str = "bounded"
     action_fields: list[str] = field(default_factory=list)
     action_layouts: dict[str, list[str]] = field(default_factory=dict)
     action_noise_scale: float = 1.0
+    action_t_mu: float = 0.0
+    action_t_sigma: float = 1.0
+    action_t_shift: float = 1.0
     lambda_action: float = 1.0
     vla_tasks: dict[str, float] = field(default_factory=lambda: {"action_policy": 1.0})
 
@@ -95,14 +127,46 @@ class TrainConfig:
     ema_fast_decay: float = 0.9996       # the released weights are this EMA
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
+    ddp_gradient_as_bucket_view: bool = False
 
     # Logs and checkpoints
     log_every: int = 50
     ckpt_every: int = 2500               # rolling checkpoints (the last save_keep are kept)
     ckpt_milestones: list[int] = field(default_factory=list)  # kept forever
     save_keep: int = 3
+    save_checkpoints: bool = True
+    max_runtime_seconds: float | None = None
+    checkpoint_reserve_seconds: float = 300.0
 
     def __post_init__(self) -> None:
+        for name in ("batch_size", "micro_batch_size", "grad_accum_steps", "num_steps"):
+            if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if type(self.profile_steps) is not int or self.profile_steps < 0:
+            raise ValueError("profile_steps must be a nonnegative integer")
+        for name in ("t_lognorm_mu", "text_t_mu", "action_t_mu", "t_lognorm_sigma", "text_t_sigma",
+                     "action_t_sigma", "t_shift", "text_t_shift", "action_t_shift", "noise_scale",
+                     "text_noise_scale", "action_noise_scale", "lambda_img", "lambda_txt", "lambda_action"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
+            if name.endswith(("sigma", "shift", "noise_scale")) or name.startswith("lambda_"):
+                minimum_inclusive = name.endswith("sigma") or name.startswith("lambda_")
+                if value < 0 or (not minimum_inclusive and value == 0):
+                    raise ValueError(f"invalid objective parameter {name}: {value}")
+        if type(self.data_preparation_threads) is not int or not 1 <= self.data_preparation_threads <= 16:
+            raise ValueError("data_preparation_threads must be between 1 and 16")
+        if type(self.data_preparation_readahead) is not bool:
+            raise ValueError("data_preparation_readahead must be boolean")
+        for name in ("log_every", "ckpt_every", "save_keep"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if not math.isfinite(self.checkpoint_reserve_seconds) or self.checkpoint_reserve_seconds < 0:
+            raise ValueError("checkpoint_reserve_seconds must be finite and nonnegative")
+        if self.max_runtime_seconds is not None:
+            if not math.isfinite(self.max_runtime_seconds) or self.max_runtime_seconds <= self.checkpoint_reserve_seconds:
+                raise ValueError("max_runtime_seconds must be finite and exceed checkpoint_reserve_seconds")
         for name in ("hidden_size", "depth", "num_heads", "head_dim"):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
@@ -114,7 +178,6 @@ class TrainConfig:
         if self.action_representation not in ("continuous", "x_tokenizer"):
             raise ValueError("unknown action_representation")
         if self.action_representation == "x_tokenizer":
-            import math
             if self.action_mode != "fixed" or self.action_dim <= 0:
                 raise ValueError("frozen X-Tokenizer uses its native fixed layout; do not apply raw schema masks to latents")
             if not self.x_tokenizer_checkpoint or not math.isfinite(self.x_tokenizer_latent_scale) or self.x_tokenizer_latent_scale <= 0:
@@ -123,10 +186,31 @@ class TrainConfig:
                 raise ValueError("invalid X-Tokenizer robot type ID")
         if self.action_dim < 0 or self.action_horizon <= 0 or self.action_hidden_dim <= 0:
             raise ValueError("invalid action dimensions")
+        if self.trajectory_config is not None:
+            if not isinstance(self.trajectory_config, str) or not self.trajectory_config:
+                raise ValueError("trajectory_config must be a nonempty config path")
+            if not self.action_dim or self.action_mode not in ("fixed", "padded") or self.action_representation != "continuous":
+                raise ValueError("raw trajectory tasks require fixed or padded continuous actions")
+            if self.train_manifests or self.train_manifest_counts or (self.train_datasets and not self.mixed_training):
+                raise ValueError("trajectory_config cannot be mixed with feature manifests or VQA datasets")
+        if self.mixed_training:
+            if not self.trajectory_config or not self.train_datasets or self.action_mode != "padded":
+                raise ValueError("mixed_training requires trajectory_config, train_datasets and padded actions")
+            if self.vla_tasks.get("vqa_answer", 0) <= 0 or not any(
+                    weight > 0 for name, weight in self.vla_tasks.items() if name != "vqa_answer"):
+                raise ValueError("mixed_training requires vqa_answer and positive trajectory task weights")
+            if (not isinstance(self.mixed_domain_cycle, list) or not self.mixed_domain_cycle
+                    or any(domain not in ("vqa", "trajectory") for domain in self.mixed_domain_cycle)
+                    or set(self.mixed_domain_cycle) != {"vqa", "trajectory"}
+                    or self.grad_accum_steps % len(self.mixed_domain_cycle)):
+                raise ValueError("mixed_domain_cycle must contain both domains and divide grad_accum_steps")
+        elif self.vqa_source_weights or (self.trajectory_config and self.vla_tasks.get("vqa_answer", 0) > 0):
+            raise ValueError("VQA source weights and raw vqa_answer require mixed_training")
+        if self.vqa_source_weights and (len(self.vqa_source_weights) != len(self.train_datasets)
+                or any(not math.isfinite(weight) or weight <= 0 for weight in self.vqa_source_weights)):
+            raise ValueError("vqa_source_weights must match train_datasets with finite positive weights")
         if self.action_adapter not in ("continuous", "mlp"):
             raise ValueError("action_adapter must be continuous or mlp")
-        if self.action_noise_scale <= 0 or self.lambda_action < 0:
-            raise ValueError("invalid action objective scales")
         if self.action_dim:
             from juice.train.vla import validate_tasks
             validate_tasks(self.vla_tasks)
@@ -143,7 +227,7 @@ class TrainConfig:
                 raise ValueError("dataset_info_path must be a nonempty path")
             if self.train_manifests or self.train_manifest_counts:
                 raise ValueError("use train_datasets or train_manifests, not both")
-            if self.action_dim or self.img_known_inpaint:
+            if (self.action_dim and not self.mixed_training) or self.img_known_inpaint:
                 raise ValueError("train_datasets supports image-caption Base training, not VLA or inpainting")
             if any(not isinstance(name, str) or not name for name in self.train_datasets):
                 raise ValueError("train_datasets must contain nonempty dataset names")
@@ -163,15 +247,10 @@ class TrainConfig:
         if self.qa_answer_window <= 0:
             raise ValueError("qa_answer_window must be positive")
 
-    @classmethod
-    def from_yaml(cls, path: str | Path, **overrides) -> "TrainConfig":
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        raw.update({k: v for k, v in overrides.items() if v is not None})
-        known = {f.name for f in fields(cls)}
-        unknown = sorted(set(raw) - known)
-        if unknown:
-            raise ValueError(f"{path}: unknown config keys {unknown}")
-        return cls(**raw)
-
-    def to_dict(self) -> dict:
-        return asdict(self)
+    def validate_batch_size(self, world_size: int) -> None:
+        if type(world_size) is not int or world_size <= 0:
+            raise ValueError("world_size must be a positive integer")
+        expected = self.micro_batch_size * self.grad_accum_steps * world_size
+        if self.batch_size != expected:
+            raise ValueError(f"batch_size {self.batch_size} != micro {self.micro_batch_size} x accum "
+                             f"{self.grad_accum_steps} x GPUs {world_size} = {expected}")

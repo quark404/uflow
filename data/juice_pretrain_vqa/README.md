@@ -1,67 +1,81 @@
-# JUICE 预训练 VQA 数据处理计划
+# Cambrian 数据整理与验收
 
-更新日期：2026-10-27。**已启动下载与自动解压任务；训练配置未修改，VQA 适配器尚未实现。** 各来源、规模及下载入口见 `data/todo.md` §1。
+核对日期：**2026-10-29**。**已下载的 17 个图像来源全部完成 LMDB 转换，不再是只有前三源完成。** 本页说明转换与验收；逐源数量和领域统一见 [数据总览](../../README.md#cambrian-vqa-扩展已落盘未加入当前训练)，实际训练选择见 [训练数据版本台账](../TRAINING_DATASETS.md)。
 
-## 当前下载任务
+## 当前结论
 
-- 2026-10-27 06:20:49 UTC 首次启动；06:26:31 UTC 调整为独立下载 / 解压队列后续跑，当前 PID `2757599`。4 路下载、最多 2 路同时解压，解压不占下载槽位。
-- 目标目录：`/jfs-public/smartauto/users/yaoting.huang-labs/Cambrian-10M/`；进度看该目录的 `download_status.json`，日志看 `download.log`。
-- 脚本：`data/juice_pretrain_vqa/download.py`。固定 18 个文件的白名单；支持 HF 断点续传、SHA256 校验，拒绝压缩包越界路径 / 链接，成功后写解压完成标记。
-- 同一目录有进程锁；任务结束后可在 `juice` 环境重跑 `python data/juice_pretrain_vqa/download.py --workers 4 --extract-workers 2`，复用已下载文件和已完成解压目录，不重复复制。
-- 所有文件均为通用图像问答来源，不下载具身 VQA、动作轨迹或 SFT 专用图像包。**共享原始 JSONL 本身含其他来源与纯文本，后续加载时仍须筛选这 17 个图像前缀，不能整份无过滤投入训练。**
-- `complete` 表示对应原文件校验及必要解压完成，不代表 VQA 适配、训练或 bucket 入库完成。压缩包暂保留，未自动删除，也不写入 bucket。
-- 共享 JSONL 已下载并通过 SHA256；只读检查其前 2,000 行，均为 COCO 图像关联的 `human` / `gpt` 问答。此检查不代表已扫描全部来源，也未生成新的标注文件。
+| 范围 | 已落盘数量 | 当前用途 |
+|---|---:|---|
+| 16 个 train 格式来源 | 5,982,628 QA；1,434,318 个图像条目；约 140.13 GiB | 已登记，可读取；尚未加入现有 GPU 训练版本 |
+| COCO review | 2,099,300 QA；119,763 个图像条目；约 19.52 GiB | 已构造 LMDB，但评测隔离未确认，不进入 train catalog |
+| Caption | 139,386 条标注 | 单独提取，未单独物化图片，未训练 |
+| Caption 待复核 | 16,285 条标注 | 分类复核，不计入 VQA LMDB |
+| 另外 19 个图像前缀 | `awaiting_archive` | 图片包不在此次下载范围，未转换、未训练 |
 
-## 论文实际用了什么
+大小为四个 `data.mdb` 的文件大小之和，不代表 JFS 物理占用或压缩后用量。图像条目未做跨来源去重，不能解释为唯一图像总数。
 
-- 论文：[JUICE: Unified Multimodal Modeling in Pretrained Representation Spaces](https://www.alphaxiv.org/pdf/2610.28801)，核对了同编号的 [arXiv 正文](https://arxiv.org/html/2610.28801)。
-- 附录 A.7 的 “Unified multimodal pretraining” 明确区分约 38M 图像描述对和 **Cambrian-7M 视觉理解监督**；本次只登记后者的问答部分。
-- 论文没有逐项列出预训练 VQA 来源及数量；**17 个图像来源、逐项记录数来自本仓库** `docs/DATA.md` §4.3，并与 `configs/train/pretrain_siglip2.yaml`、`scripts/data/prepare_data.sh` 的 `s8` / `valrows` 步骤交叉核对。
-- 17 个主要来源合计 **4,633,389 对**；另有复用 COCO 数据的 `cambrian_coco_valrows` 32,010 对，原配方总计 **18 个 QA 池、4,665,399 对**。这些是处理后的问答数，不是原始图片数；名称中的 `_x4` 不表示再乘 4。
-- 独立下载的 `lmms-lab/VQAv2`、独立 ScienceQA MCQ 包，以及 ALLaVA / ShareGPT4V 长回答属于仓库的 **SFT** 配方，不额外加入本次下载清单。Cambrian 内的 `scienceqa` 仍包含在预训练清单中；不能据此断言预训练从未间接使用 VQAv2 来源的问答。
-- 不包含 BLIP3o、JourneyDB、COCO caption，也不将论文评测表中的所有 VQA benchmark 当成训练数据。具身 VQA、动作轨迹不属于此次确认范围。
+转换总状态仍为 `partial`，是因为脚本统计整个标注中的 36 个前缀，包含上述 19 个缺包来源；**不是已下载 17 源仍在处理**。最后状态更新于 2026-10-28 17:09（北京时间），登记的旧 PID 在本次核对时已不存在；状态中没有转换失败来源。
 
-## 来源与初步分类
+旧 README 的 8,087,016 指的是 17 源去重后的原始 VQA 候选，不是最终训练量。现已核对为：
 
-分类仅用于登记，具体内容需在实际读取样本后核对；这些名称首先是 Cambrian 的**图像路径前缀**，不一定对应一个独立原始数据集。
+```text
+8,087,016 原始候选
+  = 5,982,628 train LMDB QA
+  + 2,099,300 COCO review LMDB QA
+  +     5,088 probe 图像关联 QA 排除项
+```
 
-| 初步分类 | Cambrian 图像目录 |
+其中 train 排除 3,012 QA，COCO review 排除 2,076 QA。落盘阶段没有执行训练 tokenizer 的英文/长度过滤，因此全量可训练数仍需按下一版具体配方统计。
+
+## Cambrian LMDB 与 Caption 分离
+
+入口为 `prepare_lmdb.py`，只读取 JFS 已有原始包，不迁移 bucket、不启动训练。
+
+1. **固定输入**：使用固定 revision `a087b9234c59bc6c64e7e4a091a6a618cb887132` 的 `Cambrian7M.jsonl`，共 7,068,079 行；不是 `Cambrian10M.jsonl`。图片限定已下载的 17 个来源包，不自动补下载其余来源。
+2. **拆分与去重**：相邻 human/gpt 轮次构成 QA，移除图像标签及统一短答提示，按 `(image, question, answer)` 精确去重，保留原行号、轮次、来源和 ID。数据来源名首先是图像路径前缀，不保证是独立原始数据集。
+3. **Caption 单列**：按整图描述提示词规则分类，不按答案长度判断；不确定的描述进入 caption review。背景、局部对象和图像质量问答不会仅因包含 describe 就被改成 caption。
+4. **评测隔离**：匹配 probe 后隔离整张图像的关联 QA；COCO 全部放 review。实际匹配 967 个唯一 probe 哈希、976 行、966 个图像路径；另有 57 个哈希未匹配，仍需复核，不能声称完整完成评测去重。
+5. **LMDB 写入**：直接顺序读取压缩包里的普通图像文件，完整解码后写入 bucket 同构的 `grouped_image_vqa_v2`。**一图一个 episode，所有 QA 存于 timestep 0，图像编码字节只保存一次**；`index/meta/labels/image` 四库由现有 `lmdb_vqa` 与 `ImageReader` 读取，不是视频数据，也不需要 WebDataset。
+6. **原子发布**：必需图片缺失/损坏即失败；完成原生 reader 往返检查、记录文件大小和 SHA256 后，才发布 `COMPLETED.json` 并加入生成 catalog。重跑跳过已完成来源，不覆盖原始数据。
+
+Caption 仅保存原始压缩包/成员引用。其中 95,558 条引用已下载包，43,828 条引用未下载包；前者也没有在本轮逐条完成 caption 图片验收，不能按 139,386 对可训练图文汇报。
+
+## 验收边界
+
+- **转换时**：17 个完成标记均记录全部写入 VQA 图片已解码，每源 17 张原生 reader 往返检查，以及四库大小和 SHA256。
+- **本次复核**：17 个完成标记、68 个 LMDB 文件大小均一致；固定随机种子 4242，每源抽 3 个不同 episode，共 51 张图片及关联 QA，通过实际只读 reader 解码，无失败。没有重新计算全部文件 SHA256，也没有全量重解码。
+- **登记**：JFS 生成 catalog 和仓库主登记表均包含 16 个 `cambrian_lmdb_*_train` 来源；COCO、caption 不登记为训练来源。登记不改变现有训练 YAML 的 `train_datasets`。
+- **仍待验收**：按混训的英文、unknown token 和长度规则做全量过滤；处理与 bucket/GQA 等的重复，以及其他来源可能引用评测图像的问题。抽样可读不等于可直接全量混训。
+- **来源语义**：hfdata 抽样 provenance 指向 `idefics375k.json`，LNQA 指向 `lnqa_302k.json`；这只是原标注线索，不据此声称 hfdata 已完成底层来源/领域审计。
+
+## 路径与使用
+
+所有路径统一登记在 `data/dataset_info.json` 的 `derived_collections.cambrian_lmdb_v1`：
+
+| 登记字段 / 相对产物 | 用途 |
 |---|---|
-| 通用自然图像问答 | `gqa`、`coco`、`lnqa`、`vizwiz`、`oodvqa`、`vg` |
-| OCR、图表、文档理解 | `dvqa`、`ocr_vqa`、`docvqa`、`chartqa` |
-| 合成场景推理、计数 | `clevr`、`tallyqa` |
-| 科学图示、科学问答、病理图像 | `ai2d`、`scienceqa`、`pathvqa` |
-| 图像质量与低层视觉问答 | `Q-Instruct-DB` |
-| 底层来源与细分类待核实 | `hfdata` |
+| `root` / `catalog` | JFS 派生目录与已发布 train 来源表 |
+| `vqa/<source>/train/{index,meta,labels,image}` | 单图多问 LMDB；COCO 使用 `review` 而非 `train` |
+| `annotation_summary` / `annotations/pairs.sqlite` | 原始分类、去重和转换溯源；不是训练筛选缓存 |
+| `caption_summary` / `caption_annotations` / `caption_review` | Caption 完成记录和独立标注 |
+| `status` / `reports/<source>.json` | 转换状态；核对时区分 complete、awaiting_archive 和 failed |
+| `load_check_config` | 每源 256 QA 的 CPU 加载检查配置，不是训练配方 |
 
-## 获取范围与落盘
+以下只检查已发布来源，不训练；检查会使用 tokenizer 过滤后抽样，不代表全量过滤统计。默认仅输出到终端，传 `--report` 时只允许写 JFS。
 
-- 只使用 [nyu-visionx/Cambrian-10M](https://huggingface.co/datasets/nyu-visionx/Cambrian-10M/tree/a087b9234c59bc6c64e7e4a091a6a618cb887132) 的固定 revision `a087b9234c59bc6c64e7e4a091a6a618cb887132`。
-- 文件白名单：`jsons/Cambrian7M.jsonl`，以及上述 17 个目录各自对应的 `<目录名>.tar.gz`。**不下载全仓、不下载 allava 分卷，也不换成 Cambrian10M / withsystemprompt 标注。**
-- 已通过 HF 文件元数据确认白名单文件存在，总下载大小约 **162.77 GB**；解压大小由运行状态逐项记录。原仓库文档中的 326 GB 是更大范围的 25 个图像来源，不是此次白名单的下载量。
-- 当前任务沿用 `data/todo.md` 的代理与 `juice` 环境，下载到 `/jfs-public/smartauto/users/yaoting.huang-labs/Cambrian-10M/`；脚本固定上述 revision 和文件白名单，不执行全仓下载。
-- 将图像包解压到该目录的 `extracted/`，先核对压缩包内部层级，确保原标注的 `image` 路径可以正确定位图片。JSONL 本身无需解压。
-- bucket 最终路径尚未确定；迁移属于之后单独执行的入库步骤。已有 bucket 数据保持只读，不复制已有图片、标注或权重。
+```bash
+conda activate juice
+CAMBRIAN_OUTPUT=$(python -c 'import json; print(json.load(open("data/dataset_info.json"))["derived_collections"]["cambrian_lmdb_v1"]["root"])')
+CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false \
+python -m data.juice_pretrain_vqa.check_loading --config "$CAMBRIAN_OUTPUT/load_ready.yaml" \
+  --images-per-dataset 0 --batches 16 \
+  --report /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/cambrian-lmdb-ready.json
+```
 
-## 本框架如何适配（待实现）
+`--images-per-dataset 0` 只检查本次选出的全部样本，不是 LMDB 全部图像。正式扩展时从主登记表显式选择来源，单独确定预算/权重并登记新数据版本；当前 D04 尚未加入 Cambrian。
 
-1. **一份标注、按名称选择来源**：计划增加共享 `cambrian_vqa` 适配器，通过图像路径首段筛选来源；各来源共享原始 JSONL 和图像根目录，不生成拆分 JSONL 或 WebDataset。
-2. **对话拆为问答对**：只保留有图片的行，将有效的相邻 `human` / `gpt` 轮次转为样本；同一图片的多个问题必须保留，不能沿用当前 caption 加载器的“按图片路径去重”。
-3. **遵循预训练文本规则**：清理 `<image>`，按 v1 规则去掉题尾简短回答提示，构造 `Question: {question} Answer: {answer}`；使用既有 Flan-T5 tokenizer，答案保留 1–8 个内容 token，全文含 EOS 不超过 128 token，并校验问句前缀与完整文本的分词一致。
-4. **保留 VQA 监督字段**：统一样本需携带 `dataset/source`、原记录与轮次 ID、`image`、`question`、`answer`、组合文本，以及 `answer_tok_start`、`answer_tok_end`、`n_content_tokens`。处理器需收到 QA 元数据；答案窗口按原预训练配置为 12，问句和图片作为条件，QA 行强制 I2T，而不是当普通 caption 随机分配任务。
-5. **过滤与抽样在加载时完成**：清洗、轮次展开、token 检查和抽样只在内存中进行；图像按需只读原路径。原脚本的 1,024 行 probe 排除名单基于规范化 JSON 行的 SHA1，复用时必须在内存重现该规范化，不能直接对原 JSONL 行求 hash。
-6. **先确定评测隔离策略**：原配方主 `coco` 池排除 COCO val2014/val2017 图像，但单独的 `coco_valrows` 又加入它们；TallyQA、VG、GQA 等也有跨来源重叠。是否严格复现或做更严格隔离需明确记录，过滤后数量不能再冒称原论文配方规模。
+## 历史兼容与后续
 
-现状：原 WebDataset 处理链已支持 QA 字段，但当前本地直读链仅支持 image/caption，不能只新增一条 `dataset_info.json` 就宣称 VQA 已适配。本次仅记录上述改动需求，保留现有 ALLaVA baseline 不变。
+原五源直读 `load_ready.yaml` 和 `cambrian_*` 登记保留为历史 CPU 检查入口，旧 1–8 token 清洗数不能与本页 LMDB 数量混用。同一来源不要同时采样直读版与 `cambrian_lmdb_*` 版。
 
-## TODO
-
-- [x] 核对论文预训练阶段与本仓库数据清单，登记 17 个来源和 COCO 额外池。
-- [x] 核对固定版本的文件名与下载大小，启动白名单下载 / 自动解压任务。
-- [ ] 完成全部下载、校验、解压与样本检查，以运行状态为准。
-- [ ] 训练前确认实际选用来源、样本预算、许可和 COCO 验证图像隔离策略。
-- [ ] 确认 bucket 目标后再迁移。
-- [ ] 实现直读 VQA 适配、问答级去重 / 抽样及 QA 元数据传递。
-- [ ] 验证数据加载，再单独提交集群 smoke；不在本地训练。
-
-处理规则依据：`scripts/data/make_cambrian_mmu_jsonl.py`、`scripts/data/pack_cambrian.py`、`docs/DATA.md` §4.2–5。原脚本涉及生成新标注和打包图片，**只参考规则，不直接执行其写数据流程**。
+此前 ScienceQA/OODVQA/AI2D 与 bucket 的样本联合读取只验证接口，不是正式训练。后续待办统一在 [数据 TODO](../todo.md) 维护；不重新转换已完成 LMDB，不自动追加到已提交训练。

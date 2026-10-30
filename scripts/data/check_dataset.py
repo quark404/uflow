@@ -9,12 +9,16 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
 from juice.data.catalog import load_image_captions
+from juice.data.lmdb_reader import ImageReader, LMDBImage
 from juice.train.config import TrainConfig
 
 
-def check_image(record):
+def check_image(record, reader=None):
+    if reader is None:
+        with ImageReader() as owned_reader:
+            return check_image(record, owned_reader)
     try:
-        with Image.open(record.image) as image:
+        with reader.read(record.image) as image:
             image.load()
         return None
     except (OSError, ValueError, Image.DecompressionBombError) as error:
@@ -35,8 +39,12 @@ def main():
     records, summaries = load_image_captions(cfg)
     print(json.dumps({"datasets": summaries}, ensure_ascii=False), flush=True)
     selected = records[:args.images] if args.images else records
-    with ThreadPoolExecutor(max_workers=args.workers) as executor:
-        failures = [failure for failure in executor.map(check_image, selected) if failure is not None]
+    if any(isinstance(record.image, LMDBImage) for record in selected):
+        with ImageReader() as reader:
+            failures = [failure for record in selected if (failure := check_image(record, reader)) is not None]
+    else:
+        with ThreadPoolExecutor(max_workers=args.workers) as executor:
+            failures = [failure for failure in executor.map(check_image, selected) if failure is not None]
     print(json.dumps({"checked_images": len(selected), "failed_images": len(failures),
                       "errors": failures[:20]}, ensure_ascii=False, indent=2), flush=True)
     if failures:

@@ -1,34 +1,12 @@
 """Small CPU regression tests, without pretrained weights or model downloads."""
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 import torch
-from juice.model import MMRiT, MMRiTConfig
-from juice.train.vla import TASKS, validate_tasks, vla_flow_loss
+from juice.train.config import TrainConfig
+from juice.train.vla import TASKS, summarize_vla_metrics, validate_tasks, vla_flow_loss
 from juice.vla_sampling import sample_vla
-
-
-def model(mode="continuous", enabled=True):
-    return MMRiT(MMRiTConfig(image_latent_dim=8, image_grid=2, text_dim=8,
-        text_bottleneck_dim=4, hidden_size=16, depth=1, text_preamble_depth=1,
-        num_heads=2, head_dim=8, time_tokens=1, action_dim=3 if enabled else 0, action_adapter=mode))
-
-
-def batch():
-    x = {"V": torch.randn(2, 4, 8), "L": torch.randn(2, 6, 8), "A": torch.randn(2, 5, 3),
-         "current_vision": torch.randn(2, 4, 8), "instruction": torch.randn(2, 6, 8)}
-    x["valid"] = {m: torch.ones(v.shape[:2], dtype=torch.bool) for m, v in x.items() if m in "VLA"}
-    x["present"] = {m: torch.ones(2, dtype=torch.bool) for m in "VLA"}
-    x["instruction_mask"] = torch.ones(2, 6, dtype=torch.bool)
-    x["current_vision_mask"] = torch.ones(2, 4, dtype=torch.bool)
-    x["goal_vision"] = torch.randn(2, 4, 8)
-    x["goal_present"] = torch.ones(2, dtype=torch.bool)
-    x["goal_valid"] = torch.ones(2, 4, dtype=torch.bool)
-    return x
-
-
-def config(task):
-    return SimpleNamespace(vla_tasks={task: 1.}, noise_scale=1., text_noise_scale=2.,
-                           action_noise_scale=1., lambda_img=1., lambda_txt=.25, lambda_action=1.)
+from tests.helpers.vla import batch, config, model
 
 
 class VLATest(unittest.TestCase):
@@ -101,6 +79,112 @@ class VLATest(unittest.TestCase):
         for tasks in ({"bad": 1}, {"action_policy": -1}, {"action_policy": float("nan")}):
             with self.assertRaises(ValueError):
                 validate_tasks(tasks)
+
+    def test_modality_times_use_config_and_never_expose_target_length(self):
+        network, encoded, cfg = model(), batch(), config("joint_lva")
+        encoded["valid"]["L"][0, 2:] = False
+        captured = {}
+        def capture(module, arguments, keywords):
+            captured.update(image_time=arguments[1], text_time=arguments[3], **keywords)
+        handle = network.register_forward_pre_hook(capture, with_kwargs=True)
+        self.addCleanup(handle.remove)
+        with mock.patch("juice.train.vla.sample_time", side_effect=[torch.full((2,), value) for value in (.2, .4, .6)]) as sampler:
+            vla_flow_loss(network, encoded, cfg)
+        self.assertEqual([call.args[1:4] for call in sampler.call_args_list],
+                         [(0., 1., 8.485), (-1.5, .8, 1.), (0., 1., 1.)])
+        for key, expected in (("image_time", .2), ("text_time", .4), ("t_action", .6)):
+            torch.testing.assert_close(captured[key], torch.full_like(captured[key], expected))
+        self.assertTrue(captured["txt_key_mask"].all())
+        vla_flow_loss(network, encoded, config("world_model"))
+        self.assertTrue((captured["t_action"] == 1).all())
+        torch.testing.assert_close(captured["action"], encoded["A"])
+        self.assertFalse(captured["txt_key_mask"].any())
+
+    def test_each_schedule_parameter_changes_its_own_stream(self):
+        encoded = batch()
+        captured = {}
+        def predict(vision, vision_time, language, language_time, **keywords):
+            captured.update(V=vision_time.clone(), L=language_time.clone(), A=keywords["t_action"].clone())
+            return vision, language, keywords["action"]
+        cfg = config("joint_lva")
+        torch.manual_seed(83)
+        vla_flow_loss(predict, encoded, cfg)
+        original = dict(captured)
+        for modality, parameter in (("V", "t_shift"), ("L", "text_t_mu"), ("A", "action_t_shift")):
+            changed = SimpleNamespace(**vars(cfg))
+            setattr(changed, parameter, getattr(changed, parameter) + 2.)
+            torch.manual_seed(83)
+            vla_flow_loss(predict, encoded, changed)
+            for other in "VLA":
+                if other == modality:
+                    self.assertFalse(torch.equal(original[other], captured[other]))
+                else:
+                    torch.testing.assert_close(original[other], captured[other], atol=0, rtol=0)
+
+    def test_weighted_loss_and_padding_diagnostics_match_manual_formula(self):
+        encoded, cfg = batch(), config("joint_lva")
+        cfg.action_mode = "padded"
+        encoded["A"] = torch.zeros(2, 5, 32)
+        encoded["action_native_dims"] = torch.full((2,), 14, dtype=torch.long)
+        for modality in "VL":
+            encoded[modality].zero_()
+        predictions = [torch.full_like(encoded[modality], offset) for modality, offset in zip("VLA", (1., 2., 3.))]
+        predictions[2][..., 14:] = 4.
+        for prediction in predictions:
+            prediction.requires_grad_()
+        with mock.patch("juice.train.vla.sample_time", return_value=torch.full((2,), .5)):
+            loss, metrics = vla_flow_loss(lambda *args, **kwargs: predictions, encoded, cfg)
+        summary = summarize_vla_metrics({name: float(value) for name, value in metrics.items()}, cfg)
+        expected_action = (14 * 36. + 18 * 64.) / 32
+        self.assertAlmostEqual(float(loss), 4. + .25 * 16. + expected_action)
+        self.assertAlmostEqual(summary["loss_A_native"], 36.)
+        self.assertAlmostEqual(summary["loss_A_padding"], 64.)
+        self.assertAlmostEqual(summary["loss_task_joint_lva"], float(loss))
+        self.assertAlmostEqual(sum(summary[f"weighted_loss_{modality}"] for modality in "VLA"), float(loss))
+        self.assertFalse(any(name.startswith("diag_") for name in summary))
+        loss.backward()
+        self.assertGreater(predictions[2].grad[..., :14].abs().sum(), 0)
+        self.assertGreater(predictions[2].grad[..., 14:].abs().sum(), 0)
+        for value in metrics.values():
+            self.assertFalse(value.requires_grad)
+
+    def test_inactive_modalities_and_padding_cannot_change_vqa_loss(self):
+        encoded, cfg = batch(), config("vqa_answer")
+        encoded["valid"]["L"][0, 2:] = False
+        encoded["valid"]["L"][1, 3:] = False
+        predictions = [torch.zeros_like(encoded[modality], requires_grad=True) for modality in "VLA"]
+        with mock.patch("juice.train.vla.sample_time", return_value=torch.full((2,), .5)):
+            loss, metrics = vla_flow_loss(lambda *args, **kwargs: predictions, encoded, cfg)
+        loss.backward()
+        self.assertEqual(float(metrics["loss_V"]), 0.)
+        self.assertEqual(float(metrics["loss_A"]), 0.)
+        self.assertEqual(predictions[0].grad.abs().sum(), 0)
+        self.assertEqual(predictions[2].grad.abs().sum(), 0)
+        self.assertEqual(predictions[1].grad[~encoded["valid"]["L"]].abs().sum(), 0)
+
+    def test_diagnostic_reduction_uses_counts_not_mean_of_means(self):
+        cfg = config("joint_lva")
+        values = {"diag_sum_loss_target_L": (8. + 80.) / 2,
+                  "diag_count_loss_target_L": (2. + 8.) / 2,
+                  "diag_sum_time_A": 0., "diag_count_time_A": 0.}
+        summary = summarize_vla_metrics(values, cfg)
+        self.assertAlmostEqual(summary["loss_target_L"], 8.8)
+        self.assertEqual(summary["time_A"], 0.)
+
+    def test_invalid_time_noise_and_loss_parameters_fail_early(self):
+        for parameter in ("t_lognorm_mu", "text_t_mu", "action_t_mu", "t_lognorm_sigma", "text_t_sigma",
+                          "action_t_sigma", "t_shift", "text_t_shift", "action_t_shift", "noise_scale",
+                          "text_noise_scale", "action_noise_scale", "lambda_img", "lambda_txt", "lambda_action"):
+            for value in (float("nan"), float("inf"), True):
+                with self.subTest(parameter=parameter, value=value), self.assertRaises(ValueError):
+                    TrainConfig(run_name="invalid", **{parameter: value})
+        for parameter in ("t_shift", "text_t_shift", "action_t_shift", "noise_scale", "text_noise_scale", "action_noise_scale"):
+            with self.subTest(parameter=parameter), self.assertRaises(ValueError):
+                TrainConfig(run_name="invalid", **{parameter: 0.})
+        for parameter in ("t_lognorm_sigma", "text_t_sigma", "action_t_sigma", "lambda_img", "lambda_txt", "lambda_action"):
+            with self.subTest(parameter=parameter), self.assertRaises(ValueError):
+                TrainConfig(run_name="invalid", **{parameter: -1.})
+        TrainConfig(run_name="deterministic", action_t_sigma=0., lambda_action=0.)
 
 
 if __name__ == "__main__":

@@ -33,12 +33,13 @@ import torch.nn.functional as F
 
 from juice.heads import LinearTextHead
 from juice.representations import T5TextEncoder, TextBatch
+from juice.train.config import YamlConfig
 from juice.train.data import make_loader
 from juice.train.text_head import MIX_P_MEAN, MIX_P_STD, TextHeadConfig, batch_metrics, corrupt
 
 
 @dataclass
-class TaskHeadConfig:
+class TaskHeadConfig(YamlConfig):
     train_manifests: list[str]           # manifest files (one .tar shard path per line)
     train_manifest_counts: list[int]     # samples per manifest
     run_name: str = "task_head"
@@ -70,9 +71,6 @@ class TaskHeadConfig:
         if not 0.0 <= self.corrupt_frac <= 1.0:
             raise ValueError(f"corrupt_frac must be in [0, 1], got {self.corrupt_frac}")
 
-    # YAML loading, the settings dict and the data-stream settings are those of the text head.
-    from_yaml = classmethod(TextHeadConfig.from_yaml.__func__)
-    to_dict = TextHeadConfig.to_dict
     data_config = TextHeadConfig.data_config
 
 

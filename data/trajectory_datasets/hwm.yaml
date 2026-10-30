@@ -1,0 +1,6 @@
+version: 1
+kind: collection
+inventory: ../trajectory_sources.json
+catalog_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1
+normalization:
+  mode: deferred

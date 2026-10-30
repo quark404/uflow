@@ -184,14 +184,19 @@ class ImageTextProcessor:
             transforms.CenterCrop(cfg.image_size),
             transforms.PILToTensor(),
         ])
+        self.stretch_transform = transforms.Compose([
+            transforms.Resize((cfg.image_size, cfg.image_size), interpolation=transforms.InterpolationMode.BICUBIC),
+            transforms.PILToTensor(),
+        ])
 
     def __call__(self, sample: dict) -> dict:
         caption = _caption(sample)
         tok = self.tokenizer(caption, max_length=self.cfg.text_canvas, padding="max_length",
                              truncation=True, return_tensors="pt")
         sidecar = sample.get("json")
+        transform = self.stretch_transform if _json_field(sidecar, "image_resize") == "stretch" else self.transform
         out = {
-            "pixel_values": self.transform(_image(sample)),
+            "pixel_values": transform(_image(sample)),
             "input_ids": tok["input_ids"][0].long(),
             "attention_mask": tok["attention_mask"][0].long(),
             "answer_tok_start": _int_or(_json_field(sidecar, "answer_tok_start"), -1),
@@ -202,7 +207,7 @@ class ImageTextProcessor:
         known = _json_field(sidecar, "img_known_patches")
         input_image = sample.get("input.png")
         if isinstance(known, (list, tuple)) and known and isinstance(input_image, Image.Image):
-            out["img_input"] = self.transform(input_image.convert("RGB"))
+            out["img_input"] = transform(input_image.convert("RGB"))
             out["img_known_patches"] = torch.tensor([int(v) for v in known], dtype=torch.bool)
         return out
 

@@ -1,0 +1,30 @@
+{
+  "checked_at": "2026-10-28T11:02:25.634859+08:00",
+  "source": "abc130k",
+  "source_config": "data/trajectory_datasets/abc130k.yaml",
+  "catalog_signature": "d4e01c5f545399c9b673e7aec573677a373b52d980f18ba9c84e10d83e8c826b",
+  "status": "full_index_metadata_catalog_complete_sampled_raw_loading_passed",
+  "primary_camera": "top",
+  "splits": {
+    "train": {"packs": 749, "empty_packs": 4, "eligible_episodes": 106165, "timesteps": 298290045, "task_names": 199},
+    "val": {"packs": 189, "empty_packs": 7, "eligible_episodes": 1359, "timesteps": 4210945, "task_names": 182}
+  },
+  "totals": {"packs": 938, "empty_packs": 11, "eligible_episodes": 107524, "timesteps": 302500990, "distinct_task_names": 199},
+  "pack_failures": 0,
+  "episode_issues": 0,
+  "duplicate_uuid_rows_excluded": 0,
+  "validation_scope": "all_index_records_and_episode_headers_not_all_actions_or_images",
+  "raw_load_check": {
+    "episodes": 8, "episodes_per_split": 4, "main_camera_images": 24,
+    "all_selected_action_shards_read": true, "all_selected_action_values_finite": true,
+    "errors": 0, "report": "outputs/data-check/abc130k-catalog/load-check.json"
+  },
+  "task_bridge_check": {
+    "train_episodes": 3, "task_types": 5, "candidate_tasks": 47045,
+    "report": "outputs/data-check/abc130k-catalog/task-bridge-check.json"
+  },
+  "all_images_decoded": false,
+  "all_episodes_action_validated": false,
+  "full_split_task_construction": false,
+  "model_training_run": false
+}

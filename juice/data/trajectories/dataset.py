@@ -1,0 +1,378 @@
+"""Regenerate compact task indexes at loader construction; decode images on demand."""
+
+from collections import Counter
+from bisect import bisect_right
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import ImageOps
+import torch
+from torch.utils.data import Dataset
+import yaml
+
+from juice.data.trajectories import abc130k, hwm
+from juice.data.trajectories.schema import EpisodeWindow, make_adapter
+from juice.data.trajectories.language import require_english_text
+from juice.data.preparation import trajectory_chunks
+
+
+LANGUAGE_TASKS = frozenset(("joint_la", "joint_lv", "joint_lva"))
+SUPPORTED_TASKS = frozenset(("action_policy", "goal_prediction", "world_model", "inverse_dynamics", "joint_va")) | LANGUAGE_TASKS
+
+
+def language_identity(episode):
+    identity = [(segment.start_step, segment.end_step_exclusive, segment.text, segment.origin, segment.language)
+                for segment in episode.language_segments]
+    return hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
+
+
+def segment_anchors(anchors, segments, horizon):
+    for segment in segments:
+        stop = segment.end_step_exclusive - horizon
+        if isinstance(anchors, range):
+            start = max(anchors.start, segment.start_step)
+            start += (anchors.start - start) % anchors.step
+            selected = range(start, min(anchors.stop, stop), anchors.step)
+        else:
+            selected = np.asarray(anchors, dtype=np.int64)
+            selected = selected[(selected >= segment.start_step) & (selected < stop)]
+        if len(selected):
+            yield selected
+
+
+@dataclass(frozen=True)
+class TaskRule:
+    name: str
+    horizon: int = 16
+    anchor_stride: int = 1
+    tail: str = "drop"
+    require_success: bool = False
+
+    def __post_init__(self):
+        if self.name not in SUPPORTED_TASKS:
+            raise ValueError(f"unknown trajectory task: {self.name}")
+        if any(type(value) is not int or value < 1 for value in (self.horizon, self.anchor_stride)):
+            raise ValueError("horizon and anchor_stride must be positive integers")
+        if self.tail not in ("drop", "pad") or type(self.require_success) is not bool:
+            raise ValueError("invalid tail policy or success requirement")
+        if self.name in LANGUAGE_TASKS and self.tail != "drop":
+            raise ValueError("language joint tasks require complete same-segment windows and tail=drop")
+
+
+@dataclass(frozen=True)
+class TaskRef:
+    episode: int
+    rule: int
+    anchor: int
+    target_step: int | None
+    action_steps: tuple[int, ...]
+
+
+class TrajectoryTaskDataset(Dataset):
+    def __init__(self, episodes, sources, rules, cameras, image_size=224, *, episode_validator=None, text_filter=None,
+                 preparation=None, _allow_empty=False):
+        if type(image_size) is not int or image_size < 1:
+            raise ValueError("image_size must be positive")
+        if not rules or len({rule.name for rule in rules}) != len(rules):
+            raise ValueError("task names must be distinct and nonempty")
+        self.episodes, self.sources, self.rules = episodes, sources, rules
+        self.image_size = image_size
+        self.cameras = tuple(cameras)
+        if not self.cameras or len(set(self.cameras)) != len(self.cameras):
+            raise ValueError("select distinct cameras explicitly")
+        self.blocks, self.ends = [], []
+        self.episode_lengths = []
+        self.language_identities = []
+        self.counts = Counter()
+        self.filtered_counts = Counter()
+        self.source_counts = Counter()
+        self.adapters = {}
+        self.pid = os.getpid()
+        if preparation is not None and (preparation.world > 1 or preparation.io_threads > 1):
+            self._prepare_distributed(preparation, episode_validator, text_filter)
+            if not self.ends:
+                raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
+            return
+        has_language_tasks = any(rule.name in LANGUAGE_TASKS for rule in rules)
+        seen = set()
+        for episode_number, episode in enumerate(episodes):
+            episode.validate()
+            if episode_validator is not None:
+                episode_validator(episode)
+            instruction_reason = text_filter(episode.instruction) if text_filter is not None else None
+            if text_filter is None:
+                require_english_text(episode.instruction, "trajectory instruction")
+                for segment in episode.language_segments:
+                    if segment.language != "en":
+                        raise ValueError("trajectory language segments must be English")
+                    for text in (segment.text, *segment.variants):
+                        require_english_text(text, "trajectory language_plan")
+            self.source_counts[episode.ref.source] += 1
+            self.episode_lengths.append(episode.ref.length)
+            self.language_identities.append(language_identity(episode) if has_language_tasks else ())
+            identity = (episode.ref.source, episode.ref.uuid)
+            if identity in seen:
+                raise ValueError(f"duplicate selected episode: {identity}")
+            seen.add(identity)
+            if not set(self.cameras) <= set(episode.cameras):
+                raise ValueError(f"requested camera is absent in {identity}")
+            selected = [episode.cameras.index(camera) for camera in self.cameras]
+            frame_valid = episode.frame_valid[:, selected].all(axis=1)
+            length = episode.ref.length
+            complete_frames = bool(frame_valid.all())
+            complete_actions = bool(episode.action_targets.shape[1] and episode.action_valid.all())
+            for rule_number, rule in enumerate(rules):
+                anchors = []
+                if rule.require_success and episode.success is not True:
+                    continue
+                if complete_frames and (rule.name in ("goal_prediction", "joint_lv") or complete_actions):
+                    stop = length - 1 if rule.name == "goal_prediction" or rule.tail == "pad" else max(0, length - rule.horizon)
+                    anchors = range(0, stop, rule.anchor_stride)
+                for anchor in (() if isinstance(anchors, range) else range(0, length - 1, rule.anchor_stride)):
+                    if not frame_valid[anchor]:
+                        continue
+                    if rule.name == "goal_prediction":
+                        if frame_valid[-1]:
+                            anchors.append(anchor)
+                        continue
+                    stop = min(anchor + rule.horizon + 1, length)
+                    if rule.tail == "drop" and stop - anchor - 1 != rule.horizon:
+                        continue
+                    validity = episode.action_valid[anchor + 1:stop]
+                    if rule.name != "joint_lv" and not validity.any():
+                        continue
+                    if rule.name in ("world_model", "joint_va", "inverse_dynamics", "joint_lv", "joint_lva") and not frame_valid[stop - 1]:
+                        continue
+                    if rule.name == "world_model" and not validity.all():
+                        continue
+                    anchors.append(anchor)
+                groups = segment_anchors(anchors, episode.language_segments, rule.horizon) if rule.name in LANGUAGE_TASKS else [anchors]
+                for group in groups:
+                    if len(group):
+                        reason = instruction_reason
+                        if reason is None and text_filter is not None and rule.name in LANGUAGE_TASKS:
+                            segment = next(segment for segment in episode.language_segments
+                                           if segment.start_step <= group[0] < group[-1] + rule.horizon < segment.end_step_exclusive)
+                            reason = text_filter(segment.text) if segment.language == "en" else "language"
+                        if reason is not None:
+                            self.filtered_counts[reason] += len(group)
+                            continue
+                        self.blocks.append((episode_number, rule_number, group if isinstance(group, range) else np.asarray(group, dtype=np.int64)))
+                        self.ends.append((self.ends[-1] if self.ends else 0) + len(group))
+                        self.counts[rule.name] += len(group)
+        if not self.ends and not _allow_empty:
+            raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
+
+    def _prepare_distributed(self, preparation, episode_validator, text_filter):
+        preparation.agree((len(self.episodes), self.sources, self.rules, self.cameras, self.image_size,
+                           getattr(self.episodes, "config_signature", None)))
+
+        def prepare_chunk(bounds):
+            if hasattr(self.episodes, "read_many"):
+                episodes = self.episodes.read_many(range(*bounds), workers=preparation.io_threads,
+                                                  readahead=preparation.io_readahead)
+            else:
+                episodes = [self.episodes[index] for index in range(*bounds)]
+            chunk = TrajectoryTaskDataset(episodes, self.sources, self.rules, self.cameras, self.image_size,
+                                          episode_validator=episode_validator, text_filter=text_filter, _allow_empty=True)
+            return {"blocks": chunk.blocks, "lengths": chunk.episode_lengths, "language": chunk.language_identities,
+                    "counts": chunk.counts, "filtered": chunk.filtered_counts, "sources": chunk.source_counts,
+                    "identities": [(episode.ref.source, episode.ref.uuid) for episode in episodes]}
+
+        seen = set()
+        started = last_reported = time.monotonic()
+        lengths = getattr(self.episodes, "lengths", None)
+        if lengths is not None and len(lengths) != len(self.episodes):
+            raise ValueError("preparation lengths must match the selected episodes")
+        jobs = trajectory_chunks(lengths) if lengths is not None else (
+            (start, min(start + 32, len(self.episodes))) for start in range(0, len(self.episodes), 32))
+        for (start, stop), chunk in preparation.map(prepare_chunk, jobs):
+            for identity in chunk["identities"]:
+                if identity in seen:
+                    raise ValueError(f"duplicate selected episode: {identity}")
+                seen.add(identity)
+            for episode_number, rule_number, anchors in chunk["blocks"]:
+                self.blocks.append((start + episode_number, rule_number, anchors))
+                self.ends.append((self.ends[-1] if self.ends else 0) + len(anchors))
+            self.episode_lengths.extend(chunk["lengths"])
+            self.language_identities.extend(chunk["language"])
+            self.counts.update(chunk["counts"])
+            self.filtered_counts.update(chunk["filtered"])
+            self.source_counts.update(chunk["sources"])
+            if preparation.rank == 0 and time.monotonic() - last_reported >= 30:
+                print(json.dumps({"event": "preparing_trajectory_tasks", "episodes_seen": stop,
+                                  "episodes_total": len(self.episodes), "preparation_ranks": preparation.world,
+                                  "seconds": time.monotonic() - started}), flush=True)
+                last_reported = time.monotonic()
+
+    def __len__(self):
+        return self.ends[-1] if self.ends else 0
+
+    def task_reference(self, index):
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        block = bisect_right(self.ends, index)
+        episode_number, rule_number, anchors = self.blocks[block]
+        anchor = int(anchors[index - (self.ends[block - 1] if block else 0)])
+        rule = self.rules[rule_number]
+        length = self.episode_lengths[episode_number]
+        if rule.name == "goal_prediction":
+            return TaskRef(episode_number, rule_number, anchor, length - 1, ())
+        steps = () if rule.name == "joint_lv" else tuple(step if step < length else -1 for step in range(anchor + 1, anchor + 1 + rule.horizon))
+        target = min(anchor + rule.horizon, length - 1) if rule.name not in ("action_policy", "joint_la") else None
+        return TaskRef(episode_number, rule_number, anchor, target, steps)
+
+    def _adapter(self, source_name):
+        if self.pid != os.getpid():
+            self.close()
+            self.pid = os.getpid()
+        if source_name not in self.adapters:
+            for adapter in self.adapters.values():
+                adapter.close()
+            self.adapters.clear()
+            self.adapters[source_name] = make_adapter(self.sources[source_name]["adapter"], self.sources[source_name])
+        return self.adapters[source_name]
+
+    def vision(self, episode_number, step):
+        if hasattr(self.episodes, "read_image"):
+            read_image = lambda camera: self.episodes.read_image(episode_number, step, camera)
+        else:
+            episode = self.episodes[episode_number]
+            adapter = self._adapter(episode.ref.source)
+            read_image = lambda camera: adapter.read_image(episode.ref, step, camera)
+        views = []
+        for camera in self.cameras:
+            with read_image(camera) as image:
+                with ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
+                    views.append(torch.from_numpy(np.array(resized, copy=True)).permute(2, 0, 1))
+        return torch.stack(views)
+
+    def __getitem__(self, index):
+        reference = self.task_reference(index)
+        if hasattr(self.episodes, "read_window"):
+            episode = self.episodes.read_window(reference.episode, reference.action_steps)
+        else:
+            episode = EpisodeWindow.from_episode(self.episodes[reference.episode], reference.action_steps)
+        rule = self.rules[reference.rule]
+        instruction = require_english_text(episode.instruction, "trajectory instruction")
+        target = {}
+        if rule.name in LANGUAGE_TASKS:
+            if language_identity(episode) != self.language_identities[reference.episode]:
+                raise ValueError("language annotations changed since task construction; rebuild the loader")
+            segment = next(segment for segment in episode.language_segments
+                           if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
+            target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
+        condition = {"vision": self.vision(reference.episode, reference.anchor), "instruction": instruction}
+        if reference.action_steps:
+            destination = condition if rule.name == "world_model" else target
+            destination.update(action=torch.from_numpy(episode.action_targets), action_mask=torch.from_numpy(episode.action_valid))
+        if reference.target_step is not None:
+            destination = condition if rule.name == "inverse_dynamics" else target
+            destination["future_vision"] = self.vision(reference.episode, reference.target_step)
+        return {"task": rule.name, "source": episode.ref.source, "episode_id": episode.ref.uuid,
+                "anchor_step": reference.anchor, "target_step": reference.target_step,
+                "action_steps": reference.action_steps, "cameras": self.cameras,
+                "condition": condition, "target": target, "action_fields": episode.action_fields,
+                "action_semantics": episode.action_semantics, "temporal_unit": episode.metadata.get("temporal_unit"),
+                "action_metadata": episode.metadata,
+                "goal_kind": episode.metadata.get("goal_kind") if rule.name == "goal_prediction" else None}
+
+    def summary(self):
+        return {"episodes": len(self.episodes), "candidate_tasks": len(self), "tasks": dict(self.counts),
+                "episodes_per_source": dict(self.source_counts),
+                "filtered_tasks": dict(self.filtered_counts),
+                "image_size": self.image_size, "cameras": self.cameras,
+                "generation": "rebuilt_in_memory_at_loader_construction_no_persisted_windows",
+                "media_validation": "lazy_decode_on_access_not_full_media_validation"}
+
+    def language_signature(self):
+        if not any(rule.name in LANGUAGE_TASKS for rule in self.rules):
+            return ""
+        return hashlib.sha256("".join(self.language_identities).encode()).hexdigest()
+
+    def close(self):
+        for adapter in self.adapters.values():
+            adapter.close()
+        self.adapters.clear()
+        if hasattr(self.episodes, "close"):
+            self.episodes.close()
+
+    def __getstate__(self):
+        return {**self.__dict__, "adapters": {}}
+
+
+def build_task_dataset(config_path, allowed_split="train", selected_sources=None, dataset_factory=TrajectoryTaskDataset,
+                       preparation=None):
+    from juice.data.preparation import DataPreparation
+
+    preparation = preparation or DataPreparation()
+    config = preparation.checked(lambda: yaml.safe_load(Path(config_path).read_text()))
+    preparation.agree((config, allowed_split, selected_sources))
+    if not isinstance(config, dict) or config.get("version") != 1:
+        raise ValueError("trajectory config requires version=1")
+    unknown = set(config) - {"version", "sources", "tasks", "cameras", "image_size", "episode_config", "episode_sources",
+                             "max_episodes", "cache_episodes", "max_episodes_per_source"}
+    if unknown:
+        raise ValueError(f"unknown trajectory settings: {sorted(unknown)}")
+    rules = [TaskRule(**rule) for rule in config["tasks"]]
+    configured_sources = config.get("episode_sources")
+    if "episode_sources" in config and configured_sources is None:
+        raise ValueError("episode_sources must be a distinct nonempty list")
+    if selected_sources is not None and configured_sources is not None and selected_sources != configured_sources:
+        raise ValueError("selected_sources conflicts with configured episode_sources")
+    selected_sources = selected_sources if selected_sources is not None else configured_sources
+    if "episode_config" in config:
+        from juice.data.trajectories.catalog import build_episode_dataset
+
+        if "sources" in config:
+            raise ValueError("episode_config and inline sources are mutually exclusive")
+        source_path = Path(config["episode_config"])
+        if not source_path.is_absolute():
+            source_path = Path(config_path).resolve().parent / source_path
+        episodes = preparation.checked(lambda: build_episode_dataset(
+            source_path, allowed_split, config.get("max_episodes"), config.get("cache_episodes", 2),
+            config.get("max_episodes_per_source"), selected_sources))
+        try:
+            cameras = list(preparation.exchange(episodes.cameras))
+            if any(tuple(config["cameras"]) != value for value in cameras):
+                raise ValueError("task cameras must match the source primary camera")
+            dataset = dataset_factory(episodes, episodes.sources, rules, config["cameras"], config.get("image_size", 224))
+            dataset.config_signature = json.dumps(config, sort_keys=True) + episodes.config_signature + dataset.language_signature()
+            episodes.close()
+            return dataset
+        except BaseException:
+            episodes.close()
+            raise
+    if selected_sources is not None:
+        raise ValueError("episode_sources/selected_sources require episode_config")
+    if {"max_episodes", "cache_episodes", "max_episodes_per_source"} & config.keys():
+        raise ValueError("top-level episode limits require episode_config")
+    sources, episodes = {}, []
+    physical_episodes = set()
+    for source in config["sources"]:
+        if source.get("split") != allowed_split:
+            raise ValueError("split isolation: source split does not match this loader")
+        name = source.get("name")
+        if not isinstance(name, str) or not name or name in sources:
+            raise ValueError("trajectory source names must be distinct and nonempty")
+        sources[name] = source
+        adapter = make_adapter(source["adapter"], source)
+        try:
+            for reference in adapter.discover(source):
+                if reference.source != name or reference.split != allowed_split:
+                    raise ValueError("adapter reference disagrees with source identity or requested split")
+                identity = (str(Path(reference.path).resolve()), reference.uuid)
+                if identity in physical_episodes:
+                    raise ValueError("same physical episode selected through multiple source aliases")
+                physical_episodes.add(identity)
+                episodes.append(adapter.read_episode(reference))
+        finally:
+            adapter.close()
+    dataset = dataset_factory(episodes, sources, rules, config["cameras"], config.get("image_size", 224))
+    dataset.config_signature = json.dumps(config, sort_keys=True) + dataset.language_signature()
+    return dataset

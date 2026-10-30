@@ -31,16 +31,15 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
-import yaml
 from torch import nn
 
 from juice.representations import EOS_ID, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION, T5TextEncoder, TextBatch
-from juice.train.config import TrainConfig
+from juice.train.config import TrainConfig, YamlConfig
 from juice.train.data import make_loader
 
 # Corruption of the head input (T5 state space): noise std and the logit-normal mix.
@@ -52,7 +51,7 @@ EMBEDDING_KEYS = ("encoder.shared.weight", "encoder.encoder.embed_tokens.weight"
 
 
 @dataclass
-class TextHeadConfig:
+class TextHeadConfig(YamlConfig):
     train_manifests: list[str]           # manifest files (one .tar shard path per line)
     train_manifest_counts: list[int]     # samples per manifest
     run_name: str = "text_head"
@@ -85,18 +84,6 @@ class TextHeadConfig:
             raise ValueError("stages and steps must be positive")
         if not 0.0 <= self.corrupt_frac <= 1.0:
             raise ValueError(f"corrupt_frac must be in [0, 1], got {self.corrupt_frac}")
-
-    @classmethod
-    def from_yaml(cls, path: str | Path, **overrides) -> "TextHeadConfig":
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        raw.update({k: v for k, v in overrides.items() if v is not None})
-        unknown = sorted(set(raw) - {f.name for f in fields(cls)})
-        if unknown:
-            raise ValueError(f"{path}: unknown config keys {unknown}")
-        return cls(**raw)
-
-    def to_dict(self) -> dict:
-        return asdict(self)
 
     def data_config(self) -> TrainConfig:
         """Settings of the text stream, in the form that juice/train/data.py reads."""

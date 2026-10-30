@@ -2,12 +2,13 @@
 
 One optimizer step = grad_accum_steps micro-batches on every GPU:
     1. encode the micro-batch with the frozen encoders (bfloat16 autocast, no gradient)
-    2. loss (juice/train/loss.py) under bfloat16 autocast, divided by grad_accum_steps
+    2. loss under bfloat16 autocast: mixed training uses all-rank domain/window
+       denominators; other recipes divide micro-batch loss by grad_accum_steps
     3. backward (DDP synchronizes the gradients only on the last micro-batch)
 then: learning rate (linear warmup from 1e-6, then constant), gradient clipping at
 max_grad_norm, fused AdamW (beta1 0.9), and two EMA copies of the weights.
 
-TF32 is on for matmuls and convolutions. The model is wrapped in DDP and then compiled.
+TF32 is on for matmuls and convolutions. DDP and compilation follow the training configuration.
 """
 
 from __future__ import annotations
@@ -24,9 +25,14 @@ import torch.distributed as dist
 
 from juice.model import MMRiT, MMRiTConfig
 from juice.representations import IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, to_unit_range
+from juice.train.checkpoint import (
+    check_loss_reduction, checkpoint_payload, load_backbone_weights, load_weights,
+    loss_reduction_name, prune_checkpoints, save_checkpoint,
+)
 from juice.train.config import TrainConfig
 from juice.train.data import make_loader
 from juice.train.loss import joint_flow_loss
+from juice.train.profiling import check_cuda_headroom
 
 WARMUP_START_LR = 1e-6
 
@@ -45,6 +51,12 @@ def update_ema(ema: torch.nn.Module, model: torch.nn.Module, decay: float) -> No
 
 
 def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
+    num_objectives = 12
+    if cfg.action_dim:
+        from juice.train.vla import TASKS
+
+        num_objectives = max(12, max(list(TASKS).index(name) + 1 for name in cfg.vla_tasks))
+
     if cfg.action_representation != "x_tokenizer" and action_codec is not None:
         raise ValueError("action codec supplied to a continuous-action model")
     if cfg.action_representation == "x_tokenizer" and action_codec is None:
@@ -53,30 +65,9 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         hidden_size=cfg.hidden_size, depth=cfg.depth, num_heads=cfg.num_heads, head_dim=cfg.head_dim,
         action_dim=action_codec.latent_dim if action_codec else cfg.action_dim, action_adapter=cfg.action_adapter, action_hidden_dim=cfg.action_hidden_dim,
         action_mode=cfg.action_mode, action_fields=cfg.action_fields, action_layouts=cfg.action_layouts,
+        action_normalization=getattr(cfg, "action_normalization", "bounded"),
+        num_objectives=num_objectives,
         action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}))
-
-
-def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
-    """Model weights from a model folder, a .safetensors file or a training checkpoint ("model")."""
-    path = Path(path)
-    if path.is_dir():
-        path = path / "model.safetensors"
-    if path.suffix == ".safetensors":
-        from safetensors.torch import load_file
-
-        return load_file(str(path))
-    return torch.load(path, map_location="cpu", weights_only=True, mmap=True)["model"]
-
-
-def load_backbone_weights(model, weights):
-    """Reuse V/L backbone while deliberately reinitializing schema-specific Action weights."""
-    def action_key(key):
-        return key.startswith(("action.", "act_", "codec_")) or ".act_" in key
-    selected = {k: v for k, v in weights.items() if not action_key(k)}
-    missing, unexpected = model.load_state_dict(selected, strict=False)
-    allowed = lambda k: action_key(k) or k.startswith(("visual_role.", "language_role.", "objective_embed."))
-    if unexpected or any(not allowed(k) for k in missing):
-        raise ValueError(f"incompatible backbone: missing={missing}, unexpected={unexpected}")
 
 
 @torch.no_grad()
@@ -107,32 +98,87 @@ def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_kn
     return out
 
 
-def micro_step_loss(model, enc: dict, cfg: TrainConfig) -> tuple[torch.Tensor, dict]:
+def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=None) -> tuple[torch.Tensor, dict]:
     with torch.autocast("cuda", dtype=torch.bfloat16):
         if cfg.action_dim:
             from juice.train.vla import vla_flow_loss
-            return vla_flow_loss(model, enc, cfg)
+            return vla_flow_loss(model, enc, cfg, loss_normalization=loss_normalization)
         return joint_flow_loss(
             model, enc["img"], enc["txt"], enc["text"], cfg, enc["spans"], enc["qa_cond"],
             qa_window_row=enc["qa_window"], img_known=enc["img_known"], img_x0_in=enc["img_in"],
         )
 
 
-def checkpoint_payload(cfg: TrainConfig, model, ema, ema_fast, opt, step: int) -> dict:
+def training_summary(cfg: TrainConfig, world_size: int) -> dict:
+    """Describe unsharded training state without loading data, weights or CUDA."""
+    cfg.validate_batch_size(world_size)
+    with torch.device("meta"):
+        model = build_model(cfg)
+    parameter_count = sum(parameter.numel() for parameter in model.parameters())
+    parameter_bytes = sum(parameter.numel() * parameter.element_size() for parameter in model.parameters())
     return {
-        "model": model.state_dict(), "ema": ema.state_dict(), "ema_fast": ema_fast.state_dict(),
-        "optimizer": opt.state_dict(), "step": step, "config": cfg.to_dict(),
-        "architecture": model.cfg.to_dict(),
+        "architecture": {name: getattr(cfg, name) for name in ("hidden_size", "depth", "num_heads", "head_dim")},
+        "parameter_count": parameter_count,
+        "parameter_bytes": parameter_bytes,
+        "minimum_model_state_bytes_per_rank": parameter_bytes * 6,
+        "excluded_memory": ["frozen_encoders", "activations", "ddp_buffers", "allocator_workspace"],
+        "world_size": world_size,
+        "global_batch_size": cfg.batch_size,
+        "micro_batch_size": cfg.micro_batch_size,
+        "grad_accum_steps": cfg.grad_accum_steps,
+        "hardware_validated": False,
     }
 
 
-def _save(payload: dict, path: Path) -> None:
-    tmp = path.with_suffix(".tmp")
-    torch.save(payload, tmp)
-    os.replace(tmp, path)
+def runtime_stop_reason(cfg: TrainConfig, elapsed: float, stop_requested: bool) -> str | None:
+    if stop_requested:
+        return "stop_file"
+    if cfg.max_runtime_seconds is not None and elapsed >= cfg.max_runtime_seconds - cfg.checkpoint_reserve_seconds:
+        return "time_budget"
+    return None
 
 
 def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = None) -> None:
+    with contextlib.ExitStack() as resources:
+        _train(cfg, resume, max_steps, resources)
+
+
+def _train(cfg, resume, max_steps, resources):
+    run_started = time.monotonic()
+    world = dist.get_world_size() if dist.is_initialized() else int(os.environ.get("WORLD_SIZE", "1"))
+    cfg.validate_batch_size(world)
+    payload = torch.load(resume, map_location="cpu", weights_only=True, mmap=True) if resume else None
+    start_step = int(payload["step"]) if payload is not None else 0
+    if payload is not None:
+        check_loss_reduction(cfg, payload)
+    loader = data = None
+    normalization_contract = {}
+    if cfg.trajectory_config:
+        from juice.train.trajectory_data import validate_training_sources
+
+        normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+    if cfg.mixed_training:
+        from juice.representations import load_tokenizer
+        from juice.data.preparation import collective_preparation
+        from juice.train.mixed_data import make_mixed_loader
+
+        rank, world = int(os.environ.get("RANK", 0)), int(os.environ.get("WORLD_SIZE", 1))
+        with collective_preparation(rank, world, io_threads=cfg.data_preparation_threads,
+                                    io_readahead=cfg.data_preparation_readahead) as preparation:
+            preparation.agree(cfg.to_dict())
+            tokenizer = preparation.checked(lambda: load_tokenizer(canvas=cfg.text_canvas))
+            loader = make_mixed_loader(cfg, rank, world, tokenizer, resume_key=start_step, preparation=preparation)
+        if rank == 0:
+            print(json.dumps({"event": "data_filtered_before_cuda", "seconds": time.monotonic() - run_started,
+                              "policy": "cooperative_reload_and_filter_each_training_start_no_persisted_index",
+                              "preparation_ranks": world, "preparation_io_threads": cfg.data_preparation_threads,
+                              "preparation_readahead": cfg.data_preparation_readahead}), flush=True)
+        prefetch_started = time.monotonic()
+        data = resources.enter_context(contextlib.closing(iter(loader)))
+        if rank == 0:
+            print(json.dumps({"event": "data_prefetch_started", "seconds": time.monotonic() - prefetch_started,
+                              "workers_per_domain_per_rank": cfg.num_workers, "prefetch_batches_per_worker": cfg.prefetch,
+                              "cuda_initialized": torch.cuda.is_initialized()}), flush=True)
     distributed = "RANK" in os.environ
     owns_process_group = distributed and not dist.is_initialized()
     if owns_process_group:
@@ -142,9 +188,7 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     device = torch.device("cuda", local_rank)
     torch.cuda.set_device(device)
-    if cfg.batch_size != cfg.micro_batch_size * cfg.grad_accum_steps * world:
-        raise ValueError(f"batch_size {cfg.batch_size} != micro {cfg.micro_batch_size} x accum "
-                         f"{cfg.grad_accum_steps} x GPUs {world}; change grad_accum_steps")
+    check_cuda_headroom(device, float(os.environ.get("JUICE_MIN_FREE_GPU_GIB", "0")))
     torch.manual_seed(cfg.seed + rank)
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
@@ -153,25 +197,35 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
     if rank == 0:
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2))
+        print(json.dumps({"event": "initializing", "run_directory": str(out_dir),
+                          "backbone_initialization": "resume" if resume else ("weights" if cfg.init_from else "random")}), flush=True)
 
     text_encoder = image_encoder = None
-    if not cfg.action_dim:
-        text_encoder = T5TextEncoder().to(device)
+    if not cfg.action_dim or cfg.trajectory_config:
+        text_encoder = (T5TextEncoder(canvas=cfg.text_canvas) if cfg.trajectory_config else T5TextEncoder()).to(device)
         image_encoder = build_image_encoder(cfg.image_space).to(device)
     action_codec = None
     if cfg.action_representation == "x_tokenizer":
         from juice.action_codec import FrozenXTokenizer
         action_codec = FrozenXTokenizer.from_config(cfg, device)
     model = build_model(cfg, action_codec).to(device)
-    start_step, opt_state = 0, None
+    opt_state = None
     if resume:
-        payload = torch.load(resume, map_location="cpu", weights_only=True, mmap=True)
         from juice.action_schema import check_action_checkpoint
         check_action_checkpoint(model.cfg, payload.get("architecture", {}))
+        if cfg.action_normalization == "hwm_affine" or "trajectory_normalization" in payload:
+            if payload.get("trajectory_normalization") != normalization_contract:
+                raise ValueError("checkpoint trajectory normalization profile/table mismatch")
+        if cfg.action_dim and "objective_names" in payload:
+            from juice.train.vla import TASKS
+
+            if payload["objective_names"] != list(TASKS)[:model.cfg.num_objectives]:
+                raise ValueError("checkpoint objective_names mismatch; task IDs cannot be reordered on resume")
         model.load_state_dict(payload["model"], strict=True)
         start_step, opt_state = int(payload["step"]), payload["optimizer"]
     elif cfg.init_from:
-        if (cfg.action_mode == "heterogeneous" or cfg.action_representation == "x_tokenizer") and not cfg.init_backbone_only:
+        if (cfg.action_mode == "heterogeneous" or cfg.action_representation == "x_tokenizer"
+                or cfg.action_normalization == "hwm_affine") and not cfg.init_backbone_only:
             raise ValueError("use resume for a matching heterogeneous checkpoint, or init_backbone_only=true for explicit migration")
         weights = load_weights(cfg.init_from)
         if cfg.init_backbone_only:
@@ -196,7 +250,11 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
     raw_model = model
 
     if distributed:
-        model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[local_rank])
+        model = torch.nn.parallel.DistributedDataParallel(
+            model, device_ids=[local_rank], gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view)
+        if not resume:
+            ema.load_state_dict(raw_model.state_dict())
+            ema_fast.load_state_dict(raw_model.state_dict())
         if cfg.ddp_bf16_compress:
             from torch.distributed.algorithms.ddp_comm_hooks.default_hooks import bf16_compress_hook
 
@@ -210,21 +268,60 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
     if opt_state is not None:
         opt.load_state_dict(opt_state)
 
+    if rank == 0:
+        print(json.dumps({"event": "loading_data", "elapsed_seconds": time.monotonic() - run_started}), flush=True)
     # A resumed run reads a new data order (the resume step is part of the stream seed).
-    if cfg.action_dim:
-        from juice.train.vla_data import make_vla_loader
-        loader = make_vla_loader(cfg, rank, world, resume_key=start_step)
-    else:
-        loader = make_loader(cfg, rank, world, text_encoder.tokenizer, resume_key=start_step)
-    data = iter(loader)
+    if loader is None:
+        if cfg.action_dim:
+            from juice.train.vla_data import make_vla_loader
+            loader = make_vla_loader(cfg, rank, world, resume_key=start_step,
+                                     tokenizer=text_encoder.tokenizer if text_encoder is not None else None)
+        else:
+            loader = make_loader(cfg, rank, world, text_encoder.tokenizer, resume_key=start_step)
+    if data is None:
+        data = iter(loader)
     end_step = cfg.num_steps if max_steps is None else min(cfg.num_steps, start_step + max_steps)
     log_file = (out_dir / "log.jsonl").open("a") if rank == 0 else None
-    t_start = time.time()
+    torch.cuda.synchronize(device)
+    torch.cuda.reset_peak_memory_stats(device)
+    t_start = time.monotonic()
+    done = start_step
+    stop_reason = None
+    if rank == 0:
+        print(json.dumps({"event": "training_ready", "parameters": sum(parameter.numel() for parameter in raw_model.parameters()),
+                          "world_size": world, "initialization_seconds": t_start - run_started,
+                          "loss_reduction": loss_reduction_name(cfg),
+                          "global_batch_size": cfg.batch_size, "micro_batch_size": cfg.micro_batch_size}), flush=True)
     for step in range(start_step, end_step):
+        from juice.train.profiling import StepProfiler
+
+        profiler = StepProfiler(step - start_step < cfg.profile_steps, device)
+        step_started = time.monotonic()
         sums: dict[str, torch.Tensor] = {}
+        if cfg.mixed_training:
+            from juice.train.mixed_data import prepare_mixed_window
+
+            batches = [profiler.next_batch(data) for _ in range(cfg.grad_accum_steps)]
+            with profiler.phase("prepare_window", cuda=False):
+                window = prepare_mixed_window(batches, cfg, text_encoder.tokenizer, device)
         for accum in range(cfg.grad_accum_steps):
-            batch = next(data)
-            if cfg.action_dim:
+            loss_normalization = None
+            if cfg.mixed_training:
+                batch = batches[accum]
+            else:
+                with profiler.phase("data_wait", cuda=False):
+                    batch = next(data)
+            if cfg.mixed_training:
+                from juice.train.trajectory_data import encode_prepared_trajectory_batch
+
+                prepared, loss_normalization = window[accum]
+                with profiler.phase("encode"):
+                    enc = encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encoder)
+            elif cfg.trajectory_config:
+                from juice.train.trajectory_data import encode_trajectory_batch
+
+                enc = encode_trajectory_batch(batch, cfg, device, image_encoder, text_encoder)
+            elif cfg.action_dim:
                 def move(x):
                     return {k: move(v) for k, v in x.items()} if isinstance(x, dict) else x.to(device)
                 enc = move(batch)
@@ -235,41 +332,99 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
             last = accum == cfg.grad_accum_steps - 1
             sync = contextlib.nullcontext() if (last or not distributed) else model.no_sync()
             with sync:
-                loss, metrics = micro_step_loss(model, enc, cfg)
-                (loss / cfg.grad_accum_steps).backward()
+                with profiler.phase("forward_loss"):
+                    loss, metrics = micro_step_loss(model, enc, cfg, loss_normalization=loss_normalization)
+                with profiler.phase("backward_sync" if last and distributed else "backward_no_sync"):
+                    (loss / cfg.grad_accum_steps).backward()
+            if cfg.mixed_training:
+                from juice.train.mixed_data import mixed_metrics
+
+                metrics = mixed_metrics(metrics, batch, cfg)
             for key, value in metrics.items():
                 sums[key] = sums.get(key, 0.0) + value.float()
         lr = lr_at(cfg, step)
         for group in opt.param_groups:
             group["lr"] = lr
         params = [p for p in raw_model.parameters() if p.grad is not None]
-        grad_norm = torch.nn.utils.clip_grad_norm_(params, cfg.max_grad_norm, error_if_nonfinite=True)
-        opt.step()
-        opt.zero_grad(set_to_none=True)
-        update_ema(ema, raw_model, cfg.ema_decay)
-        update_ema(ema_fast, raw_model, cfg.ema_fast_decay)
+        with profiler.phase("clip_grad"):
+            grad_norm = torch.nn.utils.clip_grad_norm_(params, cfg.max_grad_norm, error_if_nonfinite=True)
+        with profiler.phase("optimizer"):
+            opt.step()
+        with profiler.phase("zero_grad"):
+            opt.zero_grad(set_to_none=not (distributed and cfg.ddp_gradient_as_bucket_view))
+        with profiler.phase("ema"):
+            update_ema(ema, raw_model, cfg.ema_decay)
+            update_ema(ema_fast, raw_model, cfg.ema_fast_decay)
 
+        torch.cuda.synchronize(device)
+        step_seconds = time.monotonic() - step_started
         done = step + 1
-        if done % cfg.log_every == 0 or done == end_step:
+        if profiler.enabled:
+            phases = profiler.results()
+            phase_names = sorted(phases)
+            phase_values = torch.tensor([phases[name] for name in phase_names], device=device)
+            if distributed:
+                dist.all_reduce(phase_values, op=dist.ReduceOp.MAX)
+            if rank == 0:
+                print(json.dumps({"event": "step_profile", "step": done, "aggregation": "max_per_phase_across_ranks",
+                                  "note": "CPU and CUDA overlap; forward_loss includes loss collectives; backward_sync includes DDP",
+                                  **dict(zip(phase_names, phase_values.tolist()))}), flush=True)
+        stop_reason = runtime_stop_reason(cfg, time.monotonic() - run_started, rank == 0 and (out_dir / "STOP").exists())
+        stop_code = torch.tensor(2 if stop_reason == "stop_file" else int(stop_reason is not None), device=device)
+        if distributed:
+            dist.all_reduce(stop_code, op=dist.ReduceOp.MAX)
+        stop_reason = {0: None, 1: "time_budget", 2: "stop_file"}[int(stop_code)]
+        final_step = done == end_step or stop_reason is not None
+        if done % cfg.log_every == 0 or done == start_step + 1 or final_step:
             keys = sorted(sums)
             values = torch.stack([sums[k] for k in keys]) / cfg.grad_accum_steps
             if distributed:
                 dist.all_reduce(values)
                 values /= world
+            resources = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
+                                      torch.cuda.max_memory_reserved(device) / 2**30], device=device)
+            if distributed:
+                dist.all_reduce(resources, op=dist.ReduceOp.MAX)
             if rank == 0:
                 record = {"step": done, "lr": lr, "grad_norm": float(grad_norm),
-                          "sec_per_step": (time.time() - t_start) / (done - start_step)}
-                record.update({k: round(float(v), 6) for k, v in zip(keys, values)})
+                          "sec_per_step": (time.monotonic() - t_start) / (done - start_step),
+                          "last_step_seconds": float(resources[0]),
+                          "samples_per_second": cfg.batch_size / float(resources[0]),
+                          "peak_allocated_gib": float(resources[1]), "peak_reserved_gib": float(resources[2]),
+                          "elapsed_seconds": time.monotonic() - run_started,
+                          "samples_seen": (done - start_step) * cfg.batch_size}
+                logged_metrics = {key: float(value) for key, value in zip(keys, values)}
+                if cfg.mixed_training:
+                    from juice.train.mixed_data import summarize_mixed_metrics
+
+                    logged_metrics = summarize_mixed_metrics(logged_metrics, cfg, world)
+                elif cfg.action_dim:
+                    from juice.train.vla import summarize_vla_metrics
+
+                    logged_metrics = summarize_vla_metrics(logged_metrics, cfg)
+                record.update({key: round(value, 6) for key, value in logged_metrics.items()})
                 print(json.dumps(record), flush=True)
                 log_file.write(json.dumps(record) + "\n")
                 log_file.flush()
-        if rank == 0 and (done % cfg.ckpt_every == 0 or done in cfg.ckpt_milestones or done == end_step):
-            payload = checkpoint_payload(cfg, raw_model, ema, ema_fast, opt, done)
-            _save(payload, ckpt_dir / f"checkpoint_{done:06d}.pt")
-            rolling = sorted(p for p in ckpt_dir.glob("checkpoint_*.pt")
-                             if int(p.stem.split("_")[1]) not in cfg.ckpt_milestones)
-            for old in rolling[:-cfg.save_keep]:
-                old.unlink()
+        if cfg.save_checkpoints and (done % cfg.ckpt_every == 0 or done in cfg.ckpt_milestones or final_step):
+            if rank == 0:
+                checkpoint_started = time.monotonic()
+                checkpoint_path = ckpt_dir / f"checkpoint_{done:06d}.pt"
+                print(json.dumps({"event": "checkpoint_start", "step": done, "path": str(checkpoint_path)}), flush=True)
+                payload = checkpoint_payload(cfg, raw_model, ema, ema_fast, opt, done)
+                save_checkpoint(payload, checkpoint_path)
+                prune_checkpoints(ckpt_dir, cfg.save_keep, cfg.ckpt_milestones)
+                print(json.dumps({"event": "checkpoint_saved", "step": done, "path": str(checkpoint_path),
+                                  "seconds": time.monotonic() - checkpoint_started}), flush=True)
+            if distributed:
+                dist.barrier()
+        if final_step:
+            break
+    if rank == 0:
+        result = {"event": "training_finished", "step": done, "reason": stop_reason or "num_steps",
+                  "elapsed_seconds": time.monotonic() - run_started}
+        (out_dir / "result.json").write_text(json.dumps(result, indent=2))
+        print(json.dumps(result), flush=True)
     if log_file is not None:
         log_file.close()
     if distributed:

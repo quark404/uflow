@@ -39,7 +39,7 @@ def codec(use_anchor=False):
 
 
 def data():
-    from tests.test_vla import batch
+    from tests.helpers.vla import batch
     out = batch()
     out["A"] = torch.rand(2, 4, 4) * 2 - 1
     out["valid"]["A"] = torch.ones(2, 4, dtype=torch.bool)
@@ -72,7 +72,7 @@ class CodecTest(unittest.TestCase):
         self.assertEqual(c.reconstruction_metrics(batch)["valid_elements"], 24)
 
     def test_flow_backward_does_not_update_codec(self):
-        from tests.test_vla import config
+        from tests.helpers.vla import config
         c, batch = codec(), data()
         before = copy.deepcopy(c.backend.state_dict())
         m = model(c)
@@ -122,7 +122,7 @@ class CodecTest(unittest.TestCase):
     def test_feature_loader_codec_metadata(self):
         from juice.train.config import TrainConfig
         from juice.train.vla_data import prepare_record
-        from tests.test_vla_data import record
+        from tests.helpers.vla import record
         c = TrainConfig(run_name="codec", train_manifests=[], train_manifest_counts=[],
             action_dim=4, action_horizon=4, text_canvas=8, action_representation="x_tokenizer",
             x_tokenizer_checkpoint="local.pth", x_tokenizer_robot_type_id=2)

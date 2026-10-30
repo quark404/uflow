@@ -1,340 +1,98 @@
-# Training
+# uflow 训练手册
 
-This guide tells you how to train the JUICE models of the paper.
-One trainer (`scripts/train/train.py`) does all stages of the JUICE model.
-One YAML file in `configs/train/` holds the settings of one run of the paper.
-The text head for question answering (section 8) and the linear task head of the planning models
-(section 9) have their own trainers.
+当前主线是 **VQA＋ABC 轨迹混训**，统一使用 `scripts.train.train → juice.train.trainer.train`。集群入口只增加资源检查、100 步验收与恢复，不另写训练循环。框架与优化路线见 [技术路线](../TECHNICAL_ROADMAP.md)。
 
-## 1. The stages
+## 选择入口
 
-| Stage | Config | Starts from | Steps | Global batch | Paper GPUs |
-|---|---|---|---|---|---|
-| 1. Pretraining | `pretrain_siglip2.yaml`, `pretrain_dino.yaml` | random initialization | 60,000 | 4,096 | 8 |
-| 2. SFT | `sft_siglip2.yaml`, `sft_dino.yaml` | stage 1, step 60,000 | 15,000 | 1,024 | 8 |
-| 3. Task fine-tune (JMaze) | `jmaze_siglip2.yaml`, `jmaze_dino.yaml` | stage 2, step 15,000 | 5,000 | 1,024 | 8 |
-| 3. Task fine-tune (VSP) | `vsp_siglip2.yaml` | stage 2, step 15,000 | 5,000 | 1,024 | 4 |
-
-The released Base models are the fast EMA weights (`ema_fast`) of stage 1 at step 60,000.
-The released SFT models are the fast EMA weights (`ema_fast`) of stage 2 at step 15,000.
-These are the weights that we evaluated. We do not release stage-3 models; the paper's planning
-results use their raw weights (`model`) at step 5,000.
-
-Each stage starts from the raw weights (`model`) of the stage before it.
-We do not release the raw weights of stages 1 and 2.
-To start a stage from a released model, give the model folder as `init_from`:
-
-```bash
-torchrun --nproc_per_node 8 scripts/train/train.py --config configs/train/sft_siglip2.yaml \
-    --set init_from=/path/to/JUICE-2B-SigLIP2-Base
-```
-
-The released folders hold EMA weights, not raw weights. Thus the result can be slightly
-different from the paper.
-
-## 2. Before you start
-
-1. Install the package with the training extra:
-
-   ```bash
-   pip install -e ".[train]"
-   ```
-
-2. Prepare the training data. Follow `docs/DATA.md`.
-   The configs read the manifests in `data/manifests/`.
-3. Make sure that each GPU has 80 GB of memory.
-   The paper used NVIDIA H100 and A100 GPUs with 80 GB.
-
-## 3. Start a run
-
-Run the trainer with `torchrun`:
-
-```bash
-torchrun --nproc_per_node 8 scripts/train/train.py --config configs/train/pretrain_siglip2.yaml
-```
-
-The trainer writes to `outputs/train/<run_name>/`:
-
-- `config.json`: the settings of the run.
-- `log.jsonl`: one line every 50 steps (loss, learning rate, gradient norm, routing counts).
-- `checkpoints/checkpoint_<step>.pt`: the checkpoints.
-
-### Use a different number of GPUs
-
-The global batch is `micro_batch_size` x `grad_accum_steps` x number of GPUs.
-It must be equal to `batch_size`.
-If you use a different number of GPUs, change `grad_accum_steps`:
-
-```bash
-torchrun --nproc_per_node 4 scripts/train/train.py --config configs/train/sft_siglip2.yaml \
-    --set grad_accum_steps=32
-```
-
-Do not change `micro_batch_size`.
-The data order depends on the number of GPUs and data workers.
-Thus a different number of GPUs gives a different (but equivalent) data order.
-
-### Change other settings
-
-`--set` replaces config keys. The values are YAML:
-
-```bash
---set init_from=path/to/checkpoint.pt output_dir=/scratch/juice num_workers=4
-```
-
-### Continue a run
-
-`--resume` continues a run from one of its checkpoints.
-It loads the weights, the two EMA copies, the optimizer state and the step:
-
-```bash
-torchrun --nproc_per_node 8 scripts/train/train.py --config configs/train/pretrain_siglip2.yaml \
-    --resume outputs/train/pretrain_siglip2/checkpoints/checkpoint_030000.pt
-```
-
-A resumed run reads the data in a new order.
-It does not read the same samples again from the start.
-
-## 4. Checkpoints
-
-A checkpoint holds these items:
-
-| Key | Content |
-|---|---|
-| `model` | the raw weights |
-| `ema` | EMA of the weights, decay 0.99995 |
-| `ema_fast` | EMA of the weights, decay 0.9996 |
-| `optimizer` | the AdamW state |
-| `step`, `config`, `architecture` | the step and the settings |
-
-The trainer keeps the last `save_keep` checkpoints.
-It keeps the checkpoints at the steps in `ckpt_milestones` always.
-
-To make a model folder for the inference scripts, export one weight set:
-
-```bash
-python -m juice.export --checkpoint outputs/train/sft_siglip2/checkpoints/checkpoint_015000.pt \
-    --weights ema_fast --out my-sft-siglip2 --text-head outputs/train/text_head/stage_2
-```
-
-`--text-head` copies a text-head folder (section 8) into the model folder.
-
-## 5. What one step does
-
-One optimizer step reads `grad_accum_steps` micro-batches of 8 samples on each GPU.
-For each micro-batch, the trainer does these steps:
-
-1. It encodes the images with the frozen image encoder (SigLIP2 or WebSSL-DINO).
-2. It encodes the text with the frozen Flan-T5-Small encoder.
-3. It calculates the loss of `juice/train/loss.py` (paper Sec. 3.4 and App. A.6.1).
-4. It calculates the gradients.
-
-Then it does the optimizer step:
-
-- Learning rate: linear warmup from 1e-6 for `warmup_steps`, then constant.
-- Gradient clipping at a norm of 1.0.
-- AdamW: betas (0.9, 0.95), weight decay 0.01.
-- Two EMA copies of the weights (`ema`, `ema_fast`).
-
-The forward pass uses bfloat16 autocast.
-Matrix multiplications use TF32.
-The model weights, the gradients and the optimizer state are float32.
-
-## 6. The loss in the configs
-
-| Key | Meaning |
-|---|---|
-| `task_mixture` | weights of the joint, t2i and i2t regimes. The row counts are exact in each micro-batch. |
-| `t_shift` | time shift of the image stream: 8.485 for SigLIP2, 8.0 for WebSSL-DINO. |
-| `qa_rows_force_i2t` | true: a question-answering row is always i2t (stages 1 and 2). |
-| `qa_answer_window` | number of generated answer slots. A sample can set its own window (`qa_window`). |
-| `qa_window_tail_weight` | loss weight of the PAD slots inside the answer window. |
-| `qa_span_regimes` | regimes in which a question-answering row keeps its clean question prefix. |
-| `img_known_inpaint` | true: the known image patches of a task are clean (stage 3). |
-
-The other loss settings are the same in all runs of the paper.
-The loss keeps them as fixed values or as defaults of `juice/train/config.py`.
-
-## 7. Reproducibility
-
-We compared this trainer with the research code of the paper:
-
-- The loss, its metrics and all gradients are bit-equal on CPU for the settings of all stages.
-- The data loader gives the same samples in the same order, for 2 GPUs with 2 workers each.
-- On one A100 GPU, one micro-step on real JMaze data from the SFT weights gives the same encoder states,
-  the same loss and the same gradients (all 567 tensors) as the research code.
-  A second run of the same code gives slightly different gradients,
-  because some GPU kernels are not deterministic.
-
-A full run is not bit-equal to the paper run.
-GPU kernels, the number of GPUs and the PyTorch version change the last bits of the results.
-
-## 8. Text head (parallel decoder)
-
-The question-answering results read the generated text states with the parallel text head
-(`ParallelTextHead` in `juice/heads.py`, folder `text_head/` of the released models).
-The head is a copy of the Flan-T5-Small encoder stack (8 layers) and an LM head.
-It reads the 128 text states and gives the 128 tokens in one forward pass.
-Every slot sees every slot, so the head does not see the length of the text.
-
-The head is trained alone. It does not use the JUICE model.
-It learns to read the Flan-T5-Small states of real texts, also when noise is added to the states.
-
-### Train the head
-
-The trainer uses one GPU:
-
-```bash
-python scripts/train/train_text_head.py --config configs/train/text_head.yaml
-```
-
-The config has two stages of 8,000 steps.
-Stage 1 starts from the pretrained Flan-T5-Small encoder stack.
-Stage 2 starts from the head of stage 1.
-The released head is the head of stage 2.
-
-The trainer writes to `outputs/train/text_head/`:
-
-- `config.json`: the settings of the run.
-- `stage_1/`, `stage_2/`: the head of each stage (`config.json`, `model.safetensors`)
-  and `log.jsonl` (loss, token accuracy, exact match and end-of-text error on the training batch, every 50 steps).
-
-On one A100 GPU (80 GB), one stage takes approximately 1.3 hours.
-The trainer uses less than 10 GB of GPU memory.
-
-`--init-from` starts stage 1 from a text-head folder.
-`--set` replaces config keys, for example `--set stages=1 output_dir=/scratch/juice`.
-
-### Data
-
-The head trains on the texts of the pretraining pool: captions and question-answer rows
-(`Question: ... Answer: ...`). The config reads the same manifests as `pretrain_siglip2.yaml`.
-Prepare them as in `docs/DATA.md`. The data stream also decodes the images, but the head does not use them.
-
-The data order depends on `num_workers`, `data_seed`, `wds_shard_seed` and the shard layout.
-Keep `num_workers: 1`. Another value gives a different (but equivalent) data order.
-
-### Settings
-
-| Key | Value | Meaning |
+| 用途 | 配置 / 文档 | 边界 |
 |---|---|---|
-| `stages` | 2 | stage k > 1 starts from stage k - 1 |
-| `steps` | 8,000 | steps per stage |
-| `batch_size` | 64 | texts per step |
-| `learning_rate` | 1e-4 | AdamW, constant, betas (0.9, 0.999), weight decay 0 |
-| `corrupt_frac` | 0.5 | the first half of the rows get noise |
-| `tail_weight` | 0.2 | loss weight of the PAD slots |
-| `seed` | 0 | torch seed (noise and dropout) |
+| 本地功能 debug | `configs/vla/mixed_vqa_abc130k_debug.yaml` | 小模型、有界数据、2 步；不是完整模型性能测试 |
+| 完整模型 32 卡配方 | `configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml` | micro4 / accum4 / global512；真实集群性能待验收 |
+| 集群提交与续训 | [集群手册](../training_submit/README.md) | 4×8 H20，同一资源内先验收再恢复长训 |
+| 换机器前配置预检 | `scripts.train.train --dry-run --world-size N` | 不读数据、不加载权重、不启动 CUDA；不是硬件验收 |
+| 特征缓存 / 可选动作接口 | [动作手册](ACTION_INTERFACES.md) | 独立实验分支，不自动接入原始轨迹混训 |
 
-One step does these operations:
+数据选择与运行版本以 [训练数据台账](../data/TRAINING_DATASETS.md) 为准；`data/dataset_info.json` 只是来源登记，新增登记不会自动增加训练数据。
 
-1. It puts the texts into the slot contract (content, one EOS, PAD; 128 slots).
-2. It encodes the texts with the frozen Flan-T5-Small encoder.
-   The head reads these states without the division by 0.2.
-3. It adds noise to the first `corrupt_frac` of the rows, slot by slot:
-   `state = lam * state + (1 - lam) * noise`, with `lam = sigmoid(N(0.8, 0.8^2))` and noise from `N(0, 0.2^2)`.
-4. It calculates the cross entropy at all 128 slots. A content or EOS slot has its token as the label (weight 1).
-   A PAD slot has EOS as the label (weight `tail_weight`). The loss is divided by the sum of the weights.
-5. It clips the gradient norm at 1.0 and does the AdamW step.
+## 启动前检查
 
-The PAD term teaches the head to give EOS after the end of the text.
-Thus the answer reader can stop at the first predicted EOS.
+1. 按 [安装说明](INSTALL.md) 准备 `juice` 环境与本地冻结编码器。
+2. 确认 bucket 只读、JFS 真挂载；输出、checkpoint 和缓存不回退到 home。
+3. 确认来源、预算、任务、动作参数和采样比例；归一化 `deferred` 的来源不能训练。
+4. 检查 `batch_size = micro_batch_size × grad_accum_steps × world_size`。准备 I/O 线程与 DataLoader workers 不是同一参数。
+5. 本地只做短时 debug；完整模型或集群长训须经过对应门槛，不直接运行示例占位配方。
 
-The frozen encoder and the forward pass of the head use bfloat16 autocast.
-The weights, the gradients and the optimizer state are float32. TF32 is off.
-The T5 dropout (0.1) is on during training.
+## 本地有界调试
 
-### Use the head
-
-Put the head folder into a model folder as `text_head/` (or give it to `juice.export --text-head`):
+以下命令只测试功能，显式限制输出位置和步数；执行前确认所选 GPU 可用：
 
 ```bash
-cp -r outputs/train/text_head/stage_2 my-sft-siglip2/text_head
+conda activate juice
+python -m scripts.train.train \
+  --config configs/vla/mixed_vqa_abc130k_debug.yaml \
+  --set output_dir=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training \
+        run_name=mixed_functional_debug \
+  --max-steps 2
 ```
 
-The same head serves the SigLIP2 and the WebSSL-DINO models: it reads only text states.
+普通多卡入口使用 `torchrun --nproc_per_node ... -m scripts.train.train`，同时对齐 global batch。命令行 `--set KEY=VALUE` 按 YAML 解析，重复 key 以后者为准，显式 `null` 会清空原配置值。三个训练配置共用同一个 YAML 读取器，未知 key 和非法映射直接报错；batch 与实际 world size 在读取 checkpoint、全量数据和初始化 CUDA 之前核对。
 
-### Reproducibility
+完整配方在本地四卡短测时固定 4 rank×16 I/O、micro4 / accum4 / global64；集群为 32 rank×16 I/O、global512。复用现有进程先准备、再训练，不增加 CPU→GPU 进程交接入口。`JUICE_MIN_FREE_GPU_GIB` 是可选的分配前空闲显存检查，默认关闭；按目标机器设置，不能照搬 H20 阈值，也不代表 GPU 预留。运行源码、配置和日志应冻结到 JFS。
 
-We compared this trainer with the research code of the paper:
+## 迁移到 5090 等新机器
 
-- On CPU, the loss, all gradients (before and after clipping), the AdamW state, the weights and
-  the torch random state are bit-equal for 3 steps of stage 1 and 3 steps of stage 2, on real pretraining texts.
-- The data stream gives the same token ids and masks in the same order.
-- On one A100 GPU, the two-stage command above gave the released head again, bit-equal in all 76 tensors
-  (75 and 76 minutes for the two stages). Other GPUs or PyTorch versions can change the last bits.
-  This run used our copy of the data. In the packs that `docs/DATA.md` makes, the five `_x4` Cambrian
-  packs have a different tar layout. The data order is then different, and the head is different
-  but equivalent.
-- With the released head on 2000 held-out COCO captions (clean T5 states), the token accuracy is 0.9997,
-  the exact match is 0.980 (token ids) and 0.984 (text), and the error of the end-of-text slot is 0.
+**同一份训练代码，不复制 5090 专用训练器。** `training_submit/mixed_h20.py` 的四节点 H20 检查只属于该集群配方，不能为了跑其他卡删除它；新机器使用通用 `scripts.train.train` 入口。
 
-## 9. Task head (planning models)
-
-The planning models (JMaze, VSP) read their answers with a linear task head
-(`LinearTextHead` in `juice/heads.py`, folder `task_head/` of a planning folder).
-The head is one linear layer (512 to 32,128), applied to each text slot.
-It changes a normalized Flan-T5-Small state into token logits.
-
-The head is trained alone. It does not use the JUICE model.
-It learns to read the Flan-T5-Small states of the task texts, also when noise is added to the states.
-
-### Train the head
-
-The trainer uses one GPU:
+先在 CPU 上查看完整配方的参数量、batch 和每卡状态内存下限，例如计划使用 8 卡：
 
 ```bash
-python -m scripts.train.train_task_head --config configs/train/task_head_jmaze.yaml
-python -m scripts.train.train_task_head --config configs/train/task_head_vsp.yaml
+python -m scripts.train.train \
+  --config configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml \
+  --dry-run --world-size 8 --set batch_size=128
 ```
 
-The trainer writes to `outputs/train/<run_name>/`:
+当前完整骨干的未分片训练状态下限约 **69.6 GiB/卡**，不含编码器、激活和通信缓冲；降低 micro 不会降低这部分状态大小。`--dry-run` 只检查配置和连续动作模型结构，不验证硬件、数据或 checkpoint 兼容性。
 
-- `config.json`: the settings of the run.
-- `log.jsonl`: loss, token accuracy, exact match and end-of-text error on the training batch, every 50 steps.
-- `head/`: the head (`config.json`, `model.safetensors`). Give this folder to
-  `scripts/export_planning.py --task-head` (`docs/PLANNING.md`, section 2).
+**5090 适配在目标开发机另行开展，本次只整理仓库，不新增分片实现或未经验证的硬件配方。** 模型目录、数据登记、显存和 JFS 输出须在新机器重新确认。
 
-On one A100 GPU, one run takes 75 to 120 seconds (after the Flan-T5 model loads).
+## VQA＋ABC混训：启动时筛选
 
-### Data
+每次启动/恢复均重新准备数据，不读取之前保存的筛选样本池：
 
-The head trains on the texts (`Question: ... Answer: ...`) of the training shards of the task
-(`docs/PLANNING.md`, section 3). It does not use the images.
-The data order depends on `num_workers`, `data_seed` and `wds_shard_seed`.
+```text
+配置与动作契约检查
+  → CPU/Gloo 多 rank 协作读取 VQA / 轨迹候选
+  → 英文、unknown token、长度、动作和时间边界过滤
+  → 汇合内存样本与紧凑任务区间，核对各 rank 一致性
+  → 释放准备阶段资源
+  → CUDA/NCCL、冻结编码器、MM-RiT、AdamW / EMA
+  → worker 按需解码与预取，进入训练
+```
 
-### Settings
+既有 SQLite catalog 是源轨迹清单，不是过滤结果缓存。图片只在采样时解码；准备通过不等于全部图像已验收。
 
-| Key | Value | Meaning |
-|---|---|---|
-| `steps` | 1,500 | optimizer steps |
-| `batch_size` | 64 | texts per step |
-| `learning_rate` | 1e-3 | AdamW, constant, betas (0.9, 0.999), weight decay 0.01 |
-| `corrupt_frac` | 0.5 | the first half of the rows get noise |
-| `noise_std` | 1.0 | standard deviation of the noise, in the normalized state space |
-| `seed` | (see the config) | torch seed of the initialization and of the noise |
+32 卡配方选择 **32 个 rank×每 rank 16 个准备 I/O 线程**，每节点 8×16，训练 `num_workers=2`。ABC 单机全量端到端实测约 6 分 55 秒，不包括 VQA、模型初始化或四节点验收。技术细节只在 [数据加载报告](../DATA_LOADING_OPTIMIZATION.md) 维护。
 
-One step does these operations:
+## 单步训练与损失
 
-1. It puts the texts into the slot contract (content, one EOS, PAD; 128 slots).
-2. It encodes the texts with the frozen Flan-T5-Small encoder (bfloat16) and divides the states by 0.2.
-3. It mixes each slot of the noisy rows with Gaussian noise: `lam * state + (1 - lam) * noise`,
-   with `lam = sigmoid(g)` and `g ~ N(0.8, 0.8^2)` for each slot.
-4. It computes the cross entropy over the content and EOS slots. PAD slots have no loss.
-5. It does one AdamW step on the float32 head.
+一个 step 是一次 optimizer 更新，包含所有累积 microbatch。当前混训交替 VQA / 轨迹域，使用完整 V/L/A 模型、fused AdamW、双 EMA、BF16 计算和 FP32 状态。
 
-### Reproducibility
+`domain_window_v1` 在整步内按域、模态统计有效目标分母；CPU 先准备 mask，GPU 逐 micro 编码和反向，不持有整步计算图。DDP bucket-view 下原地清零梯度，避免重复分配。公式见 [混训损失](MIXED_TRAINING_LOSS.md)，性能和 OOM 根因见 [训练性能报告](../TRAINING_PERFORMANCE.md)。
 
-We compared this trainer with the research code of the paper:
+## 保存与恢复
 
-- On CPU, the loss, all gradients, the AdamW state, the weights and the torch random state are
-  bit-equal for 3 steps on real JMaze texts and on real VSP texts.
-- The research runs did not fix the torch seed, so their initialization cannot be repeated.
-  A head that this trainer makes on the same data is as far from the paper's head as two heads
-  with different seeds are from each other.
-- With the paper's JMaze and VSP fine-tunes, a head from this trainer (the configs as given, on the
-  shards of `docs/PLANNING.md`) gives the same answer and the same scores for every puzzle as the
-  paper's head: JMaze `test_id` with seeds 1 and 2 (500 puzzles each; `joint_consistent` 0.952 and 0.922)
-  and VSP levels 3 to 8 with seed 0 (600 maps; mean of levels 3 to 6: 0.9975).
-- The paper's JMaze head was trained on an earlier version of the JMaze training texts. The config uses
-  the shards of `docs/PLANNING.md`, section 3.1.
+| 运行产物 | 内容 |
+|---|---|
+| `config.json` | 当次实际训练配置 |
+| `console.log` / 标准输出 | 来源过滤统计、轨迹任务统计、初始化与验收信息；启动器需保留标准输出 |
+| `log.jsonl` | step、分域/模态 loss、任务/来源曝光等 |
+| `checkpoints/checkpoint_*.pt` | 模型、AdamW、双 EMA、step、配置、架构和动作归一化契约 |
+| `result.json` | 最终 step、停止原因、运行时长 |
+
+`--resume` 恢复完整状态，`--init-from` 不是主训练 CLI 参数；权重初始化使用 `--set init_from=...`。混训新旧损失归约、动作布局/宽度和归一化契约不兼容时不能直接 resume。数据会重新加载过滤，并按恢复 step 重排；不保证与不间断训练逐样本相同。
+
+当前集群配方 `save_keep=1`、无 milestone 保留：新文件成功原子保存后才删除旧 checkpoint。完整状态保存有显著耗时，预算需单独计入，不能只用秒/step 估算总时长。已提交任务的冻结源码不会跟随本地修改更新。
+
+## 可选兼容分支
+
+`configs/train/` 中的旧图文预训练、SFT、JMaze/VSP 配方以及文本/任务 readout head 仍保留兼容接口，但不是当前混训基线。对应入口为 `scripts.train.train_text_head`、`scripts.train.train_task_head`；前置条件和评测命令统一见 [评测手册](EVALUATION.md)，不把历史模型成绩当作 uflow 三模态结果。

@@ -1,0 +1,207 @@
+"""Synchronized homogeneous microbatches for raw VQA and trajectory training."""
+
+import json
+import random
+
+import numpy as np
+from PIL import Image
+import torch
+from torch.utils.data import DataLoader, IterableDataset, get_worker_info
+
+from juice.data.catalog import load_catalog, load_image_captions
+from juice.data.lmdb_reader import ImageReader
+from juice.train.trajectory_data import collate_tasks, encode_trajectory_batch, make_trajectory_loader, validate_training_sources
+
+
+def validate_vqa_sources(cfg):
+    entries = load_catalog(cfg.dataset_info_path)
+    for name in cfg.train_datasets:
+        source = entries.get(name, {})
+        if (source.get("adapter") != "lmdb_vqa" or source.get("split") != "train"
+                or source.get("image_policy", "single") != "single"):
+            raise ValueError(f"{name}: mixed VQA requires single-image train LMDB QA, not video/caption/validation")
+
+
+class VQAStream(IterableDataset):
+    def __init__(self, cfg, rank, world, tokenizer, resume_key=0, preparation=None):
+        if not 0 <= rank < world:
+            raise ValueError("invalid mixed VQA distributed rank")
+        if tokenizer is None:
+            raise ValueError("mixed VQA requires the training tokenizer")
+        if preparation is None:
+            validate_vqa_sources(cfg)
+        else:
+            preparation.checked(lambda: validate_vqa_sources(cfg))
+        self.cfg, self.rank, self.world = cfg, rank, world
+        self.seed = cfg.seed + resume_key * 7_368_787
+        self.records, summaries = load_image_captions(cfg, tokenizer, preparation=preparation)
+        self.groups = {name: [] for name in cfg.train_datasets}
+        for index, record in enumerate(self.records):
+            metadata = record.metadata or {}
+            if (not metadata.get("question") or not metadata.get("answer")
+                    or metadata.get("frame_indices") is not None or len(metadata.get("image_keys", [])) != 1):
+                raise ValueError(f"{record.dataset}/{record.source_id}: requires a single-image question/answer pair")
+            self.groups[record.dataset].append(index)
+        slots = world * max(cfg.num_workers, 1)
+        for name, indices in self.groups.items():
+            if len(indices) < slots:
+                raise ValueError(f"{name}: fewer QA records than rank/worker slots; reduce workers or sample limits")
+            random.Random(self.seed).shuffle(indices)
+        self.weights = cfg.vqa_source_weights or [1.] * len(self.groups)
+        if rank == 0:
+            print(json.dumps({"mixed_vqa_sources": summaries, "source_weights": self.weights}), flush=True)
+
+    def indices_for_slot(self, worker, workers):
+        slot = self.rank * workers + worker
+        return {name: indices[slot::self.world * workers] for name, indices in self.groups.items()}
+
+    def __iter__(self):
+        info = get_worker_info()
+        worker, workers = (info.id, info.num_workers) if info else (0, 1)
+        groups = self.indices_for_slot(worker, workers)
+        rng = random.Random(self.seed + 104729 * (self.rank * workers + worker + 1))
+        names = list(groups)
+        with ImageReader() as reader:
+            while True:
+                name = rng.choices(names, weights=self.weights, k=1)[0]
+                record = self.records[rng.choice(groups[name])]
+                with reader.read(record.image) as image:
+                    pixels = np.array(image.convert("RGB").resize(
+                        (self.cfg.image_size, self.cfg.image_size), Image.Resampling.BICUBIC), copy=True)
+                yield {"task": "vqa_answer", "source": name, "sample_id": record.source_id,
+                       "condition": {"vision": torch.from_numpy(pixels).permute(2, 0, 1)[None],
+                                     "instruction": record.metadata["model_question"]},
+                       "target": {"language_plan": record.metadata["answer"]}, "action_fields": ()}
+
+
+class MixedLoader:
+    def __init__(self, loaders, cycle, start_micro_step=0):
+        if set(loaders) != {"vqa", "trajectory"} or set(cycle) != set(loaders) or start_micro_step < 0:
+            raise ValueError("mixed loader needs both domains and a nonnegative resume position")
+        self.loaders, self.cycle, self.start_micro_step = loaders, tuple(cycle), start_micro_step
+
+    def __iter__(self):
+        return MixedIterator(self.loaders, self.cycle, self.start_micro_step)
+
+
+class MixedIterator:
+    def __init__(self, loaders, cycle, position):
+        self.iterators, self.cycle, self.position = {}, cycle, position
+        try:
+            for domain in dict.fromkeys(cycle[position % len(cycle):] + cycle[:position % len(cycle)]):
+                self.iterators[domain] = iter(loaders[domain])
+        except BaseException:
+            self.close()
+            raise
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self.iterators:
+            raise StopIteration
+        domain = self.cycle[self.position % len(self.cycle)]
+        try:
+            batch = {"domain": domain, "items": next(self.iterators[domain])}
+        except BaseException:
+            self.close()
+            raise
+        self.position += 1
+        return batch
+
+    def close(self):
+        iterators, self.iterators = self.iterators, {}
+        try:
+            for iterator in iterators.values():
+                close = getattr(iterator, "close", None)
+                if close is not None:
+                    close()
+        finally:
+            iterators.clear()
+
+
+def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=None):
+    if preparation is None:
+        validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+    else:
+        preparation.checked(lambda: validate_training_sources(cfg.trajectory_config, cfg.action_normalization))
+    stream = VQAStream(cfg, rank, world, tokenizer, resume_key, preparation=preparation)
+    vqa = DataLoader(stream, batch_size=cfg.micro_batch_size, num_workers=cfg.num_workers,
+                     collate_fn=collate_tasks, drop_last=True,
+                     prefetch_factor=cfg.prefetch if cfg.num_workers else None)
+    trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
+    return MixedLoader({"vqa": vqa, "trajectory": trajectory}, cfg.mixed_domain_cycle,
+                       resume_key * cfg.grad_accum_steps)
+
+
+def validate_mixed_batch(batch):
+    domain, items = batch["domain"], batch["items"]
+    if domain not in ("vqa", "trajectory") or not items:
+        raise ValueError("invalid or empty mixed microbatch")
+    if any((item["task"] == "vqa_answer") != (domain == "vqa") for item in items):
+        raise ValueError("mixed microbatches must be domain-homogeneous")
+
+
+def mixed_window_normalizations(encodings, domains, cfg, device):
+    from juice.train.vla import vla_target_counts
+    import torch.distributed as dist
+
+    names = ("vqa", "trajectory")
+    if len(encodings) != cfg.grad_accum_steps or len(domains) != len(encodings) or set(domains) != set(names):
+        raise ValueError("mixed loss window must contain a complete accumulation step and both domains")
+    totals = torch.zeros(2, 4)
+    for encoded, domain in zip(encodings, domains):
+        position = names.index(domain)
+        totals[position, :3] += vla_target_counts(encoded, cfg).cpu()
+        totals[position, 3] += encoded["A"].shape[0]
+    totals = totals.to(device)
+    world = dist.get_world_size() if dist.is_initialized() else 1
+    if world > 1:
+        dist.all_reduce(totals)
+    fractions = totals[:, 3] / totals[:, 3].sum()
+    normalizations = cfg.grad_accum_steps * world * fractions[:, None] / totals[:, :3].clamp_min(1)
+    return [normalizations[names.index(domain)] for domain in domains]
+
+
+def prepare_mixed_window(batches, cfg, tokenizer, device):
+    from juice.train.trajectory_data import prepare_trajectory_batch
+
+    prepared = []
+    for batch in batches:
+        validate_mixed_batch(batch)
+        prepared.append(prepare_trajectory_batch(batch["items"], cfg, tokenizer))
+    normalizations = mixed_window_normalizations([item["encoded"] for item in prepared],
+                                                [batch["domain"] for batch in batches], cfg, device)
+    return list(zip(prepared, normalizations))
+
+
+def encode_mixed_batch(batch, cfg, device, image_encoder, text_encoder):
+    validate_mixed_batch(batch)
+    items = batch["items"]
+    return encode_trajectory_batch(items, cfg, device, image_encoder, text_encoder)
+
+
+def mixed_metrics(metrics, batch, cfg):
+    """Fixed metric keys across ranks; losses are conditional on the data domain."""
+    result = dict(metrics)
+    for domain in ("vqa", "trajectory"):
+        selected = batch["domain"] == domain
+        result[f"domain_{domain}"] = metrics["loss"].new_tensor(float(selected))
+        result[f"loss_{domain}"] = metrics["loss"] * selected
+    for name in cfg.train_datasets:
+        count = sum(item["source"] == name for item in batch["items"]) if batch["domain"] == "vqa" else 0
+        result[f"rows_source_{name}"] = metrics["loss"].new_tensor(count)
+    return result
+
+
+def summarize_mixed_metrics(values, cfg, world):
+    from juice.train.vla import summarize_vla_metrics
+
+    result = summarize_vla_metrics(values, cfg)
+    for domain in ("vqa", "trajectory"):
+        fraction = result[f"domain_{domain}"]
+        result[f"loss_{domain}"] = result[f"loss_{domain}"] / fraction if fraction else 0.
+    for key in result:
+        if key.startswith(("rows_", "active_")):
+            result[key] *= cfg.grad_accum_steps * world
+    return result

@@ -5,7 +5,7 @@
 
 Writes <out>/<bench>/probe_shard{0..3}.json (VQAv2 n1000: probe_shard0.json only),
 <out>/<bench>/drops.json and, for benchmarks with reference answers,
-<out>/<bench>/annotations.json. See docs/EVAL_VQA.md for the --src folder of each benchmark.
+<out>/<bench>/annotations.json. See docs/EVALUATION.md for source requirements.
 
 --images: the COCO folder for okvqa, pope, vqav2_n1000 (val2014) and vqav2_testdev
 (test2015). For the other benchmarks the images are exported from the parquet files

@@ -27,7 +27,7 @@ def prepare_record(record, cfg):
             raise ValueError("padded action must have native shape [H,d_i]")
         native = record.get("action_native_dim", raw_action.shape[-1] if raw_action is not None
                             else getattr(cfg, "action_native_dim", None))
-        if type(native) is not int or not 0 < native <= cfg.action_dim:
+        if type(native) is not int or not 0 <= native <= cfg.action_dim or (native == 0 and raw_action is not None):
             raise ValueError("padded records need a native width within model action_dim")
         if raw_action is not None and raw_action.shape[-1] != native:
             raise ValueError("action_native_dim does not match native action tensor")
@@ -95,7 +95,15 @@ def prepare_record(record, cfg):
     out["goal_valid"] = torch.full(dims["V"][:1], goal is not None, dtype=torch.bool)
     if out["goal_vision"].shape != dims["V"] or not torch.isfinite(out["goal_vision"]).all():
         raise ValueError("invalid goal_vision")
-    if out["present"]["A"] and out["A"].abs().max() > 1.00001:
+    normalization_mode = getattr(cfg, "action_normalization", "bounded")
+    if "action_normalization" in record or (normalization_mode == "hwm_affine" and out["present"]["A"]):
+        from juice.data.trajectories.normalization import validate_normalization_contract
+
+        _, scale, _ = validate_normalization_contract(record.get("action_normalization"), normalization_mode)
+        native_width = int(out["action_native_dims"]) if padded else cfg.action_dim
+        if scale.numel() != native_width:
+            raise ValueError("normalization width does not match native action fields")
+    if normalization_mode == "bounded" and out["present"]["A"] and out["A"].abs().max() > 1.00001:
         raise ValueError("action must be normalized to [-1,1] using training-split bounds")
     return out
 
@@ -130,7 +138,15 @@ class FeatureStream(IterableDataset):
             yield prepare_record(torch.load(self.paths[i], map_location="cpu", weights_only=True), self.cfg)
 
 
-def make_vla_loader(cfg, rank, world, resume_key=0):
+def make_vla_loader(cfg, rank, world, resume_key=0, tokenizer=None):
+    if getattr(cfg, "mixed_training", False):
+        from juice.train.mixed_data import make_mixed_loader
+
+        return make_mixed_loader(cfg, rank, world, tokenizer, resume_key)
+    if getattr(cfg, "trajectory_config", None):
+        from juice.train.trajectory_data import make_trajectory_loader
+
+        return make_trajectory_loader(cfg, rank, world, resume_key)
     return DataLoader(FeatureStream(cfg, rank, world, resume_key), batch_size=cfg.micro_batch_size,
         num_workers=cfg.num_workers, drop_last=True,
         prefetch_factor=cfg.prefetch if cfg.num_workers else None)

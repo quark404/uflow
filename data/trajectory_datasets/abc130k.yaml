@@ -1,0 +1,11 @@
+version: 1
+name: abc130k
+adapter: abc130k_lmdb
+normalization:
+  mode: hwm_affine
+  profile: abc130k_hwm_min_max
+primary_camera: top
+catalog: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/abc130k_v1/catalog.sqlite
+splits:
+  train: /horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train
+  val: /horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/val

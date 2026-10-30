@@ -4,7 +4,7 @@ __pycache__/
 build/
 dist/
 .venv/
-outputs/
+/outputs
 checkpoints/
 *.safetensors
 *.pt
@@ -22,3 +22,4 @@ tmp*/
 .ruff_cache/
 .mypy_cache/
 training_submit/*.local.json
+aidi_job_submit.json

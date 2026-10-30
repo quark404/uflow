@@ -1,8 +1,10 @@
 # Third-party licenses
 
-This file lists the third-party code, models and data that JUICE uses.
-The code of JUICE is under the MIT License (`LICENSE`).
-The JUICE model weights are under the CC BY-NC 4.0 license.
+本文记录 uflow 沿用的第三方代码来源、预训练模型许可和许可原文，不是训练配置、依赖安装列表或实验日志。清理历史实验时保留本文件及 `LICENSE`。
+
+仓库代码许可见 `LICENSE`。下表沿用原有依赖记录，不是新增 VQA/轨迹数据的完整授权清单；新来源的使用范围仍需分别核实。
+
+历史 JUICE 发布权重的原声明为 CC BY-NC 4.0；该历史记录不表示当前 uflow 自训练 checkpoint 已发布或已完成许可核查。
 
 ## 1. Code in this repository that comes from other projects
 
@@ -14,12 +16,13 @@ The JUICE model weights are under the CC BY-NC 4.0 license.
 | Official VQA accuracy | `juice/eval/vqa_scoring.py` (VQA soft accuracy) | https://github.com/GT-Vision-Lab/VQA | BSD 2-Clause (section 4.2) |
 
 We changed these files. The changes are: other names, removal of unused
-code paths, and the integration into the JUICE package.
+code paths, and integration into uflow (whose Python package is still named `juice`).
 
 ## 2. Pretrained models that the code downloads
 
-The code does not contain these models. It downloads them from Hugging Face at the
-revisions below. We read each license from the model card at that revision.
+The code does not contain these models. It can load local model directories or use
+the Hugging Face revisions below. The license column preserves the original
+model-card records at those revisions; not every model is used by the current recipe.
 
 | Model | Use | Revision | License |
 |---|---|---|---|
@@ -33,13 +36,13 @@ The WebSSL-DINO encoder is for non-commercial use only.
 
 ## 3. Benchmarks and training data
 
-This repository does not contain benchmark files or training data.
-The guides tell you where to get them and give the license of each source:
+Full benchmark and training datasets are stored outside this repository. The
+`example/` directory contains only the small trajectory samples used for inspection.
+Source registration and usage boundaries are documented separately:
 
-- `docs/EVAL_T2I.md`: GenEval and DPG-Bench.
-- `docs/EVAL_VQA.md`: the question-answering benchmarks.
-- `docs/PLANNING.md`: JMaze and VSP.
+- `docs/EVALUATION.md`: VQA, GenEval, DPG-Bench, JMaze and VSP interfaces.
 - `docs/DATA.md`: the training data.
+- `data/dataset_info.json` and `data/TRAINING_DATASETS.md`: registered sources and the actual training selections, not blanket dataset permissions.
 
 Make sure that your use of each dataset agrees with its license and terms of use.
 

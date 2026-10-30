@@ -1,25 +1,19 @@
-"""Train JUICE with one config file.
+"""Train uflow with one configuration file; see docs/TRAIN.md.
 
-    torchrun --nproc_per_node 8 scripts/train/train.py --config configs/train/sft_siglip2.yaml
-
-The global batch is micro_batch_size x grad_accum_steps x GPUs and must equal batch_size.
-With a different number of GPUs, change grad_accum_steps:
-
-    torchrun --nproc_per_node 4 scripts/train/train.py --config configs/train/sft_siglip2.yaml \
-        --set grad_accum_steps=32
-
---set takes key=value pairs (YAML values) that replace config keys. --resume continues
-a run from one of its checkpoints (weights, EMA, optimizer and step).
+The global batch must equal micro_batch_size x grad_accum_steps x world_size.
+--set accepts KEY=VALUE YAML overrides. --resume restores model, AdamW, EMA
+and step, while reloading and filtering the configured data.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 
-import yaml
-
+from juice.train.cli import parse_config_overrides
 from juice.train.config import TrainConfig
-from juice.train.trainer import train
+from juice.train.trainer import train, training_summary
 
 
 def main() -> None:
@@ -28,15 +22,21 @@ def main() -> None:
     ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="replace config keys")
     ap.add_argument("--resume", default=None, help="training checkpoint to continue from")
     ap.add_argument("--max-steps", type=int, default=None, help="stop after this many steps (for tests)")
+    ap.add_argument("--dry-run", action="store_true", help="describe configuration and state memory without training")
+    ap.add_argument("--world-size", type=int, default=None, help="planned GPU count for --dry-run only")
     args = ap.parse_args()
+    if args.world_size is not None and not args.dry_run:
+        ap.error("--world-size is only for --dry-run; use torchrun to launch distributed training")
+    if args.dry_run and args.resume:
+        ap.error("--dry-run describes the configuration, not checkpoint compatibility; omit --resume")
 
-    overrides = {}
-    for item in args.set:
-        key, sep, value = item.partition("=")
-        if not sep:
-            raise SystemExit(f"--set needs KEY=VALUE, got {item!r}")
-        overrides[key] = yaml.safe_load(value)
-    train(TrainConfig.from_yaml(args.config, **overrides), resume=args.resume, max_steps=args.max_steps)
+    overrides = parse_config_overrides(args.set)
+    cfg = TrainConfig.from_yaml(args.config, **overrides)
+    if args.dry_run:
+        world_size = args.world_size if args.world_size is not None else int(os.environ.get("WORLD_SIZE", "1"))
+        print(json.dumps(training_summary(cfg, world_size), indent=2))
+        return
+    train(cfg, resume=args.resume, max_steps=args.max_steps)
 
 
 if __name__ == "__main__":

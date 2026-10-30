@@ -1,0 +1,25 @@
+run_name: bucket_lmdb_vqa_joint_load_check
+dataset_info_path: data/dataset_info.json
+train_datasets:
+  - bucket_vqav2_train
+  - bucket_gqa_train
+  - bucket_textvqa_train
+  - bucket_aokvqa_train
+  - bucket_refcoco_train
+  - bucket_nlvr2_train
+  - bucket_robovqa_train
+  - bucket_robo2vlm_train
+train_dataset_samples: [256, 256, 256, 256, 256, 256, 256, 256]
+image_space: siglip2
+image_size: 224
+text_canvas: 256
+qa_answer_window: 64
+qa_rows_force_i2t: true
+num_workers: 2
+prefetch: 2
+micro_batch_size: 4
+batch_size: 4
+grad_accum_steps: 1
+num_steps: 1
+seed: 4242
+output_dir: outputs/data-check/bucket-lmdb-joint

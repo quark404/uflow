@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import io
@@ -24,6 +25,81 @@ from juice.data.json_reader import iter_annotations, iter_json_array
 from juice.train.config import TrainConfig
 from juice.train.data import make_loader
 from juice.train.raw_data import ImageCaptionStream
+from scripts.data.reports import report_path, write_report
+
+
+class DataCheckCLITest(unittest.TestCase):
+    def test_report_defaults_to_stdout_without_files(self):
+        report = {"state": "complete", "note": "只读检查"}
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as output, \
+                mock.patch.object(Path, "mkdir") as mkdir, mock.patch.object(Path, "write_text") as write:
+            write_report(report)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        mkdir.assert_not_called()
+        write.assert_not_called()
+
+    def test_report_rejects_home_bucket_and_traversal(self):
+        for path in (str(Path.home() / "uflow-report-test.json"), "/horizon-bucket/report.json",
+                     "/jfs-public-other/report.json", "/jfs-public/../tmp/report.json"):
+            with self.subTest(path=path), self.assertRaises(argparse.ArgumentTypeError):
+                report_path(path)
+
+    def test_report_checks_resolved_symlink_destination(self):
+        with mock.patch.object(Path, "resolve", return_value=Path("/horizon-bucket/report.json")):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                report_path("/jfs-public/linked-source/report.json")
+
+    def test_report_accepts_jfs_and_rechecks_before_writing(self):
+        path = Path("/jfs-public/uflow-report-test/report.json")
+        with mock.patch.object(Path, "resolve", return_value=path):
+            self.assertEqual(report_path(str(path)), path)
+        with self.assertRaises(argparse.ArgumentTypeError):
+            write_report({}, Path("/tmp/report.json"))
+        with mock.patch("scripts.data.reports.report_path", return_value=path) as check, \
+                mock.patch.object(Path, "mkdir") as mkdir, mock.patch.object(Path, "write_text") as write, \
+                mock.patch("builtins.print"):
+            write_report({"state": "complete"}, path)
+        check.assert_called_once_with(path)
+        mkdir.assert_called_once_with(parents=True, exist_ok=True)
+        self.assertEqual(json.loads(write.call_args.args[0]), {"state": "complete"})
+
+    def test_both_vqa_entries_share_validation_and_keep_defaults(self):
+        from data.bucket_vqa_lmdb.check_loading import main as bucket_main
+        from data.juice_pretrain_vqa import check_loading
+
+        config = TrainConfig(run_name="test", train_datasets=["fixture"])
+        for entry, filename, batches in ((check_loading.main, "data/juice_pretrain_vqa/load_ready.yaml", 16),
+                                        (bucket_main, "data/bucket_vqa_lmdb/load_joint.yaml", 32)):
+            for state in ("complete", "failed"):
+                with self.subTest(filename=filename, state=state), \
+                        mock.patch.object(TrainConfig, "from_yaml", return_value=config) as load, \
+                        mock.patch.object(check_loading, "validate_loading", return_value={"state": state}) as validate, \
+                        mock.patch.object(check_loading, "write_report") as write:
+                    self.assertEqual(entry([]), int(state != "complete"))
+                    load.assert_called_once_with(filename)
+                    validate.assert_called_once_with(config, 32, batches)
+                    write.assert_called_once_with({"state": state}, None)
+
+    def test_loading_rejects_invalid_arguments_before_reading_data(self):
+        from data.juice_pretrain_vqa import check_loading
+
+        for arguments in (["--batches", "0"], ["--images-per-dataset", "-1"],
+                          ["--report", "/horizon-bucket/report.json"]):
+            with self.subTest(arguments=arguments), mock.patch("sys.stderr", new_callable=io.StringIO), \
+                    mock.patch.object(check_loading, "validate_loading") as validate:
+                with self.assertRaises(SystemExit):
+                    check_loading.main(arguments)
+                validate.assert_not_called()
+
+    def test_inspection_uses_the_same_optional_report(self):
+        from data.bucket_vqa_lmdb import inspect_sources
+
+        report = {"state": "complete", "partitions": [], "errors": []}
+        with mock.patch.object(inspect_sources, "inspect_sources", return_value=report) as inspect, \
+                mock.patch.object(inspect_sources, "write_report") as write:
+            self.assertEqual(inspect_sources.main([]), 0)
+            inspect.assert_called_once_with("data/dataset_info.json", 8, 4242)
+            write.assert_called_once_with(report, None)
 
 
 class TinyTokenizer:

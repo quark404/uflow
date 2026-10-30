@@ -146,25 +146,21 @@ def main() -> None:
 
     import torch
     from juice.train.config import TrainConfig
-    from juice.train.trainer import build_model
+    from juice.train.trainer import training_summary
 
     cfg = TrainConfig.from_yaml(code_root / config_path,
                                run_name=args.run_name, output_dir=str(output_root))
     if cfg.action_dim or cfg.init_from or cfg.num_steps != 22:
         raise ValueError('Expected a fresh VL-only backbone and 22 total smoke steps.')
-    if cfg.batch_size != cfg.micro_batch_size * cfg.grad_accum_steps * args.world_size:
-        raise ValueError(f'Global batch does not match the {args.world_size}-GPU topology.')
+    summary = training_summary(cfg, args.world_size)
     if not torch.cuda.is_available() or torch.cuda.device_count() != args.world_size:
         raise RuntimeError(f'The cluster container must expose exactly {args.world_size} CUDA GPUs.')
     torch.cuda.set_device(rank)
-    with torch.device('meta'):
-        skeleton = build_model(cfg)
-    parameter_count = sum(parameter.numel() for parameter in skeleton.parameters())
-    parameter_bytes = sum(parameter.numel() * parameter.element_size() for parameter in skeleton.parameters())
-    del skeleton
-    minimum_gpu_bytes = parameter_bytes * 6
+    parameter_count = summary['parameter_count']
+    parameter_bytes = summary['parameter_bytes']
+    minimum_gpu_bytes = summary['minimum_model_state_bytes_per_rank']
     free_bytes, total_bytes = torch.cuda.mem_get_info(rank)
-    architecture = {name: getattr(cfg, name) for name in ('hidden_size', 'depth', 'num_heads', 'head_dim')}
+    architecture = summary['architecture']
     print(json.dumps({'rank': rank, 'gpu': torch.cuda.get_device_name(rank), 'torch': torch.__version__,
                       'profile': args.profile, 'architecture': architecture, 'parameter_count': parameter_count,
                       'free_gib': round(free_bytes / 2**30, 2), 'total_gib': round(total_bytes / 2**30, 2),

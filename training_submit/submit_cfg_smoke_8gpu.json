@@ -1,25 +1,31 @@
 {
     "job_name": "juice_base_vl_smoke_8gpu",
     "workspace_folder": "outputs/cluster_submit/base_vl_smoke_8gpu",
-    "docker_image": "docker.hobot.cc/imagesys/robotlab-mani:ubuntu2204-gcc11.4-cu128-nccl2277-torch280-erdma",
+    "docker_image": "docker.hobot.cc/imagesys/robotlab-mani@sha256:441527719f3ef8a4be6aa0c452710a110b1f7a9f7a943daae77362e412b38146",
     "input_bucket": "robot_lab,robot_lab2",
     "output_bucket": null,
     "num_workers": 1,
     "gpu_per_worker": 8,
     "wall_time": 60,
+    "max_retries": 0,
     "execute": false,
     "env": {
-        "JUICE_CLUSTER_IO_CONFIRMED": "0"
+        "JUICE_CLUSTER_IO_CONFIRMED": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TOKENIZERS_PARALLELISM": "false"
     },
     "cmd": [
-        "ulimit -n 65536",
+        "set -e",
+        "file_limit=$(ulimit -Hn); if [ \"$file_limit\" = unlimited ] || [ \"$file_limit\" -gt 65536 ]; then file_limit=65536; fi; ulimit -Sn \"$file_limit\"",
         "cd \"${WORKING_PATH}\"",
         "mkdir -p data && if [ -f dataset_info.json ]; then mv dataset_info.json data/dataset_info.json; fi",
-        "export PYTHONPATH=\"${WORKING_PATH}:${PYTHONPATH:-}\"",
-        "export PYTHONDONTWRITEBYTECODE=1"
+        "export PYTHONUSERBASE=\"${WORKING_PATH}/.python_user\"",
+        "mkdir -p \"$(python -m site --user-site)\"",
+        "export PYTHONPATH=\"${WORKING_PATH}:$(python -m site --user-site):${PYTHONPATH:-}\"",
+        "python training_submit/install_runtime.py"
     ],
     "python_launcher": "torchrun",
-    "python_executable": "training_submit/smoke_8gpu.py",
+    "python_executable": "training_submit/smoke.py --world-size 8",
     "to_upload": [
         "juice",
         "scripts",

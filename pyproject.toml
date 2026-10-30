@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "juice"
 version = "0.1.0"
-description = "JUICE: Unified Multimodal Modeling in Pretrained Representation Spaces"
+description = "uflow: Unified visual-language-action flow matching for multimodal pretraining"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-train = ["webdataset>=0.2.100,<1"]  # the data order was checked with 0.2.111
+train = ["webdataset>=0.2.100,<1", "lmdb>=2.3,<3"]  # the data order was checked with 0.2.111
 eval = ["pyarrow>=14"]
 
 [tool.setuptools.packages.find]

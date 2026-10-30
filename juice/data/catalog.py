@@ -10,14 +10,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from juice.data.adapters import ADAPTERS
+from juice.data.lmdb_reader import LMDBImage
 
 
 @dataclass(frozen=True)
 class ImageCaption:
     dataset: str
     source_id: str
-    image: Path
+    image: Path | LMDBImage
     caption: str
+    metadata: dict | None = None
 
 
 def source_path(root: Path, value: str) -> Path:
@@ -85,14 +87,42 @@ def sample_dataset(name: str, spec: dict, limit: int, seed: int) -> tuple[list[I
     return records, stats
 
 
-def load_image_captions(cfg) -> tuple[list[ImageCaption], list[dict]]:
-    entries = load_catalog(cfg.dataset_info_path)
+def load_image_captions(cfg, tokenizer=None, preparation=None) -> tuple[list[ImageCaption], list[dict]]:
+    if preparation is None:
+        entries = load_catalog(cfg.dataset_info_path)
+    else:
+        entries = preparation.checked(lambda: load_catalog(cfg.dataset_info_path))
+        preparation.agree((entries, cfg.train_datasets, cfg.train_dataset_samples))
     limits = cfg.train_dataset_samples or [0] * len(cfg.train_datasets)
-    records, summaries = [], []
+    results, groups = {}, {}
     for name, limit in zip(cfg.train_datasets, limits):
         if name not in entries:
             raise ValueError(f"unknown dataset {name!r}; registered datasets: {sorted(entries)}")
-        selected, summary = sample_dataset(name, entries[name], limit, cfg.seed)
+        spec = entries[name]
+        if isinstance(spec, dict) and spec.get("adapter") == "lmdb_vqa":
+            from juice.data.adapters.lmdb_vqa import sample_dataset as sample_lmdb
+
+            if tokenizer is None:
+                from juice.representations import load_tokenizer
+                tokenizer = load_tokenizer(canvas=cfg.text_canvas)
+            results[name] = sample_lmdb(name, spec, limit, tokenizer, cfg, preparation=preparation)
+        elif isinstance(spec, dict) and spec.get("adapter") == "cambrian_vqa":
+            from juice.data.adapters.cambrian_vqa import checked_source
+
+            group = checked_source(spec)
+            groups.setdefault(group, []).append((name, spec, limit))
+        else:
+            results[name] = sample_dataset(name, spec, limit, cfg.seed)
+    if groups:
+        from juice.data.adapters.cambrian_vqa import sample_group
+        if tokenizer is None:
+            from juice.representations import load_tokenizer
+            tokenizer = load_tokenizer(canvas=cfg.text_canvas)
+        for requests in groups.values():
+            results.update(sample_group(requests, tokenizer, cfg))
+    records, summaries = [], []
+    for name in cfg.train_datasets:
+        selected, summary = results[name]
         records.extend(selected)
         summaries.append(summary)
     return records, summaries

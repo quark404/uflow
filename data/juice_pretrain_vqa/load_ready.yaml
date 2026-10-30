@@ -1,0 +1,17 @@
+run_name: cambrian_ready_load_check
+dataset_info_path: data/dataset_info.json
+train_datasets: [cambrian_scienceqa, cambrian_oodvqa, cambrian_ai2d, cambrian_pathvqa, cambrian_chartqa]
+train_dataset_samples: [256, 256, 256, 256, 256]
+image_space: siglip2
+image_size: 224
+text_canvas: 128
+qa_answer_window: 12
+qa_rows_force_i2t: true
+num_workers: 2
+prefetch: 2
+micro_batch_size: 4
+batch_size: 4
+grad_accum_steps: 1
+num_steps: 1
+seed: 4242
+output_dir: outputs/data-check/cambrian-ready

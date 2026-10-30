@@ -1,0 +1,78 @@
+"""Weight loading, resume compatibility and atomic checkpoint retention."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import torch
+
+from juice.train.config import TrainConfig
+
+
+def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
+    """Read model weights from an export directory, safetensors or a checkpoint."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / "model.safetensors"
+    if path.suffix == ".safetensors":
+        from safetensors.torch import load_file
+
+        return load_file(str(path))
+    return torch.load(path, map_location="cpu", weights_only=True, mmap=True)["model"]
+
+
+def load_backbone_weights(model, weights):
+    """Reuse V/L weights while reinitializing schema-specific Action weights."""
+    def action_key(key):
+        return key.startswith(("action.", "act_", "codec_")) or ".act_" in key
+
+    selected = {key: value for key, value in weights.items() if not action_key(key)}
+    if ("objective_embed.weight" in selected and hasattr(model, "objective_embed")
+            and selected["objective_embed.weight"].shape != model.objective_embed.weight.shape):
+        selected.pop("objective_embed.weight")
+    missing, unexpected = model.load_state_dict(selected, strict=False)
+    allowed = lambda key: action_key(key) or key.startswith(("visual_role.", "language_role.", "objective_embed."))
+    if unexpected or any(not allowed(key) for key in missing):
+        raise ValueError(f"incompatible backbone: missing={missing}, unexpected={unexpected}")
+
+
+def loss_reduction_name(cfg: TrainConfig) -> str:
+    return "domain_window_v1" if cfg.mixed_training else "micro_v1"
+
+
+def check_loss_reduction(cfg: TrainConfig, payload: dict) -> None:
+    if payload.get("loss_reduction", "micro_v1") != loss_reduction_name(cfg):
+        raise ValueError("checkpoint loss reduction mismatch; old micro-mean training cannot be resumed as domain-window training")
+
+
+def checkpoint_payload(cfg: TrainConfig, model, ema, ema_fast, opt, step: int) -> dict:
+    from juice.train.vla import TASKS
+    from juice.train.trajectory_data import validate_training_sources
+
+    return {
+        "model": model.state_dict(), "ema": ema.state_dict(), "ema_fast": ema_fast.state_dict(),
+        "optimizer": opt.state_dict(), "step": step, "config": cfg.to_dict(),
+        "architecture": model.cfg.to_dict(),
+        "loss_reduction": loss_reduction_name(cfg),
+        "objective_names": list(TASKS)[:model.cfg.num_objectives] if cfg.action_dim else [],
+        "trajectory_normalization": validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+            if cfg.trajectory_config else {},
+    }
+
+
+def save_checkpoint(payload: dict, path: Path) -> None:
+    """Replace the destination only after a complete write; discard partial files."""
+    temporary = path.with_suffix(".tmp")
+    try:
+        torch.save(payload, temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def prune_checkpoints(directory: Path, keep: int, milestones: list[int]) -> None:
+    rolling = sorted(path for path in directory.glob("checkpoint_*.pt")
+                     if int(path.stem.split("_")[1]) not in milestones)
+    for old in rolling[:-keep]:
+        old.unlink()

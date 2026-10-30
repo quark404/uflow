@@ -1,0 +1,84 @@
+"""Bounded numeric/metadata deserialization for the heterogeneous HWM LMDBs."""
+
+from collections import OrderedDict
+import io
+import pickle
+import pickletools
+
+import numpy as np
+
+from juice.data.trajectories.abc130k import ArrayUnpickler, ReadonlyStore
+
+
+MAX_PAYLOAD = 32 * 1024 * 1024
+
+
+def cpu_storage(payload):
+    import torch
+
+    if not isinstance(payload, bytes) or len(payload) > MAX_PAYLOAD:
+        raise ValueError("oversized tensor storage")
+    return torch.load(io.BytesIO(payload), map_location="cpu", weights_only=True)
+
+
+class NumericUnpickler(ArrayUnpickler):
+    def find_class(self, module, name):
+        if (module, name) == ("torch.storage", "_load_from_bytes"):
+            return cpu_storage
+        if module == "torch._utils" and name in ("_rebuild_tensor", "_rebuild_tensor_v2"):
+            import torch
+
+            return getattr(torch._utils, name)
+        if (module, name) == ("collections", "OrderedDict"):
+            return OrderedDict
+        return super().find_class(module, name)
+
+
+def unpack_numeric(payload):
+    if payload is None or len(payload) > MAX_PAYLOAD:
+        raise ValueError("missing or oversized HWM payload")
+    forbidden = {"EXT1", "EXT2", "EXT4", "PERSID", "BINPERSID", "INST", "OBJ", "NEWOBJ", "NEWOBJ_EX"}
+    try:
+        if any(opcode.name in forbidden for opcode, _, _ in pickletools.genops(payload)):
+            raise ValueError("unsupported HWM pickle opcode")
+        return NumericUnpickler(io.BytesIO(payload)).load()
+    except (pickle.UnpicklingError, EOFError, TypeError, ValueError, RuntimeError) as error:
+        raise ValueError("invalid or forbidden HWM payload") from error
+
+
+class HWMStore(ReadonlyStore):
+    def get(self, path, key, array=False, optional=False):
+        with self.environment(path).begin() as transaction:
+            payload = transaction.get(key.encode())
+        if payload is None:
+            if optional:
+                return None
+            raise ValueError(f"missing trajectory key: {path}::{key}")
+        value = unpack_numeric(payload)
+        if not array:
+            return value
+        if hasattr(value, "detach"):
+            value = value.detach().cpu().numpy()
+        value = np.asarray(value)
+        if value.dtype.kind not in "buif" or value.nbytes > MAX_PAYLOAD:
+            raise ValueError(f"expected bounded numeric data: {key}")
+        return value
+
+    def sequence(self, reference, suffix, shard_size, optional=False):
+        from pathlib import Path
+
+        pieces = []
+        stride = shard_size or reference.length
+        for start in range(0, reference.length, stride):
+            prefix = f"{reference.uuid}/" + (f"{start // stride}/" if shard_size else "")
+            values = self.get(Path(reference.path) / "meta", prefix + suffix, array=True, optional=optional)
+            if values is None:
+                if not pieces and start == 0:
+                    return None
+                raise ValueError(f"incomplete optional sequence: {suffix}")
+            if values.ndim < 1 or len(values) != min(stride, reference.length - start):
+                raise ValueError(f"sequence length disagrees with index: {suffix}, step={start}")
+            if pieces and values.shape[1:] != pieces[0].shape[1:]:
+                raise ValueError(f"sequence shape changes between shards: {suffix}")
+            pieces.append(values)
+        return np.concatenate(pieces)

@@ -75,6 +75,12 @@ def validate_action_mode(cfg):
     mode = getattr(cfg, "action_mode", "fixed")
     fields = getattr(cfg, "action_fields", [])
     layouts = getattr(cfg, "action_layouts", {})
+    normalization = getattr(cfg, "action_normalization", "bounded")
+    if normalization not in ("bounded", "hwm_affine"):
+        raise ValueError("action_normalization must be bounded or hwm_affine")
+    if normalization == "hwm_affine" and (cfg.action_dim <= 0 or mode not in ("fixed", "padded")
+            or getattr(cfg, "action_representation", "continuous") != "continuous"):
+        raise ValueError("hwm_affine requires fixed or padded continuous actions")
     if mode not in ("fixed", "padded", "heterogeneous"):
         raise ValueError("action_mode must be fixed, padded or heterogeneous")
     if mode == "padded":
@@ -92,6 +98,8 @@ def validate_action_mode(cfg):
 def check_action_checkpoint(cfg, architecture):
     """Prevent silent semantic corruption even if tensor shapes are identical."""
     representation = getattr(cfg, "action_representation", "continuous")
+    if getattr(cfg, "action_normalization", "bounded") != architecture.get("action_normalization", "bounded"):
+        raise ValueError("checkpoint action_normalization mismatch; explicit backbone-only migration is required")
     if representation != architecture.get("action_representation", "continuous"):
         raise ValueError("checkpoint action_representation mismatch")
     if representation == "x_tokenizer" and cfg.action_codec != architecture.get("action_codec"):
@@ -104,6 +112,8 @@ def check_action_checkpoint(cfg, architecture):
         for key in ("action_dim", "action_fields", "action_layouts"):
             if getattr(cfg, key) != architecture.get(key):
                 raise ValueError(f"checkpoint {key} mismatch; explicit migration is required")
+    if getattr(cfg, "num_objectives", 12) != architecture.get("num_objectives", 12):
+        raise ValueError("checkpoint num_objectives mismatch; use explicit backbone-only initialization, not resume")
 
 
 class HeterogeneousActionAdapter(ActionAdapter):

@@ -70,7 +70,7 @@ def sample_vla(model, enc, task="action_policy", steps=25, generator=None, noise
         if representation == "x_tokenizer":
             raise ValueError("sample_vla requires the matching frozen action_codec")
         result = _sample_states(model, enc, task, steps, generator, noise_scales)
-        if getattr(model.cfg, "action_mode", "fixed") == "padded":
+        if getattr(model.cfg, "action_mode", "fixed") == "padded" and "A" in TASKS[task][0] + TASKS[task][1]:
             from juice.action import unpad_actions
             result["A_native"] = unpad_actions(result["A"], enc["action_native_dims"])
         return result

@@ -1,0 +1,454 @@
+"""Task-independent inventories; resumable scans, immutable published snapshots."""
+
+from collections import OrderedDict
+from collections.abc import Sequence
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
+from datetime import datetime
+import fcntl
+import glob
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+
+import numpy as np
+import yaml
+
+from juice.data.lmdb_reader import unpack
+from juice.data.trajectories import abc130k, hwm
+from juice.data.trajectories.schema import EpisodeRef, EpisodeWindow, make_adapter
+
+
+def load_source_config(path):
+    config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
+    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options", "annotations"}
+    if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
+        raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
+    if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb"):
+        raise ValueError("this catalog scanner requires an ABC or HWM LMDB adapter")
+    for key in ("name", "primary_camera", "catalog"):
+        if not isinstance(config.get(key), str) or not config[key]:
+            raise ValueError(f"source config requires {key}")
+    if not isinstance(config.get("splits"), dict) or not config["splits"]:
+        raise ValueError("explicit split roots required")
+    roots = []
+    for split, root in config["splits"].items():
+        if isinstance(root, dict) and config["adapter"] == "hwm_lmdb":
+            if split not in ("train", "val", "test") or set(root) - {"patterns", "exclude_patterns"}:
+                raise ValueError("invalid split pack selection")
+            if not isinstance(root.get("patterns"), list) or not root["patterns"]:
+                raise ValueError("explicit pack patterns required")
+            for pattern in root["patterns"] + root.get("exclude_patterns", []):
+                if not isinstance(pattern, str) or not Path(pattern).is_absolute() or "**" in pattern:
+                    raise ValueError("pack patterns must be absolute and non-recursive")
+            for pattern in root["patterns"]:
+                if any(part in {"train", "val", "test"} - {split} for part in Path(pattern).parts):
+                    raise ValueError("split root disagrees with physical train/val/test path")
+            continue
+        path = Path(root)
+        if split not in ("train", "val", "test") or not path.is_absolute() or not path.is_dir():
+            raise ValueError("each split needs an existing absolute root")
+        if any(part in {"train", "val", "test"} - {split} for part in path.parts + path.resolve().parts):
+            raise ValueError("split root disagrees with physical train/val/test path")
+        roots.append(path.resolve())
+    if len(set(roots)) != len(roots):
+        raise ValueError("split roots must be distinct")
+    return config
+
+
+def signature(config):
+    identity = {key: config[key] for key in ("version", "name", "adapter", "splits", "primary_camera")}
+    if "options" in config:
+        identity["options"] = config["options"]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def discover_packs(config):
+    paths = []
+    for split, root in sorted(config["splits"].items()):
+        if isinstance(root, dict):
+            excluded = {Path(path).resolve() for pattern in root.get("exclude_patterns", []) for path in glob.glob(pattern)}
+            found = sorted({Path(path).resolve() for pattern in root["patterns"] for path in glob.glob(pattern)
+                            if Path(path).is_dir()} - excluded)
+        else:
+            found = sorted(path for path in Path(root).glob("*/*") if path.is_dir())
+        if not found:
+            raise ValueError(f"no packs discovered for {split}")
+        for path in found:
+            resolved = path.resolve()
+            if not isinstance(root, dict) and not resolved.is_relative_to(Path(root).resolve()):
+                raise ValueError("pack symlink escapes its split root")
+            if any(part in {"train", "val", "test"} - {split} for part in resolved.parts):
+                raise ValueError("pack path crosses the declared split")
+            paths.append((split, resolved))
+    if len({str(path) for _, path in paths}) != len(paths):
+        raise ValueError("same physical pack selected more than once")
+    return paths
+
+
+def fingerprint(path):
+    result = {}
+    for component in ("index", "meta", "image"):
+        file = Path(path) / component / "data.mdb"
+        if file.is_file():
+            stat = file.stat()
+            result[component] = [stat.st_size, stat.st_mtime_ns]
+        else:
+            result[component] = None
+    return json.dumps(result, sort_keys=True)
+
+
+def writable_output(path):
+    path = Path(path).absolute()
+    if path.resolve().is_relative_to(Path("/horizon-bucket")):
+        raise ValueError("catalog outputs must not be written into the read-only bucket")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def connect_readonly(path):
+    connection = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def initialize(connection, config):
+    connection.executescript("""
+        CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS packs (
+            path TEXT PRIMARY KEY, split TEXT NOT NULL, fingerprint TEXT NOT NULL,
+            status TEXT NOT NULL, records INTEGER NOT NULL, declared INTEGER, error TEXT);
+        CREATE TABLE IF NOT EXISTS episodes (
+            id INTEGER PRIMARY KEY, pack TEXT NOT NULL, split TEXT NOT NULL,
+            key TEXT NOT NULL, uuid TEXT NOT NULL, task TEXT NOT NULL, length INTEGER NOT NULL,
+            header TEXT NOT NULL, status TEXT NOT NULL, UNIQUE(pack, key));
+        CREATE INDEX IF NOT EXISTS episode_identity ON episodes(uuid);
+        CREATE INDEX IF NOT EXISTS episode_selection ON episodes(split, status);
+        CREATE TABLE IF NOT EXISTS issues (pack TEXT NOT NULL, key TEXT, reason TEXT NOT NULL);
+    """)
+    existing = connection.execute("SELECT value FROM metadata WHERE key='signature'").fetchone()
+    if existing and existing[0] != signature(config):
+        raise ValueError("source configuration changed; use a new work directory/catalog version")
+    connection.execute("INSERT OR REPLACE INTO metadata VALUES ('signature', ?)", (signature(config),))
+    connection.commit()
+
+
+def scan_pack(connection, config, split, path, stamp):
+    adapter = make_adapter(config["adapter"], config)
+    total, declared = 0, None
+    try:
+        with adapter.store.environment(path / "index").begin() as transaction:
+            payload = transaction.get(b"__len__")
+            declared = unpack(payload) if payload is not None else None
+            for key, payload in transaction.cursor():
+                if key == b"__len__":
+                    continue
+                total += 1
+                key_text = key.decode("utf-8", errors="replace")
+                try:
+                    record = unpack(payload)
+                    if not isinstance(record, dict):
+                        raise ValueError("index record is not a mapping")
+                    if record.get("error", False):
+                        raise ValueError("source_error_flag")
+                    if hasattr(adapter, "accepts") and not adapter.accepts(record):
+                        continue
+                    identity, length = record.get("uuid"), record.get("num_steps")
+                    if not isinstance(identity, str) or not identity or type(length) is not int or length < 2:
+                        raise ValueError("invalid_identity_or_short_episode")
+                    task = record.get("task_name", record.get("task", ""))
+                    if not isinstance(task, str):
+                        raise ValueError("invalid_task_name")
+                    reference = EpisodeRef(config["name"], split, str(path), key_text, identity, task, length)
+                    header = adapter.read_metadata(reference)
+                    task = task or header["metadata"].get("task_name", "")
+                    if config["primary_camera"] not in header["cameras"]:
+                        raise ValueError("missing_primary_camera")
+                    if json.loads(stamp)["image"] is None:
+                        raise ValueError("missing_image_store")
+                    connection.execute("""INSERT INTO episodes
+                        (pack, split, key, uuid, task, length, header, status) VALUES (?,?,?,?,?,?,?, 'ready')""",
+                        (str(path), split, key_text, identity, task, length, json.dumps(header, ensure_ascii=False)))
+                except Exception as error:
+                    connection.execute("INSERT INTO issues VALUES (?,?,?)", (str(path), key_text, str(error)[:2000]))
+        if type(declared) is not int or declared != total:
+            raise ValueError(f"index length mismatch: declared={declared!r}, actual={total}")
+        if fingerprint(path) != stamp:
+            raise ValueError("source pack changed during scan")
+        return "empty" if not total else "scanned", total, declared, None
+    finally:
+        adapter.close()
+
+
+def catalog_report(connection):
+    splits = {}
+    for split, in connection.execute("SELECT DISTINCT split FROM packs ORDER BY split"):
+        row = connection.execute("""SELECT COUNT(*), COALESCE(SUM(length),0), COUNT(DISTINCT task)
+            FROM episodes WHERE split=? AND status='ready'""", (split,)).fetchone()
+        statuses = dict(connection.execute("SELECT status,COUNT(*) FROM packs WHERE split=? GROUP BY status", (split,)))
+        splits[split] = {"packs": sum(statuses.values()), "pack_statuses": statuses,
+                         "eligible_episodes": row[0], "timesteps": row[1], "task_names": row[2],
+                         "index_records": connection.execute("SELECT COALESCE(SUM(records),0) FROM packs WHERE split=?", (split,)).fetchone()[0]}
+    return {"checked_at": datetime.now().astimezone().isoformat(), "splits": splits,
+            "duplicate_uuid_rows_excluded": connection.execute("SELECT COUNT(*) FROM episodes WHERE status='duplicate_uuid'").fetchone()[0],
+            "episode_issues": connection.execute("SELECT COUNT(*) FROM issues WHERE key IS NOT NULL").fetchone()[0],
+            "episode_issue_examples": [dict(zip(("pack", "key", "reason"), row)) for row in connection.execute(
+                "SELECT pack,key,reason FROM issues WHERE key IS NOT NULL ORDER BY pack,key LIMIT 20")],
+            "pack_failures": connection.execute("SELECT COUNT(*) FROM packs WHERE status='failed'").fetchone()[0],
+            "validation": "all_index_records_and_episode_headers_only",
+            "all_action_shards_validated": False, "all_images_decoded": False,
+            "task_windows_generated": False, "model_training_run": False,
+            "duplicate_policy": "exclude_all_repeated_uuid_rows_across_and_within_splits_not_content_dedup"}
+
+
+def scan_job(config, split, path, stamp):
+    with closing(sqlite3.connect(":memory:")) as connection:
+        initialize(connection, config)
+        try:
+            status, total, declared, error = scan_pack(connection, config, split, path, stamp)
+        except Exception as failure:
+            return "failed", 0, None, str(failure)[:2000], [], [(str(path), None, str(failure)[:2000])]
+        rows = connection.execute("SELECT pack,split,key,uuid,task,length,header,status FROM episodes").fetchall()
+        issues = connection.execute("SELECT pack,key,reason FROM issues").fetchall()
+        return status, total, declared, error, rows, issues
+
+
+def scan_catalog(config_path, work_dir, workers=4):
+    if type(workers) is not int or not 1 <= workers <= 8:
+        raise ValueError("workers must be between 1 and 8")
+    config = load_source_config(config_path)
+    requested_workers = workers
+    if config.get("options", {}).get("instruction_paths"):
+        workers = 1
+    output = writable_output(config["catalog"])
+    work = writable_output(Path(work_dir) / "scan.sqlite")
+    if output.resolve() == work.resolve():
+        raise ValueError("published catalog and resumable work database must be separate")
+    with work.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with closing(sqlite3.connect(work)) as connection:
+            initialize(connection, config)
+            work.with_name("progress.json").write_text(json.dumps({"stage": "discovering_packs", "workers": workers}) + "\n")
+            paths = discover_packs(config)
+            selected = {str(path) for _, path in paths}
+            for path, in connection.execute("SELECT path FROM packs").fetchall():
+                if path not in selected:
+                    for table in ("episodes", "issues"):
+                        connection.execute(f"DELETE FROM {table} WHERE pack=?", (path,))
+                    connection.execute("DELETE FROM packs WHERE path=?", (path,))
+            connection.commit()
+            completed, reused = 0, 0
+            iterator, pending = iter(paths), {}
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                exhausted = False
+                while pending or not exhausted:
+                    while not exhausted and len(pending) < workers * 2:
+                        selection = next(iterator, None)
+                        if selection is None:
+                            exhausted = True
+                            break
+                        split, path = selection
+                        stamp = fingerprint(path)
+                        previous = connection.execute("SELECT fingerprint,status FROM packs WHERE path=?", (str(path),)).fetchone()
+                        if previous is not None and previous[0] == stamp and previous[1] in ("scanned", "empty"):
+                            completed += 1
+                            reused += 1
+                        else:
+                            pending[pool.submit(scan_job, config, split, path, stamp)] = (split, path, stamp)
+                    if pending:
+                        done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                        for future in done:
+                            split, path, stamp = pending.pop(future)
+                            status, total, declared, error, rows, issues = future.result()
+                            for table in ("episodes", "issues"):
+                                connection.execute(f"DELETE FROM {table} WHERE pack=?", (str(path),))
+                            connection.executemany("""INSERT INTO episodes
+                                (pack,split,key,uuid,task,length,header,status) VALUES (?,?,?,?,?,?,?,?)""", rows)
+                            connection.executemany("INSERT INTO issues VALUES (?,?,?)", issues)
+                            connection.execute("INSERT OR REPLACE INTO packs VALUES (?,?,?,?,?,?,?)",
+                                               (str(path), split, stamp, status, total, declared, error))
+                            connection.commit()
+                            completed += 1
+                    progress = {"stage": "scanning_metadata", "packs_done": completed, "packs_total": len(paths), "reused_packs": reused, "workers": workers}
+                    work.with_name("progress.json").write_text(json.dumps(progress, indent=2) + "\n")
+                    print(json.dumps(progress), flush=True)
+            connection.execute("UPDATE episodes SET status='ready'")
+            connection.execute("""UPDATE episodes SET status='duplicate_uuid' WHERE uuid IN
+                (SELECT uuid FROM episodes GROUP BY uuid HAVING COUNT(*)>1)""")
+            report = catalog_report(connection)
+            report.update(source=config["name"], primary_camera=config["primary_camera"], catalog=str(output),
+                          workers=workers, requested_workers=requested_workers,
+                          signature=signature(config), status="complete_with_pack_failures" if report["pack_failures"] else "complete")
+            connection.execute("INSERT OR REPLACE INTO metadata VALUES ('report', ?)", (json.dumps(report),))
+            connection.commit()
+            temporary = output.with_name(output.name + f".tmp-{os.getpid()}")
+            with closing(sqlite3.connect(temporary)) as snapshot:
+                connection.backup(snapshot)
+            os.replace(temporary, output)
+            report_path = output.with_suffix(".json")
+            temporary_report = report_path.with_name(report_path.name + ".tmp")
+            temporary_report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+            os.replace(temporary_report, report_path)
+            work.with_name("progress.json").write_text(json.dumps({"stage": report["status"], "packs_done": len(paths),
+                "packs_total": len(paths), "catalog": str(output), "report": str(report_path)}, indent=2) + "\n")
+            print(json.dumps(report, ensure_ascii=False), flush=True)
+            return report
+
+
+class CatalogEpisodes(Sequence):
+    """Lazy, bounded episode access with source-only catalog selection."""
+
+    def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2):
+        self.config = load_source_config(config_path)
+        if split not in self.config["splits"]:
+            raise ValueError("requested split is not in the source config")
+        if type(cache_episodes) is not int or cache_episodes < 1:
+            raise ValueError("cache_episodes must be positive")
+        if max_episodes is not None and (type(max_episodes) is not int or max_episodes < 1):
+            raise ValueError("max_episodes must be positive or omitted for the full split")
+        if not Path(self.config["catalog"]).is_file():
+            raise ValueError("published catalog is not ready; run source preparation and wait for completion")
+        with closing(connect_readonly(self.config["catalog"])) as connection:
+            report = connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
+            if not report:
+                raise ValueError("catalog has not completed scanning")
+            self.report = json.loads(report[0])
+            if self.report["signature"] != signature(self.config) or self.report["pack_failures"] or self.report.get("status") != "complete":
+                raise ValueError("catalog is stale or has failed packs; rescan before loading")
+            query = "SELECT id,length FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key"
+            parameters = [split]
+            if max_episodes is not None:
+                query += " LIMIT ?"
+                parameters.append(max_episodes)
+            rows = np.asarray([tuple(row) for row in connection.execute(query, parameters)], dtype=np.int64).reshape(-1, 2)
+            self.ids, self.lengths = rows[:, 0].copy(), rows[:, 1].copy()
+        if not len(self.ids):
+            raise ValueError("catalog split contains no eligible episodes")
+        self.split, self.cache_episodes = split, cache_episodes
+        self.cameras = (self.config["primary_camera"],)
+        self.sources = {self.config["name"]: {**self.config, "split": split}}
+        self.config_signature = json.dumps({"source": self.config, "catalog_signature": self.report,
+                                            "split": split, "max_episodes": max_episodes}, sort_keys=True)
+        self.connection, self.adapter = None, None
+        self.cache, self.checked_packs = OrderedDict(), set()
+        self.pid = os.getpid()
+
+    def __len__(self):
+        return len(self.ids)
+
+    def resources(self):
+        if self.pid != os.getpid():
+            self.close()
+            self.pid = os.getpid()
+        if self.connection is None:
+            self.connection = connect_readonly(self.config["catalog"])
+            current = json.loads(self.connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()[0])
+            if current != self.report:
+                self.close()
+                raise ValueError("catalog snapshot changed since dataset construction; rebuild the loader")
+            self.adapter = make_adapter(self.config["adapter"], self.config)
+
+    def descriptor(self, index):
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        self.resources()
+        row = self.connection.execute("SELECT * FROM episodes WHERE id=?", (int(self.ids[index]),)).fetchone()
+        reference = EpisodeRef(self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
+        return reference, json.loads(row["header"])
+
+    def check_pack(self, reference):
+        if reference.path not in self.checked_packs:
+            expected = self.connection.execute("SELECT fingerprint FROM packs WHERE path=?", (reference.path,)).fetchone()[0]
+            if fingerprint(reference.path) != expected:
+                raise ValueError("source pack changed since inventory; rescan before reading")
+            self.checked_packs.add(reference.path)
+
+    def __getitem__(self, index):
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        self.resources()
+        if index not in self.cache:
+            reference, _ = self.descriptor(index)
+            self.check_pack(reference)
+            episode = self.adapter.read_episode(reference)
+            self.cache[index] = episode
+            while len(self.cache) > self.cache_episodes:
+                self.cache.popitem(last=False)
+        self.cache.move_to_end(index)
+        return self.cache[index]
+
+    def read_window(self, index, action_steps):
+        reference, _ = self.descriptor(index)
+        self.check_pack(reference)
+        if hasattr(self.adapter, "read_window"):
+            return self.adapter.read_window(reference, action_steps)
+        return EpisodeWindow.from_episode(self[index], action_steps)
+
+    def read_many(self, indices, *, workers=1, readahead=True):
+        if type(workers) is not int or not 1 <= workers <= 16:
+            raise ValueError("episode read workers must be between 1 and 16")
+        indices = list(indices)
+        if self.config["adapter"] != "abc130k_lmdb":
+            return [self[index] for index in indices]
+        if not indices:
+            return []
+        self.resources()
+        self.adapter.store.set_readahead(readahead)
+        if workers == 1:
+            return [self[index] for index in indices]
+        loaded, pending = {}, {}
+        for index in indices:
+            if not 0 <= index < len(self):
+                raise IndexError(index)
+            if index in self.cache:
+                loaded[index] = self.cache[index]
+            elif index not in pending:
+                reference, _ = self.descriptor(index)
+                self.check_pack(reference)
+                pending[index] = reference
+        if pending:
+            ordered = sorted(pending, key=lambda index: (pending[index].path, -pending[index].length))
+            with ThreadPoolExecutor(max_workers=min(workers, len(pending)), thread_name_prefix="abc-read") as executor:
+                loaded.update(zip(ordered, executor.map(self.adapter.read_episode, [pending[index] for index in ordered])))
+        result = [loaded[index] for index in indices]
+        for index in indices:
+            self.cache[index] = loaded[index]
+            self.cache.move_to_end(index)
+            while len(self.cache) > self.cache_episodes:
+                self.cache.popitem(last=False)
+        return result
+
+    def read_image(self, index, step, camera=None):
+        if camera is not None and camera != self.cameras[0]:
+            raise ValueError("only the configured primary camera may be read")
+        reference, _ = self.descriptor(index)
+        self.check_pack(reference)
+        return self.adapter.read_image(reference, step, self.cameras[0])
+
+    def close(self):
+        if self.adapter is not None:
+            self.adapter.close()
+        if self.connection is not None:
+            self.connection.close()
+        self.connection, self.adapter = None, None
+        self.cache.clear()
+        self.checked_packs.clear()
+
+    def __getstate__(self):
+        return {**self.__dict__, "connection": None, "adapter": None, "cache": OrderedDict(), "checked_packs": set()}
+
+
+def build_episode_dataset(config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,
+                          selected_sources=None):
+    config = dict(config_path) if isinstance(config_path, dict) else yaml.safe_load(Path(config_path).read_text())
+    if config.get("kind") == "collection":
+        from juice.data.trajectories.collection import CollectionEpisodes
+
+        return CollectionEpisodes(config_path, split, max_episodes, cache_episodes, max_episodes_per_source, selected_sources)
+    if selected_sources is not None:
+        raise ValueError("selected_sources requires a collection config")
+    if max_episodes_per_source is not None:
+        raise ValueError("max_episodes_per_source requires a collection config")
+    return CatalogEpisodes(config_path, split, max_episodes, cache_episodes)

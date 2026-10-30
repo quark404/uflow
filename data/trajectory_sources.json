@@ -1,0 +1,2779 @@
+{
+  "version": 1,
+  "checked_at": "2026-10-27T19:05:55+08:00",
+  "status": "inventory_with_native_adapters_not_training_ready",
+  "adaptation_checked_at": "2026-10-28",
+  "native_adaptation": {
+    "config": "data/trajectory_datasets/hwm.yaml",
+    "documentation": "data/trajectory_datasets/README.md",
+    "coverage": "All 41 shared configurations / 12 reader families; additional_sources are not included.",
+    "sampled_train_episodes": 82,
+    "sampled_primary_frames": 246,
+    "sampled_task_examples": 246,
+    "normalization": "deferred",
+    "full_catalog_status": "background_scan_progress_registered_in_dataset_info",
+    "full_media_validation": false,
+    "training_run": false
+  },
+  "hwm_repository": "/home/users/yaoting.huang-labs/hwm",
+  "hwm_commit": "6330da1f47b7521aab7cad7d24a9a5c22c6a8801",
+  "hwm_catalog": "starVLA/config/dataset_specs.py",
+  "hwm_catalog_sha256": "eb7b2fb3bc8329b0920305378dc531b196b8d3c605f345d9623bbc93e4b2ff21",
+  "data_base": "/horizon-bucket/robot_lab2/datasets/all_data",
+  "data_base_evidence": "examples/realRobots/Piper/train_files/debug_local/run_piper_fastwam_grasp_anything_4gpu.sh:42",
+  "data_base_semantics": "HWM shared catalog uses HOLOBRAIN_DATA_BASE, default ./data; this snapshot resolves it to the visible bucket mount from the local debug script, not a universal HWM default.",
+  "scope": "All 41 shared TRAINING_DATASETS entries, including entries excluded by filter_list; separate example-specific and unresolved candidates are not counted in this total.",
+  "method": "Static AST extraction; bounded non-recursive configured globs; directory existence; one representative pack per matched spec: read-only LMDB index statistics and one primitive-only index record. No images, actions, full-index iteration, recursive disk usage scan, data writes or training.",
+  "count_semantics": "Directory counts are candidate pack/task/shard roots, NOT episodes or frames. Representative index counts are local to one pack, unfiltered. Cross-source path duplicates are deduplicated only in unique_directory_count; no cross-path episode/content deduplication.",
+  "family_count": 12,
+  "source_entry_count": 41,
+  "hwm_shared_default_entry_count": 39,
+  "entries_with_matching_directories": 41,
+  "unique_directory_count": 2977,
+  "family_entry_counts": {
+    "robotwin": 6,
+    "abc130k": 1,
+    "agilex": 9,
+    "agibot": 1,
+    "droid": 1,
+    "egodex": 1,
+    "interna1": 2,
+    "libero": 4,
+    "table30v2": 4,
+    "behavior": 2,
+    "rh20t": 7,
+    "robocasa": 3
+  },
+  "family_unique_directory_counts": {
+    "robotwin": 17,
+    "abc130k": 938,
+    "agilex": 598,
+    "agibot": 214,
+    "droid": 11,
+    "egodex": 7,
+    "interna1": 694,
+    "libero": 4,
+    "table30v2": 29,
+    "behavior": 100,
+    "rh20t": 15,
+    "robocasa": 350
+  },
+  "overlapping_sources": [
+    {
+      "sources": [
+        "horizon_grasp_anything",
+        "horizon_beijing"
+      ],
+      "shared_directory_count": 54,
+      "examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper-place_objects_to_basket-2026_09_08",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper-place_objects_to_basket-2026_09_09"
+      ]
+    },
+    {
+      "sources": [
+        "horizon_grasp_anything",
+        "horizon_beijing_piper_x"
+      ],
+      "shared_directory_count": 2,
+      "examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper_x-place_objects_to_basket-2026_09_24",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper_x-place_objects_to_basket-2026_09_28"
+      ]
+    },
+    {
+      "sources": [
+        "robocasa_pretrain",
+        "robocasa_pretrain_mg"
+      ],
+      "shared_directory_count": 300,
+      "examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustWaterTemperature"
+      ]
+    }
+  ],
+  "findings": {
+    "empty_representative_indexes": ["abc130k", "horizon_grasp_anything"],
+    "empty_index_semantics": "Only the lexicographically first matching pack was checked per spec. An empty representative index does not imply that the whole source is empty.",
+    "split_review_required": {
+      "abc130k": "HWM shared catalog includes both lmdb/train and lmdb/val; do not inherit this as a uflow training split.",
+      "egodex": "HWM shared catalog includes part1-part5, extra and test; test must not be automatically selected for uflow training."
+    },
+    "rh20t_instruction_warning": "All seven RH20T specs use ./data/instructions_v2/rh20t literally, independent of HOLOBRAIN_DATA_BASE. This relative path was not visible from the current HWM checkout; explicit resolution is required before loading.",
+    "horizon_beijing_unmatched_pattern": "*-place_object_to_blow-* matched no directory; retain the original spelling and review rather than silently rewriting it.",
+    "default_filter_exclusions": ["horizon_shanghai_fold_clothes", "behavior_navigation"],
+    "robocasa_overlap_semantics": "pretrain and pretrain_mg point to the same 300 directories, but HWM filters episodes by if_mimicgen and if_mobile. Shared paths do not prove identical selected episodes. Preserve the filters before counting or mixing.",
+    "license_and_release_status": "Not audited; repository commit is configuration provenance, not the release version or license of the underlying datasets."
+  },
+  "additional_sources": {
+    "robotwin_fastwam_lerobot_overlay": {
+      "status": "metadata_only_not_adapted",
+      "hwm_config": "examples/simBenchmarks/Robotwin/train_files/run/train.sh:33",
+      "hwm_mixture": "examples/simBenchmarks/Robotwin/train_files/data_registry/data_config.py:372",
+      "data_root": "/horizon-bucket/robot_lab/users/wenhao01.hu-labs/exp/hwm/robotwin_fastwam_overlay/baseline",
+      "dataset_name": "robotwin2.0-fastwam-clean-only",
+      "root": "/horizon-bucket/robot_lab/users/wenhao01.hu-labs/exp/hwm/robotwin_fastwam_overlay/baseline/robotwin2.0-fastwam-clean-only",
+      "visible": true,
+      "format": "LeRobot v2.1 metadata with Parquet and MP4 path templates",
+      "metadata_file": "meta/info.json",
+      "metadata_declared": {
+        "robot_type": "aloha",
+        "total_episodes": 2500,
+        "total_frames": 549787,
+        "total_tasks": 921032,
+        "fps": 50,
+        "splits": {"train": "0:2500"},
+        "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+        "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+        "features": ["action", "episode_index", "frame_index", "index", "observation.images.cam_high", "observation.images.cam_left_wrist", "observation.images.cam_right_wrist", "observation.state", "task_index", "timestamp"]
+      },
+      "notes": "Only directory layout and info.json were read, not Parquet/video contents. Declared total_tasks=921032 needs semantic/integrity review and is not reported as verified robot task count. Potential overlap with RoboTwin LMDB; do not add these metadata counts to LMDB totals."
+    },
+    "agibot_legacy_statistics_root": {
+      "status": "directory_visible_not_a_current_shared_training_spec",
+      "hwm_config": "starVLA/dataloader/holobrain_dataset/agibot/compute_joint_statistics.py:395",
+      "root": "/horizon-bucket/robot_lab2/users/shujie.luo/data/AgiBotWorld-Alpha-250414_34fd7cd4_lmdb",
+      "visible": true,
+      "notes": "Historical statistics-script input, not the shared catalog's filtered AgiBot root. No index or media check; release relationship and content overlap are unknown."
+    },
+    "egosuite": {
+      "status": "reader_present_actual_source_unconfirmed",
+      "hwm_config": "starVLA/config/holobrain_data_configs/config_egosuite_dataset.py",
+      "hwm_example": "docs/ego_datasets.md:198",
+      "example_path": "data/egosuite",
+      "root": null,
+      "checked_candidate_root": "/horizon-bucket/robot_lab2/datasets/all_data/egosuite",
+      "candidate_visible": false,
+      "notes": "The documentation path is an example, not a confirmed dataset location. Not present in shared TRAINING_DATASETS and excluded from the 41-entry/2977-directory totals."
+    }
+  },
+  "sources": {
+    "robotwin1_0": {
+      "dataset_type": "robotwin",
+      "hwm_config": "starVLA/config/dataset_specs.py:44",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin1.0"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin1.0"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "aloha_v1",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robotwin1.0",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 1700,
+        "declared_length": 1700,
+        "sample_key": "0",
+        "sample_fields": [
+          "camera_type",
+          "num_steps",
+          "simulation",
+          "task",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "block_handover_D435_seed0",
+          "num_steps": 421
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robotwin2_0": {
+      "dataset_type": "robotwin",
+      "hwm_config": "starVLA/config/dataset_specs.py:50",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/aloha_agilex_demo_clean",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part1",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part2",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part3",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part4",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part5",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part6",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part7",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part8",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part9",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part10"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 11,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part1",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part10",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part2"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "aloha_v2",
+      "auxiliary_inputs": {
+        "instructions": {
+          "expression": "os.environ.get('INSTRUCTION_CACHE_PATH')",
+          "state": "environment_dependent_not_resolved"
+        }
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/agilex_demo_randomized_500_part1",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 2500,
+        "declared_length": 2500,
+        "sample_key": "0",
+        "sample_fields": [
+          "config_name",
+          "date",
+          "embodiment",
+          "error",
+          "num_steps",
+          "seeed",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "adjust_bottle_demo_randomized_seed2",
+          "task_name": "adjust_bottle",
+          "num_steps": 142,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robotwin2_0_ur5_wsg": {
+      "dataset_type": "robotwin",
+      "hwm_config": "starVLA/config/dataset_specs.py:69",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/ur5_wsg_demo_clean"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/ur5_wsg_demo_clean"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "ur5_wsg",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/ur5_wsg_demo_clean",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 2032,
+        "declared_length": 2032,
+        "sample_key": "0",
+        "sample_fields": [
+          "config_name",
+          "date",
+          "embodiment",
+          "num_steps",
+          "seeed",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "adjust_bottle_demo_clean_ur5-wsg_seed96",
+          "task_name": "adjust_bottle",
+          "num_steps": 100
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robotwin2_0_arx_x5a": {
+      "dataset_type": "robotwin",
+      "hwm_config": "starVLA/config/dataset_specs.py:75",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/arx-x5_demo_clean"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/arx-x5_demo_clean"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "arx_x5a",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/arx-x5_demo_clean",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 2306,
+        "declared_length": 2306,
+        "sample_key": "0",
+        "sample_fields": [
+          "config_name",
+          "date",
+          "embodiment",
+          "num_steps",
+          "seeed",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "adjust_bottle_demo_clean_arx-x5_seed0",
+          "task_name": "adjust_bottle",
+          "num_steps": 87
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robotwin2_0_franka_panda": {
+      "dataset_type": "robotwin",
+      "hwm_config": "starVLA/config/dataset_specs.py:81",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/franka-panda_demo_clean"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/franka-panda_demo_clean"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "franka_panda",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/franka-panda_demo_clean",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 2269,
+        "declared_length": 2269,
+        "sample_key": "0",
+        "sample_fields": [
+          "config_name",
+          "date",
+          "embodiment",
+          "num_steps",
+          "seeed",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "adjust_bottle_demo_clean_franka-panda_seed2",
+          "task_name": "adjust_bottle",
+          "num_steps": 86
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robotwin2_0_piper": {
+      "dataset_type": "robotwin",
+      "hwm_config": "starVLA/config/dataset_specs.py:87",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/aloha_piper_27tasks_clean_200",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/aloha_piper_27tasks_noise_300"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 2,
+      "pattern_directory_counts": [
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/aloha_piper_27tasks_clean_200",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/aloha_piper_27tasks_noise_300"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "piper",
+      "auxiliary_inputs": {
+        "instructions": {
+          "expression": "os.environ.get('INSTRUCTION_CACHE_PATH')",
+          "state": "environment_dependent_not_resolved"
+        },
+        "reference_img_path": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/reference_imgs/robotwin2_0",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/reference_imgs/robotwin2_0",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/aloha_piper_27tasks_clean_200",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 5333,
+        "declared_length": 5333,
+        "sample_key": "0",
+        "sample_fields": [
+          "config_name",
+          "date",
+          "embodiment",
+          "num_steps",
+          "seeed",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "blocks_ranking_rgb_base_clean_piper_seed1",
+          "task_name": "blocks_ranking_rgb",
+          "num_steps": 335
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "abc130k": {
+      "dataset_type": "abc130k",
+      "hwm_config": "starVLA/config/dataset_specs.py:98",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_abc130k_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "full_index_metadata_catalog_complete_sampled_raw_loading_passed_not_full_media_validation",
+      "source_config": "data/trajectory_datasets/abc130k.yaml",
+      "source_processing_notes": "data/trajectory_datasets/README.md",
+      "full_catalog_summary": "data/trajectory_datasets/abc130k_summary.json",
+      "task_debug_config": "data/trajectory_tasks/abc130k_debug.yaml",
+      "task_processing_notes": "data/trajectory_tasks/README.md",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train/*/*/",
+        "/horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/val/*/*/"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 938,
+      "pattern_directory_counts": [
+        749,
+        189
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train/arrange_the_flowers_into_the_vase/chunk_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train/arrange_the_flowers_into_the_vase/chunk_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train/assemble_a_carrot_with_lego/chunk_000"
+      ],
+      "total_episodes": 107524,
+      "total_timesteps": 302500990,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "total_scope": "all_938_packs_index_and_episode_metadata_2026_10_28_not_all_media_validation",
+      "setting_type": "abc130k_dual_arm",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train/arrange_the_flowers_into_the_vase/chunk_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 0,
+        "declared_length": 0,
+        "state": "index_opened_readonly"
+      }
+    },
+    "challenge": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:108",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/倒水*/*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/叠毛巾*/叠毛巾-白黑格纹/*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/叠毛巾*/叠毛巾517mm*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/叠盘子*/*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/叠短裤*/*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/盖笔帽*/*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 19,
+      "pattern_directory_counts": [
+        3,
+        3,
+        3,
+        4,
+        3,
+        3
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/倒水-AH202502130001/倒水517mm",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/倒水-AH202502130001/倒水517mm-灰白",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/倒水-AH202502130001/倒水517mm-绿白"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "challenge",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/challenge/倒水-AH202502130001/倒水517mm",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 100,
+        "declared_length": 100,
+        "sample_key": "0",
+        "sample_fields": [
+          "num_steps",
+          "simulation",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "倒水-AH202502130001/倒水517mm/episode1",
+          "num_steps": 1439
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "challenge_finetune": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:124",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/finetune"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/finetune"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "challenge_finetune",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/challenge/finetune",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 100,
+        "declared_length": 100,
+        "sample_key": "0",
+        "sample_fields": [
+          "num_steps",
+          "simulation",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "pen_capping/episode0",
+          "num_steps": 884
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "challenge_self_collect": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:133",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/agilex_data_0527_plates_stack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/agilex_data_0525"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 2,
+      "pattern_directory_counts": [
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/agilex_data_0525",
+        "/horizon-bucket/robot_lab2/datasets/all_data/challenge/agilex_data_0527_plates_stack"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "challenge_self_collect",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/challenge/agilex_data_0525",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 100,
+        "declared_length": 100,
+        "sample_key": "0",
+        "sample_fields": [
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user_name",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "pen_capping/xuewu.lin@horizon.auto/2025_05_25-18_09_33",
+          "task_name": "pen_capping",
+          "num_steps": 739
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "horizon_grasp_anything": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:145",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_objects_to_basket-*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 56,
+      "pattern_directory_counts": [
+        56
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper-place_objects_to_basket-2026_09_08",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper-place_objects_to_basket-2026_09_09",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper-place_objects_to_basket-2026_09_10"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "horizon_piper_435_low_beijing",
+      "truncated_subtask": true,
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          },
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/horizon_piper_grasp_anything_2025",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/horizon_piper_grasp_anything_2025",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/pengfei.zhang-piper-place_objects_to_basket-2026_09_08",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 0,
+        "state": "index_opened_readonly"
+      }
+    },
+    "horizon_beijing": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:158",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-empty_cup_place",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-collect_bottles",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-collect_bottles-20250707-v2",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-place_to_slot",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-place_to_slot-20250709",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-two_fold_towel-20250710",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/xuewu.lin-two_fold_towel-20250712",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/zhixu.zhao-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-stamp_positioning-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-wipe_the_blackboard-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-scoop_with_a_small_spoon-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-fold_paper_box-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_objects_to_basket-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_object_to_location-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_object_to_drawer-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_object_to_blow-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_object_to_plate-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_object_in_bag-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_pen_to_holder-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-arrange_flowers-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-open_cabinet-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_phone_to_stand-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-pour_the_drink-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_drinks_on_shelf-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-organize_books-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-block_sorting-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-stack_plates-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-stack_bowls-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-organize_utensils-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_to_slot_hard-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-close_laptop_lid-*"
+      ],
+      "exclude_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-piper_x-*"
+      ],
+      "matched_directory_count": 310,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        162,
+        2,
+        1,
+        1,
+        51,
+        54,
+        17,
+        2,
+        0,
+        2,
+        18,
+        11,
+        9,
+        8,
+        16,
+        5,
+        9,
+        14,
+        6,
+        4,
+        3,
+        2,
+        21,
+        4
+      ],
+      "unmatched_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-place_object_to_blow-*"
+      ],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper-arrange_flowers-2026_04_16",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper-arrange_flowers-2026_04_20",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper-arrange_flowers-2026_04_21"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "horizon_piper_435_low_beijing",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper-arrange_flowers-2026_04_16",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 230,
+        "declared_length": 230,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "error",
+          "instruction",
+          "metas",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "user_name",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "arrange_flowers/dongjiang.li/2026_04_16-10_41_50",
+          "task_name": "arrange_flowers",
+          "num_steps": 146,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "horizon_beijing_piper_x": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:200",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/*-piper_x-*-*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 79,
+      "pattern_directory_counts": [
+        79
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper_x-place_object_in_bag-2026_09_16",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper_x-place_object_in_bag-2026_09_17",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper_x-place_object_in_bag-2026_09_18"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "horizon_piper_x_435",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/horizon_beijing/dongjiang.li-piper_x-place_object_in_bag-2026_09_16",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 541,
+        "declared_length": 541,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "error",
+          "instruction",
+          "metas",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "tf_directory",
+          "user",
+          "user_name",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "place_object_in_bag/dongjiang.li/2026_09_16-10_25_27",
+          "task_name": "place_object_in_bag",
+          "num_steps": 78,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "horizon_shanghai": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:211",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-empty_cup_place-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-place_shoe-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-place_to_slot-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-put_bottles_dustbin-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-stack_block_two-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-stack_bowls_three-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-two_fold_towel-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-place_object_to_location-*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 49,
+      "pattern_directory_counts": [
+        5,
+        3,
+        13,
+        3,
+        1,
+        6,
+        16,
+        2
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-place_object_to_location-20260302",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-place_object_to_location-20260303",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/yuhang.zhou-empty_cup_place-20250813"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "horizon_piper_435_low_shanghai",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-place_object_to_location-20260302",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 50,
+        "declared_length": 50,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "instruction",
+          "mcap",
+          "metas",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "user_name",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "place_object_to_location/jinqi.huo/episode_2026_03_02-14_42_37",
+          "task_name": "place_object_to_location",
+          "num_steps": 1193
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "horizon_shanghai_fold_clothes": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:229",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": false,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-fold_clothes-*",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/*-flatten_clothes-*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 123,
+      "pattern_directory_counts": [
+        113,
+        10
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-flatten_clothes-20260213",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-flatten_clothes-20260214",
+        "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-flatten_clothes-20260224"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "horizon_piper_435_high",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/horizon_shanghai/jinqi.huo-flatten_clothes-20260213",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 200,
+        "declared_length": 200,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "instruction",
+          "mcap",
+          "metas",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "user_name",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "flatten_clothes/jinqi.huo/episode_2026_02_13-11_11_32",
+          "task_name": "flatten_clothes",
+          "num_steps": 1096
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "agilex": {
+      "dataset_type": "agilex",
+      "hwm_config": "starVLA/config/dataset_specs.py:241",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agilex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/agilex/lmdb/*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 15,
+      "pattern_directory_counts": [
+        15
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/agilex/lmdb/agilex_buss_table",
+        "/horizon-bucket/robot_lab2/datasets/all_data/agilex/lmdb/agilex_fold_towel",
+        "/horizon-bucket/robot_lab2/datasets/all_data/agilex/lmdb/agilex_hand_out"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "agilex",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/instructions_v2/agilex",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/agilex/lmdb/agilex_buss_table",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 999,
+        "declared_length": 999,
+        "sample_key": "0",
+        "sample_fields": [
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user_name",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "buss_table/agilex/1_23967aa65bcd",
+          "task_name": "buss_table",
+          "num_steps": 1775
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "agibot": {
+      "dataset_type": "agibot",
+      "hwm_config": "starVLA/config/dataset_specs.py:251",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_agibot_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/*shard*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 214,
+      "pattern_directory_counts": [
+        214
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/373_shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/373_shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/374_shard_000"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "auxiliary_inputs": {
+        "instruction_path": [
+          {
+            "configured_path": "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/instruction",
+            "resolved_from_hwm_cwd": "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/instruction",
+            "visible": true
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/agibot/agibot_filter_static_1e-3/373_shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 985,
+        "declared_length": 985,
+        "sample_key": "0",
+        "sample_fields": [
+          "num_steps",
+          "simulation",
+          "task_info",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "373/750062",
+          "num_steps": 593
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "droid": {
+      "dataset_type": "droid",
+      "hwm_config": "starVLA/config/dataset_specs.py:260",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_droid_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/RAIL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/REAL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/GuptaLab/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/IRIS/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/TRI/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/CLVR/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/ILIAD/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/IPRL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/PennPAL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/RPL/success"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 11,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/CLVR/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/GuptaLab/success"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 7014,
+        "declared_length": 7014,
+        "sample_key": "0",
+        "sample_fields": [
+          "num_steps",
+          "success",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s",
+          "num_steps": 636
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "egodex": {
+      "dataset_type": "egodex",
+      "hwm_config": "starVLA/config/dataset_specs.py:278",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_egodex_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part1",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part2",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part3",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part4",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part5",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/extra",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/test"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 7,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/extra",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part1",
+        "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/part2"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/egodex/lmdb/extra",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 20146,
+        "declared_length": 20146,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "setup_cleanup_table_73",
+          "task_name": "setup_cleanup_table",
+          "num_steps": 486
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "interna1_arx_lift2": {
+      "dataset_type": "interna1",
+      "hwm_config": "starVLA/config/dataset_specs.py:292",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_interna1_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/ARX_Lift2/lmdb_dataset_ARX_Lift2*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 542,
+      "pattern_directory_counts": [
+        542
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/ARX_Lift2/lmdb_dataset_ARX_Lift2_arrange_the_tableware_ep_startid_0_ep_endid_500",
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/ARX_Lift2/lmdb_dataset_ARX_Lift2_arrange_the_tableware_ep_startid_500_ep_endid_650",
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/ARX_Lift2/lmdb_dataset_ARX_Lift2_close_the_microwave_left_arm_part1_ep_startid_0_ep_endid_500"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "interna1_arx_lift2",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/ARX_Lift2/lmdb_dataset_ARX_Lift2_arrange_the_tableware_ep_startid_0_ep_endid_500",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 500,
+        "declared_length": 500,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "error",
+          "num_steps",
+          "robot_type",
+          "simulation",
+          "task_name",
+          "urdf_path",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "ARX Lift-2/Setup_the_table/arrange_the_tableware_0",
+          "task_name": "ARX_Lift2_arrange_the_tableware",
+          "num_steps": 665,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "interna1_agile_split_aloha": {
+      "dataset_type": "interna1",
+      "hwm_config": "starVLA/config/dataset_specs.py:300",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_interna1_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 152,
+      "pattern_directory_counts": [
+        152
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_clean_the_dirt_with_brown_cloth_left_arm_ep_startid_0_ep_endid_500",
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_clean_the_dirt_with_brown_cloth_left_arm_ep_startid_1000_ep_endid_1500",
+        "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_clean_the_dirt_with_brown_cloth_left_arm_ep_startid_500_ep_endid_1000"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "interna1_agile_split_aloha",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_clean_the_dirt_with_brown_cloth_left_arm_ep_startid_0_ep_endid_500",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 500,
+        "declared_length": 500,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "error",
+          "num_steps",
+          "robot_type",
+          "simulation",
+          "task_name",
+          "urdf_path",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "AgileX Split Aloha/Use_the_brown_cleaning_cloth_to_clean_the_dirt_with_left_split_aloha_arm/clean_the_dirt_with_brown_cloth_left_arm_0",
+          "task_name": "AgileX_Split_Aloha_clean_the_dirt_with_brown_cloth",
+          "num_steps": 680,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "libero_goal": {
+      "dataset_type": "libero",
+      "hwm_config": "starVLA/config/dataset_specs.py:310",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_libero_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 432,
+        "declared_length": 432,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "open_the_middle_drawer_of_the_cabinet_demo_demo_0",
+          "task_name": "open the middle drawer of the cabinet",
+          "num_steps": 138
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "libero_object": {
+      "dataset_type": "libero",
+      "hwm_config": "starVLA/config/dataset_specs.py:315",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_libero_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 464,
+        "declared_length": 464,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0",
+          "task_name": "pick up the alphabet soup and place it in the basket",
+          "num_steps": 145
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "libero_spatial": {
+      "dataset_type": "libero",
+      "hwm_config": "starVLA/config/dataset_specs.py:320",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_libero_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 439,
+        "declared_length": 439,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0",
+          "task_name": "pick up the black bowl between the plate and the ramekin and place it on the plate",
+          "num_steps": 98
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "libero_10": {
+      "dataset_type": "libero",
+      "hwm_config": "starVLA/config/dataset_specs.py:325",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_libero_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 382,
+        "declared_length": 382,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1",
+          "task_name": "put both the alphabet soup and the tomato sauce in the basket",
+          "num_steps": 336
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "table30v2_ur5": {
+      "dataset_type": "table30v2",
+      "hwm_config": "starVLA/config/dataset_specs.py:331",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_table30v2_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/item_classification",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/shred_paper"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 3,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/item_classification",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/shred_paper"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "ur5",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 1031,
+        "declared_length": 1031,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "end_time",
+          "episode_id",
+          "error",
+          "fps",
+          "num_steps",
+          "robot_id",
+          "simulation",
+          "start_time",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "arrange_fruits_episode000000",
+          "task_name": "arrange_fruits",
+          "num_steps": 1570,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "table30v2_arx5": {
+      "dataset_type": "table30v2",
+      "hwm_config": "starVLA/config/dataset_specs.py:341",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_table30v2_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/hang_the_cup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/pick_out_the_green_blocks",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/turn_on_the_light_switch",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/water_the_flowers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/wipe_the_table"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 6,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/hang_the_cup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/pick_out_the_green_blocks"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "arx5",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 1070,
+        "declared_length": 1070,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "end_time",
+          "episode_id",
+          "error",
+          "fps",
+          "num_steps",
+          "robot_id",
+          "simulation",
+          "start_time",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "arrange_flowers_episode000000",
+          "task_name": "arrange_flowers",
+          "num_steps": 2299,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "table30v2_aloha": {
+      "dataset_type": "table30v2",
+      "hwm_config": "starVLA/config/dataset_specs.py:355",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_table30v2_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/put_the_books_back",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/stamp_positioning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/wipe_the_blackboard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/scoop_with_a_small_spoon",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_items",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_toothbrush_holder",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/paint_jam",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/put_the_pencil_case_into_the_schoolbag",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/wrap_with_a_soft_cloth"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 10,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_items",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_toothbrush_holder"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "aloha",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 1089,
+        "declared_length": 1089,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "end_time",
+          "episode_id",
+          "error",
+          "fps",
+          "num_steps",
+          "robot_id",
+          "simulation",
+          "start_time",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "lint_roller_remove_dirt_episode000000",
+          "task_name": "lint_roller_remove_dirt",
+          "num_steps": 725,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "table30v2_dos_w1": {
+      "dataset_type": "table30v2",
+      "hwm_config": "starVLA/config/dataset_specs.py:372",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_table30v2_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/stack_bowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/hold_the_tray_with_both_hands",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/place_objects_into_desk_drawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/tidy_up_the_makeup_table",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/put_in_pen_container",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/put_the_shoes_back",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/sweep_the_trash",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/tie_a_knot",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/untie_the_shoelaces"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 10,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/hold_the_tray_with_both_hands",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/place_objects_into_desk_drawer"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "dos_w1",
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 1033,
+        "declared_length": 1033,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "end_time",
+          "episode_id",
+          "error",
+          "fps",
+          "num_steps",
+          "robot_id",
+          "simulation",
+          "start_time",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "fold_the_clothes_episode000000",
+          "task_name": "fold_the_clothes",
+          "num_steps": 2628,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "behavior_manipulation": {
+      "dataset_type": "behavior",
+      "hwm_config": "starVLA/config/dataset_specs.py:390",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_behavior_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_*_manipulation_lmdb"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 50,
+      "pattern_directory_counts": [
+        50
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0000_manipulation_lmdb",
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0001_manipulation_lmdb",
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0002_manipulation_lmdb"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0000_manipulation_lmdb",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 600,
+        "sample_key": "1",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "error",
+          "num_steps",
+          "simulation",
+          "success",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "task-0000_episode_00000010_part1",
+          "task_name": "turning_on_radio",
+          "num_steps": 795,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "behavior_navigation": {
+      "dataset_type": "behavior",
+      "hwm_config": "starVLA/config/dataset_specs.py:397",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_behavior_dataset.py",
+      "selected_in_hwm_shared_default": false,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_*_navigation_lmdb"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 50,
+      "pattern_directory_counts": [
+        50
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0000_navigation_lmdb",
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0001_navigation_lmdb",
+        "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0002_navigation_lmdb"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/behavior1k_lmdb_data/task_0000_navigation_lmdb",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 200,
+        "sample_key": "0",
+        "sample_fields": [
+          "date",
+          "embodiment",
+          "error",
+          "num_steps",
+          "simulation",
+          "success",
+          "task_name",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "task-0000_episode_00000010_part0",
+          "task_name": "turning_on_radio",
+          "num_steps": 252,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_flexiv": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:405",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_002",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_004"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 4,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_002"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "flexiv",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 867,
+        "declared_length": 867,
+        "sample_key": "0",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg1/task_0001_user_0001_scene_0001_cfg_0001",
+          "task_name": "Press the button from top to bottom",
+          "num_steps": 287
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_flexiv_v2": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:417",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_001"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 2,
+      "pattern_directory_counts": [
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_001"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "flexiv_v2",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 803,
+        "declared_length": 803,
+        "sample_key": "1",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg2/task_0001_user_0002_scene_0002_cfg_0002",
+          "task_name": "Press the button from top to bottom",
+          "num_steps": 183
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_ur5": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:427",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "ur5",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 513,
+        "declared_length": 513,
+        "sample_key": "0",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg3/task_0001_user_0016_scene_0001_cfg_0003",
+          "task_name": "Press the button from top to bottom",
+          "num_steps": 241
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_ur5_v2": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:436",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_002"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 3,
+      "pattern_directory_counts": [
+        1,
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_002"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "ur5_v2",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 696,
+        "declared_length": 696,
+        "sample_key": "0",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg4/task_0001_user_0010_scene_0001_cfg_0004",
+          "task_name": "Press the button from top to bottom",
+          "num_steps": 139
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_franka": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:447",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_001"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 2,
+      "pattern_directory_counts": [
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_001"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "franka",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 448,
+        "declared_length": 448,
+        "sample_key": "102",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg5/task_0004_user_0010_scene_0003_cfg_0005",
+          "task_name": "Pick up the small block on the left and move it to the right",
+          "num_steps": 469
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_kuka": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:457",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_001"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 2,
+      "pattern_directory_counts": [
+        1,
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_001"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "kuka",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 788,
+        "declared_length": 788,
+        "sample_key": "0",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg6/task_0001_user_0014_scene_0001_cfg_0006",
+          "task_name": "Press the button from top to bottom",
+          "num_steps": 216
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "rh20t_kuka_v2": {
+      "dataset_type": "rh20t",
+      "hwm_config": "starVLA/config/dataset_specs.py:467",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 1,
+      "pattern_directory_counts": [
+        1
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "setting_type": "kuka_v2",
+      "auxiliary_inputs": {
+        "instruction_paths": [
+          {
+            "configured_path": "./data/instructions_v2/rh20t",
+            "resolved_from_hwm_cwd": "/home/users/yaoting.huang-labs/hwm/data/instructions_v2/rh20t",
+            "visible": false
+          }
+        ]
+      },
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 895,
+        "declared_length": 895,
+        "sample_key": "0",
+        "sample_fields": [
+          "image_time_shift",
+          "instruction",
+          "num_steps",
+          "simulation",
+          "task_name",
+          "uuid",
+          "wrist_cam"
+        ],
+        "sample_record": {
+          "uuid": "RH20T_cfg7/task_0001_user_0014_scene_0001_cfg_0007",
+          "task_name": "Press the button from top to bottom",
+          "num_steps": 102
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robocasa_pretrain": {
+      "dataset_type": "robocasa",
+      "hwm_config": "starVLA/config/dataset_specs.py:477",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robocasa_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/*/*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 300,
+      "pattern_directory_counts": [
+        300
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustWaterTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CheesyBread"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "mimicgen": false,
+      "mobile": false,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 9252,
+        "declared_length": 9252,
+        "sample_key": "0",
+        "sample_fields": [
+          "atomic_or_composite",
+          "data_type",
+          "date",
+          "embodiment",
+          "episode_index",
+          "error",
+          "if_mimicgen",
+          "if_mobile",
+          "mg_variant",
+          "num_steps",
+          "pretrain_or_target",
+          "simulation",
+          "split",
+          "task_name",
+          "trajectory_id",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000",
+          "task_name": "AdjustToasterOvenTemperature",
+          "num_steps": 234,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robocasa_pretrain_mg": {
+      "dataset_type": "robocasa",
+      "hwm_config": "starVLA/config/dataset_specs.py:486",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robocasa_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/*/*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 300,
+      "pattern_directory_counts": [
+        300
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustWaterTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CheesyBread"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "mimicgen": true,
+      "mobile": false,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 9252,
+        "declared_length": 9252,
+        "sample_key": "0",
+        "sample_fields": [
+          "atomic_or_composite",
+          "data_type",
+          "date",
+          "embodiment",
+          "episode_index",
+          "error",
+          "if_mimicgen",
+          "if_mobile",
+          "mg_variant",
+          "num_steps",
+          "pretrain_or_target",
+          "simulation",
+          "split",
+          "task_name",
+          "trajectory_id",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000",
+          "task_name": "AdjustToasterOvenTemperature",
+          "num_steps": 234,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    },
+    "robocasa_target": {
+      "dataset_type": "robocasa",
+      "hwm_config": "starVLA/config/dataset_specs.py:495",
+      "hwm_reader_config": "starVLA/config/holobrain_data_configs/config_robocasa_dataset.py",
+      "selected_in_hwm_shared_default": true,
+      "uflow_status": "native_adapter_sampled_loading_passed_catalog_scan_pending_normalization_deferred",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/*/*"
+      ],
+      "exclude_patterns": [],
+      "matched_directory_count": 50,
+      "pattern_directory_counts": [
+        50
+      ],
+      "unmatched_patterns": [],
+      "directory_examples": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseToasterOvenDoor"
+      ],
+      "total_episodes": null,
+      "total_timesteps": null,
+      "duration_hours": null,
+      "effective_training_windows": null,
+      "mobile": false,
+      "representative_pack": {
+        "path": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+        "scope": "one_pack_index_only_no_image_or_action_decode",
+        "components_present": [
+          "index",
+          "meta",
+          "image",
+          "depth"
+        ],
+        "index_records_excluding_len": 502,
+        "declared_length": 502,
+        "sample_key": "0",
+        "sample_fields": [
+          "atomic_or_composite",
+          "data_type",
+          "date",
+          "embodiment",
+          "episode_index",
+          "error",
+          "if_mimicgen",
+          "if_mobile",
+          "mg_variant",
+          "num_steps",
+          "pretrain_or_target",
+          "simulation",
+          "split",
+          "task_name",
+          "trajectory_id",
+          "user",
+          "uuid"
+        ],
+        "sample_record": {
+          "uuid": "target_atomic_CloseBlenderLid_20250822_episode_000000",
+          "task_name": "CloseBlenderLid",
+          "num_steps": 361,
+          "error": false
+        },
+        "state": "index_opened_readonly"
+      }
+    }
+  }
+}

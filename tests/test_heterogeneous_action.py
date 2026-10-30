@@ -21,6 +21,9 @@ def cfg():
     return SimpleNamespace(action_mode="heterogeneous", action_dim=4, action_fields=FIELDS,
         action_layouts=LAYOUTS, action_horizon=3, image_space="siglip2", text_canvas=6,
         noise_scale=1., text_noise_scale=2., action_noise_scale=1., lambda_img=1., lambda_txt=.25,
+        t_lognorm_mu=0., t_lognorm_sigma=1., t_shift=8.485,
+        text_t_mu=-1.5, text_t_sigma=.8, text_t_shift=1.,
+        action_t_mu=0., action_t_sigma=1., action_t_shift=1.,
         lambda_action=1., vla_tasks={"action_policy": 1.}, num_workers=0, prefetch=2,
         seed=1, micro_batch_size=2)
 
@@ -29,11 +32,11 @@ def tiny(mode="continuous"):
     return MMRiT(MMRiTConfig(image_latent_dim=8, image_grid=2, text_dim=8, text_bottleneck_dim=4,
         hidden_size=16, depth=1, text_preamble_depth=1, num_heads=2, head_dim=8, time_tokens=1,
         action_dim=4, action_mode="heterogeneous", action_fields=FIELDS, action_layouts=LAYOUTS,
-        action_adapter=mode))
+        action_adapter=mode, num_objectives=len(TASKS)))
 
 
 def enc():
-    from tests.test_vla import batch
+    from tests.helpers.vla import batch
     out = batch()
     out["A"] = torch.rand(2, 3, 4)
     out["valid"]["A"] = torch.ones(2, 3, dtype=torch.bool)
@@ -169,7 +172,7 @@ class HeterogeneousActionTest(unittest.TestCase):
                 TrainConfig(run_name="bad", train_manifests=[], train_manifest_counts=[], **kwargs)
 
     def test_explicit_backbone_migration(self):
-        from juice.train.trainer import load_backbone_weights
+        from juice.train.checkpoint import load_backbone_weights
         source_cfg = tiny().cfg.to_dict()
         source_cfg.update(action_mode="fixed", action_fields=[], action_layouts={}, action_dim=2)
         source = MMRiT(MMRiTConfig(**source_cfg))

@@ -105,6 +105,10 @@ def archive_filter(member, destination, source):
         raise ValueError(f"unsafe archive path: {member.name!r}")
     if relative.parts[0] != source or relative.name == MARKER:
         raise ValueError(f"unexpected archive path for {source}: {member.name!r}")
+    if (source == "chartqa" and member.issym() and member.name == "chartqa/train/images"
+            and member.linkname == "/mnt/disks/storage/data/finetune_data/chartqa/train/png"):
+        log(f"SKIP_UNUSED_SYMLINK {member.name}: {member.linkname}")
+        return None
     if not (member.isfile() or member.isdir()):
         raise ValueError(f"links and special files are not accepted: {member.name!r}")
     return tarfile.data_filter(member, destination)
@@ -223,11 +227,57 @@ def process_file(entry, root, status, extraction_executor):
         return False
 
 
+def retry_extraction(root, source):
+    if source not in SOURCES:
+        raise ValueError(f"unexpected extraction source: {source!r}")
+    filename = f"{source}.tar.gz"
+    with (root / f"retry-{source}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"another retry already holds the {source} lock")
+        manifest = json.loads((root / "download_manifest.json").read_text())
+        status = json.loads((root / "download_status.json").read_text())
+        for payload in (manifest, status):
+            if payload.get("repo_id") != REPO_ID or payload.get("revision") != REVISION:
+                raise ValueError("retry requires the pinned dataset manifest and status")
+        if status["files"][filename]["state"] != "failed":
+            raise ValueError(f"retry only accepts failed archives, not queued or active work: {filename}")
+        entry = next(entry for entry in manifest["files"] if entry["filename"] == filename)
+        archive_path = root / filename
+        if archive_path.is_symlink() or archive_path.resolve() != archive_path:
+            raise ValueError(f"unexpected local archive path: {archive_path}")
+        report = {"repo_id": REPO_ID, "revision": REVISION, **entry,
+                  "pid": os.getpid(), "hostname": socket.gethostname(), "started_at": timestamp(),
+                  "original_error": status["files"][filename].get("error")}
+
+        def progress(**fields):
+            report.update(fields, updated_at=timestamp())
+            write_json(root / f"retry-{source}.json", report)
+
+        try:
+            progress(state="verifying")
+            log(f"RETRY_EXTRACT {filename}: using local archive; aggregate status is left untouched")
+            verify_file(archive_path, entry)
+            progress(sha256_verified_at=timestamp())
+            log(f"SHA256_OK {filename}")
+            result = extract_archive(archive_path, root, entry, progress)
+            progress(state="complete", **result, error=None)
+            log(f"EXTRACTED {filename}: {result['extracted_files']} files, {result['extracted_bytes']} bytes")
+            return 0
+        except Exception as error:
+            progress(state="failed", error=f"{type(error).__name__}: {str(error)[:1000]}")
+            log(f"FAILED {filename}: {type(error).__name__}: {str(error)[:300]}")
+            return 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--workers", type=int, choices=range(1, 9), default=4)
     parser.add_argument("--extract-workers", type=int, choices=range(1, 5), default=2)
+    parser.add_argument("--retry-extract", choices=SOURCES,
+                        help="retry one failed local archive offline, writing a separate retry status")
     args = parser.parse_args(argv)
     root = validate_root(args.root)
     root.mkdir(parents=True, exist_ok=True)
@@ -235,6 +285,8 @@ def main(argv=None):
         if directory.is_symlink() or not directory.resolve().is_relative_to(root):
             raise ValueError(f"unsafe output directory: {directory}")
         directory.mkdir(exist_ok=True)
+    if args.retry_extract:
+        return retry_extraction(root, args.retry_extract)
     with (root / "download.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

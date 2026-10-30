@@ -1,0 +1,188 @@
+{
+  "generated_at": "2026-10-29T13:31:03.535563+08:00",
+  "source": "abc130k",
+  "split": "train",
+  "episode_id": "roll_the_towels_episode_0d61971e-36aa-414e-801b-470b80e14efe",
+  "source_pack": "/horizon-bucket/robot_lab/users/zhengmao.sun-labs/datasets/ABC_130k/train/roll_the_towels/chunk_000",
+  "task": "roll_the_towels",
+  "instruction": "roll the towels",
+  "retained_steps": 4641,
+  "anchor_step": 300,
+  "horizon": 16,
+  "future_step": 316,
+  "terminal_step": 4640,
+  "camera": "top",
+  "image_size": 224,
+  "segment": {
+    "start_step": 179,
+    "end_step_exclusive": 597,
+    "language": "en",
+    "text": "Flatten the green-and-white striped towel on the worktable.",
+    "origin": "/horizon-bucket/robot_lab/users/tingyang.xiao/wam_annotation/abc_130k/roll_the_towels/chunk_000/episode_0d61971e-36aa-414e-801b-470b80e14efe/episode_annotation.json"
+  },
+  "normalization": {
+    "mode": "hwm_affine",
+    "provenance": {
+      "repository": "hwm",
+      "commit": "6330da1f47b7521aab7cad7d24a9a5c22c6a8801",
+      "config": "starVLA/config/holobrain_data_configs/config_abc130k_dataset.py",
+      "setting": "abc130k_dual_arm",
+      "normalization_method": "min_max",
+      "formula": "(action - shift) / scale; no clipping"
+    },
+    "fields": [
+      "left_joint_1",
+      "left_joint_2",
+      "left_joint_3",
+      "left_joint_4",
+      "left_joint_5",
+      "left_joint_6",
+      "left_gripper",
+      "right_joint_1",
+      "right_joint_2",
+      "right_joint_3",
+      "right_joint_4",
+      "right_joint_5",
+      "right_joint_6",
+      "right_gripper"
+    ],
+    "semantics": "absolute_observed_joint_target_with_master_gripper",
+    "scale": [
+      0.352101557,
+      0.475206616,
+      0.476462012,
+      0.536535479,
+      0.421533844,
+      0.523023279,
+      0.406151585,
+      0.368711112,
+      0.450517247,
+      0.47929804,
+      0.506920394,
+      0.433787882,
+      0.516657226,
+      0.37853317
+    ],
+    "shift": [
+      -0.456893168,
+      1.345365714,
+      1.053014417,
+      -0.231537762,
+      0.137028558,
+      -0.413514429,
+      0.460548091,
+      0.511299894,
+      1.446781509,
+      1.138074794,
+      -0.265883101,
+      -0.122359766,
+      0.309457587,
+      0.413475551
+    ]
+  },
+  "action_fields_native": [
+    "left_joint_1",
+    "left_joint_2",
+    "left_joint_3",
+    "left_joint_4",
+    "left_joint_5",
+    "left_joint_6",
+    "left_gripper",
+    "right_joint_1",
+    "right_joint_2",
+    "right_joint_3",
+    "right_joint_4",
+    "right_joint_5",
+    "right_joint_6",
+    "right_gripper"
+  ],
+  "native_action_shape": [
+    16,
+    14
+  ],
+  "model_action_shape": [
+    16,
+    32
+  ],
+  "action_semantics": "absolute_observed_joint_target_with_master_gripper",
+  "action_alignment": "destination steps t+1 through t+H",
+  "padding": {
+    "columns": [
+      14,
+      32
+    ],
+    "value": 0,
+    "supervised_for_action_targets": true
+  },
+  "action_mask": "one boolean per horizon step; applies to all 32 dimensions including padded zeros",
+  "text_canvas": 128,
+  "task_config_signature_sha256": "82a38693e93082cc84ad3c57b6bbd9c4081d6b92152b3ab89cd5f216ae91dab2",
+  "scope": "seven raw-media examples before frozen encoders; not full-data training or a feature cache",
+  "model_training_run": false,
+  "samples": [
+    {
+      "task": "action_policy",
+      "sample": "action_policy/sample.json",
+      "target_modalities": [
+        "A"
+      ]
+    },
+    {
+      "task": "goal_prediction",
+      "sample": "goal_prediction/sample.json",
+      "target_modalities": [
+        "V"
+      ]
+    },
+    {
+      "task": "world_model",
+      "sample": "world_model/sample.json",
+      "target_modalities": [
+        "V"
+      ]
+    },
+    {
+      "task": "joint_va",
+      "sample": "joint_va/sample.json",
+      "target_modalities": [
+        "V",
+        "A"
+      ]
+    },
+    {
+      "task": "joint_la",
+      "sample": "joint_la/sample.json",
+      "target_modalities": [
+        "L",
+        "A"
+      ]
+    },
+    {
+      "task": "joint_lv",
+      "sample": "joint_lv/sample.json",
+      "target_modalities": [
+        "V",
+        "L"
+      ]
+    },
+    {
+      "task": "joint_lva",
+      "sample": "joint_lva/sample.json",
+      "target_modalities": [
+        "V",
+        "L",
+        "A"
+      ]
+    }
+  ],
+  "assets_sha256": {
+    "action_model_32.npy": "0d3a3373b9106e223efed1e135520780b42343d038cce588194044efe23d7355",
+    "action_native.csv": "ea660f9ccc973f04aec19f17cfa64a2d7784fcd47d24a275e3de04c2ea2cda7f",
+    "action_native.npy": "ce504db1e5011323b23c1dd9eaa009515e3e28326118f182021db5b69f36019b",
+    "action_native_mask.npy": "b28683a1fe71b4b74dfa391fe54d69756e9b3c53287a7cf4f7bd5426c30d0c89",
+    "action_step_mask.npy": "8098cc0895c8895beb963717d663fef3b48b889d232581cc697b5397bb5c6077",
+    "vision_step_000300.png": "68275848cd69be79f06f5098ec88a79baf325f36821b484c351a65dbdb1e8c8e",
+    "vision_step_000316.png": "ea1e13c6e30de3eb3f9270831c2b0cf9e6592742cb07017b17af0bbc143828b9",
+    "vision_step_004640.png": "567c754f13312b8f6b6e0046396fd3a0e5564982fa817dadb9fba9a407e67f21"
+  }
+}

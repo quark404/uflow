@@ -95,7 +95,7 @@ REPLICAS = {
     "sft_capd_blip3o60k_x4": ("sft_capd_blip3o60k", 4),
     "sft_capd_dalle3_x4": ("sft_capd_dalle3", 4),
 }
-# Planning task shards (docs/PLANNING.md): manifest -> (option, pattern under that folder).
+# Planning task shards (docs/EVALUATION.md): manifest -> (option, pattern under that folder).
 PLANNING = {"jmaze_multi_train": ("jmaze", "shards/train/jmaze_train_*.tar"),
             "vsp_train": ("vsp", "shards/train/vsp_train_*.tar")}
 

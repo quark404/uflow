@@ -1,0 +1,12 @@
+torch==2.8.0+cu128
+torchvision==0.23.0+cu128
+nvidia-nccl-cu12==2.27.3
+transformers==5.13.1
+tokenizers==0.22.2
+huggingface_hub==1.33.0
+safetensors==0.8.0
+numpy==1.26.4
+pillow==11.3.0
+pyyaml==6.0.3
+webdataset==0.2.111
+lmdb==2.3.0

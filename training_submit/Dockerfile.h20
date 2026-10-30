@@ -1,0 +1,12 @@
+FROM docker.hobot.cc/imagesys/robotlab-mani@sha256:441527719f3ef8a4be6aa0c452710a110b1f7a9f7a943daae77362e412b38146
+
+ENV PYTHONUSERBASE=/opt/uflow-runtime \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/opt/uflow-runtime/lib/python3.10/site-packages \
+    PATH=/opt/uflow-runtime/bin:${PATH}
+
+WORKDIR /opt/uflow-build
+COPY pyproject.toml ./
+COPY training_submit/install_runtime.py training_submit/constraints-h20.txt ./training_submit/
+RUN JUICE_CLUSTER_IO_CONFIRMED=1 WORKING_PATH=/opt/uflow-build python training_submit/install_runtime.py
+WORKDIR /

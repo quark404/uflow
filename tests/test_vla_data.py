@@ -5,16 +5,12 @@ from types import SimpleNamespace
 import torch
 from juice.action import ActionNormalizer
 from juice.train.vla_data import prepare_record, make_vla_loader
+from tests.helpers.vla import record
 
 
 def config():
     return SimpleNamespace(image_space="siglip2", text_canvas=8, action_dim=3, action_horizon=4,
         seed=1, micro_batch_size=1, num_workers=0, prefetch=2)
-
-
-def record():
-    return {"current_vision": torch.zeros(256, 1152), "instruction": torch.zeros(8, 512),
-        "instruction_mask": torch.tensor([1, 1, 0, 0, 0, 0, 0, 0]), "action": torch.zeros(4, 3)}
 
 
 class VLADataTest(unittest.TestCase):

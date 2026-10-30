@@ -62,6 +62,8 @@ class MMRiTConfig:
     action_representation: str = "continuous"
     action_codec: dict = field(default_factory=dict)  # frozen codec fingerprint and interface
     action_mode: str = "fixed"
+    action_normalization: str = "bounded"
+    num_objectives: int = 12
     action_fields: list[str] = field(default_factory=list)
     action_layouts: dict[str, list[str]] = field(default_factory=dict)
 
@@ -311,7 +313,7 @@ class MMRiT(nn.Module):
             if cfg.action_representation == "x_tokenizer":
                 self.codec_mask_projection = nn.Linear(cfg.action_codec["raw_dim"], h, bias=False)
                 self.codec_robot_embedding = nn.Embedding(cfg.action_codec["max_robot_types"], h)
-            self.objective_embed = nn.Embedding(12, h)
+            self.objective_embed = nn.Embedding(cfg.num_objectives, h)
             self.visual_role = nn.Embedding(2, h)
             self.language_role = nn.Embedding(2, h)
             self.act_t_embed = TimestepEmbedder(h)

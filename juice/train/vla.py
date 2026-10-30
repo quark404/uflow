@@ -5,6 +5,7 @@ Actions always use normalized physical coordinates; adapters live inside MMRiT.
 """
 import math
 import torch
+import torch.distributed as dist
 from juice.train.loss import T_EPS, sample_time
 
 # (extra clean target groups, generated groups, use instruction)
@@ -21,6 +22,7 @@ TASKS = {
     "joint_la": ("", "LA", True),
     "joint_lv": ("", "LV", True),
     "joint_lva": ("", "VLA", True),
+    "vqa_answer": ("", "L", True),
 }
 
 
@@ -31,7 +33,32 @@ def validate_tasks(tasks):
         raise ValueError(f"unknown VLA tasks: {set(tasks) - TASKS.keys()}")
 
 
-def vla_flow_loss(model, enc, cfg):
+def active_target_masks(enc, objective):
+    goal_rows = (objective == list(TASKS).index("goal_prediction")) | (objective == list(TASKS).index("goal_conditioned_action"))
+    understanding = objective == list(TASKS).index("task_understanding")
+    masks = {}
+    for modality in "VLA":
+        target = torch.tensor([modality in definition[1] for definition in TASKS.values()], device=objective.device)[objective, None]
+        valid = enc["valid"][modality].bool() & enc["present"][modality][:, None]
+        if modality == "V":
+            valid = torch.where(goal_rows[:, None], enc["goal_valid"], valid)
+        if modality == "L":
+            valid = torch.where(understanding[:, None], enc["instruction_mask"], valid)
+        masks[modality] = target & valid
+    return masks
+
+
+def vla_target_counts(enc, cfg):
+    if "task_ids" not in enc:
+        raise ValueError("window normalization requires explicit task_ids before forward")
+    active = active_target_masks(enc, enc["task_ids"])
+    counts = [active[modality].sum() for modality in "VLA"]
+    if cfg.action_mode == "heterogeneous":
+        counts[2] = (enc["action_dim_mask"] & active["A"][..., None]).any(-1).any(-1).sum()
+    return torch.stack(counts).float()
+
+
+def vla_flow_loss(model, enc, cfg, *, loss_normalization=None):
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     action_kwargs = {}
@@ -51,7 +78,13 @@ def vla_flow_loss(model, enc, cfg):
         return enc["present"][modality]
     eligible = torch.stack([torch.stack([available(t, m) for m in set(TASKS[t][0] + TASKS[t][1])]).all(0)
                             for t in tasks], 1)
-    weights = torch.tensor(list(cfg.vla_tasks.values()), device=device)[None] * eligible
+    if "task_ids" in enc:
+        requested = enc["task_ids"]
+        if requested.shape != (b,) or requested.dtype != torch.long:
+            raise ValueError("explicit trajectory task_ids must be long [B]")
+        configured = torch.tensor([list(TASKS).index(task) for task in tasks], device=device)
+        eligible &= requested[:, None] == configured[None]
+    weights = torch.tensor(list(cfg.vla_tasks.values()), device=device, dtype=torch.float32)[None] * eligible
     if bool((weights.sum(1) == 0).any()):
         raise ValueError("sample has no eligible configured task; supply required target groups or change task mixture")
     choices = torch.multinomial(weights, 1).squeeze(1)
@@ -60,7 +93,13 @@ def vla_flow_loss(model, enc, cfg):
     understanding = torch.tensor([t == "task_understanding" for t in tasks], device=device)[choices]
     states["V"] = torch.where(goal_rows[:, None, None], enc["goal_vision"].float(), states["V"])
     states["L"] = torch.where(understanding[:, None, None], enc["instruction"].float(), states["L"])
-    times, noisy, visible, active = {}, {}, {}, {}
+    time_parameters = {
+        "V": (cfg.t_lognorm_mu, cfg.t_lognorm_sigma, cfg.t_shift),
+        "L": (cfg.text_t_mu, cfg.text_t_sigma, cfg.text_t_shift),
+        "A": (cfg.action_t_mu, cfg.action_t_sigma, cfg.action_t_shift),
+    }
+    times, noisy, visible = {}, {}, {}
+    active = active_target_masks(enc, objective)
     for m, x in states.items():
         target = torch.tensor([m in TASKS[t][1] for t in tasks], device=device)[choices, None]
         condition = torch.tensor([m in TASKS[t][0] for t in tasks], device=device)[choices, None]
@@ -69,10 +108,9 @@ def vla_flow_loss(model, enc, cfg):
             valid = torch.where(goal_rows[:, None], enc["goal_valid"], valid)
         if m == "L":
             valid = torch.where(understanding[:, None], enc["instruction_mask"], valid)
-        active[m] = target & valid
-        t = sample_time(b, 0., 1., 1., device)[:, None].expand(x.shape[:2])
+        sampled_time = sample_time(b, *time_parameters[m], device)[:, None].expand(x.shape[:2])
         # No target length is exposed through attention or time embeddings.
-        times[m] = torch.where(target, t, torch.ones_like(t))
+        times[m] = torch.where(target, sampled_time, torch.ones_like(sampled_time))
         visible[m] = (condition & valid) | target.expand_as(valid)
         scale = {"V": cfg.noise_scale, "L": cfg.text_noise_scale, "A": cfg.action_noise_scale}[m]
         z = times[m][..., None] * x + (1 - times[m][..., None]) * torch.randn_like(x) * scale
@@ -86,7 +124,7 @@ def vla_flow_loss(model, enc, cfg):
         action=noisy["A"], t_action=times["A"], image_key_mask=visible["V"], action_key_mask=visible["A"],
         image_condition=enc["current_vision"], language_condition=enc["instruction"],
         image_condition_mask=enc["current_vision_mask"], language_condition_mask=instruction_mask, objective=objective, **action_kwargs)
-    loss, metrics = 0., {}
+    metrics, numerators, denominators, diagnostics = {}, [], [], {}
     for m, pred in zip("VLA", prediction):
         delta = (pred - states[m]) / (1 - times[m][..., None]).clamp_min(T_EPS)
         weight = active[m].float()
@@ -94,16 +132,66 @@ def vla_flow_loss(model, enc, cfg):
             elements = dim_mask & active[m][..., None]
             error = torch.where(elements, delta, torch.zeros_like(delta)).square()
             counts = elements.sum((1, 2))
-            per_row = error.sum((1, 2)) / counts.clamp_min(1)
-            value = per_row.sum() / (counts > 0).sum().clamp_min(1)
+            row_sums = error.sum((1, 2)) / counts.clamp_min(1)
+            row_counts = (counts > 0).float()
             metrics["active_A_elements"] = counts.sum().detach()
         else:
             error = delta.square().mean(-1)
-            value = (error * weight).sum() / weight.sum().clamp_min(1)
-        loss = loss + {"V": cfg.lambda_img, "L": cfg.lambda_txt, "A": cfg.lambda_action}[m] * value
-        metrics[f"loss_{m}"] = value.detach()
+            row_sums = (error * weight).sum(-1)
+            row_counts = weight.sum(-1)
+        numerators.append(row_sums.sum())
+        denominators.append(row_counts.sum())
         metrics[f"active_{m}"] = weight.sum().detach()
+        diagnostics[f"loss_target_{m}"] = (row_sums.sum().detach(), row_counts.sum())
+        diagnostics[f"time_{m}"] = ((times[m] * weight).sum().detach(), weight.sum())
+        for task_index, task_name in enumerate(tasks):
+            selected_rows = choices == task_index
+            diagnostics[f"loss_task_{task_name}_{m}"] = (
+                (row_sums.detach() * selected_rows).sum(), (row_counts * selected_rows).sum())
+        if m == "A" and getattr(cfg, "action_mode", "fixed") == "padded":
+            native_fields = torch.arange(pred.shape[-1], device=device)[None, None, :] < enc["action_native_dims"][:, None, None]
+            for label, fields in (("native", native_fields), ("padding", ~native_fields)):
+                selected_elements = active[m][..., None] & fields
+                diagnostics[f"loss_A_{label}"] = (
+                    (delta.detach().square() * selected_elements).sum(), selected_elements.sum())
+    local_sums = torch.stack(numerators)
+    totals = torch.stack((torch.stack([*local_sums.detach().unbind(), *[pair[0] for pair in diagnostics.values()]]),
+                          torch.stack([*denominators, *[pair[1] for pair in diagnostics.values()]])))
+    world = 1
+    if getattr(cfg, "mixed_training", False) and dist.is_initialized():
+        world = dist.get_world_size()
+        dist.all_reduce(totals)
+    scales = local_sums.new_tensor([cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action])
+    if loss_normalization is None:
+        loss = (scales * local_sums * world / totals[1, :3].clamp_min(1)).sum()
+        reported = totals[0, :3] / totals[1, :3].clamp_min(1)
+    else:
+        loss = (scales * local_sums * loss_normalization).sum()
+        reported = totals[0, :3] * loss_normalization / world
+    for modality, value in zip("VLA", reported):
+        metrics[f"loss_{modality}"] = value
+    for modality, value in zip("VLA", scales * reported):
+        metrics[f"weighted_loss_{modality}"] = value
+    for index, name in enumerate(diagnostics, start=3):
+        metrics[f"diag_sum_{name}"] = totals[0, index]
+        metrics[f"diag_count_{name}"] = totals[1, index]
     for i, task in enumerate(tasks):
         metrics[f"rows_{task}"] = (choices == i).sum().detach()
-    metrics["loss"] = loss.detach()
+    metrics["loss"] = (scales * reported).sum()
     return loss, metrics
+
+
+def summarize_vla_metrics(values, cfg):
+    """Reduce additive diagnostics over the logged optimizer step, not zero-filled means."""
+    result = {name: value for name, value in values.items() if not name.startswith(("diag_sum_", "diag_count_"))}
+    for name, numerator in values.items():
+        if name.startswith("diag_sum_"):
+            label = name.removeprefix("diag_sum_")
+            denominator = values[f"diag_count_{label}"]
+            result[label] = numerator / denominator if denominator else 0.
+    scales = {"V": cfg.lambda_img, "L": cfg.lambda_txt, "A": cfg.lambda_action}
+    for task_name in cfg.vla_tasks:
+        labels = {modality: f"loss_task_{task_name}_{modality}" for modality in "VLA"}
+        if all(label in result for label in labels.values()):
+            result[f"loss_task_{task_name}"] = sum(scales[modality] * result[label] for modality, label in labels.items())
+    return result

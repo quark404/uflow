@@ -15,8 +15,7 @@ from __future__ import annotations
 
 import argparse
 
-import yaml
-
+from juice.train.cli import parse_config_overrides
 from juice.train.text_head import TextHeadConfig, train_text_head
 
 
@@ -29,12 +28,7 @@ def main() -> None:
     ap.add_argument("--max-steps", type=int, default=None, help="stop each stage after this many steps (for tests)")
     args = ap.parse_args()
 
-    overrides = {}
-    for item in args.set:
-        key, sep, value = item.partition("=")
-        if not sep:
-            raise SystemExit(f"--set needs KEY=VALUE, got {item!r}")
-        overrides[key] = yaml.safe_load(value)
+    overrides = parse_config_overrides(args.set)
     if args.init_from is not None:
         overrides["init_from"] = args.init_from
     train_text_head(TextHeadConfig.from_yaml(args.config, **overrides), device=args.device, max_steps=args.max_steps)

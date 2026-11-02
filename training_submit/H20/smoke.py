@@ -131,7 +131,7 @@ def main() -> None:
     rank = cluster_rank(os.environ, args.world_size)
     config_path = smoke_config_path(args.world_size, args.profile)
     args.run_name = args.run_name or config_path.stem
-    code_root = Path(__file__).resolve().parents[1]
+    code_root = Path(__file__).resolve().parents[2]
     if Path(os.environ['WORKING_PATH']).resolve() != code_root:
         raise ValueError('WORKING_PATH must be the uploaded JUICE repository root.')
     if not args.run_name or args.run_name in ('.', '..') or Path(args.run_name).name != args.run_name:

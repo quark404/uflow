@@ -2,19 +2,24 @@
 
 日常入口见 [数据导航](../data/README.md)，代码分层见 [技术路线](../TECHNICAL_ROADMAP.md)。本页只规定“新增数据如何接入”，不维护下载流水账、旧论文数据量或训练版本。
 
-## 三种读取路径
+## 读取路径
 
 | 输入 | 当前接口 | 注意事项 |
 |---|---|---|
 | 单图 VQA LMDB | `train_datasets` → `catalog.py` → `adapters/lmdb_vqa.py` | 完成标记、只读读取、一图多问；混训只接受 single-image train 来源 |
+| InfoVQA / SAT 实体分区 | `lmdb_vqa` → 同一个标准LMDB读取器 | 按原始图片数分库；当前只放行单图，多图原样保留且不拼图训练 |
+| Cambrian实体分片 | `lmdb_vqa`＋`storage_layout: sharded_v1` → 同一个标准LMDB读取器 | 每片保留四库；清单校验全部分片及数量，按合并图像索引采样；一个逻辑来源，不给每片独立来源权重 |
+| 自下载 Caption LMDB | `train_datasets` → `lmdb_caption` → 共用 LMDB reader | 读取纯描述，不拼接 QA 提示；标记必须为 caption，不自动进入 VQA＋轨迹配方 |
 | 原图与标注 | `train_datasets` → 来源 adapter | 统一图文记录，图像按需读取；保留 QA 监督元数据 |
 | 已有 WebDataset tar | `train_manifests` → `juice/train/data.py` | 独立图文读取路径；目前不能与 `train_datasets` 同次混合 |
 
 原始轨迹不是将每帧额外导出成图文文件，而是通过 Episode reader 和任务生成器接入。详见 [轨迹数据层](../data/trajectory_datasets/README.md) 和 [任务层](../data/trajectory_tasks/README.md)。
 
+**Bucket 只读适配、不复制或重新转换。** LMDB 补处理仅限我们自己下载在 JFS 的数据；缺少自下载图片时记录等待，不借用 bucket 图像补齐。Caption 转换与独立来源表见 [自下载数据处理](../data/juice_pretrain_vqa/README.md#caption-补处理)。
+
 ## VQA 接入
 
-1. 在 `data/dataset_info.json` 登记唯一来源名、adapter、root、split 和格式；路径统一在这里维护。
+1. 在 `data/dataset_info.json` 登记唯一来源名、adapter、root、split 和格式；集合来源改用manifest路径及其SHA256。路径统一在这里维护，候选保持not_selected，选入训练须显式批准。
 2. LMDB 由 `index/meta/labels/image` 四库组成。来源需有匹配的 `COMPLETED.json`；一图一个 episode，全部 QA 在 timestep 0，图片编码字节只存一份。
 3. 同图不同问题是不同 QA；不得按图片路径去重后只留下一个问题。保留来源 ID、问题、答案与监督边界。
 4. 按实际训练 tokenizer 做语言、unknown token 和长度检查；原始标注量、落盘 QA 数、过滤后样本数分别统计。

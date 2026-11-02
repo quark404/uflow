@@ -158,6 +158,55 @@ class MixedTrainingTest(MixedDataTestCase):
             check_action_checkpoint(older, restored["architecture"])
         load_backbone_weights(clone, MMRiT(older).state_dict())
 
+    def test_sat_infovqa_and_legacy_vqa_share_loader_and_adamw(self):
+        from data.image_text_lmdb.repack import Package
+        from tests.helpers.image_text_lmdb import ImageTextFixture
+
+        fixture = ImageTextFixture(self.root)
+        with mock.patch("data.image_text_lmdb.plan.ALLOWED_ROOT", self.root):
+            package = Package(self.root / "physical")
+            package.add_member(fixture.shard("sat-input", "sat", [
+                {"question": "Color?", "answers": ["red", "blue"], "correct_answer": "red"}]), "sat")
+            package.add_member(fixture.shard("info-input", "infovqa", [
+                {"question": "Color?", "answers": ["red", "scarlet"]}]), "infovqa")
+            report = package.finish()
+        sources = {"fixture": self.vqa_fixture.spec}
+        sources.update({part["spec"]["source"]: dict(part["spec"], usage="train")
+                        for part in report["partitions"]})
+        catalog = self.root / "combined.json"
+        catalog.write_text(json.dumps({"version": 1, "datasets": sources}))
+        cfg = replace(self.cfg, dataset_info_path=str(catalog), train_datasets=list(sources),
+                      train_dataset_samples=[4, 1, 1], vqa_source_weights=[1., 1., 1.])
+        model = build_model(cfg)
+        initial = {name: parameter.detach().clone() for name, parameter in model.named_parameters()}
+        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-5)
+        iterator = iter(make_vla_loader(cfg, 0, 1, tokenizer=self.text_encoder.tokenizer))
+        self.addCleanup(iterator.close)
+        seen = set()
+        for step in range(8):
+            batches = [next(iterator) for _ in range(cfg.grad_accum_steps)]
+            self.assertEqual([batch["domain"] for batch in batches], ["vqa", "trajectory"])
+            seen.update(item["source"] for item in batches[0]["items"])
+            optimizer.zero_grad(set_to_none=True)
+            window = prepare_mixed_window(batches, cfg, self.text_encoder.tokenizer, "cpu")
+            for batch, (prepared, normalization) in zip(batches, window):
+                encoded = encode_prepared_trajectory_batch(
+                    prepared, "cpu", self.image_encoder, self.text_encoder)
+                loss, metrics = vla_flow_loss(model, encoded, cfg, loss_normalization=normalization)
+                self.assertTrue(torch.isfinite(loss))
+                if batch["domain"] == "vqa":
+                    self.assertEqual(float(metrics["active_A"]), 0)
+                    self.assertEqual(float(metrics["active_V"]), 0)
+                    self.assertEqual(encoded["action_native_dims"].tolist(), [0, 0])
+                (loss / cfg.grad_accum_steps).backward()
+            self.assertTrue(all(parameter.grad is not None and torch.isfinite(parameter.grad).all()
+                                for parameter in model.parameters()))
+            optimizer.step()
+        self.assertEqual(seen, set(sources))
+        self.assertTrue(optimizer.state)
+        self.assertTrue(any(not torch.equal(initial[name], parameter)
+                            for name, parameter in model.named_parameters()))
+
     def test_vqa_candidate_filter_matches_runtime_text_policy(self):
         from juice.data.catalog import load_image_captions
 

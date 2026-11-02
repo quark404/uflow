@@ -12,7 +12,6 @@ import io
 import json
 import os
 from pathlib import Path, PurePosixPath
-import pickle
 import re
 import shutil
 import socket
@@ -20,12 +19,12 @@ import sqlite3
 import tarfile
 import tempfile
 
-import lmdb
 from PIL import Image
 
 from juice.data.adapters.cambrian_vqa import IMAGE_TAG, PROBE_HASHES, SHORT_CUE, normalized_row
 from juice.data.adapters.lmdb_vqa import COMPONENTS, checked_source, read_episode
 from juice.data.lmdb_reader import ImageReader
+from juice.data.lmdb_writer import Writer
 
 
 VERSION = 2
@@ -306,35 +305,6 @@ class HashingReader:
         payload = self.stream.read(size)
         self.digest.update(payload)
         return payload
-
-
-class Writer:
-    def __init__(self, directory):
-        self.environments, self.transactions = {}, {}
-        for component in COMPONENTS:
-            location = directory / component
-            location.mkdir(parents=True)
-            self.environments[component] = lmdb.open(str(location), map_size=1 << 40, subdir=True)
-        self.begin()
-
-    def begin(self):
-        self.transactions = {name: environment.begin(write=True) for name, environment in self.environments.items()}
-
-    def put(self, component, key, value):
-        if not self.transactions[component].put(key.encode(), pickle.dumps(value, protocol=4), overwrite=False):
-            raise ValueError(f"duplicate output key: {component}/{key}")
-
-    def commit(self):
-        for transaction in self.transactions.values():
-            transaction.commit()
-        self.transactions.clear()
-        self.begin()
-
-    def close(self):
-        for transaction in self.transactions.values():
-            transaction.abort()
-        for environment in self.environments.values():
-            environment.close()
 
 
 def specification(output, source):

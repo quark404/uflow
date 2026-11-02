@@ -10,3 +10,5 @@ pillow==11.3.0
 pyyaml==6.0.3
 webdataset==0.2.111
 lmdb==2.3.0
+tomli==2.2.1
+requests==2.34.2

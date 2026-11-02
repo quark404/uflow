@@ -1,0 +1,7 @@
+version: 1
+episode_config: ../trajectory_datasets/abc130k.yaml
+cache_episodes: 2
+image_size: 224
+cameras: [top]
+tasks:
+  - {name: world_model_no_language, horizon: 16, anchor_stride: 1, tail: drop}

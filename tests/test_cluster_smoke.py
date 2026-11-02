@@ -15,8 +15,8 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from training_submit.smoke import check_log, cluster_rank, main, outside_bucket, prepare_environment, smoke_config_path, train_and_resume
-from training_submit.install_runtime import main as install_runtime_main, runtime_requirements, runtime_versions
+from training_submit.H20.smoke import check_log, cluster_rank, main, outside_bucket, prepare_environment, smoke_config_path, train_and_resume
+from training_submit.H20.install_runtime import bootstrap_runtime, main as install_runtime_main, runtime_requirements, runtime_versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -149,32 +149,63 @@ class ClusterSmokeTests(unittest.TestCase):
                 self.assertEqual(cfg[key], original[key], key)
 
     def test_four_gpu_submission_uses_langfang_queue(self):
-        spec = json.loads((ROOT / 'training_submit/submit_cfg_smoke_4gpu.json').read_text())
+        spec = json.loads((ROOT / 'training_submit/H20/submit_cfg_smoke_4gpu.json').read_text())
         self.assertEqual((spec['num_workers'], spec['gpu_per_worker']), (1, 4))
         self.assertEqual(spec['queue_name'], 'project-h20-robot-lab-acloud-langfang')
         self.assertEqual(spec['project_id'], 'horizon-labs')
-        self.assertEqual(spec['python_executable'], 'training_submit/smoke.py --world-size 4')
+        self.assertEqual(spec['python_executable'], 'training_submit/H20/smoke.py --world-size 4')
         self.assertEqual(spec['python_launcher'], 'torchrun')
         self.assertFalse(spec['execute'])
         self.assertEqual(spec['env']['JUICE_CLUSTER_IO_CONFIRMED'], '0')
         self.assertEqual(spec['wall_time'], 60)
         self.assertEqual(spec['max_retries'], 0)
         self.assertIsNone(spec['output_bucket'])
-        original = json.loads((ROOT / 'training_submit/submit_cfg_smoke_8gpu.json').read_text())
+        original = json.loads((ROOT / 'training_submit/H20/submit_cfg_smoke_8gpu.json').read_text())
         self.assertEqual(spec['to_upload'], original['to_upload'])
-        self.assertTrue((ROOT / 'training_submit/smoke.py').is_file())
+        self.assertTrue((ROOT / 'training_submit/H20/smoke.py').is_file())
 
-    def test_h20_templates_share_the_pinned_base_image(self):
-        specifications = [json.loads(path.read_text()) for path in (ROOT / 'training_submit').glob('submit_cfg_*.json')]
-        self.assertEqual(len(specifications), 3)
+    def test_h20_assets_and_template_entrypoints_are_platform_scoped(self):
+        platform = ROOT / 'training_submit' / 'H20'
+        for filename in ('mixed_h20.py', 'smoke.py', 'install_runtime.py', 'job_storage.py',
+                         'Dockerfile.h20', 'constraints-h20.txt'):
+            self.assertTrue((platform / filename).is_file())
+            self.assertFalse((platform.parent / filename).exists())
+        self.assertFalse(list(platform.parent.glob('submit_cfg_*.json')))
+        for path in platform.glob('submit_cfg_*.json'):
+            specification = json.loads(path.read_text())
+            executable = specification['python_executable'].split()[0]
+            self.assertTrue((ROOT / executable).is_file())
+            self.assertEqual((ROOT / executable).parent, platform)
+
+    def test_h20_templates_share_the_published_image(self):
+        specifications = [json.loads(path.read_text()) for path in (ROOT / 'training_submit/H20').glob('submit_cfg_*.json')]
+        self.assertEqual(len(specifications), 4)
         images = {specification['docker_image'] for specification in specifications}
         self.assertEqual(len(images), 1)
         image = images.pop()
-        self.assertIn('@sha256:', image)
-        self.assertIn(image, (ROOT / 'training_submit/Dockerfile.h20').read_text())
+        self.assertEqual(image, 'docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1')
+        dockerfile = (ROOT / 'training_submit/H20/Dockerfile.h20').read_text()
+        self.assertIn('FROM docker.hobot.cc/dlp/base@sha256:', dockerfile)
         for specification in specifications:
             self.assertFalse(specification['execute'])
             self.assertEqual(specification['env']['JUICE_CLUSTER_IO_CONFIRMED'], '0')
+
+    def test_h20_dockerfile_is_context_free_and_uses_the_runtime_pins(self):
+        dockerfile = (ROOT / 'training_submit/H20/Dockerfile.h20').read_text()
+        for name, pinned in runtime_versions(ROOT / 'training_submit/H20/constraints-h20.txt').items():
+            self.assertIn(f"'{name}=={pinned}'", dockerfile)
+        self.assertNotIn('\nCOPY ', dockerfile)
+        self.assertNotIn('\nADD ', dockerfile)
+        self.assertNotIn('install_runtime.py', dockerfile)
+        self.assertIn('uflow_runtime.pth', dockerfile)
+        self.assertIn('assert torch.__version__', dockerfile)
+
+    def test_h20_dockerfile_uses_internal_pip_indexes(self):
+        dockerfile = (ROOT / 'training_submit/H20/Dockerfile.h20').read_text()
+        self.assertIn('python3 -m pip install --user --no-cache-dir', dockerfile)
+        self.assertIn('-i https://art-internal.hobot.cc/artifactory/api/pypi/pypi/simple', dockerfile)
+        self.assertIn('--extra-index-url https://art-internal.hobot.cc/artifactory/api/pypi/pytorch-virtual/simple', dockerfile)
+        self.assertNotIn('--trusted-host', dockerfile)
 
     def test_small_profile_is_explicit_and_preserves_training_flow(self):
         self.assertEqual(smoke_config_path(8, 'small'), Path('configs/base/base_vl_smoke_small_8gpu.yaml'))
@@ -222,10 +253,12 @@ class ClusterSmokeTests(unittest.TestCase):
         self.assertEqual(result['action_dim'], 0)
 
     def test_h20_submissions_share_runtime_setup(self):
-        for path in (ROOT / 'training_submit').glob('submit_cfg_*.json'):
+        for path in (ROOT / 'training_submit/H20').glob('submit_cfg_*.json'):
             spec = json.loads(path.read_text())
-            self.assertIn('export PYTHONUSERBASE="${WORKING_PATH}/.python_user"', spec['cmd'])
-            self.assertEqual(spec['cmd'][-1], 'python training_submit/install_runtime.py')
+            self.assertIn('export PYTHONUSERBASE=/opt/uflow-runtime', spec['cmd'])
+            self.assertEqual(spec['cmd'][-1], 'python3 training_submit/H20/install_runtime.py --check-only')
+            self.assertNotIn('.python_user', '\n'.join(spec['cmd']))
+            self.assertNotIn('pip install', '\n'.join(spec['cmd']))
             self.assertIn('training_submit', spec['to_upload'])
             self.assertIn('pyproject.toml', spec['to_upload'])
 
@@ -234,20 +267,20 @@ class ClusterSmokeTests(unittest.TestCase):
         self.assertIn('torch>=2.5', requirements)
         self.assertIn('webdataset>=0.2.100,<1', requirements)
         self.assertIn('transformers>=4.46,<5.14', requirements)
-        with patch.dict(os.environ, {}, clear=True), patch('training_submit.install_runtime.subprocess.run') as install:
+        with patch.dict(os.environ, {}, clear=True), patch('training_submit.H20.install_runtime.subprocess.run') as install:
             with self.assertRaisesRegex(ValueError, 'confirmed cluster job'):
                 install_runtime_main([])
             install.assert_not_called()
 
     def test_cluster_installer_refreshes_new_user_site_before_version_check(self):
         environment = {'JUICE_CLUSTER_IO_CONFIRMED': '1', 'WORKING_PATH': str(ROOT)}
-        expected = runtime_versions(ROOT / 'training_submit/constraints-h20.txt')
+        expected = runtime_versions(ROOT / 'training_submit/H20/constraints-h20.txt')
         with patch.dict(os.environ, environment, clear=True), \
-                patch('training_submit.install_runtime.subprocess.run') as install, \
-                patch('training_submit.install_runtime.site.getusersitepackages', return_value='/cluster/user-site'), \
-                patch('training_submit.install_runtime.site.addsitedir') as add_site, \
-                patch('training_submit.install_runtime.version', side_effect=expected.__getitem__), \
-                patch('training_submit.install_runtime.verify_imports') as imports, \
+                patch('training_submit.H20.install_runtime.subprocess.run') as install, \
+                patch('training_submit.H20.install_runtime.site.getusersitepackages', return_value='/cluster/user-site'), \
+                patch('training_submit.H20.install_runtime.site.addsitedir') as add_site, \
+                patch('training_submit.H20.install_runtime.version', side_effect=expected.__getitem__), \
+                patch('training_submit.H20.install_runtime.verify_imports') as imports, \
                 patch('builtins.print'):
             def checked_imports():
                 install.assert_called_once()
@@ -260,12 +293,12 @@ class ClusterSmokeTests(unittest.TestCase):
             imports.assert_called_once()
 
     def test_cluster_installer_check_only_never_installs(self):
-        expected = runtime_versions(ROOT / 'training_submit/constraints-h20.txt')
+        expected = runtime_versions(ROOT / 'training_submit/H20/constraints-h20.txt')
         environment = {'JUICE_CLUSTER_IO_CONFIRMED': '1', 'WORKING_PATH': str(ROOT)}
         with patch.dict(os.environ, environment, clear=True), \
-                patch('training_submit.install_runtime.version', side_effect=expected.__getitem__), \
-                patch('training_submit.install_runtime.verify_imports') as imports, \
-                patch('training_submit.install_runtime.subprocess.run') as install, \
+                patch('training_submit.H20.install_runtime.version', side_effect=expected.__getitem__), \
+                patch('training_submit.H20.install_runtime.verify_imports') as imports, \
+                patch('training_submit.H20.install_runtime.subprocess.run') as install, \
                 patch('builtins.print'):
             install_runtime_main(['--check-only'])
             install.assert_not_called()
@@ -274,8 +307,8 @@ class ClusterSmokeTests(unittest.TestCase):
     def test_cluster_installer_rejects_different_cuda_stack_before_pip(self):
         environment = {'JUICE_CLUSTER_IO_CONFIRMED': '1', 'WORKING_PATH': str(ROOT)}
         with patch.dict(os.environ, environment, clear=True), \
-                patch('training_submit.install_runtime.version', return_value='unexpected'), \
-                patch('training_submit.install_runtime.subprocess.run') as install:
+                patch('training_submit.H20.install_runtime.version', return_value='unexpected'), \
+                patch('training_submit.H20.install_runtime.subprocess.run') as install:
             with self.assertRaisesRegex(RuntimeError, 'do not replace CUDA packages'):
                 install_runtime_main([])
             install.assert_not_called()
@@ -287,6 +320,41 @@ class ClusterSmokeTests(unittest.TestCase):
                 path.write_text(content)
                 with self.subTest(content=content), self.assertRaises(ValueError):
                     runtime_versions(path)
+
+    def test_web_script_export_does_not_install_and_embeds_current_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.dict(os.environ, {}, clear=True), \
+                patch('training_submit.H20.install_runtime.subprocess.run') as install, patch('builtins.print'):
+            path = Path(temporary) / 'web-build.sh'
+            install_runtime_main(['--export-build-script', str(path)])
+            script = path.read_text()
+            self.assertTrue(script.startswith('#!/bin/sh\nset -eu\n'))
+            self.assertIn((ROOT / 'training_submit/H20/constraints-h20.txt').read_text().strip(), script)
+            self.assertIn((ROOT / 'training_submit/H20/install_runtime.py').read_text().strip(), script)
+            self.assertIn('install_runtime.py --bootstrap', script)
+            self.assertIn('mkdir -p /opt/uflow-build/training_submit/H20', script)
+            self.assertIn('python /opt/uflow-build/training_submit/H20/install_runtime.py --bootstrap', script)
+            install.assert_not_called()
+
+    def test_bootstrap_persists_site_path_and_refreshes_import_cache(self):
+        expected = runtime_versions(ROOT / 'training_submit/H20/constraints-h20.txt')
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch('training_submit.H20.install_runtime.sys.version_info', (3, 10)), \
+                patch('training_submit.H20.install_runtime.site.getusersitepackages',
+                      return_value='/opt/uflow-runtime/lib/python3.10/site-packages'), \
+                patch('training_submit.H20.install_runtime.site.getsitepackages', return_value=[temporary]), \
+                patch('training_submit.H20.install_runtime.sys.path', [temporary]), \
+                patch('training_submit.H20.install_runtime.verify_versions') as verify, \
+                patch('training_submit.H20.install_runtime.subprocess.run') as execute, \
+                patch('training_submit.H20.install_runtime.site.addsitedir'), \
+                patch('training_submit.H20.install_runtime.invalidate_caches') as refresh:
+            bootstrap_runtime(expected)
+            self.assertIn('sys.path.insert(0', (Path(temporary) / 'uflow_runtime.pth').read_text())
+            verify.assert_called_once_with({name: expected[name] for name in ('torch', 'torchvision')})
+            self.assertEqual(execute.call_count, 2)
+            self.assertIn('nvidia-nccl-cu12==2.27.3', execute.call_args.args[0])
+            self.assertNotIn('torch==2.8.0+cu128', execute.call_args.args[0])
+            refresh.assert_called_once()
 
     def test_siglip_uses_public_vision_wrapper_and_pre_norm_hidden_state(self):
         source = ast.parse((ROOT / 'juice/representations.py').read_text())
@@ -332,7 +400,8 @@ class ClusterSmokeTests(unittest.TestCase):
                 group = Mock()
                 group.is_initialized.return_value = initialized
                 environment = {'RANK': '0'} if distributed else {}
-                namespace = {'os': SimpleNamespace(environ=environment), 'dist': group}
+                namespace = {'os': SimpleNamespace(environ=environment), 'dist': group,
+                             'init_process_group': group.init_process_group}
                 exec(compile(ast.fix_missing_locations(lifecycle), '<training-group-lifecycle>', 'exec'), namespace)
                 self.assertEqual(group.init_process_group.call_count, int(distributed and not initialized))
                 self.assertEqual(group.destroy_process_group.call_count, int(distributed and not initialized))
@@ -357,7 +426,7 @@ class ClusterSmokeTests(unittest.TestCase):
                     modules = {'torch': SimpleNamespace(distributed=group, cuda=cuda),
                                'juice.train.trainer': SimpleNamespace(train=training)}
                     cfg = object()
-                    with patch.dict(sys.modules, modules), patch('training_submit.smoke.gc.collect'), \
+                    with patch.dict(sys.modules, modules), patch('training_submit.H20.smoke.gc.collect'), \
                             patch('builtins.print'):
                         if fail:
                             with self.assertRaisesRegex(RuntimeError, 'test training failure'):
@@ -373,14 +442,14 @@ class ClusterSmokeTests(unittest.TestCase):
                     group.destroy_process_group.assert_called_once()
 
     def test_submission_only_uploads_code_and_metadata(self):
-        spec = json.loads((ROOT / 'training_submit/submit_cfg_smoke_8gpu.json').read_text(encoding='utf-8'))
+        spec = json.loads((ROOT / 'training_submit/H20/submit_cfg_smoke_8gpu.json').read_text(encoding='utf-8'))
         self.assertEqual((spec['num_workers'], spec['gpu_per_worker']), (1, 8))
         self.assertIsNone(spec['output_bucket'])
         self.assertFalse(spec['execute'])
         self.assertEqual(spec['wall_time'], 60)
         self.assertEqual(spec['env']['JUICE_CLUSTER_IO_CONFIRMED'], '0')
         self.assertEqual(spec['python_launcher'], 'torchrun')
-        self.assertEqual(spec['python_executable'], 'training_submit/smoke.py --world-size 8')
+        self.assertEqual(spec['python_executable'], 'training_submit/H20/smoke.py --world-size 8')
         self.assertEqual([path for path in spec['to_upload'] if path.startswith('data')],
                          ['data/dataset_info.json'])
         for path in spec['to_upload']:

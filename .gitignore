@@ -21,5 +21,8 @@ tmp*/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-training_submit/*.local.json
+.planning/
+*.prof
+*.trace
+training_submit/**/*.local.json
 aidi_job_submit.json

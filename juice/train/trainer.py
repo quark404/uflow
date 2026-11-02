@@ -23,6 +23,8 @@ from pathlib import Path
 import torch
 import torch.distributed as dist
 
+from juice.distributed import init_process_group
+
 from juice.model import MMRiT, MMRiTConfig
 from juice.representations import IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, to_unit_range
 from juice.train.checkpoint import (
@@ -182,7 +184,7 @@ def _train(cfg, resume, max_steps, resources):
     distributed = "RANK" in os.environ
     owns_process_group = distributed and not dist.is_initialized()
     if owns_process_group:
-        dist.init_process_group("nccl")
+        init_process_group("nccl")
     rank = dist.get_rank() if distributed else 0
     world = dist.get_world_size() if distributed else 1
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
@@ -265,9 +267,6 @@ def _train(cfg, resume, max_steps, resources):
         (p for p in raw_model.parameters() if p.requires_grad), lr=cfg.learning_rate,
         betas=(0.9, cfg.adam_beta2), weight_decay=cfg.weight_decay, fused=True,
     )
-    if opt_state is not None:
-        opt.load_state_dict(opt_state)
-
     if rank == 0:
         print(json.dumps({"event": "loading_data", "elapsed_seconds": time.monotonic() - run_started}), flush=True)
     # A resumed run reads a new data order (the resume step is part of the stream seed).
@@ -342,6 +341,9 @@ def _train(cfg, resume, max_steps, resources):
                 metrics = mixed_metrics(metrics, batch, cfg)
             for key, value in metrics.items():
                 sums[key] = sums.get(key, 0.0) + value.float()
+        if opt_state is not None:
+            opt.load_state_dict(opt_state)
+            opt_state = None
         lr = lr_at(cfg, step)
         for group in opt.param_groups:
             group["lr"] = lr

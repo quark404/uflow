@@ -1,10 +1,10 @@
 # 训练数据版本台账
 
-更新日期：**2026-10-30**。本表回答“哪次训练选择了哪些数据”，与 [库存规模](../README.md#数据概况汇报口径)、[来源路径登记](dataset_info.json) 分开维护。下列 D00–D04 是配方编号，不是模型版本号；状态以表内核对时间和运行证据为准。
+更新日期：**2026-11-01**。本表回答“哪次训练选择了哪些数据”，与 [库存规模](../README.md#数据概况汇报口径)、[来源路径登记](dataset_info.json) 分开维护。下列 D00–D04 是配方编号，不是模型版本号；状态以表内核对时间和运行证据为准。
 
-**当前已提交的 4×8 H20 任务使用 D04：基础四源 VQA＋单图具身 Robo2VLM＋ABC-130K 全 train；不含 Cambrian、RoboVQA、其他轨迹或 caption。** 旧 D03 在尚未启动时停止；新任务使用独立冻结源码。
+**最近提交任务 `acloud-face352dc775`，使用 D04：基础四源 VQA＋单图具身 Robo2VLM＋ABC-130K 全 train；不含 Cambrian、RoboVQA、其他轨迹或 caption。** 2026-11-01 10:17（北京时间）核对为 Running，已打印连续训练计划，尚无 optimizer step 日志。24 卡、只读 bucket 输入、`/job_data/uflow` 输出，沿用镜像 `yaoting.huang-test:uflow-h20-20261030-1`。本次从零连续训练，目标 21,900 步、训练预算 24 小时，取消 100 步验收与 checkpoint 续训；不沿用上个失败任务的训练状态。
 
-本地仅作短时验证；32 卡任务须独立通过 100 步验收后才能继续长训。Robo2VLM 与未选用的视频数据 RoboVQA 是不同来源。运行状态只在下方台账维护，不由配置文件推断。
+本地仅作短时开发；本次正式提交不另跑本地或集群 smoke。Robo2VLM 与未选用的视频数据 RoboVQA 是不同来源。任务已提交不等于已完成训练 step，运行状态以服务端日志为准。
 
 ## 数据配方
 
@@ -29,7 +29,7 @@ D02–D04 共用以下任务规则；两次 D02 性能实验的数据选择相�
 - 轨迹域内：`action_policy`、`goal_prediction`、`world_model`、`joint_va`、`joint_la`、`joint_lv`、`joint_lva` 的权重均为 1；按任务类型平衡抽样，不按窗口数量比例抽样。实际曝光以日志为准。
 - VQA 与轨迹均为有放回抽样；step×global batch 是累计曝光次数，不是不同样本数或完整 epoch。1:1 是当前基线配比，不由原始任务数量决定，也不等于已验证的最优配比。
 - 主视角 `top`、224×224、动作/未来帧窗口 H16、anchor stride 1；语言联合任务受英文分段边界约束，目标图像预测使用其独立规则。
-- ABC 动作采用 HWM affine 归一化，再补零到 32 维。每次启动/恢复重新加载并执行语言、分词、长度和动作契约过滤，不保存可复用的筛选结果索引。
+- ABC 动作采用 HWM affine 归一化，再补零到 32 维。每次启动执行语言、分词、长度和动作契约过滤，不保存可复用的筛选结果索引；本次连续训练只准备一次，不在第 100 步重新加载。
 
 ## 实际运行对应关系
 
@@ -37,7 +37,7 @@ D02–D04 共用以下任务规则；两次 D02 性能实验的数据选择相�
 
 | 运行 / 任务 | 配方 | 已核对的结果 | 证据目录（相对上述根） |
 |---|---|---|---|
-| `aidc01-3fd55865d784`，2026-10-26 | D00 | 历史记录为 20 步＋恢复 2 步；非当前混训 | 旧 `/job_data` 路径及记录见 [集群历史](../training_submit/README.md#历史验收与故障结论2026-10-26)，未声称文件已迁至 JFS |
+| `aidc01-3fd55865d784`，2026-10-26 | D00 | 历史记录为 20 步＋恢复 2 步；非当前混训 | 旧 `/job_data` 路径及记录见 [集群历史](../training_submit/H20/README.md#历史验收与故障结论2026-10-26)，未声称文件已迁至 JFS |
 | 四卡 VQA，2026-10-27 | D01 | `result.json`：step 233，按停止文件正常退出 | `juice_2p1b_vqa_h20_20261027_172746/` |
 | 四卡混训 micro1，2026-10-28 | D02 | `result.json`：完成 100 步；实际来源/任务见 `console.log` | `mixed_vqa_abc_100step_4h20_20261028/` |
 | 四卡混训 micro4，新归约，2026-10-28 | D02 | `result.json`：完成 100 步；实际来源/任务见 `console.log` | `domain_window_micro4_100step_20261028/train100/` |
@@ -49,11 +49,17 @@ D02–D04 共用以下任务规则；两次 D02 性能实验的数据选择相�
 | 全量读取优化验收，2026-10-30 | D04 全量 | 按窗口读取完成 100 步，完整循环均值 **3.012 秒**，仍未达到严格 <3 秒；无 OOM。之后一次复验因其他任务占用显存，在首步前 OOM，另一次在用户暂停时停止，均非成功结果 | `full_window_20261030/`；失败记录 `full_window_sampler_20261030/`，暂停记录 `full_runtime_20261030/` |
 | 首批预取与采样器优化，2026-10-30 | D04 全量 | 全量准备计数不变；15:02 因测试入口等待显存超时退出，训练 0 步，无 checkpoint，不作为性能结果 | `targeted_loading_20261030/` |
 | 新流水线四卡复验，2026-10-30 | D04 全量 | **通过**：15:49 完成 100 步，完整均值 **2.547 秒**；GPU 0/2/3/4 首轮无 OOM、无需重试，峰值 allocated/reserved 88.00/88.30 GiB。全量准备 32 分 19 秒；4 rank×16 I/O、workers8/prefetch4、micro4/accum4/global64，VQA/ABC 各曝光 3,200 样本。无 debug checkpoint，进程和四卡显存已释放 | `targeted_loading_retry_20261030_1510/attempt_01/summary.json` |
-| `acloud-01e39048a24d`，2026-10-29 | D04 | 10 月 30 日 11:19 监控回查仍为 `Queuing`；4×8 H20、32 rank×16 I/O、micro4 / accum4 / global512；先验收 100 步，严格 <4 秒/步通过后恢复长训，预算 24 小时 | `cluster_mixed_h20_d04_20261029_194352/submission/` |
+| `acloud-01e39048a24d`，2026-10-29 | D04 | 10 月 30 日 23:10 确认旧任务尚未开始训练后停止，服务端回查为 `Stopped`；由下一行的已发布镜像版本替代 | `cluster_mixed_h20_d04_20261029_194352/submission/`；替代回执见新版 `superseded_job.json` |
+| `acloud-95ce368f14bb`，2026-10-30 | D04 | **Failed**，2026-11-01 01:12:42 启动、01:13:44 结束；shell 检查报 `Required /jfs-public missing`，训练 0 步、无 checkpoint，不是 OOM/loss 问题。4×8 H20、global512；旧冻结配置不修改 | `cluster_mixed_h20_d04_image_20261030_225821/submission/monitor_result.json`、`failure_tail.log` |
+| `acloud-856323782c17`，2026-11-01 | D04 | **Failed**，09:00:25–09:01:31；3×8 H20、global384。三节点依赖、bucket、`/job_data` 预检通过，但第二次 Gloo 建组使用旧 rendezvous 键而失败，0 步。已在同镜像复现并用分阶段 `PrefixStore` 修复；不是缺数据或显存问题。修复后 44 项本地及镜像内 16 项测试通过 | `cluster_mixed_h20_d04_24gpu_20261101_085328/submission/monitor_result.json`、`cluster_tail.log`、`gloo-repro.log`、`image-gloo-fix-tests.log` |
+| `acloud-2df30d4e2fdb`，2026-11-01 | D04 | **09:42:46 Failed**；3×8 H20、24 rank×16 I/O、micro4 / accum4 / global384。全量准备 644 秒，首 100 步均值 **3.607 秒**，checkpoint 已保存；恢复训练的前向 OOM，未完成第 101 步。原计划总计 21,900 步未实现；本地已调整 AdamW 恢复时机，尚未完成 24 卡恢复复验 | `cluster_mixed_h20_d04_24gpu_20261101_090845/submission/`；运行目录 `/job_data/uflow/uflow_vqa_abc_robo2vlm_24h20_24h_20261101_090845/` |
+| `acloud-face352dc775`，2026-11-01 | D04 | **10:16:20 启动，10:17 核对 Running**；连续训练计划已输出，尚无 step 日志。3×8 H20、24 rank×16 I/O、micro4 / accum4 / global384。从零一次连续训练，目标 **21,900 步 / 24 小时预算**，每 900 步保存、只留最新 1 份；无 pilot、无自动续训。未将上次 100 步结果当作本次进度 | `cluster_mixed_h20_d04_24gpu_direct_20261101_101600/submission/`；运行目录 `/job_data/uflow/uflow_vqa_abc_robo2vlm_24h20_direct_20261101_101600/` |
 
 集群 D03 的冻结选择位于证据目录内的 `configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml`、`data/trajectory_tasks/abc130k_wam_full.yaml`、`data/trajectory_datasets/abc130k_wam.yaml`；来源路径在同一冻结目录的 `data/dataset_info.json`。任务预期输出目录为 `juice_vqa_abc130k_32h20_24h_20261028/`，本次检查仅见 `jfs_origin.json`，不能据此宣称已起训或已使用全量数据。
 
-当前 [32 卡配方](../configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml) 的 D04 已冻结并提交，包含 ABC 与 VQA 的有界 I/O 准备；训练输出为 `uflow_vqa_abc_robo2vlm_32h20_24h_20261029_194352/`。提交目录的 `monitor_summary.json` 保存持续回查结果，`monitor_result.json` 仅在任务终态后产生。排队不等于起训或验收通过。
+模型仍共用 [H20 配方](../configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml)，24 卡入口将总 batch 适配为 384，micro4 / accum4、24 rank×16 I/O，其余任务与采样比例不变。ABC 清单已完整复制并校验到 bucket，仅改引用；没有接入 JFS 下载/转换的新数据。提交目录保存实际配置、代码哈希与镜像 digest；集群运行产物改在主节点 `/job_data/uflow/<run_name>/`，不再通过开发机 JFS 日志判断运行进度。
+
+发布镜像此前已通过固定依赖检查、两卡 H20 的 BF16/fused AdamW/DDP/NCCL 小模块短测，以及 466 项 CPU 测试（463 通过、3 跳过）。本次不重跑这些测试、不设验收关卡；正式计划以入口参数和 `training_plan.json` 为准，运行结果以实际 step 日志为准，不把 YAML 中的 30,000 当作最终计划。
 
 本次单卡使用独立 `smoke.yaml`，不能用其吞吐代替四卡或 32 卡验收。micro2/4/6/8 等容量试验不是新增数据配方；实际选择仍查各运行目录的 `config.json`，不能把模板当历史证据。
 

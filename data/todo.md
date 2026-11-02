@@ -1,29 +1,39 @@
-# 数据进度与 TODO
+# 数据进度与待办
 
-更新：**2026-10-29**。本页只维护完成状态与待办；数量见 [数据总览](../README.md#数据概况汇报口径)，实际训练选源见 [版本台账](TRAINING_DATASETS.md)，路径见 [dataset_info.json](dataset_info.json)。
+更新：**2026-11-02**。本页只维护当前结论和下一步，不保留PID流水账。路径查 [dataset_info.json](dataset_info.json)，具体处理查 [数据指南](DATA_PREPARATION.md)，实际训练选源查 [数据台账](TRAINING_DATASETS.md)。
 
-## 已完成
+## 当前状态
 
-| 范围 | 当前状态 |
-|---|---|
-| 基础四源 VQA | LMDB 读取与混训接通，本地短测通过；已选入提交的 32 卡配方 |
-| ABC-130K | 全 train 候选、英文 WAM、主视角、七任务、HWM 归一化与 padded32 接通 |
-| full load 优化 | 多 rank 协作＋批量 LMDB＋有界 I/O；选定 32×16，本地 ABC 全量端到端约 7 分钟；四节点待验收 |
-| Cambrian | 已下载17源全部转好 LMDB；16个 train 格式来源登记，COCO review / caption 隔离，未选入现有训练 |
-| 其他 HWM 轨迹 | 统一 reader、来源清单与 full 选源入口已适配/抽查；不等于每源动作契约及训练都已验收 |
-| 其他 VQA / 评估集 | 部分完成格式抽查；RoboVQA、Robo2VLM、RefCOCO、NLVR2及空间评估不在当前配方 |
+| 范围 | 已完成 | 边界 |
+|---|---|---|
+| 基础四源VQA＋Robo2VLM＋ABC | D04加载与训练接通，ABC全train、英文、主视角、七任务、HWM/padded32 | 不含RoboVQA视频或新JFS数据；job状态另查平台 |
+| Cambrian旧子集 | 16个train VQA来源共5,982,628 QA；COCO 2,099,300 QA为review；caption另存 | 历史7M产物，不代表完整10M；不自动加入训练 |
+| Cambrian10M全量 | 下载和原始标注扫描完成，已启动64个内容哈希分片槽的全量实体转换 | 一个逻辑数据集，不按子来源拆训练源、不合成超大LMDB；最终数量与验收仍待完成 |
+| InfoVQA | 实体单图库4,406组／23,934 QA；5组／10条冲突问答另存review | 标准单图混训加载验证通过，128/32规则保留23,903条，不改落盘原文 |
+| SAT-v2 | 实体单图库22,163组／151,036 QA；双图库13,730组／20,660 QA | 单图混训加载验证通过、保留151,027条；双图未选用、无拼图落盘 |
+| Docmatix / VisualWeb / RoboPoint | 选定范围原始LMDB已转换完成，分别2,120,413 / 97,294 / 666,578 QA | 多图、长文本、坐标语义、跨库重复等仍需独立适配 |
+| Caption | BLIP3o、JourneyDB、PixelProse、COCO等按已有计划转换 | 实时量查JFS集合，不改类型混入VQA配方 |
+| 其他轨迹 | 已有统一Episode/目录接口；31 ready、10 failed为历史发布目录统计 | 非ABC来源的动作与语言契约仍需逐源确认 |
 
-## 下一步
+## 近期工作
 
-- [ ] **32 卡全量验收**：确认冻结源码/挂载/运行状态，记录全量 VQA＋ABC 启动耗时、100 步和真实恢复结果；不把本地 CPU 测试当集群验收。
-- [ ] **Cambrian 下一版选源**：统计实际混训英文/分词/长度过滤量；处理与基础源重复、评测隔离及许可；确认预算和权重后新增训练版本。
-- [ ] **保留隔离**：复核57个未匹配 probe 哈希；COCO review 不放行；caption 分类、缺图与是否使用另行确认。
-- [ ] **扩展轨迹**：逐源核对 catalog 的 ready/failed/issues、图像和动作时间语义；归一化需对应 HWM 参数或明确依据，不能套 ABC 表。
-- [ ] **新增语言目标**：只有可靠英文分段标注的来源才启用语言联合任务；不回退中文，不猜测段边界。
-- [ ] **采样 I/O 优化**：解决 cache miss 读取整条轨迹再取 H16 的放大，保持任务结果不变；按 [技术路线](../TECHNICAL_ROADMAP.md) 验收。
+- [x] **今日目标：实体分库**。SAT、InfoVQA按原图数量写实体LMDB；全量读回及标准单图加载通过；过渡引用适配已删除。
+- [ ] **今日目标：统一Cambrian10M分片数据集**。真实10M标注及缺失媒体已下载，复用17套原包＋8套补充包；后台按64个内容哈希分片槽处理，不按子来源拆目录，保留无图、caption和review边界。
+- [x] 分片读写、逻辑清单、去重与混合加载代码通过整仓527项测试；真实小范围分片写入/读回/单图加载通过；旧单库中断产物已清理。上述验证不代表全量转换完成或正式模型GPU短训通过。
+- [ ] 新实体库完成读回验证后更新来源登记与最终数量；不将旧7M子集或旧token窗口候选数冒充新包规模。
+- [x] 已完成此前的引用适配与CPU验证；按新要求转为实体分库，SAT双图不再放行混训。
+- [x] 合并重复说明、归档旧长报告和源码备份，清除data下缓存与旧单步训练工具。
+- [x] 旧引用路径完成过全量文本统计和抽样图片验证，证据留在JFS；它不替代新实体库验证。
+- [ ] 正式选入前完成用途相关的许可、评测隔离及与已有训练来源去重；明确配比、更新训练数据版本。
+- [ ] 观察已有caption转换真实进度和失败项，不重复开同目录任务，不按旧PID判断运行状态。
+- [ ] 后续适配Docmatix、VisualWeb、RoboPoint时复用本轮接口，不再按每次试验新增脚本。
 
-## 专题入口
+## 保留的后续目标
 
-[Cambrian](juice_pretrain_vqa/README.md) · [bucket VQA](bucket_vqa_lmdb/README.md) · [轨迹来源](TRAJECTORIES.md) · [归一化](trajectory_datasets/ACTION_NORMALIZATION.md) · [英文标注](trajectory_datasets/LANGUAGE_ANNOTATIONS.md) · [任务规则](trajectory_tasks/README.md)
+- Caption任务与长文本配置单独设计，不能仅修改adapter标签绕过现有混训约束。
+- ScienceQA复用自有图片和官方标注，保留完整问题/选项/解释条件；不以裸“why?”生成独立任务。
+- PixMo/DataComp媒体只补缺失，优先解决标注hash、已有资产复用和评测重叠；PixMo已有15个train/评测重叠hash需排除。
+- 旧Cambrian7M补包计划继续暂停，不按历史任务重新下载；本轮完整10M的固定媒体清单已下载，历史eval文件继续隔离，不新增test/val/dev下载。
+- 其他轨迹逐源核对ready/failed、时间对齐、HWM归一化和英文段，不能把ABC语义套给所有机器人。
 
-ALLaVA Caption、旧直读检查和其他动作接口保留兼容入口，不因代码存在就自动追加数据或重启长训。
+原始报告和退出现场保留在JFS；`.partial`不是可用数据。下载范围查固定JSON清单和来源登记，不根据旧流水账恢复下载、复核或集群续训。

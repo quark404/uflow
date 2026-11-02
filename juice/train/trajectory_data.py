@@ -13,7 +13,7 @@ from torch.nn import functional as functional
 from torch.utils.data import DataLoader, IterableDataset, default_collate, get_worker_info
 
 from juice.data.trajectories import build_task_dataset
-from juice.data.trajectories.dataset import TrajectoryTaskDataset
+from juice.data.trajectories.dataset import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.data.trajectories.language import require_english_text
 from juice.data.trajectories.normalization import normalize_action, normalization_parameters, validate_normalization_contract
 from juice.representations import IMAGE_SPACES, TextBatch
@@ -197,7 +197,8 @@ def tile_views(views):
 
 @torch.no_grad()
 def prepare_trajectory_batch(items, cfg, tokenizer):
-    texts = [require_english_text(item["condition"]["instruction"], "trajectory instruction") for item in items]
+    texts = ["" if item["task"] in NO_INSTRUCTION_TASKS else
+             require_english_text(item["condition"]["instruction"], "trajectory instruction") for item in items]
     tokenized = tokenizer(texts, max_length=cfg.text_canvas, padding="max_length",
                                        truncation=False, return_tensors="pt")
     if tokenized["input_ids"].shape != (len(items), cfg.text_canvas):
@@ -234,7 +235,7 @@ def prepare_trajectory_batch(items, cfg, tokenizer):
             record["action_normalization"] = item["normalization"]
         if row in plan_positions:
             record.update(language_plan=text_placeholder, language_plan_mask=plan_batch.valid[plan_positions[row]])
-        action_group = item["condition"] if name == "world_model" else item["target"]
+        action_group = item["condition"] if "A" in TASKS[name][0] else item["target"]
         if "action" in action_group:
             validate_normalization_contract(item["normalization"], cfg.action_normalization, item["action_fields"])
             mask = action_group["action_mask"]

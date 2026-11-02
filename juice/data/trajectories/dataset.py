@@ -22,7 +22,9 @@ from juice.data.preparation import trajectory_chunks
 
 
 LANGUAGE_TASKS = frozenset(("joint_la", "joint_lv", "joint_lva"))
-SUPPORTED_TASKS = frozenset(("action_policy", "goal_prediction", "world_model", "inverse_dynamics", "joint_va")) | LANGUAGE_TASKS
+NO_INSTRUCTION_TASKS = frozenset(("world_model_no_language",))
+WORLD_MODEL_TASKS = frozenset(("world_model", "world_model_no_language"))
+SUPPORTED_TASKS = frozenset(("action_policy", "goal_prediction", "inverse_dynamics", "joint_va")) | LANGUAGE_TASKS | WORLD_MODEL_TASKS
 
 
 def language_identity(episode):
@@ -99,13 +101,14 @@ class TrajectoryTaskDataset(Dataset):
                 raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
             return
         has_language_tasks = any(rule.name in LANGUAGE_TASKS for rule in rules)
+        has_instruction_tasks = any(rule.name not in NO_INSTRUCTION_TASKS for rule in rules)
         seen = set()
         for episode_number, episode in enumerate(episodes):
             episode.validate()
             if episode_validator is not None:
                 episode_validator(episode)
-            instruction_reason = text_filter(episode.instruction) if text_filter is not None else None
-            if text_filter is None:
+            instruction_reason = text_filter(episode.instruction) if text_filter is not None and has_instruction_tasks else None
+            if text_filter is None and has_instruction_tasks:
                 require_english_text(episode.instruction, "trajectory instruction")
                 for segment in episode.language_segments:
                     if segment.language != "en":
@@ -146,15 +149,15 @@ class TrajectoryTaskDataset(Dataset):
                     validity = episode.action_valid[anchor + 1:stop]
                     if rule.name != "joint_lv" and not validity.any():
                         continue
-                    if rule.name in ("world_model", "joint_va", "inverse_dynamics", "joint_lv", "joint_lva") and not frame_valid[stop - 1]:
+                    if (rule.name in WORLD_MODEL_TASKS or rule.name in ("joint_va", "inverse_dynamics", "joint_lv", "joint_lva")) and not frame_valid[stop - 1]:
                         continue
-                    if rule.name == "world_model" and not validity.all():
+                    if rule.name in WORLD_MODEL_TASKS and not validity.all():
                         continue
                     anchors.append(anchor)
                 groups = segment_anchors(anchors, episode.language_segments, rule.horizon) if rule.name in LANGUAGE_TASKS else [anchors]
                 for group in groups:
                     if len(group):
-                        reason = instruction_reason
+                        reason = None if rule.name in NO_INSTRUCTION_TASKS else instruction_reason
                         if reason is None and text_filter is not None and rule.name in LANGUAGE_TASKS:
                             segment = next(segment for segment in episode.language_segments
                                            if segment.start_step <= group[0] < group[-1] + rule.horizon < segment.end_step_exclusive)
@@ -259,7 +262,6 @@ class TrajectoryTaskDataset(Dataset):
         else:
             episode = EpisodeWindow.from_episode(self.episodes[reference.episode], reference.action_steps)
         rule = self.rules[reference.rule]
-        instruction = require_english_text(episode.instruction, "trajectory instruction")
         target = {}
         if rule.name in LANGUAGE_TASKS:
             if language_identity(episode) != self.language_identities[reference.episode]:
@@ -267,9 +269,11 @@ class TrajectoryTaskDataset(Dataset):
             segment = next(segment for segment in episode.language_segments
                            if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
             target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
-        condition = {"vision": self.vision(reference.episode, reference.anchor), "instruction": instruction}
+        condition = {"vision": self.vision(reference.episode, reference.anchor)}
+        if rule.name not in NO_INSTRUCTION_TASKS:
+            condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
         if reference.action_steps:
-            destination = condition if rule.name == "world_model" else target
+            destination = condition if rule.name in WORLD_MODEL_TASKS else target
             destination.update(action=torch.from_numpy(episode.action_targets), action_mask=torch.from_numpy(episode.action_valid))
         if reference.target_step is not None:
             destination = condition if rule.name == "inverse_dynamics" else target

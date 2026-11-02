@@ -7,6 +7,8 @@ from itertools import islice
 import torch
 import torch.distributed as dist
 
+from juice.distributed import init_process_group
+
 
 def trajectory_chunks(lengths, nominal_size=32):
     if not len(lengths):
@@ -85,7 +87,7 @@ def collective_preparation(rank, world, io_threads=1, io_readahead=True):
         if initialized:
             group = dist.new_group(backend="gloo", timeout=timedelta(minutes=30))
         else:
-            dist.init_process_group("gloo", timeout=timedelta(minutes=30))
+            init_process_group("gloo", timeout=timedelta(minutes=30))
         if (dist.get_rank(group), dist.get_world_size(group)) != (rank, world):
             raise ValueError("data preparation rank/world mismatch")
         yield DataPreparation(rank, world, group, io_threads=io_threads, io_readahead=io_readahead)

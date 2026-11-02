@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -23,7 +24,7 @@ FRAME_PROMPT = ("Video frames are arranged left to right, top to bottom, from ea
                 "The last frame is the current view. ")
 
 
-def checked_source(spec, training=True):
+def checked_sources(spec, training=True):
     root_value = spec.get("root")
     if not isinstance(root_value, str) or not Path(root_value).expanduser().is_absolute():
         raise ValueError("lmdb_vqa root must be an absolute directory")
@@ -40,11 +41,59 @@ def checked_source(spec, training=True):
             or completed.get("format") != spec.get("format")
             or completed.get("dataset") != spec.get("source") or completed.get("split") != split):
         raise ValueError(f"{directory}: incomplete, unsupported or mismatched VQA completion marker")
+    expected_kind = "caption" if spec.get("adapter") == "lmdb_caption" else "vqa"
+    if completed.get("sample_kind", "vqa") != expected_kind:
+        raise ValueError(f"{directory}: caption/VQA adapter does not match the completion marker")
+    if "image_count" in spec and (type(spec["image_count"]) is not int or spec["image_count"] < 1
+                                  or completed.get("image_count") != spec["image_count"]):
+        raise ValueError(f"{directory}: declared image count differs from completion marker")
+    layout = spec.get("image_key_layout", "uuid_v1")
+    if layout not in {"uuid_v1", "sequential_v1"} or completed.get("image_key_layout", "uuid_v1") != layout:
+        raise ValueError(f"{directory}: image-key layout differs from completion marker")
     if training and (split != "train" or spec.get("usage") != "train"
-                     or completed.get("usage") == "evaluation_only"):
+                     or completed.get("usage") in {"evaluation_only", "review_only", "not_selected"}):
         raise ValueError(f"{directory}: evaluation/non-train data must not enter training")
-    if spec.get("image_policy", "single") not in {"single", "chronological_grid"}:
+    if spec.get("image_policy", "single") not in {"single", "chronological_grid", "reference_grid"}:
         raise ValueError("unknown LMDB image policy")
+    storage_layout = spec.get("storage_layout", "single_v1")
+    if (storage_layout not in {"single_v1", "sharded_v1"}
+            or completed.get("storage_layout", "single_v1") != storage_layout):
+        raise ValueError(f"{directory}: storage layout differs from completion marker")
+    if storage_layout == "sharded_v1":
+        shard_count = spec.get("shard_count")
+        shards = completed.get("shards")
+        if (type(shard_count) is not int or not 1 <= shard_count <= 256
+                or completed.get("shard_count") != shard_count
+                or not isinstance(shards, list) or not shards or len(shards) > shard_count):
+            raise ValueError(f"{directory}: invalid shard manifest")
+        members, identifiers = [], set()
+        totals = Counter()
+        for shard in shards:
+            shard_id = shard.get("id") if isinstance(shard, dict) else None
+            if (type(shard_id) is not int or not 0 <= shard_id < shard_count or shard_id in identifiers
+                    or shard.get("root") != f"shards/part_{shard_id:05d}"):
+                raise ValueError(f"{directory}: invalid or duplicate physical shard")
+            identifiers.add(shard_id)
+            child_root = source_path(root, shard["root"]).resolve(strict=True)
+            if not child_root.is_relative_to(root):
+                raise ValueError(f"{directory}: physical shard escapes dataset root")
+            child = {key: value for key, value in spec.items() if key != "storage_layout"}
+            child.update(root=str(child_root), shard_id=shard_id)
+            child_directory, marker, nested = checked_sources(child, training=training)
+            if (len(nested) != 1 or marker.get("shard_id") != shard_id
+                    or marker.get("shard_count") != shard_count
+                    or any(marker.get(field) != shard.get(field) for field in ("images", "questions"))
+                    or hashlib.sha256((child_directory / "COMPLETED.json").read_bytes()).hexdigest()
+                    != shard.get("marker_sha256")):
+                raise ValueError(f"{directory}: physical shard identity or counts differ")
+            members.extend(nested)
+            totals.update({field: marker[field] for field in ("images", "questions")})
+        if any(completed.get(field) != totals[field] for field in ("images", "questions")):
+            raise ValueError(f"{directory}: aggregate shard counts differ")
+        return directory, completed, members
+    if "shard_id" in spec and any(
+            completed.get(field) != spec[field] for field in ("shard_id", "shard_count")):
+        raise ValueError(f"{directory}: physical shard identity differs")
     for component in COMPONENTS:
         filename = f"{component}/data.mdb"
         declared = completed.get("files", {}).get(filename)
@@ -52,6 +101,11 @@ def checked_source(spec, training=True):
             raise ValueError(f"{directory}: missing size declaration for {filename}")
         if (directory / filename).stat().st_size != declared["bytes"]:
             raise ValueError(f"{directory}: file size differs from completion marker: {filename}")
+    return directory, completed, [(directory, spec, completed)]
+
+
+def checked_source(spec, training=True):
+    directory, completed, members = checked_sources(spec, training=training)
     return directory, completed
 
 
@@ -81,15 +135,25 @@ def read_episode(reader, directory, index, spec):
             or grouped[0][0] != 0 or not isinstance(grouped[0][1], (list, tuple))):
         raise ValueError(f"unsupported QA timestep layout: {directory}::{uuid}")
     cameras = reader.get(directory / "meta", f"{uuid}/camera_names")
-    if (not isinstance(cameras, list) or not cameras or len(cameras) > 32
+    image_policy = spec.get("image_policy", "single")
+    if "image_count" in spec and (not isinstance(cameras, list) or len(cameras) != spec["image_count"]):
+        raise ValueError(f"{uuid}: sample image count differs from partition")
+    reference_limit = 512 if image_policy == "reference_grid" else 32
+    if (not isinstance(cameras, list) or not cameras or len(cameras) > reference_limit
             or any(not isinstance(camera, str) or not camera or "/" in camera for camera in cameras)
             or len(set(cameras)) != len(cameras)):
         raise ValueError(f"invalid camera list: {directory}::{uuid}")
     frame_indices = None
-    if spec.get("image_policy", "single") == "single":
+    if image_policy == "single":
         if cameras != ["image"]:
             raise ValueError(f"{uuid}: multiple/reference images need an explicit image policy")
-    else:
+    elif image_policy == "reference_grid":
+        metadata = reader.get(directory / "meta", f"{uuid}/source_metadata")
+        expected = ["image"] if len(cameras) == 1 else [f"reference_{position:03d}" for position in range(len(cameras))]
+        if (not isinstance(metadata, dict) or metadata.get("reference_order") != list(range(len(cameras)))
+                or cameras != expected):
+            raise ValueError(f"{uuid}: cannot establish original reference-image order")
+    elif image_policy == "chronological_grid":
         source_metadata = reader.get(directory / "meta", f"{uuid}/source_metadata")
         frame_indices = source_metadata.get("selected_frame_indices") if isinstance(source_metadata, dict) else None
         if (not isinstance(frame_indices, list) or len(frame_indices) != len(cameras)
@@ -99,7 +163,19 @@ def read_episode(reader, directory, index, spec):
             raise ValueError(f"{uuid}: cannot establish chronological reference-frame order")
         ordered = sorted(zip(frame_indices, cameras))
         frame_indices, cameras = [pair[0] for pair in ordered], [pair[1] for pair in ordered]
-    image = LMDBImage(directory / "image", tuple(f"{uuid}/{camera}/0" for camera in cameras))
+    else:
+        raise ValueError("unknown LMDB image policy")
+    if spec.get("image_key_layout") == "sequential_v1":
+        metadata = reader.get(directory / "meta", f"{uuid}/source_metadata")
+        storage_index = metadata.get("image_storage_index")
+        if type(storage_index) is not int or storage_index < 0:
+            raise ValueError(f"{uuid}: invalid sequential image-storage index")
+        keys = [f"{storage_index:012d}/{camera}/0" for camera in cameras]
+        if metadata.get("image_keys") != keys:
+            raise ValueError(f"{uuid}: sequential image keys do not match the camera order")
+    else:
+        keys = [f"{uuid}/{camera}/0" for camera in cameras]
+    image = LMDBImage(directory / "image", tuple(keys))
     return entry, list(enumerate(grouped[0][1])), image, frame_indices
 
 
@@ -120,10 +196,17 @@ def mixed_text_rejection_reason(tokenizer, question, answer, text_canvas):
     return None
 
 
-def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats, *, loaded_episode=None):
+def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats, *,
+                    loaded_episode=None, loaded_annotations=None):
     entry, pairs, image, frame_indices = (read_episode(reader, directory, index, spec)
                                          if loaded_episode is None else loaded_episode)
     uuid = entry["uuid"]
+    annotations = None
+    if spec.get("question_metadata") or "image_count" in spec:
+        annotations = (loaded_annotations if loaded_annotations is not None
+                       else reader.get(directory / "meta", f"{uuid}/source_metadata").get("question_metadata"))
+        if not isinstance(annotations, list) or len(annotations) != len(pairs):
+            raise ValueError(f"{uuid}: question metadata does not align with stored labels")
     seen = set()
     records = []
     for question_index, pair in pairs:
@@ -137,6 +220,30 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
             stats["duplicate_pairs"] += 1
             continue
         seen.add((question, answer))
+        if spec.get("adapter") == "lmdb_caption":
+            if getattr(cfg, "mixed_training", False):
+                raise ValueError("caption sources require an explicit caption training recipe, not a VQA alias")
+            from juice.data.trajectories.language import require_english_text
+
+            try:
+                require_english_text(answer, "caption")
+            except ValueError:
+                stats["caption_language_filtered"] += 1
+                continue
+            tokens = tokenizer(answer, add_special_tokens=False)["input_ids"]
+            if getattr(tokenizer, "unk_token_id", None) in tokens:
+                stats["caption_unknown_filtered"] += 1
+                continue
+            if len(tokens) + 1 > cfg.text_canvas:
+                stats["text_canvas_filtered"] += 1
+                continue
+            sample_id = f"{uuid}:caption{question_index}"
+            metadata = {"source": spec["source"], "split": spec["split"], "storage": "lmdb",
+                        "sample_kind": "caption", "sample_id": sample_id, "uuid": uuid,
+                        "index": index, "image_resize": "stretch"}
+            records.append(ImageCaption(name, sample_id, image, answer, metadata))
+            stats["eligible_seen"] += 1
+            continue
         prompt = FRAME_PROMPT + question if frame_indices is not None else question
         if getattr(cfg, "mixed_training", False):
             reason = mixed_text_rejection_reason(tokenizer, prompt, answer, cfg.text_canvas)
@@ -161,6 +268,11 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
                     "qa_window": cfg.qa_answer_window, "image_resize": "stretch",
                     "image_keys": list(image.keys), "frame_indices": frame_indices,
                     **{key: value for key, value in span.items() if key != "caption"}}
+        if annotations is not None:
+            details = annotations[question_index]
+            if not isinstance(details, dict):
+                raise ValueError(f"{uuid}: invalid question metadata")
+            metadata.update({key: details[key] for key in ("acceptable_answers", "provenance", "native") if key in details})
         records.append(ImageCaption(name, sample_id, image, span["caption"], metadata))
         stats["eligible_seen"] += 1
     return records
@@ -172,25 +284,52 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
     preparation = preparation or DataPreparation()
     if limit and preparation.world > 1:
         return next(preparation.map(lambda unused: sample_dataset(name, spec, limit, tokenizer, cfg), [None]))[1]
-    directory, completed = preparation.checked(lambda: checked_source(spec))
+    directory, completed, members = preparation.checked(lambda: checked_sources(spec))
     seed = int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") ^ cfg.seed
     rng = random.Random(seed)
     records, counters = [], Counter()
     selected_count = 0
     last_reported = time.monotonic()
-    with ImageReader() as reader, ThreadPoolExecutor(max_workers=preparation.io_threads,
-                                                    thread_name_prefix="vqa-prepare") as executor:
-        episodes = preparation.checked(lambda: reader.environment(directory / "index").stat()["entries"])
+    with ImageReader(max_open=max(16, 3 * len(members) + 4)) as reader, ThreadPoolExecutor(
+            max_workers=preparation.io_threads, thread_name_prefix="vqa-prepare") as executor:
+        def image_counts():
+            counts = []
+            for location, child, marker in members:
+                count = reader.environment(location / "index").stat()["entries"]
+                if count != marker["images"]:
+                    raise ValueError(f"{location}: index count differs from completion marker")
+                counts.append(count)
+            return counts
+
+        counts = preparation.checked(image_counts)
+        ends = []
+        for count in counts:
+            ends.append(count + (ends[-1] if ends else 0))
+        episodes = ends[-1]
         if episodes < 1:
             raise ValueError(f"{name}: empty LMDB index")
         preparation.agree((name, spec, completed, episodes, seed))
+
+        def locate(index):
+            member_index = bisect_right(ends, index)
+            location, child, marker = members[member_index]
+            local_index = index - (ends[member_index - 1] if member_index else 0)
+            return location, child, local_index
+
         grouped = None
         if not limit:
-            preparation.checked(lambda: [reader.environment(directory / component)
+            preparation.checked(lambda: [reader.environment(location / component)
+                                          for location, child, marker in members
                                           for component in ("index", "labels", "meta")])
 
             def read_index(index):
-                return read_episode(reader, directory, index, spec)
+                location, child, local_index = locate(index)
+                episode = read_episode(reader, location, local_index, child)
+                annotations = None
+                if child.get("question_metadata") or "image_count" in child:
+                    annotations = reader.get(
+                        location / "meta", f'{episode[0]["uuid"]}/source_metadata').get("question_metadata")
+                return location, child, local_index, episode, annotations
 
             def read_chunk(bounds):
                 """Prefetch at most 128 episodes using fixed handles; filter in the calling thread."""
@@ -198,9 +337,9 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
                 indices = range(*bounds)
                 loaded = (executor.map(read_index, indices) if preparation.io_threads > 1
                           else map(read_index, indices))
-                selected = [episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
-                                            loaded_episode=episode)
-                            for index, episode in zip(indices, loaded)]
+                selected = [episode_records(name, child, location, reader, local_index, tokenizer, cfg, stats,
+                                            loaded_episode=episode, loaded_annotations=annotations)
+                            for location, child, local_index, episode, annotations in loaded]
                 stats["episodes_seen"] += len(selected)
                 return selected, stats
 
@@ -217,7 +356,8 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
                     last_reported = time.monotonic()
         for index in shuffled_indices(episodes, rng):
             if grouped is None:
-                selected = episode_records(name, spec, directory, reader, index, tokenizer, cfg, counters)
+                location, child, local_index = locate(index)
+                selected = episode_records(name, child, location, reader, local_index, tokenizer, cfg, counters)
                 counters["episodes_seen"] += 1
             else:
                 selected, grouped[index] = grouped[index], None
@@ -240,6 +380,8 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
                "sampling": "shuffled image/episode traversal, then shuffled QA; not uniform QA reservoir",
                "complete_scan": counters["episodes_seen"] == episodes,
                "integrity": "completion identity and file sizes; full SHA256 not recomputed"}
+    if spec.get("storage_layout") == "sharded_v1":
+        summary["physical_shards"] = len(members)
     if getattr(cfg, "mixed_training", False):
         summary["mixed_text_policy"] = "English question, English/numeric answer, no unknown tokens, separate text canvases; reject and count before sampling"
     return records, summary

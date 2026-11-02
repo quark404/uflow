@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "checked_at": "2026-10-31",
+  "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1",
+  "inventory": "data/dataset_info.json",
+  "policy": "Raw candidates and isolated evaluation only; no new training registration, no bucket copies/writes. Whole-archive reuse is not sample-level deduplication. Preserve native splits, full text and licenses; release train only after image/QA dedup and evaluation isolation.",
+  "reuse": [
+    {"source": "cambrian_17_sources", "catalog_key": "derived_collections.cambrian_lmdb_v1", "url": "https://huggingface.co/datasets/nyu-visionx/Cambrian-10M", "revision": "a087b9234c59bc6c64e7e4a091a6a618cb887132", "next": "Reuse Cambrian7M.jsonl, 17 archives and LMDB; full answers already retained; no automatic download of the other 19 prefixes."},
+    {"source": "vqav2", "catalog_key": "datasets.bucket_vqav2_train", "url": "https://visualqa.org/download.html", "mirror": "https://huggingface.co/datasets/lmms-lab-encoder/VQAv2", "mirror_revision": "32665d35052eb4a6d4414851c3c829a72754915a", "train_parquet_files": 136, "fallback_urls": ["https://cvmlp.s3.amazonaws.com/vqa/mscoco/vqa/v2_Questions_Train_mscoco.zip", "https://cvmlp.s3.amazonaws.com/vqa/mscoco/vqa/v2_Annotations_Train_mscoco.zip"], "next": "Use existing bucket train LMDB/raw; do not redownload embedded images or claim byte identity with JUICE."},
+    {"source": "coco2014_and_blip3o_pretrain", "catalog_key": "raw_collections.juice_pretrain", "next": "Reuse verified train2014.zip, annotations_trainval2014.zip and all Long/Short/JourneyDB tars; convert on JFS without another media download."},
+    {"source": "gqa", "catalog_key": "datasets.bucket_gqa_train", "next": "Reuse existing native/Cambrian views; cross-view QA dedup required."},
+    {"source": "textvqa", "catalog_key": "datasets.bucket_textvqa_train", "next": "Reuse native train/raw; do not download the entire HF mirror."},
+    {"source": "docvqa_chartqa_ai2d_scienceqa", "catalog_key": "derived_collections.cambrian_lmdb_v1", "next": "Reuse owned images and LMDB; original annotation coverage must be compared by ID, not inferred from dataset names."}
+  ],
+  "downloads": [
+    {
+      "source": "scienceqa_annotations", "transport": "git", "revision": "2cbf8318e07b9ece895bb2ae605e71e38d623264",
+      "url": "https://github.com/lupantech/ScienceQA", "license_review": "Official annotations; image rights and downstream use require review.",
+      "files": [
+        {"filename": "problems.json", "url": "https://raw.githubusercontent.com/lupantech/ScienceQA/2cbf8318e07b9ece895bb2ae605e71e38d623264/data/scienceqa/problems.json", "bytes": 31529211, "git_blob": "3920b762556abfbfa001f298c9740c36d4e041e1", "usage": "annotation_only", "split": "mixed_preserve_pid_splits"},
+        {"filename": "pid_splits.json", "url": "https://raw.githubusercontent.com/lupantech/ScienceQA/2cbf8318e07b9ece895bb2ae605e71e38d623264/data/scienceqa/pid_splits.json", "bytes": 502927, "git_blob": "bde005092576ebebfed08087879ff774fcd75b62", "usage": "annotation_only", "split": "split_definition"}
+      ]
+    },
+    {
+      "source": "infovqa", "transport": "hf", "repo_id": "lmms-lab-encoder/DocVQA", "revision": "539088ef8a8ada01ac8e2e6d4e372586748a265e",
+      "patterns": [
+        {"glob": "InfographicVQA/train-*.parquet", "count": 24, "usage": "train_candidate", "split": "train"},
+        {"glob": "InfographicVQA/validation-*.parquet", "count": 4, "usage": "evaluation_only", "split": "validation"},
+        {"glob": "InfographicVQA/test-*.parquet", "count": 4, "usage": "evaluation_only", "split": "test"}
+      ], "media": "embedded_in_parquet", "license_review": "Mirror card says apache-2.0; verify original InfographicVQA dataset terms before training."
+    },
+    {
+      "source": "dalle3", "transport": "hf", "repo_id": "OpenDatasets/dalle-3-dataset", "revision": "96822d5c0b1338ec4bfd04b0d5909fa070e301b6",
+      "patterns": [{"glob": "data/train-*.parquet", "count": 67, "usage": "review_only", "split": "train"}],
+      "media": "embedded_in_parquet", "license_review": "Card says CC0-1.0; review provenance. Do not count caption/T2I/description-QA views as separate raw pairs; 14896 is a historical derived count."
+    },
+    {
+      "source": "blip3o_60k_descriptions", "transport": "hf", "repo_id": "BLIP3o/BLIP3o-60k", "revision": "f7316b0aa446338ee1707484924aa59457b4bbf3",
+      "patterns": [{"glob": "*.txt", "count": 10, "usage": "annotation_only", "split": "sft_candidate"}], "exclude": ["mscoco_human.txt"],
+      "media": "deferred_overlap_audit_no_tar_download", "license_review": "Card says Apache-2.0; review component provenance. mscoco_human excluded; JourneyDB/DALL-E overlap must be checked before media retrieval."
+    },
+    {
+      "source": "pixmo_points", "transport": "hf", "repo_id": "allenai/pixmo-points", "revision": "2b5c6931e790e00ae00d4a2857e5f95d88f09a66",
+      "patterns": [{"glob": "data/train-*.parquet", "count": 2, "usage": "annotation_only", "split": "train"}],
+      "media": "external_urls_not_downloaded", "license_review": "ODC-BY metadata; linked images have independent rights. Dedup image_sha256 across Points/Count and existing assets before downloading URLs."
+    },
+    {
+      "source": "pixmo_count", "transport": "hf", "repo_id": "allenai/pixmo-count", "revision": "ebf51cf70e45d12374e64d475862e4f8d21d31d0",
+      "patterns": [
+        {"glob": "data/train-*.parquet", "count": 1, "usage": "annotation_only", "split": "train"},
+        {"glob": "data/validation-*.parquet", "count": 1, "usage": "evaluation_only", "split": "validation"},
+        {"glob": "data/test-*.parquet", "count": 1, "usage": "evaluation_only", "split": "test"}
+      ], "media": "external_urls_not_downloaded", "license_review": "ODC-BY metadata; linked images have independent rights."
+    },
+    {
+      "source": "ocrbench", "transport": "hf", "repo_id": "echo840/OCRBench", "revision": "92a54bd1384387c178d5a07140a2d85e0a3d12e1",
+      "patterns": [{"glob": "data/test-*.parquet", "count": 1, "usage": "evaluation_only", "split": "test"}],
+      "media": "embedded_in_parquet", "license_review": "Evaluation only; constituent dataset terms must be preserved."
+    },
+    {
+      "source": "mmbench_en", "transport": "hf", "repo_id": "lmms-lab-encoder/MMBench", "revision": "56ba1af8954932c4804bd3f522e05ed96e63b654",
+      "patterns": [{"glob": "en/*.parquet", "count": 2, "usage": "evaluation_only", "split": "dev_or_test_from_filename"}],
+      "media": "embedded_in_parquet", "license_review": "English evaluation only; do not download cn/cc or treat dev as train."
+    },
+    {
+      "source": "realworldqa", "transport": "hf", "repo_id": "xai-org/RealworldQA", "revision": "17e7f75e092e47169732462ea3cdfebe911105dd",
+      "patterns": [{"glob": "data/test-*.parquet", "count": 2, "usage": "evaluation_only", "split": "test"}],
+      "media": "embedded_in_parquet", "license_review": "Card says CC-BY-ND-4.0; isolated evaluation, not automatic training permission."
+    },
+    {
+      "source": "mmstar", "transport": "hf", "repo_id": "Lin-Chen/MMStar", "revision": "bc98d668301da7b14f648724866e57302778ab27",
+      "patterns": [{"glob": "mmstar.parquet", "count": 1, "usage": "evaluation_only", "split": "evaluation"}],
+      "media": "embedded_in_parquet", "license_review": "Evaluation only; do not also download MMStar.tsv, which duplicates the samples."
+    },
+    {
+      "source": "lvis_v1_annotations", "transport": "https", "revision": "v1_pinned_etag", "url": "https://www.lvisdataset.org/dataset",
+      "files": [
+        {"filename": "lvis_v1_train.json.zip", "url": "https://dl.fbaipublicfiles.com/LVIS/lvis_v1_train.json.zip", "bytes": 350264821, "etag": "8779cd98ba10bbad605de77de9e979e4-21", "usage": "annotation_only", "split": "train"},
+        {"filename": "lvis_v1_val.json.zip", "url": "https://dl.fbaipublicfiles.com/LVIS/lvis_v1_val.json.zip", "bytes": 64026968, "etag": "7efce68ddd04283b5ffec91248b668ab-4", "usage": "evaluation_only", "split": "val"}
+      ], "media": "reuse_coco_by_image_id_then_audit_missing", "license_review": "LVIS annotations and COCO images require separate rights/provenance checks."
+    }
+  ],
+  "deferred": [
+    {"source": "datacomp", "url": "https://github.com/mlfoundations/datacomp", "metadata_example": "https://huggingface.co/datasets/mlfoundations/datacomp_small", "reason": "Select pool scale and filter version first; URL/caption metadata is not downloaded media or a VQA dataset. No embedding npz or full image pool download in this batch."},
+    {"source": "objects365", "url": "https://www.objects365.org/download.html", "reason": "Official page unavailable through current network; pin release/split/terms and accessible official files before large downloads. Detection annotations need a separate task adapter."},
+    {"source": "blip3o_60k_media", "url": "https://huggingface.co/datasets/BLIP3o/BLIP3o-60k", "reason": "Descriptions first; audit JourneyDB/DALL-E overlap, exclude mscoco_human, then retrieve only required media."},
+    {"source": "qwen38_private_training_data", "url": "https://github.com/QwenLM/Qwen3.8", "revision": "2ea10dc725823bf7c3e21ce8557cbe15245132ae", "reason": "No complete downloadable VQA training inventory found in reviewed official material. Public evaluation benchmarks are not evidence of training inclusion."}
+  ]
+}

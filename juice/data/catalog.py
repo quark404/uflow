@@ -99,7 +99,7 @@ def load_image_captions(cfg, tokenizer=None, preparation=None) -> tuple[list[Ima
         if name not in entries:
             raise ValueError(f"unknown dataset {name!r}; registered datasets: {sorted(entries)}")
         spec = entries[name]
-        if isinstance(spec, dict) and spec.get("adapter") == "lmdb_vqa":
+        if isinstance(spec, dict) and spec.get("adapter") in {"lmdb_vqa", "lmdb_caption"}:
             from juice.data.adapters.lmdb_vqa import sample_dataset as sample_lmdb
 
             if tokenizer is None:

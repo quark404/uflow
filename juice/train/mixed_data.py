@@ -39,7 +39,8 @@ class VQAStream(IterableDataset):
         for index, record in enumerate(self.records):
             metadata = record.metadata or {}
             if (not metadata.get("question") or not metadata.get("answer")
-                    or metadata.get("frame_indices") is not None or len(metadata.get("image_keys", [])) != 1):
+                    or metadata.get("frame_indices") is not None
+                    or len(metadata.get("image_keys", [])) != 1):
                 raise ValueError(f"{record.dataset}/{record.source_id}: requires a single-image question/answer pair")
             self.groups[record.dataset].append(index)
         slots = world * max(cfg.num_workers, 1)

@@ -23,6 +23,7 @@ TASKS = {
     "joint_lv": ("", "LV", True),
     "joint_lva": ("", "VLA", True),
     "vqa_answer": ("", "L", True),
+    "world_model_no_language": ("A", "V", False),
 }
 
 

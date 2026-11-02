@@ -1,0 +1,18 @@
+FROM docker.hobot.cc/dlp/base@sha256:21161a0ba965cef62659a28298427d51dbbf36d71506486289fe1abb28771d2c
+
+ENV PYTHONUSERBASE=/opt/uflow-runtime \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/opt/uflow-runtime/lib/python3.10/site-packages \
+    PATH=/opt/uflow-runtime/bin:${PATH}
+
+RUN python3 -c "import sys, torch, torchvision; assert sys.version_info[:2] == (3, 10); assert torch.__version__ == '2.8.0+cu128'; assert torchvision.__version__ == '0.23.0+cu128'; assert torch.version.cuda == '12.8'; assert torch.cuda.nccl.version() == (2, 27, 3)" \
+    && python3 -m pip install --user --no-cache-dir --disable-pip-version-check \
+       -i https://art-internal.hobot.cc/artifactory/api/pypi/pypi/simple \
+       --extra-index-url https://art-internal.hobot.cc/artifactory/api/pypi/pytorch-virtual/simple \
+       'torch==2.8.0+cu128' 'torchvision==0.23.0+cu128' 'nvidia-nccl-cu12==2.27.3' \
+       'transformers==5.13.1' 'tokenizers==0.22.2' 'huggingface_hub==1.33.0' \
+       'safetensors==0.8.0' 'numpy==1.26.4' 'pillow==11.3.0' 'pyyaml==6.0.3' \
+       'webdataset==0.2.111' 'lmdb==2.3.0' 'tomli==2.2.1' 'requests==2.34.2'
+
+RUN python3 -c "import site, sys; from pathlib import Path; system_site = Path(next(path for path in site.getsitepackages() if path in sys.path)); (system_site / 'uflow_runtime.pth').write_text('import sys; sys.path.insert(0, ' + repr(site.getusersitepackages()) + ')\n')" \
+    && python3 -c "import torch, torchvision, transformers, webdataset, lmdb, tomli, requests; from transformers import AutoTokenizer, SiglipVisionModel, T5EncoderModel; assert torch.cuda.nccl.version() == (2, 27, 3); print('uflow runtime imports OK:', torch.__version__, torch.version.cuda, torch.cuda.nccl.version())"

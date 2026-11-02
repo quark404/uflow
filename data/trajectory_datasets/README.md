@@ -19,6 +19,10 @@
 
 ## 已覆盖来源
 
+**2026-11-01：ABC 清单已按授权复制到 bucket 新版本目录**，两个 ABC source YAML 均已引用，路径和 SHA256 在 `dataset_info.json`。仅新增 `catalog.sqlite`（124,219,392 字节）及原报告，SHA256 与 JFS 原件一致，SQLite `quick_check=ok`；原始 LMDB、图片、动作和 WAM 标注未复制、未修改。清单为 **106,165 条 train / 1,359 条 val**，训练只取 train，运行时继续重新过滤与构造任务。
+
+bucket 文件只新增，不覆盖、不删除、不重命名。更新清单时在可写盘生成，再发布到新版本路径，不能对 bucket 路径运行 `prepare.py`；原报告内部的 JFS 路径只是生成记录。
+
 截至2026-10-28，12类reader、41项配置已接入；每项抽查2条train轨迹，共82条、43,631步、246张主图和328个四任务样本通过。**这是抽样读取，不是全量媒体/动作验收或联合训练就绪。** 额外LeRobot overlay、AgiBot历史副本和无确定路径的EgoSuite不在这41项配置内。
 
 所有来源仅暴露逻辑主相机 `top`；实际相机名保留在metadata，不读取其他视角。

@@ -8,7 +8,7 @@
 |---|---|---|
 | 本地功能 debug | `configs/vla/mixed_vqa_abc130k_debug.yaml` | 小模型、有界数据、2 步；不是完整模型性能测试 |
 | 完整模型 32 卡配方 | `configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml` | micro4 / accum4 / global512；真实集群性能待验收 |
-| 集群提交与续训 | [集群手册](../training_submit/README.md) | 4×8 H20，同一资源内先验收再恢复长训 |
+| H20集群提交 | [集群手册](../training_submit/H20/README.md) | 3×8 / 4×8 H20，从零连续训练，无pilot或自动续训 |
 | 换机器前配置预检 | `scripts.train.train --dry-run --world-size N` | 不读数据、不加载权重、不启动 CUDA；不是硬件验收 |
 | 特征缓存 / 可选动作接口 | [动作手册](ACTION_INTERFACES.md) | 独立实验分支，不自动接入原始轨迹混训 |
 
@@ -17,7 +17,7 @@
 ## 启动前检查
 
 1. 按 [安装说明](INSTALL.md) 准备 `juice` 环境与本地冻结编码器。
-2. 确认 bucket 只读、JFS 真挂载；输出、checkpoint 和缓存不回退到 home。
+2. 确认 bucket 输入只读；开发机输出用 JFS，当前 H20 集群输出用 `/job_data/uflow`，checkpoint 和缓存不回退到 home。
 3. 确认来源、预算、任务、动作参数和采样比例；归一化 `deferred` 的来源不能训练。
 4. 检查 `batch_size = micro_batch_size × grad_accum_steps × world_size`。准备 I/O 线程与 DataLoader workers 不是同一参数。
 5. 本地只做短时 debug；完整模型或集群长训须经过对应门槛，不直接运行示例占位配方。
@@ -41,7 +41,7 @@ python -m scripts.train.train \
 
 ## 迁移到 5090 等新机器
 
-**同一份训练代码，不复制 5090 专用训练器。** `training_submit/mixed_h20.py` 的四节点 H20 检查只属于该集群配方，不能为了跑其他卡删除它；新机器使用通用 `scripts.train.train` 入口。
+**同一份训练代码，不复制 5090 专用训练器。** `training_submit/H20/mixed_h20.py` 的四节点 H20 检查只属于该集群配方，不能为了跑其他卡删除它；新机器使用通用 `scripts.train.train` 入口。
 
 先在 CPU 上查看完整配方的参数量、batch 和每卡状态内存下限，例如计划使用 8 卡：
 

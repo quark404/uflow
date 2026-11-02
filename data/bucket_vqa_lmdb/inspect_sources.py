@@ -67,7 +67,7 @@ def inspect_sources(catalog, count, seed):
     started = time.monotonic()
     partitions, errors = [], []
     for spec in load_catalog(catalog).values():
-        if spec.get("adapter") != "lmdb_vqa":
+        if spec.get("adapter") not in {"lmdb_vqa", "lmdb_caption"}:
             continue
         try:
             root = Path(spec["root"])

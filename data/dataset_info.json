@@ -3,6 +3,8 @@
   "development_artifacts": {
     "local_entry": "outputs",
     "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs",
+    "data_preparation_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/data-preparation-20261031.json",
+    "legacy_vqa_reference_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_views_20261102_v1/report.json",
     "migration_manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs-migration-20261028.sha256",
     "usage": "This checkout's ignored outputs symlink redirects logs, debug previews and SQLite scan work files to JFS. Code, configuration and lightweight documentation remain local. No original datasets were moved."
   },
@@ -14,13 +16,14 @@
     "abc_source_config": "data/trajectory_datasets/abc130k.yaml",
     "abc_source_processing": "data/trajectory_datasets/README.md",
     "abc_full_task_config": "data/trajectory_tasks/abc130k_full.yaml",
-    "abc_catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/abc130k_v1/catalog.sqlite",
-    "abc_catalog_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/abc130k_v1/catalog.json",
+    "abc_catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.sqlite",
+    "abc_catalog_report": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.json",
+    "abc_catalog_sha256": "7284dcf5338943c6647477385cc81c2069eb93f6a910714c491b5beaecf4e56c",
     "abc_summary": "data/trajectory_datasets/abc130k_summary.json",
     "hwm_source_config": "data/trajectory_datasets/hwm.yaml",
     "hwm_task_config": "data/trajectory_tasks/hwm_debug.yaml",
     "hwm_full_task_config": "data/trajectory_tasks/hwm_full.yaml",
-    "hwm_full_selection": "All configured sources by default; selected_sources API or episode_sources task YAML selects any source subset without episode caps. Native actions and normalization remain deferred.",
+    "hwm_full_selection": "All configured sources by default; selected_sources API or episode_sources task YAML selects any source subset without episode caps. Check hwm_full_status_report before use; only ABC has a confirmed training normalization contract.",
     "hwm_full_status_command": "python -m data.trajectory_datasets.status",
     "hwm_full_status_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-full/status.json",
     "hwm_full_load_check": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-full/load-smoke.json",
@@ -33,7 +36,7 @@
     "language_annotation_analysis": "data/trajectory_datasets/LANGUAGE_ANNOTATIONS.md",
     "language_annotation_audit_command": "python -m data.trajectory_datasets.audit_language",
     "language_annotation_audit_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-language/audit.json",
-    "language_task_status": "ABC WAM joint_la/lv/lva use English-only inputs and instruction_variants.en targets, without Chinese fallback or bilingual task metadata; sampled English tokenizer checks passed; action normalization deferred; no training",
+    "language_task_status": "ABC WAM joint_la/lv/lva use English-only inputs and instruction_variants.en targets, without Chinese fallback. ABC HWM normalization and full seven-task construction are connected to mixed training; other sources require separate language and action acceptance.",
     "abc_wam_root": "/horizon-bucket/robot_lab/users/tingyang.xiao/wam_annotation/abc_130k",
     "abc_wam_source_config": "data/trajectory_datasets/abc130k_wam.yaml",
     "abc_wam_task_config": "data/trajectory_tasks/abc130k_wam_full.yaml",
@@ -51,11 +54,174 @@
     "normalization_interface": "juice/data/trajectories/normalization.py",
     "action_normalization_audit": "data/trajectory_datasets/ACTION_NORMALIZATION.md",
     "action_normalization_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_action_audit_v1/consolidated.json",
-    "status": "41_source_configs_native_loading_sampled_passed_full_collection_catalog_scan_in_progress_normalization_deferred",
-    "usage": "All 12 shared HWM reader families have native adapters; 82 sampled episodes and 328 V/A task examples passed. ABC WAM adds English-only language tasks: 106165 directory entries match train; 24 JSONs/132 segments passed prior temporal audit, and all 420 per-episode-unique English texts now pass cached tokenizer checks. This is not full corpus/media/quality validation. A one-episode t=300/H=16 joint example verifies English targets and same-segment boundaries. Action normalization remains deferred; no training, encoder replacement, or VQA changes."
+    "status": "41_source_configs_adapted_consult_hwm_full_status_report_for_catalog_readiness",
+    "usage": "12 HWM reader families and 41 source configurations are adapted, not all training-ready. Published catalogs and issues are checked by hwm_full_status_report; this does not rescan source media. ABC has 106165 train episodes, English WAM seven-task construction and HWM normalization; other sources still require action/normalization and language acceptance. Actual training selection is maintained in data/TRAINING_DATASETS.md. No bucket copies or writes."
+  },
+  "raw_collections": {
+    "cambrian_media_expansion": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1",
+      "plan": "data/cambrian_media_sources.json",
+      "frozen_plan": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download_plan.json",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download_status.json",
+      "log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download.log",
+      "receipts": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/verified_files.jsonl",
+      "launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/launch.json",
+      "pid_file": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download.pid",
+      "expected_files": 10,
+      "expected_bytes": 55061636328,
+      "media_archives": 9,
+      "repo_id": "nyu-visionx/Cambrian-10M",
+      "revision": "a087b9234c59bc6c64e7e4a091a6a618cb887132",
+      "source_prefixes": ["alfworld", "arxivqa", "geo170k", "llavar", "screen_qa", "synthdog", "web-celebrity", "web-landmark", "wikiart"],
+      "annotation_collection": "derived_collections.cambrian_lmdb_v1",
+      "download_module": "data.juice_pretrain_vqa.download_expansion",
+      "usage": "Nine selected missing Cambrian media archives plus upstream README, review-only. Reuse existing Cambrian7M annotations and 17 completed media sources. New archive paths must be mapped into conversion before use; the historical conversion status is not changed. No extraction, LMDB publication, training registration or bucket copies/writes. Cross-source image deduplication and native evaluation isolation remain pending."
+    },
+    "public_media_expansion": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1",
+      "plan": "data/public_data_media_sources.json",
+      "frozen_plan": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download_plan.json",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download_status.json",
+      "log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download.log",
+      "receipts": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/verified_files.jsonl",
+      "launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/launch.json",
+      "pid_file": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download.pid",
+      "expected_files": 36,
+      "expected_bytes": 66816198780,
+      "download_module": "data.juice_pretrain_vqa.download_expansion",
+      "sources": {
+        "blip3o_60k_media": {
+          "repo_id": "BLIP3o/BLIP3o-60k",
+          "revision": "f7316b0aa446338ee1707484924aa59457b4bbf3",
+          "files": 9,
+          "media_archives": 8,
+          "bytes": 63751844731,
+          "description_collection": "public_vqa_expansion",
+          "excluded_media": ["mscoco_human.tar", "journeyDB.tar", "dalle3.tar"],
+          "usage": "Review-only media; reuse existing txt descriptions, inspect image/prompt mapping and cross-collection image/evaluation overlap before release. Includes README; counts are files, not samples."
+        },
+        "datacomp_small_metadata": {
+          "repo_id": "mlfoundations/datacomp_small",
+          "revision": "b7dd54c19199236fe33f367ce7f88f412244fab8",
+          "files": 27,
+          "parquet_files": 26,
+          "bytes": 3064354049,
+          "usage": "Unfiltered small-pool metadata plus README only; no npz or external URL images. Pipeline preparation, not VQA or a Qwen training recipe."
+        }
+      },
+      "usage": "Bounded JFS-only background downloads; no extraction, LMDB conversion, new training registration or bucket writes/copies. Exact-archive checksum reuse does not establish global sample deduplication. Consult status/launch rather than treating planned counts as completion."
+    },
+    "public_vqa_expansion": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1",
+      "plan": "data/public_data_sources.json",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/download_status.json",
+      "log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/download.log",
+      "receipts": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/verified_files.jsonl",
+      "inspection": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/inspection.json",
+      "scienceqa_reuse_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/scienceqa_reuse_audit.json",
+      "evaluation_overlap_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/pixmo_evaluation_overlap.json",
+      "expected_files": 133,
+      "expected_bytes": 37413560348,
+      "download_module": "data.juice_pretrain_vqa.download_expansion",
+      "usage": "Completed first batch of public raw candidates, annotations and isolated evaluations; reuse existing Cambrian/bucket/BLIP3o/COCO assets without copies. No new training registration. Subsequent DataComp-small metadata and selected BLIP3o-60k media are in public_media_expansion, not this frozen plan. Objects365 and PixMo URL images remain deferred. File verification is not sample-level deduplication."
+    },
+    "juice_pretrain": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw/download_status.json",
+      "log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw/download.log",
+      "receipts": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw/verified_files.jsonl",
+      "download_module": "data.juice_pretrain_vqa.download_pretrain",
+      "expected_files": 5143,
+      "expected_bytes": 5347979943659,
+      "sources": {
+        "BLIP3o-Pretrain-Long-Caption": {
+          "repo_id": "BLIP3o/BLIP3o-Pretrain-Long-Caption",
+          "revision": "e4d07091a466d1a1e35a9b0c61caddc78d14a059",
+          "files": 2891,
+          "train_files": 2875,
+          "held_out_files": 16
+        },
+        "BLIP3o-Pretrain-Short-Caption": {
+          "repo_id": "BLIP3o/BLIP3o-Pretrain-Short-Caption",
+          "revision": "e84d184540a6cc4fc3b1ba5528bb45dcc6b3fb0e",
+          "files": 1831,
+          "train_files": 1815,
+          "held_out_files": 16
+        },
+        "BLIP3o-Pretrain-JourneyDB": {
+          "repo_id": "BLIP3o/BLIP3o-Pretrain-JourneyDB",
+          "revision": "734b390be883b2021ae6d6dc1b24e6b97e7253a2",
+          "files": 419,
+          "train_files": 411,
+          "held_out_files": 8
+        },
+        "coco2014": {
+          "files": ["annotations_trainval2014.zip", "train2014.zip"],
+          "usage": "Official COCO S3 objects; train2014 images only. The annotation archive contains both train and val; conversion must select captions_train2014.json. No val images are downloaded."
+        }
+      },
+      "usage": "Raw downloads only, not a training catalog. All media, partial files, cache and logs stay on JFS. Existing Cambrian is reused without copying. No bucket writes/copies, extraction, LMDB conversion or training are started by this downloader. Verified receipts are transfer integrity records, not training filtering indexes."
+    }
   },
   "derived_collections": {
+    "vqa_image_count_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1",
+      "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/dataset_info.json",
+      "completion": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/COMPLETED.json",
+      "validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/validation.json",
+      "progress": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/progress.json",
+      "evidence": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vqa-repack-20261102",
+      "single_image_load_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/image-count-single-load-20261102.json",
+      "usage": "Physical SAT/InfoVQA partitions complete and read-back validated on 2026-11-02. Single-image sources are loadable; multi-image data remain not_selected and are not mosaics or mixed-training inputs. No bucket writes.",
+      "counts": {
+        "infovqa_single_image_groups": 4406,
+        "infovqa_train_qa": 23934,
+        "infovqa_review_qa": 10,
+        "sat_single_image_groups": 22163,
+        "sat_single_image_qa": 151036,
+        "sat_two_image_groups": 13730,
+        "sat_two_image_qa": 20660
+      }
+    },
+    "cambrian10m_image_count_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1",
+      "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/dataset_info.json",
+      "completion": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/COMPLETED.json",
+      "validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/validation.json",
+      "native_coverage": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/native_coverage.json",
+      "storage_layout": "sharded_v1",
+      "shard_count": 64,
+      "sharding": "Content-image SHA256 routing, not upstream sources. Each shard contains real index/meta/labels/image LMDBs. Each image-count/kind/split remains one logical dataset.",
+      "annotation_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_raw_v1/annotations",
+      "media_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_raw_v1/media",
+      "evidence": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_build_v1",
+      "active_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_build_v1/ACTIVE.json",
+      "revision": "a087b9234c59bc6c64e7e4a091a6a618cb887132",
+      "annotation_sha256": "72392e70d3e08027a94f20ff7638b18e9cbf87284c4c355ffb4f07ab12fe2923",
+      "probe_image_policy": {
+        "path": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_build_v1/probe_protected_images.json",
+        "sha256": "0d7d2229ce58e0b37ff0fc78f0926ac354f04ac61d7f9b1d32e437c3a5ed4f05",
+        "images": 966,
+        "scope": "Preserve the complete curated-data probe-image exclusion, including 146 DVQA images not identified by native exact-dialogue hashes. Materialize them only into review."
+      },
+      "annotation_counts": {
+        "native_rows": 9784176,
+        "single_image_rows": 8055855,
+        "zero_image_rows": 1728321,
+        "unique_vqa_pairs_by_native_image_path": 12593348,
+        "unique_caption_pairs_by_native_image_path": 139386,
+        "unique_review_pairs_by_native_image_path": 16285,
+        "native_image_prefixes": 37,
+        "scope": "Full native annotation scan, not final encoded-image deduplication, materialized media coverage or training-eligible counts."
+      },
+      "usage": "In progress. Actual Cambrian10M.jsonl, not the previously curated Cambrian7M subset. One logical dataset with 64 content-hash physical shard slots; no giant merged LMDB and no upstream-source training split. Upstream names remain metadata. No current training change."
+    },
     "cambrian_lmdb_v1": {
+      "raw_root": "/jfs-public/smartauto/users/yaoting.huang-labs/Cambrian-10M",
       "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1",
       "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/dataset_info.json",
       "load_check_config": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/load_ready.yaml",
@@ -63,12 +229,60 @@
       "caption_review": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/captions/review.jsonl",
       "annotation_summary": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/annotations/COMPLETED.json",
       "caption_summary": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/captions/COMPLETED.json",
+      "caption_lmdb_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/caption_lmdb",
+      "image_text_catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/image_text_dataset_info.json",
+      "caption_lmdb_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/caption_conversion_status.json",
+      "load_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/juice-lmdb-20261030.json",
       "probe_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/probe_audit.json",
       "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/conversion_status.json",
-      "usage": "Only completed VQA train splits enter the generated catalog; captions and COCO review are not selected."
+      "usage": "Self-downloaded JFS data only; never copy bucket media. Existing catalog remains VQA-only; image_text_catalog adds completed caption train candidates separately via lmdb_caption. COCO remains review-only. No current training recipe is changed."
     }
   },
   "datasets": {
+    "jfs_infovqa_vqa_images01_train": {
+      "adapter": "lmdb_vqa",
+      "source": "infovqa",
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/infovqa/images_01/vqa",
+      "split": "train",
+      "usage": "train",
+      "format": "grouped_image_vqa_v2",
+      "image_count": 1,
+      "image_policy": "single",
+      "question_metadata": true
+    },
+    "jfs_infovqa_vqa_images01_review": {
+      "adapter": "lmdb_vqa",
+      "source": "infovqa",
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/infovqa/images_01/vqa",
+      "split": "review",
+      "usage": "review_only",
+      "format": "grouped_image_vqa_v2",
+      "image_count": 1,
+      "image_policy": "single",
+      "question_metadata": true
+    },
+    "jfs_sat_vqa_images01_train": {
+      "adapter": "lmdb_vqa",
+      "source": "sat",
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/sat/images_01/vqa",
+      "split": "train",
+      "usage": "train",
+      "format": "grouped_image_vqa_v2",
+      "image_count": 1,
+      "image_policy": "single",
+      "question_metadata": true
+    },
+    "jfs_sat_vqa_images02_train": {
+      "adapter": "lmdb_vqa",
+      "source": "sat",
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/sat/images_02/vqa",
+      "split": "train",
+      "usage": "not_selected",
+      "format": "grouped_image_vqa_v2",
+      "image_count": 2,
+      "image_policy": "reference_grid",
+      "question_metadata": true
+    },
     "cambrian_lmdb_q_instruct_db_train": {
       "adapter": "lmdb_vqa",
       "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1/vqa/Q-Instruct-DB",

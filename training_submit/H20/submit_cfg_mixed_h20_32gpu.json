@@ -1,7 +1,7 @@
 {
     "job_name": "juice_vqa_abc130k_32h20_24h",
     "workspace_folder": "outputs/cluster_submit/mixed_h20_32gpu",
-    "docker_image": "docker.hobot.cc/imagesys/robotlab-mani@sha256:441527719f3ef8a4be6aa0c452710a110b1f7a9f7a943daae77362e412b38146",
+    "docker_image": "docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1",
     "input_bucket": "robot_lab,robot_lab2",
     "output_bucket": null,
     "num_workers": 4,
@@ -27,15 +27,13 @@
         "set -e",
         "file_limit=$(ulimit -Hn); if [ \"$file_limit\" = unlimited ] || [ \"$file_limit\" -gt 65536 ]; then file_limit=65536; fi; ulimit -Sn \"$file_limit\"",
         "cd \"${WORKING_PATH}\"",
-        "test -d /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training || { echo 'Required /jfs-public missing; aborting before training' >&2; exit 2; }",
         "mkdir -p data && mv dataset_info.json data/dataset_info.json && mv trajectory_tasks trajectory_datasets data/",
-        "export PYTHONUSERBASE=\"${WORKING_PATH}/.python_user\"",
-        "mkdir -p \"$(python -m site --user-site)\"",
-        "export PYTHONPATH=\"${WORKING_PATH}:$(python -m site --user-site):${PYTHONPATH:-}\"",
-        "python training_submit/install_runtime.py"
+        "export PYTHONUSERBASE=/opt/uflow-runtime",
+        "export PYTHONPATH=\"${WORKING_PATH}:/opt/uflow-runtime/lib/python3.10/site-packages:${PYTHONPATH:-}\"",
+        "python3 training_submit/H20/install_runtime.py --check-only"
     ],
     "python_launcher": "torchrun",
-    "python_executable": "training_submit/mixed_h20.py --run-name juice_vqa_abc130k_32h20_24h --hours 24",
+    "python_executable": "training_submit/H20/mixed_h20.py --run-name juice_vqa_abc130k_32h20_24h --hours 24",
     "to_upload": [
         "juice",
         "configs",

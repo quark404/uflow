@@ -1,5 +1,5 @@
 run_name: juice_vqa_abc130k_padded32_32h20
-output_dir: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training
+output_dir: /job_data/uflow
 init_from: null
 hidden_size: 1792
 depth: 26

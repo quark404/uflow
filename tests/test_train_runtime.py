@@ -1,17 +1,108 @@
+import contextlib
+import copy
+import io
 import os
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import torch
 
 from juice.train.config import TrainConfig
 from juice.train.profiling import check_cuda_headroom
 from juice.train.trainer import runtime_stop_reason, train, training_summary
+from tests.helpers import vla as flow_fixtures
 
 
 class TrainRuntimeTests(unittest.TestCase):
+    def test_resume_restores_adamw_after_backward_without_changing_updates_or_ema(self):
+        torch.manual_seed(17)
+        initial = flow_fixtures.model()
+        seed_optimizer = torch.optim.AdamW(initial.parameters(), lr=.002)
+        for parameter in initial.parameters():
+            parameter.grad = torch.full_like(parameter, .1)
+        seed_optimizer.step()
+        seed_optimizer.zero_grad(set_to_none=True)
+        for state in seed_optimizer.state.values():
+            state['step'].fill_(100)
+        payload = {'step': 100, 'model': initial.state_dict(),
+                   'ema': {name: value + .05 for name, value in initial.state_dict().items()},
+                   'ema_fast': {name: value - .05 for name, value in initial.state_dict().items()},
+                   'optimizer': seed_optimizer.state_dict(), 'architecture': initial.cfg.to_dict(),
+                   'loss_reduction': 'micro_v1'}
+        results = []
+        with tempfile.TemporaryDirectory() as directory:
+            for eager in (True, False):
+                events, optimizers = [], []
+                snapshot = copy.deepcopy(payload)
+                if eager:
+                    snapshot['optimizer'] = None
+
+                class TrackingAdamW(torch.optim.AdamW):
+                    def __init__(self, *args, **kwargs):
+                        kwargs.pop('fused')
+                        super().__init__(*args, **kwargs)
+                        optimizers.append(self)
+                        if eager:
+                            self.load_state_dict(copy.deepcopy(payload['optimizer']))
+
+                    def load_state_dict(self, state):
+                        events.append('restore')
+                        return super().load_state_dict(state)
+
+                    def step(self, *args, **kwargs):
+                        events.append('update')
+                        return super().step(*args, **kwargs)
+
+                class CPUTorch:
+                    cuda = Mock()
+                    optim = SimpleNamespace(AdamW=TrackingAdamW)
+
+                    def __getattr__(self, name):
+                        return getattr(torch, name)
+
+                    def device(self, *args):
+                        return torch.device('cpu')
+
+                cpu_torch = CPUTorch()
+                cpu_torch.cuda.max_memory_allocated.return_value = 0
+                cpu_torch.cuda.max_memory_reserved.return_value = 0
+
+                def loss(model, encoded, config, **kwargs):
+                    events.append('forward')
+                    if not eager and events.count('forward') <= config.grad_accum_steps:
+                        self.assertFalse(optimizers[0].state)
+                    value = sum(parameter.square().sum() for parameter in model.parameters())
+                    value.register_hook(lambda gradient: events.append('backward'))
+                    return value, {'loss': value.detach()}
+
+                cfg = TrainConfig(run_name=f'resume-{eager}', output_dir=directory, action_dim=3,
+                                  action_horizon=5, batch_size=16, micro_batch_size=4, grad_accum_steps=4,
+                                  num_steps=102, compile_model=False, vla_tasks={'joint_lva': 1.})
+                with patch.dict(os.environ, {}, clear=True), \
+                        patch('juice.train.trainer.torch', cpu_torch), \
+                        patch('juice.train.trainer.torch.load', return_value=snapshot), \
+                        patch('juice.train.trainer.build_model', side_effect=lambda *args: copy.deepcopy(initial)), \
+                        patch('juice.train.trainer.micro_step_loss', side_effect=loss), \
+                        patch('juice.train.vla_data.make_vla_loader', return_value=[{}] * 8), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    train(cfg, resume='fixture.pt')
+                expected_prefix = ['restore'] if eager else ['forward', 'backward'] * 4 + ['restore']
+                self.assertEqual(events[:len(expected_prefix)], expected_prefix)
+                self.assertEqual(events.count('restore'), 1)
+                self.assertEqual(events.count('update'), 2)
+                result = torch.load(Path(directory) / cfg.run_name / 'checkpoints/checkpoint_000102.pt',
+                                    weights_only=True)
+                results.append(result)
+                self.assertEqual(result['step'], 102)
+                for state in result['optimizer']['state'].values():
+                    self.assertEqual(state['step'].item(), 102)
+            for key in ('model', 'ema', 'ema_fast', 'optimizer'):
+                torch.testing.assert_close(results[0][key], results[1][key], rtol=0, atol=0)
+
     def test_disabled_headroom_check_does_not_query_cuda(self):
         with patch("torch.cuda.mem_get_info") as memory:
             check_cuda_headroom(torch.device("cuda", 0), 0)

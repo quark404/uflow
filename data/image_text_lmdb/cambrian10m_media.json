@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_raw_v1/media",
+  "inventory": "data/dataset_info.json",
+  "policy": "Media required to reconstruct the actual Cambrian10M package requested on 2026-11-02. Reuse 17 completed JFS sources and eight verified extra archives, never copy bucket media. New mixed-provenance media remain review candidates, not approved training inputs. This is a new fixed plan, not an automatic restart of the held Cambrian7M expansion.",
+  "downloads": [
+    {
+      "source": "cambrian10m_media",
+      "transport": "hf",
+      "repo_id": "nyu-visionx/Cambrian-10M",
+      "revision": "a087b9234c59bc6c64e7e4a091a6a618cb887132",
+      "patterns": [
+        {"glob": "allava.tar.gz_part*", "count": 12, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "data_engine.tar.gz_part*", "count": 13, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "llava.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "sam.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "synthdog.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "textvqa.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "share_textvqa.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "gpt4v-dataset.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "idk.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "mathvision.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "design2code.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "websight.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "minigemini.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"}
+      ]
+    }
+  ]
+}

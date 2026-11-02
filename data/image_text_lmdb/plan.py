@@ -10,6 +10,7 @@ from pathlib import Path
 
 from data.juice_pretrain_vqa.download import ALLOWED_ROOT, write_json
 from juice.data.adapters.lmdb_vqa import checked_source
+from juice.data.catalog import load_inventory
 
 
 FAMILIES = {
@@ -49,7 +50,7 @@ def job_for(root, entries, family, kind, reader, *, subset=None):
 
 
 def build_plan(inventory_path, expansion_root, output_root):
-    inventory = json.loads(Path(inventory_path).read_text())
+    inventory = load_inventory(inventory_path)
     roots = [checked_path(inventory["raw_collections"][name]["root"])
              for name in ["juice_pretrain", "public_vqa_expansion", "public_media_expansion"]]
     roots += [checked_path(Path(expansion_root) / name) for name in ["caption", "general_vqa", "embodied_vqa"]]

@@ -34,12 +34,62 @@ def source_path(root: Path, value: str) -> Path:
 def load_catalog(path: str | Path) -> dict:
     with Path(path).open(encoding="utf-8") as source:
         catalog = json.load(source)
-    if not isinstance(catalog, dict) or catalog.get("version") != 1:
-        raise ValueError("dataset_info must have version=1")
+    if not isinstance(catalog, dict) or catalog.get("version") not in {1, 2}:
+        raise ValueError("dataset_info must have version=1 or version=2")
     entries = catalog.get("datasets")
     if not isinstance(entries, dict):
         raise ValueError("dataset_info must contain a datasets object")
-    return entries
+    if catalog["version"] == 1:
+        return entries
+    result = {}
+    for dataset, entry in entries.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"{dataset}: dataset entry must be an object")
+        if "reader" not in entry:
+            if "partitions" in entry:
+                raise ValueError(f"{dataset}: readable partitions need a reader")
+            continue
+        reader, locations, partitions = entry["reader"], entry.get("locations"), entry.get("partitions")
+        if (not isinstance(reader, dict) or not isinstance(locations, dict) or not locations
+                or not isinstance(partitions, dict) or not partitions or "root" in reader):
+            raise ValueError(f"{dataset}: reader, locations and partitions are required")
+        for partition, details in partitions.items():
+            if (not isinstance(details, dict) or not isinstance(details.get("names"), dict)
+                    or not details["names"] or not isinstance(details.get("reader", {}), dict)
+                    or "root" in details.get("reader", {})):
+                raise ValueError(f"{dataset}/{partition}: invalid named partition")
+            for location, name in details["names"].items():
+                root_value = locations.get(location)
+                if (not isinstance(name, str) or not name or name in result
+                        or not isinstance(root_value, str) or not Path(root_value).expanduser().is_absolute()):
+                    raise ValueError(f"{dataset}/{partition}: duplicate name or invalid location")
+                root = Path(root_value).expanduser()
+                directory = source_path(root, details.get("path", "."))
+                result[name] = {**reader, **details.get("reader", {}), "root": str(directory)}
+    return result
+
+
+def load_inventory(path: str | Path) -> dict:
+    """Resolve processing metadata without making it a training dependency."""
+    path = Path(path)
+    with path.open(encoding="utf-8") as source:
+        inventory = json.load(source)
+    if not isinstance(inventory, dict):
+        raise ValueError("processing inventory must be an object")
+    if inventory.get("version") != 2:
+        return inventory
+    reference = inventory.get("processing_info")
+    if not isinstance(reference, str) or not reference:
+        raise ValueError("dataset_info version=2 requires a processing_info reference")
+    root = path.parent.resolve()
+    location = source_path(root, reference).resolve(strict=True)
+    if not location.is_relative_to(root):
+        raise ValueError("processing_info escapes the registry directory")
+    with location.open(encoding="utf-8") as source:
+        result = json.load(source)
+    if not isinstance(result, dict) or result.get("version") != 1:
+        raise ValueError("processing_info must be an object with version=1")
+    return result
 
 
 def sample_dataset(name: str, spec: dict, limit: int, seed: int) -> tuple[list[ImageCaption], dict]:

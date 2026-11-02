@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from juice.data.catalog import load_catalog
 from juice.train.config import TrainConfig
 from training_submit.H20.mixed_h20 import EMBODIED_VQA_SOURCES, VQA_SOURCES, cluster_rank, continuous_plan, validate_recipe, write_json
 
@@ -97,7 +98,7 @@ class MixedClusterTests(unittest.TestCase):
         for path in (source["catalog"], *source["splits"].values(), source["annotations"]["root"]):
             self.assertTrue(Path(path).is_relative_to("/horizon-bucket"))
         self.assertEqual(source["annotations"]["language"], "en")
-        catalog = json.loads((ROOT / recipe.dataset_info_path).read_text())["datasets"]
+        catalog = load_catalog(ROOT / recipe.dataset_info_path)
         for name in recipe.train_datasets:
             self.assertTrue(Path(catalog[name]["root"]).is_relative_to("/horizon-bucket"))
 

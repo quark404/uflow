@@ -49,7 +49,7 @@ python -m pip check
 
 ## 数据概况（汇报口径）
 
-这里只汇总**数据名称、规模和领域**，不记录实验过程或存储路径。Cambrian LMDB 和 ABC 全量任务统计核对至 **2026-10-29**；路径见 [数据登记表](data/dataset_info.json)，整理进度见 [数据待办](data/todo.md)。
+这里只汇总**数据名称、规模和领域**，不记录实验过程或存储路径。Cambrian LMDB 和 ABC 全量任务统计核对至 **2026-10-29**；路径见 [数据登记表](data/dataset_info.json)，整理进度与待办见 [数据状态](data/DATA_PROCESSING_STATUS.md)。
 
 **数据库存不等于训练配方。** 实际选择、采样比例、过滤结果与运行证据统一见 [训练数据版本台账](data/TRAINING_DATASETS.md)；本文只统计数据存量，不重复维护某次任务的运行状态。
 
@@ -69,7 +69,7 @@ python -m pip check
 | NLVR2 | 86,373 | 双图理解、关系推理 |
 | **小计** | **1,645,411** | 不含验证/测试分区 |
 
-### 新整理的 VQA（按图片数分库）
+### 新整理的 VQA（单图/多图分组）
 
 2026-11-02已完成实体LMDB与全量条目读回检查，保留原始图片尺寸和完整文本：
 
@@ -141,11 +141,11 @@ ABC 的英文 WAM 附加标注目录匹配 **106,165 条 train 轨迹、199 类�
 
 **数量占比不等于训练配比。** 当前 VQA:ABC 为 **1:1**；ABC 内七类按权重等概率采样，目标各占轨迹曝光的 **1/7**，而不是按表中的存量占比采样。后续调整 [混训配置](configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml) 中 `vla_tasks` 的对应权重即可改变七类内部配比；它与模态 loss 权重是不同设置。
 
-这些是可采样任务窗口，不是新增的独立图像或轨迹，也不代表已全部参与训练。本次读取全量动作与标注，但图片仍按训练方式延迟解码，未做全媒体完整性验收；其他来源的任务数不计入此表。分项报告由 [数据登记表](data/dataset_info.json) 的 `abc_wam_full_task_count_report` 指向。
+这些是可采样任务窗口，不是新增的独立图像或轨迹，也不代表已全部参与训练。本次读取全量动作与标注，但图片仍按训练方式延迟解码，未做全媒体完整性验收；其他来源的任务数不计入此表。分项报告由 [处理记录](data/processing_info.json) 的 `trajectory_inventory.abc_wam_full_task_count_report` 指向。
 
 ### Caption（单列）
 
-**原包库存（2026-10-31核对）**：BLIP3o Long/Short/JourneyDB＋COCO train2014图片/标注共 **5,143个原包、约5.348 TB，已下载校验完成**。其中Short、JourneyDB、COCO的选定训练分区已转LMDB，Long等仍在处理；完成量与边界统一见[数据处理状态](data/DATA_PROCESSING_STATUS.md)。固定版本见[原包说明](data/juice_pretrain_vqa/README.md#预训练原包下载)，原包库存不等于可训练样本量。
+**原包库存（2026-10-31核对）**：BLIP3o Long/Short/JourneyDB＋COCO train2014图片/标注共 **5,143个原包、约5.348 TB，已下载校验完成**。其中Short、JourneyDB、COCO的选定训练分区已转LMDB，Long等仍在处理；完成量与边界统一见[数据处理状态](data/DATA_PROCESSING_STATUS.md)。固定版本见[原包说明](data/juice_pretrain_vqa/README.md)，原包库存不等于可训练样本量。
 
 ALLaVA LAION 为 **468,670 条图文记录**；ALLaVA VFLAN规模待核对，bucket原文件只读适配、不复制。旧Cambrian子集曾发布 **95,480条caption**，其中COCO 95,469条保持review、其余11条为train候选；这是历史子集，不代表本轮完整10M的覆盖。Caption单列，不计入VQA，也不自动纳入训练。
 

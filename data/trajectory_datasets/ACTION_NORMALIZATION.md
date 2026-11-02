@@ -8,7 +8,7 @@
 - 固定种子 `20261028`：每来源随机打乱包，最多取3个有可读记录的包，目标6条episode；每条随机选两个32步块，不读图片。单包来源从同一包选6条。RoboCasa MimicGen在有限候选包预算内取到4条，其他40项各6条。
 - ABC排除显式val；EgoDex排除test。RoboCasa保留 `if_mobile/if_mimicgen` 区分。其他来源沿用现有目录分组，尚未据此建立新的训练/验证划分。
 - 另查 RoboTwin LeRobot overlay、AgiBot历史目录，各6条；EgoSuite没有确认的实际根目录，未抽查。补充来源不加入上面的41项规模。
-- 每维记录有限值数、min/max、1%/50%/99%分位数、超出±π/±3.14/±1的次数。完整报告在JFS，入口为 `../dataset_info.json` 的 `trajectory_inventory.action_normalization_report`；包含UUID、窗口、包路径、配置哈希、HWM提交和各阶段报告出处。
+- 每维记录有限值数、min/max、1%/50%/99%分位数、超出±π/±3.14/±1的次数。完整报告在JFS，入口为 `../processing_info.json` 的 `trajectory_inventory.action_normalization_report`；包含UUID、窗口、包路径、配置哈希、HWM提交和各阶段报告出处。
 - 只复现与标量范围有关的字段替换、裁剪/掩码、所选缩放表；**不是完整HWM DataLoader/模型验收**。未执行FK、图像处理、训练噪声、运动起点跳转、时间插值及完整人体几何有效性流程。
 
 检查程序：`audit_hwm_actions.py`。只读打开LMDB；NumPy数组使用受限反序列化，InternData中的Torch张量通过受限全局名单及 `weights_only=True`、CPU映射读取，不使用任意 `pickle.load`。

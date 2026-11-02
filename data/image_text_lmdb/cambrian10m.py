@@ -25,6 +25,7 @@ from data.juice_pretrain_vqa.download import write_json
 from data.juice_pretrain_vqa.prepare_lmdb import classify, digest_file, safe_path
 from juice.data.adapters.cambrian_vqa import IMAGE_TAG, PROBE_HASHES, SHORT_CUE, normalized_row
 from juice.data.adapters.lmdb_vqa import COMPONENTS
+from juice.data.catalog import load_inventory
 from juice.data.lmdb_reader import ImageReader
 from juice.data.lmdb_writer import Writer
 
@@ -406,7 +407,7 @@ def build_package(work, output, inventory_path, repository_path, metadata_scratc
         raise ValueError("the completed work does not describe the actual Cambrian10M annotation")
     if any(row["image_count"] != 1 for row in annotation["image_groups"]):
         raise ValueError("native multi-image groups need an explicit asset resolver; no images are discarded")
-    inventory = json.loads(Path(inventory_path).read_text())
+    inventory = load_inventory(inventory_path)
     repository = json.loads(Path(repository_path).read_text())
     if repository.get("revision") != REVISION:
         raise ValueError("repository metadata revision differs")

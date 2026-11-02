@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "archive": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-registry-20261102_175251/dataset_info.v1.json",
+  "archive_sha256": "818669994c45d1ada1042ddc5ae4b8b344acec85cedaed417bffceeb6dc2c206",
+  "development_artifacts": {
+    "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs",
+    "data_preparation_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/data-preparation-20261031.json"
+  },
+  "trajectory_inventory": {
+    "catalog": "data/trajectory_sources.json",
+    "abc_catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.sqlite",
+    "abc_catalog_report": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.json",
+    "abc_catalog_sha256": "7284dcf5338943c6647477385cc81c2069eb93f6a910714c491b5beaecf4e56c",
+    "abc_wam_root": "/horizon-bucket/robot_lab/users/tingyang.xiao/wam_annotation/abc_130k",
+    "abc_wam_full_task_count_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/abc-full-task-counts-20261029/report.json",
+    "hwm_catalog_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1",
+    "hwm_full_status_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-full/status.json",
+    "action_normalization_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_action_audit_v1/consolidated.json"
+  },
+  "raw_collections": {
+    "juice_pretrain": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/juice_pretrain_raw/download_status.json"
+    },
+    "public_vqa_expansion": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1",
+      "plan": "data/public_data_sources.json",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_vqa_expansion_v1/download_status.json"
+    },
+    "public_media_expansion": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1",
+      "plan": "data/public_data_media_sources.json",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/public_media_expansion_v1/download_status.json"
+    },
+    "cambrian_media_expansion": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1",
+      "plan": "data/cambrian_media_sources.json",
+      "manifest": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download_manifest.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1/download_status.json"
+    }
+  },
+  "derived_collections": {
+    "vqa_image_count_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1",
+      "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/dataset_info.json",
+      "validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/validation.json",
+      "progress": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/progress.json"
+    },
+    "image_text_lmdb_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1",
+      "collection": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/collection.json",
+      "plan": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/conversion_plan.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/conversion_status.json"
+    },
+    "bucket_dataset_lmdb_v1": {
+      "plan": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket_dataset_transfer_20261102_171255_b8f50b2e/plan.json",
+      "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket_dataset_transfer_20261102_171255_b8f50b2e/status.json",
+      "log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket_dataset_transfer_20261102_171255_b8f50b2e/transfer.log",
+      "launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket_dataset_transfer_20261102_171255_b8f50b2e/launch.json",
+      "verified_files": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket_dataset_transfer_20261102_171255_b8f50b2e/verified.jsonl",
+      "sat_infovqa_mixed_load": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket_dataset_transfer_20261102_171255_b8f50b2e/sat-infovqa-mixed-load.json",
+      "single_image_full_load": {
+        "status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vqa-full-load-20261102_192017/status.json",
+        "report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vqa-full-load-20261102_192017/report.json",
+        "launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vqa-full-load-20261102_192017/launch.json"
+      }
+    },
+    "cambrian10m_image_count_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1",
+      "completion": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/COMPLETED.json",
+      "validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/validation.json",
+      "active_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_build_v1/ACTIVE.json",
+      "probe_image_policy": {
+        "path": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_build_v1/probe_protected_images.json",
+        "sha256": "0d7d2229ce58e0b37ff0fc78f0926ac354f04ac61d7f9b1d32e437c3a5ed4f05",
+        "images": 966,
+        "scope": "Preserve the complete curated-data probe-image exclusion, including 146 DVQA images not identified by native exact-dialogue hashes. Materialize them only into review."
+      }
+    },
+    "cambrian_lmdb_v1": {
+      "raw_root": "/jfs-public/smartauto/users/yaoting.huang-labs/Cambrian-10M",
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_lmdb_v1"
+    }
+  }
+}

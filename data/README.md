@@ -1,81 +1,91 @@
-# 数据导航
+# 数据处理入口
 
-更新：**2026-11-02**。本目录只放来源登记、处理工具、任务规则和必要说明；原包、LMDB、缓存、日志和历史报告放JFS。**已有bucket只读，不复制、不改名、不覆盖；新增写入须另行确认目标与授权。**
-
-## 当前重点
-
-- **今日只整理SAT、InfoVQA和Cambrian10M**：按原始图片数写实体LMDB，单图先接入，多图独立保留；Cambrian是一个统一数据集，内部使用内容哈希分片，不按子来源分库，也不合成一个超大LMDB。正在执行的处理与最终目录见[图文模块](image_text_lmdb/README.md)。
-- **原包转换**：其他图文数据继续使用已有转换进程，先查实际进程和JFS状态，不重复启动。下载、转换完成与参与训练是不同状态。
-- **训练基线不变**：D04仍为基础四源VQA＋Robo2VLM＋ABC-130K。InfoVQA、SAT、Cambrian和caption不因适配完成自动进入训练。
-
-## 新数据集接入与验收
-
-**以后每加入一个数据集，都按下表走一遍。格式转换成功不等于能训练；只有完成真实混合加载和GPU短训，才算训练接入通过。**
-
-| 步骤 | 做什么 | 通过标准 |
-|---|---|---|
-| 1. 确认来源 | 固定版本、许可、train/val/test；检查已有下载与重复数据 | 来源可追溯，不重下；评测数据不进入训练 |
-| 2. 整理数据 | 自下载原包留在JFS；bucket已有数据只读适配 | 不改、不复制bucket，不把大文件存仓库 |
-| 3. 统一格式 | 复用LMDB writer/reader；按原始图片数分区；VQA、caption、review分开 | 保留完整原图、问题、答案与来源；多图保序，不拼图冒充单图 |
-| 4. 数据验收 | 全量核对索引、QA、元数据与数量；抽查图片哈希和解码；检查重复、评测重叠 | 计数一致，坏图/缺图/冲突有明确记录，验证报告通过 |
-| 5. 联合加载 | 把新数据与旧VQA放入同一个真实 `VQAStream`，使用正式tokenizer、英文和长度规则 | 每源取32–64条QA，实际采样覆盖每源并解码图片；单图形状为 `[1,3,224,224]` |
-| 6. 联合短训 | 使用正式模型、冻结编码器和AdamW，旧VQA＋新数据短训10–20步 | 每源实际进入训练；loss/梯度有限、参数更新，无OOM、无加载异常；不能用小模型CPU测试替代 |
-| 7. 正式登记 | 更新 `dataset_info.json`；确认来源权重、训练配置和数据台账 | 明确落盘QA数、加载过滤后数量、实际采用的数据及比例 |
-
-**验收分两层：**
-- **数据可读**：转换、完整性验证、真实混合加载通过。
-- **训练可用**：再通过正式模型GPU联合短训。单元测试通过、CPU反向成功、旧版本训练成功，都不能替代这一步。
-
-图文实体包的结构验证与代码回归命令，在仓库根目录执行：
-
-```bash
-conda activate juice
-python -m data.image_text_lmdb.repack --output-root <已完成的JFS实体包目录> --verify-only
-python -m unittest tests.test_vqa_repack tests.test_vqa_normalization tests.test_cambrian10m tests.test_mixed_training
-```
-
-`--verify-only`适用于本项目图文整理器发布的完整包；其他格式使用对应adapter验收，不能套在任意bucket目录上。它全量扫描索引与QA，图片哈希/解码为抽样检查，**不等于所有图片逐张解码，更不等于训练测试**。
-
-交付只需说明：**数据版本与split、原始/去重/落盘QA数及图片数、过滤后可用量、混合加载结果、GPU短训结果或“未做”、报告位置、待解决问题**。报告放JFS，README只留结论。模型相关过滤仍在每次训练启动时做，不保存额外筛选索引；调试不自动启动长训或改变正式配方。
-
-大数据使用物理 `part_00000…` 分片，仍登记为**一个逻辑数据集**，不是按原始子来源分开。Cambrian本轮使用64个内容哈希分片槽：同图固定落入同一片，保留跨来源精确去重；每片大小不保证完全相等。训练从合并后的图像索引抽样，不把每片变成独立数据源或单独分配来源权重。**64是存储分片数，与GPU、训练rank和I/O线程数无关。**
+本目录只放来源登记、处理工具和任务规则。原包、LMDB、缓存、日志、报告与checkpoint不放代码仓库。
 
 ## 去哪里查
 
-| 问题 | 唯一入口 |
+| 问题 | 入口 |
 |---|---|
-| 数据名称、规模和领域 | [项目数据总览](../README.md#数据概况汇报口径) |
-| 来源实际路径、派生数据和报告位置 | [dataset_info.json](dataset_info.json) |
-| 哪版训练实际选了哪些数据及比例 | [训练数据台账](TRAINING_DATASETS.md) |
-| 各来源下载、转换与适配状态 | [处理状态](DATA_PROCESSING_STATUS.md) |
-| 当前进度和下一步 | [TODO](todo.md) |
-| 下载、转换、交付规范 | [数据处理指南](DATA_PREPARATION.md) |
-| LMDB、原图、WebDataset如何选择 | [加载策略](LOADING.md) |
-| 训练前全量加载如何加速 | [加载优化](../DATA_LOADING_OPTIMIZATION.md) |
+| 有哪些数据、规模与领域 | [项目数据总览](../README.md#数据概况汇报口径) |
+| 按数据集查看路径与可读分区 | [dataset_info.json](dataset_info.json) |
+| 下载/转换/迁移的状态文件和运行证据 | [processing_info.json](processing_info.json) |
+| 处理到哪一步、接下来做什么 | [处理状态与待办](DATA_PROCESSING_STATUS.md) |
+| 每版训练实际选了哪些数据及比例 | [训练数据台账](TRAINING_DATASETS.md) |
+| Reader契约、adapter扩展与可选WebDataset | [数据接口](../docs/DATA.md)、[加载策略](LOADING.md) |
+| 全量准备如何提速 | [加载优化](../DATA_LOADING_OPTIMIZATION.md) |
 
-## 保留的模块
+**下载完成、转换完成、加载通过、训练通过是四个阶段，不能混称。** QA、图片组、caption、轨迹、任务窗口分别统计；JFS与bucket副本不算两份新增数据，跨集合未去重时不合计为唯一训练量。
 
-| 目录 | 职责 |
+## 登记表如何读
+
+`dataset_info.json`按**每个数据集一项**组织，不再把历史版本、JFS副本、bucket副本各登记成一个数据集：
+- `task`说明数据本身的监督类型，如VQA、caption或轨迹，不是每个数据集都具备所有类型。
+- `locations`只是同一套数据的存储位置；`partitions`只保留真实存在的单图/多图/视频及train/review分区。InfoVQA的review是冲突隔离，不是另一种VQA任务。
+- `reader`和 `names`供代码使用；`load_catalog()`在内存展开为原有训练配置名称，兼容旧版v1实体包，不生成额外索引文件。
+- 只有collection清单的候选保留 `not_selected`，不自动展开成大量独立训练来源；清单路径存在也不代表转换、迁移或训练验收完成。
+
+日志、PID、处理进度和审计报告放 `processing_info.json`及其JFS引用中，不再塞进数据集清单。旧Cambrian登记与完整旧表已归档，不选入当前训练；其他轨迹的来源清单继续用 `trajectory_sources.json`，不重复复制到主表。
+
+## 存储与目录规则
+
+- **已有bucket对象只读**：不覆盖、不删除、不改名，不为统一格式复制已有媒体；reader不在源目录写锁或缓存。
+- **自下载数据留自有JFS**：固定revision、split、清单与校验收据，先查已有资产，只补缺失；不重复启动同目录下载、转换或迁移。
+- **获准迁移时只写新bucket位置**：JFS原件保留；原包、评测隔离和review边界不变。路径只在来源登记和冻结清单中维护。
+- **当前训练只选单图train**：多图、视频、caption和review即使迁移完成，也不会自动进入VQA＋轨迹配方。
+
+自有bucket用户目录下，每个数据集独立组织：
+
+```text
+<dataset>/
+  images_01/<vqa或caption>/.../{train,review}/
+  images_02/<vqa或caption>/.../{train,review}/
+  video/<任务类型>/.../{train,review}/
+```
+
+`images_01`为单图；**`images_02`统一存所有>=2张图片的样本，不建images_03、images_04等目录**。实际图片数量与原始顺序留在元数据里，不拼图、不取首图冒充单图。视频按明确的时序标记进入 `video`，不因图片多就判断为视频，也不按帧数拆目录。
+
+大数据可以保留容量分片，但仍是一个逻辑来源，不给每片独立训练权重。新版Cambrian使用64个内容哈希分片槽；64不是训练rank、GPU或I/O线程数。
+
+## 新数据集接入与验收
+
+| 步骤 | 要做什么 | 通过标准 |
+|---|---|---|
+| 1. 确认来源 | 固定版本、许可、split；核对重复与评测重叠 | 可追溯、不重下，评测不进train |
+| 2. 统一格式 | 复用reader/writer；分开单图、多图、视频及VQA/caption | 保留完整图片、文本、来源与顺序 |
+| 3. 数据验收 | 全量核对索引、QA、元数据与数量；抽查图片哈希和解码 | 无缺项；坏图、冲突、隔离项有明确记录 |
+| 4. 联合加载 | 单图VQA使用正式 `VQAStream`、tokenizer和实际文本规则，与旧来源一起load | 每源取32–64 QA，实际覆盖并解码，形状 `[1,3,224,224]` |
+| 5. 联合短训 | 获准后使用正式模型、冻结编码器和AdamW短训10–20步 | 来源实际进入训练，loss/梯度有限、参数更新，无OOM |
+| 6. 正式登记 | 确认用途、来源权重、训练配置和台账 | 明确落盘量、运行时过滤量、实际训练选择 |
+
+Caption、多图和视频需要各自明确的任务入口，不能改adapter名称强行通过单图VQA验收。CPU单测、小模型反向和旧版本训练结果不能替代新数据的正式GPU短训。
+
+模型相关过滤在每次训练启动时执行，之后按需读取图片；不在每个batch重扫，也不保存训练筛选索引或展开后的海量任务文件。原始英文/分词/窗口检查拒绝不合格样本，不截断原库文本来凑数量。
+
+交付只保留：**版本与split、落盘量及计数口径、加载结果、GPU短训结果或“未做”、报告位置、待解决问题**。报告放JFS，文档留结论，不自动提交长训、改配方或续训。
+
+## JFS迁移到自有bucket
+
+只选冻结清单中已完成、停止写入的实体LMDB，不重下原包或打tar。混存单图/多图的分片先在JFS按两组保真拆分，核对图片组数和QA完整覆盖原库；已是单一类别的分片直接复制，不重写。
+
+发布采用 `rsync --inplace --ignore-existing`：直接写全新目标，避免临时文件改名，不保留不必要的属主/权限。**`--inplace`本身不防覆盖，也不保证原子发布**；禁止使用 `--delete`、`--remove-source-files`，不对已发布文件原地修补。
+
+先复制四个 `data.mdb`，逐文件核对大小和完整SHA256，确认源未变化，再复制原始 `COMPLETED.json`。每套目录只有出现 `TRANSFER_COMPLETED.json` 才算发布完成；随后从bucket复验加载。中断文件不能因 `--ignore-existing`跳过就当作成功，不覆盖重跑同一目录。
+
+迁移不等于训练接入；开发机读到bucket也不代表已验证集群挂载。当前冻结范围、进程和状态文件统一查 `processing_info.json` 的 `derived_collections.bucket_dataset_lmdb_v1`，不要按旧PID或日志里的Running重复启动。
+
+## 模块与验证入口
+
+| 模块 | 职责 |
 |---|---|
-| [image_text_lmdb](image_text_lmdb/README.md) | 自有图文转换、按图片数整理SAT/InfoVQA，以及统一Cambrian10M大包 |
-| [juice_pretrain_vqa](juice_pretrain_vqa/README.md) | 原包下载、Cambrian整理及caption分离；保留命令兼容 |
-| [bucket_vqa_lmdb](bucket_vqa_lmdb/README.md) | 既有bucket格式说明与只读检查，不重新转存 |
+| [image_text_lmdb](image_text_lmdb/README.md) | 自有图文转换、实体整理、完整Cambrian、媒体分组与bucket发布 |
+| [juice_pretrain_vqa](juice_pretrain_vqa/README.md) | 原包下载和仍被复用的历史工具；旧Cambrian不选入新训练 |
+| [bucket_vqa_lmdb](bucket_vqa_lmdb/README.md) | 已有bucket格式与只读抽查，不重新转存 |
 | [trajectory_datasets](trajectory_datasets/README.md) | Episode来源、目录catalog、动作与英文标注契约 |
-| [trajectory_tasks](trajectory_tasks/README.md) | 可配置轨迹任务与内存窗口构造，和来源解耦 |
-| [example](../example/README.md) | 一条真实ABC轨迹的七种任务示例，不是全量规模 |
+| [trajectory_tasks](trajectory_tasks/README.md) | 与来源解耦的可配置任务、内存窗口构造 |
+| [example](../example/README.md) | 一条真实ABC轨迹的七类任务示例，不是全量规模 |
 
-可复用reader/adapter在 `juice/data/`，训练逻辑在 `juice/train/`；新增来源不复制训练器。源位置catalog、下载清单和分片引用清单可以保留，**不持久化训练筛选后的样本列表或数十亿任务窗口**。
+实体包结构验证用 `python -m data.image_text_lmdb.repack --output-root "$JFS_PACKAGE" --verify-only`；只适用于该整理器发布的完整包，不套在任意bucket目录上。它全量核对索引/QA，图片哈希和解码是抽样，不是全媒体或GPU验收。具体命令见各模块，回归测试统一放 `tests/`：
 
-## 扩展数据的边界
-
-- 先查已下载文件和登记项，再按固定revision、split、文件清单补缺，禁止整库重复下载；新增下载只选明确的训练分区。
-- InfoVQA的validation/test、历史评测包及COCO review继续隔离。SAT的 `train_static` 也是训练候选，但与 `train` 有大量重复，实体整理时按图片与问答共同去重；训练加载仍按本次tokenizer做文本检查。
-- Caption与VQA分别登记，保留完整文本；不能改个类型名就加入当前VQA混训。多图任务须明确图像顺序，不当作普通单图或视频静默丢帧。
-- ScienceQA优先复用已有Cambrian图片；PixMo/DataComp缺媒体、LVIS/Objects365和已停的Cambrian补包仍需单独确认，不自动恢复。
-- 所有候选还需按实际用途核对跨库重复、评测隔离、许可与采样权重；登记成功不等于已经选入训练。
-
-原始下载范围保存在 [public_data_sources.json](public_data_sources.json)、[public_data_media_sources.json](public_data_media_sources.json)、[cambrian_media_sources.json](cambrian_media_sources.json)及JFS冻结清单中；不再保留重复的历史下载流水账，也不据旧PID恢复任务。
-
-## 维护约定
-
-全部回归测试放在 `tests/`，统一由 `python -m unittest discover -s tests -t .` 发现。来源配置、探针隔离清单、任务样例和许可证是有效内容；只清理已结束的临时输出，不删除原包、已发布LMDB或运行中工作目录。
+```bash
+PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -t .
+```

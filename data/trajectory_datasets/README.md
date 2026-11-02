@@ -15,11 +15,11 @@
 | `audit_hwm_actions.py` | 动作范围审计，结论见[ACTION_NORMALIZATION.md](ACTION_NORMALIZATION.md) |
 | `audit_language.py` / `audit_abc_wam.py` | 多来源原生语言字段调查 / ABC外部英文时间轴审计，见[语言标注](LANGUAGE_ANNOTATIONS.md) |
 
-路径与证据入口在 `../dataset_info.json` 的 `trajectory_inventory`；分类和原路径调查见[TRAJECTORIES.md](../TRAJECTORIES.md)。不要将来源根目录和扫描状态复制到多套任务配置或新增“最新版本”说明。
+ABC入口在 `../dataset_info.json` 的 `datasets.abc130k`，扫描和证据在 `../processing_info.json` 的 `trajectory_inventory`；其他来源与原路径调查见[TRAJECTORIES.md](../TRAJECTORIES.md)。不要将来源根目录和扫描状态复制到多套任务配置或新增“最新版本”说明。
 
 ## 已覆盖来源
 
-**2026-11-01：ABC 清单已按授权复制到 bucket 新版本目录**，两个 ABC source YAML 均已引用，路径和 SHA256 在 `dataset_info.json`。仅新增 `catalog.sqlite`（124,219,392 字节）及原报告，SHA256 与 JFS 原件一致，SQLite `quick_check=ok`；原始 LMDB、图片、动作和 WAM 标注未复制、未修改。清单为 **106,165 条 train / 1,359 条 val**，训练只取 train，运行时继续重新过滤与构造任务。
+**2026-11-01：ABC 清单已按授权复制到 bucket 新版本目录**，两个 ABC source YAML 均已引用；数据入口在 `dataset_info.json`，SHA256和报告在 `processing_info.json`。仅新增 `catalog.sqlite`（124,219,392 字节）及原报告，SHA256 与 JFS 原件一致，SQLite `quick_check=ok`；原始 LMDB、图片、动作和 WAM 标注未复制、未修改。清单为 **106,165 条 train / 1,359 条 val**，训练只取 train，运行时继续重新过滤与构造任务。
 
 bucket 文件只新增，不覆盖、不删除、不重命名。更新清单时在可写盘生成，再发布到新版本路径，不能对 bucket 路径运行 `prepare.py`；原报告内部的 JFS 路径只是生成记录。
 

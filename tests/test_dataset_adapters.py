@@ -20,7 +20,7 @@ from PIL import Image
 from juice.data.adapters.allava import allava_caption
 from juice.data.adapters import ADAPTERS, DatasetAdapter
 from juice.data.adapters.image_caption import image_caption
-from juice.data.catalog import load_image_captions, sample_dataset, source_path
+from juice.data.catalog import load_catalog, load_image_captions, load_inventory, sample_dataset, source_path
 from juice.data.json_reader import iter_annotations, iter_json_array
 from juice.train.config import TrainConfig
 from juice.train.data import make_loader
@@ -100,6 +100,96 @@ class DataCheckCLITest(unittest.TestCase):
             self.assertEqual(inspect_sources.main([]), 0)
             inspect.assert_called_once_with("data/dataset_info.json", 8, 4242)
             write.assert_called_once_with(report, None)
+
+
+class GroupedCatalogTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / "dataset_info.json"
+        self.reader = {"adapter": "lmdb_vqa", "source": "sat", "format": "grouped_image_vqa_v2"}
+        self.registry = {
+            "version": 2, "processing_info": "processing_info.json",
+            "datasets": {"sat": {
+                "locations": {"bucket": "/bucket/sat", "jfs": "/jfs/sat"},
+                "reader": self.reader,
+                "partitions": {"images_01/train": {
+                    "path": "images_01/vqa",
+                    "names": {"bucket": "bucket_sat_train", "jfs": "jfs_sat_train"},
+                    "reader": {"split": "train", "usage": "train", "image_policy": "single"}}}}}}
+
+    def write_registry(self):
+        self.path.write_text(json.dumps(self.registry))
+
+    def test_grouped_locations_expand_to_existing_training_names(self):
+        self.write_registry()
+        entries = load_catalog(self.path)
+        self.assertEqual(set(entries), {"bucket_sat_train", "jfs_sat_train"})
+        for location, name in (("bucket", "bucket_sat_train"), ("jfs", "jfs_sat_train")):
+            self.assertEqual(entries[name], {
+                **self.reader, "root": f"/{location}/sat/images_01/vqa",
+                "split": "train", "usage": "train", "image_policy": "single"})
+        self.assertFalse((self.root / "processing_info.json").exists())
+
+    def test_legacy_flat_catalog_remains_supported(self):
+        expected = {"fixture": {**self.reader, "root": "/source/sat", "split": "train", "usage": "train"}}
+        self.registry = {"version": 1, "datasets": expected}
+        self.write_registry()
+        self.assertEqual(load_catalog(self.path), expected)
+
+    def test_processing_metadata_is_separate_and_supports_old_inventories(self):
+        self.write_registry()
+        expected = {"version": 1, "raw_collections": {"source": {"root": "/owned/raw"}}}
+        metadata = self.root / "processing_info.json"
+        metadata.write_text(json.dumps(expected))
+        self.assertEqual(load_inventory(self.path), expected)
+        self.assertEqual(load_inventory(metadata), expected)
+        metadata.write_text(json.dumps({"raw_collections": expected["raw_collections"]}))
+        self.assertEqual(load_inventory(metadata), {"raw_collections": expected["raw_collections"]})
+
+    def test_metadata_only_datasets_are_not_silently_registered_for_training(self):
+        self.registry["datasets"]["docmatix"] = {
+            "task": "vqa", "locations": {"bucket": "/bucket/docmatix"}, "usage": "not_selected"}
+        self.write_registry()
+        self.assertNotIn("docmatix", load_catalog(self.path))
+        self.registry["datasets"]["docmatix"]["partitions"] = {"train": {}}
+        self.write_registry()
+        with self.assertRaisesRegex(ValueError, "need a reader"):
+            load_catalog(self.path)
+
+    def test_duplicate_names_and_unknown_locations_are_rejected(self):
+        names = self.registry["datasets"]["sat"]["partitions"]["images_01/train"]["names"]
+        names["jfs"] = names["bucket"]
+        self.write_registry()
+        with self.assertRaisesRegex(ValueError, "duplicate name"):
+            load_catalog(self.path)
+        names.clear()
+        names["unknown"] = "fixture"
+        self.write_registry()
+        with self.assertRaisesRegex(ValueError, "invalid location"):
+            load_catalog(self.path)
+
+    def test_partition_and_processing_paths_cannot_escape(self):
+        self.registry["datasets"]["sat"]["partitions"]["images_01/train"]["path"] = "../../outside"
+        self.write_registry()
+        with self.assertRaisesRegex(ValueError, "escapes"):
+            load_catalog(self.path)
+        self.registry["processing_info"] = "../outside.json"
+        self.write_registry()
+        with self.assertRaisesRegex(ValueError, "escapes"):
+            load_inventory(self.path)
+
+    def test_repository_has_one_logical_entry_per_dataset_without_old_cambrian(self):
+        path = Path(__file__).resolve().parents[1] / "data/dataset_info.json"
+        grouped = json.loads(path.read_text())
+        self.assertIn("sat", grouped["datasets"])
+        self.assertNotIn("bucket_sat_vqa_images01_train", grouped["datasets"])
+        entries = load_catalog(path)
+        self.assertFalse(any(name.startswith("cambrian_") for name in entries))
+        self.assertEqual(entries["bucket_sat_vqa_images02_train"]["usage"], "not_selected")
+        self.assertEqual(entries["bucket_infovqa_vqa_images01_review"]["usage"], "review_only")
+        self.assertEqual(entries["bucket_robovqa_train"]["image_policy"], "chronological_grid")
 
 
 class TinyTokenizer:
@@ -224,7 +314,7 @@ class DirectDataTest(unittest.TestCase):
             load_image_captions(replace(self.cfg, train_datasets=["missing"]))
         with self.assertRaisesRegex(ValueError, "unknown adapter"):
             sample_dataset("example", dict(self.spec, adapter="missing"), 1, 1)
-        self.catalog.write_text('{"version": 2, "datasets": {}}')
+        self.catalog.write_text('{"version": 3, "datasets": {}}')
         with self.assertRaisesRegex(ValueError, "version"):
             load_image_captions(self.cfg)
 

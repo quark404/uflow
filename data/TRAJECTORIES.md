@@ -6,7 +6,7 @@
 
 ## 从哪里查
 
-- 统一入口：`data/dataset_info.json` → `trajectory_inventory`。
+- ABC数据入口：`data/dataset_info.json` → `datasets.abc130k`；完整来源清单见 `data/trajectory_sources.json`，扫描与验收报告见 `data/processing_info.json` → `trajectory_inventory`。
 - 路径明细：`data/trajectory_sources.json`。`data_base` 是本次核对的 bucket 根目录；`sources.<名称>.path_patterns` 保留完整路径/通配规则，辅助指令与参考图路径单独记录。
 - 核对快照：**2026-10-27 19:05:55，北京时间**。HWM 本地提交为 `6330da1f47b7521aab7cad7d24a9a5c22c6a8801`，清单还保存源配置 SHA256 和代码行号；它们不是数据集本身的版本号。
 - 范围：HWM `starVLA/config/dataset_specs.py` 中全部 **41 项配置、12 类 reader**，包括未进入默认混合的配置。另记 RoboTwin LeRobot、AgiBot 历史路径和待确认的 EgoSuite；不把示例占位路径当成已有数据。

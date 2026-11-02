@@ -21,6 +21,7 @@ from data.juice_pretrain_vqa.download_pretrain import (
     Progress, configure_environment, destination, download_http, receipt_matches,
     verified_receipts, verify_download,
 )
+from juice.data.catalog import load_inventory
 
 
 DEFAULT_PLAN = Path("data/public_data_sources.json")
@@ -120,7 +121,7 @@ def build_entries(plan, root):
 
 
 def known_archives(inventory_path):
-    inventory = json.loads(Path(inventory_path).read_text())
+    inventory = load_inventory(inventory_path)
     manifests = [(Path(item["root"]), Path(item["manifest"]))
                  for item in inventory.get("raw_collections", {}).values() if item.get("manifest")]
     manifests.extend((Path(item["raw_root"]), Path(item["raw_root"]) / "download_manifest.json")

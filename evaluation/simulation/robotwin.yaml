@@ -1,0 +1,10 @@
+policy_name: uflow
+task_name: null
+task_config: null
+ckpt_setting: uflow
+seed: 0
+instruction_type: unseen
+host: 127.0.0.1
+port: 5694
+unnorm_key: robotwin2_0
+execute_horizon: 16

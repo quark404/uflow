@@ -24,6 +24,11 @@ dependencies = [
 [project.optional-dependencies]
 train = ["webdataset>=0.2.100,<1", "lmdb>=2.3,<3"]  # the data order was checked with 0.2.111
 eval = ["pyarrow>=14"]
+simulation = ["msgpack>=1,<2", "websockets>=15,<18"]
 
 [tool.setuptools.packages.find]
-include = ["juice*"]
+include = ["juice*", "evaluation*", "scripts", "scripts.eval*"]
+
+[tool.setuptools.package-data]
+"evaluation.simulation" = ["*.yaml"]
+"evaluation.vqa" = ["*.yaml"]

@@ -14,6 +14,8 @@
 | Scale-RAE image decoder | `juice/rae_decoder.py` | https://github.com/ZitengWangNYU/Scale-RAE | MIT (section 4.1) |
 | ViT-MAE decoder layers (Hugging Face Transformers) | `juice/rae_decoder.py` | https://github.com/huggingface/transformers | Apache-2.0 (section 4.3) |
 | Official VQA accuracy | `juice/eval/vqa_scoring.py` (VQA soft accuracy) | https://github.com/GT-Vision-Lab/VQA | BSD 2-Clause (section 4.2) |
+| HWM trajectory configuration values and RoboTwin task descriptions | `juice/data/trajectories/normalization.py`, `juice/data/trajectories/hwm.py` | HWM commit `6330da1f47b7521aab7cad7d24a9a5c22c6a8801`; original configuration/reader attribution: Project RoboOrchard, Horizon Robotics, 2024–2025 | Apache-2.0 (section 4.3) |
+| HWM policy wire format and RoboTwin evaluation interface, independently adapted | `evaluation/simulation/` | HWM `deployment/model_server/tools/` and `examples/simBenchmarks/Robotwin/eval_horizon/common/`; repository attribution: StarVLA Team | MIT; HWM runtime and simulator are not redistributed |
 
 We changed these files. The changes are: other names, removal of unused
 code paths, and integration into uflow (whose Python package is still named `juice`).

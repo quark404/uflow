@@ -13,9 +13,22 @@
 
 训练性能见 [性能报告](../TRAINING_PERFORMANCE.md)，数据隔离及版本见 [数据台账](../data/TRAINING_DATASETS.md)。验证集必须与训练来源及近重复样本隔离。
 
+## 独立评测目录
+
+新评测入口统一放在 [`evaluation/`](../evaluation/README.md)，不混入训练代码或 `tests/`：
+
+| 路线 | 入口 | 指标与当前边界 |
+|---|---|---|
+| 仿真闭环 | `evaluation/simulation/` | 先接RoboTwin；模型服务、主视角客户端、外部驱动桥接与成功率汇总，尚未启动真实仿真 |
+| 通用VQA | `evaluation/vqa/` | 当前混训`.pt`＋独立文本head；问题/答案分离，复用既有benchmark scorer |
+
+VQA集合固定对齐指定JUICE文档的11项benchmark，加VQAv2 test-dev提交。完整说明与配置见 [`evaluation/vqa/README.md`](../evaluation/vqa/README.md)；标准结果JSON放Git忽略的`evaluation/.result/`，本机实际存储在JFS。
+
+模型服务与仿真环境可以运行在不同机器。动作反归一化使用checkpoint中对应训练来源的参数，不用ABC参数替代RoboTwin或LIBERO。环境依赖、任务配置、seed和结果收据在评测机器进一步确认；详细契约和命令只维护在独立目录README。
+
 ## VQA
 
-依赖使用 `.[eval]`。评测接口读取带文本 readout 的导出模型目录，不直接接受训练 checkpoint `.pt`；当前混训 checkpoint 是否已完成对应导出需另外确认。
+依赖使用 `.[eval]`。当前混训checkpoint使用 `evaluation.vqa.run --checkpoint ... --text-head ...`。下面保留的旧兼容接口读取带文本readout的导出目录，不直接接受`.pt`，不要混用两种语言条件协议。
 
 ```bash
 python -m scripts.eval.build_vqa_probes --bench gqa --src /data/GQA --out /jfs-public/your-run/probes

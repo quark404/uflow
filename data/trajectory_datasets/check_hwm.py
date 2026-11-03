@@ -6,27 +6,30 @@ import json
 from pathlib import Path
 import random
 
+import numpy as np
+
 from juice.data.trajectories.catalog import discover_packs
 from juice.data.trajectories.collection import collection_sources, write_report
 from juice.data.trajectories.dataset import TaskRule, TrajectoryTaskDataset
 from juice.data.trajectories.schema import make_adapter
 
 
-def check(config_path, output, audit_report=None, samples_per_source=1, selected_sources=None):
+def check(config_path, output, audit_report=None, samples_per_source=1, selected_sources=None,
+          training_contract=False, horizon=4):
     if type(samples_per_source) is not int or samples_per_source < 1:
         raise ValueError("samples_per_source must be positive")
-    _, sources, inventory_hash = collection_sources(config_path)
+    if type(horizon) is not int or horizon < 1:
+        raise ValueError("horizon must be positive")
+    _, sources, inventory_hash = collection_sources(config_path, selected_sources)
     evidence = json.loads(Path(audit_report).read_text())["sources"] if audit_report else None
-    if selected_sources:
-        if set(selected_sources) - {source["name"] for source in sources}:
-            raise ValueError("unknown check sources")
-        sources = [source for source in sources if source["name"] in selected_sources]
     report = {"checked_at": datetime.now().astimezone().isoformat(), "inventory_sha256": inventory_hash,
               "scope": "bounded_native_episode_primary_image_and_task_loading_not_full_training_validation",
-              "normalization": "deferred", "training_run": False, "sources": {}}
+              "normalization": "source_contract_checked" if training_contract else "raw_native_not_checked",
+              "training_run": False, "sources": {}}
     for source in sources:
         name = source["name"]
         result = {"family": source["options"]["family"], "episodes": [], "errors": []}
+        layouts = {}
         adapter = make_adapter(source["adapter"], source)
         try:
             references = []
@@ -54,14 +57,40 @@ def check(config_path, output, audit_report=None, samples_per_source=1, selected
             for reference in references:
                 try:
                     episode = adapter.read_episode(reference)
+                    contract = None
+                    if training_contract:
+                        from juice.data.trajectories.normalization import normalize_episode_actions
+                        from juice.data.trajectories.schema import EpisodeWindow
+                        from juice.train.config import TrainConfig
+                        from juice.train.trajectory_data import validate_episode
+
+                        cfg = TrainConfig(run_name="hwm-data-check", action_dim=32, action_mode="padded",
+                                          action_normalization="hwm_affine", action_horizon=horizon)
+                        validate_episode(episode, cfg, {name: source}, layouts)
+                        normalized = normalize_episode_actions(episode, source["normalization"])
+                        steps = tuple(range(1, min(horizon + 1, reference.length)))
+                        expected = EpisodeWindow.from_episode(episode, steps)
+                        actual = adapter.read_window(reference, steps)
+                        np.testing.assert_array_equal(actual.action_targets, expected.action_targets)
+                        np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
+                        if (actual.action_fields, actual.action_semantics) != (episode.action_fields, episode.action_semantics):
+                            raise ValueError("runtime window changed native action contract")
+                        contract = {
+                            "native_action_dim": len(episode.action_fields), "model_action_dim": cfg.action_dim,
+                            "action_horizon": len(steps), "normalization": source["normalization"],
+                            "normalized_valid_min": float(normalized[episode.action_valid].min()) if episode.action_valid.any() else None,
+                            "normalized_valid_max": float(normalized[episode.action_valid].max()) if episode.action_valid.any() else None,
+                            "runtime_window_matches_full_episode": True, "gpu_training_run": False,
+                        }
                     decoded = []
                     for step in sorted({0, reference.length // 2, reference.length - 1}):
                         with adapter.read_image(reference, step, "top") as image:
                             decoded.append({"step": step, "size": list(image.size)})
                     adapter.close()
-                    rules = [TaskRule(name=task, horizon=min(4, reference.length - 1))
+                    rules = [TaskRule(name=task, horizon=min(horizon, reference.length - 1))
                              for task in ("action_policy", "goal_prediction", "world_model", "joint_va")]
-                    tasks = TrajectoryTaskDataset([episode], {name: source}, rules, ["top"], image_size=32)
+                    tasks = TrajectoryTaskDataset([episode], {name: source}, rules, ["top"],
+                                                  image_size=224 if training_contract else 32)
                     try:
                         decoded_tasks = []
                         for block, (_, rule_number, _) in enumerate(tasks.blocks):
@@ -75,7 +104,8 @@ def check(config_path, output, audit_report=None, samples_per_source=1, selected
                                                "valid_action_elements": int(episode.action_valid.sum()),
                                                "fields": list(episode.action_fields), "semantics": episode.action_semantics,
                                                "metadata": episode.metadata, "decoded_primary_images": decoded,
-                                               "tasks": task_counts, "decoded_tasks": decoded_tasks})
+                                               "tasks": task_counts, "decoded_tasks": decoded_tasks,
+                                               "training_contract": contract})
                 except Exception as error:
                     result["errors"].append({"uuid": reference.uuid, "error": str(error)})
                     adapter.close()
@@ -101,8 +131,12 @@ def main():
     parser.add_argument("--audit-report", help="Reuse recorded random train UUIDs from the read-only action audit")
     parser.add_argument("--samples-per-source", type=int, default=1)
     parser.add_argument("--sources", nargs="+")
+    parser.add_argument("--training-contract", action="store_true",
+                        help="Check HWM affine, padded-32D compatibility and runtime action windows; no model/GPU training")
+    parser.add_argument("--horizon", type=int, default=4)
     args = parser.parse_args()
-    report = check(args.config, args.output, args.audit_report, args.samples_per_source, args.sources)
+    report = check(args.config, args.output, args.audit_report, args.samples_per_source, args.sources,
+                   args.training_contract, args.horizon)
     if report["summary"]["passed"] != report["summary"]["source_configs"]:
         raise SystemExit("Some source checks failed; inspect the report before using these sources.")
 

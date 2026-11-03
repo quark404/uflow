@@ -25,15 +25,62 @@ HWM_ABC130K_MIN_MAX = {
               0.511299894, 1.446781509, 1.138074794, -0.265883101, -0.122359766, 0.309457587, 0.413475551],
 }
 
+HWM_NATIVE_MIN_MAX = {
+    "agilex_hwm_min_max": {
+        "config": "config_agilex_dataset.py", "setting": "default_normalization_config",
+        "semantics": "absolute_observed_joint_target_with_master_gripper",
+        "scale": [1.478021398, 1.453678296, 1.553963852, 1.86969153, 1.3381379620000002, 3.086157592, 0.03857] * 2,
+        "shift": [0.10237011399999996, 1.4043815520000003, -1.5014923, -0.0010728060000000372,
+                  -0.012585846000000012, -0.06803160000000008, 0.036329999999999994] * 2,
+    },
+    "robotwin_aloha_v1_hwm_min_max": {
+        "config": "config_robotwin_dataset.py", "setting": "aloha_v1",
+        "semantics": "absolute_observed_joint_target",
+        "scale": [1.12735104, 1.45046443, 1.5324732, 1.80842297, 1.46318083, 2.79637467, 0.0325] * 2,
+        "shift": [-0.11648428, 1.35436516, 1.45750941, -0.01855904, 0.16631192, 0.24332368, 0.0125] * 2,
+    },
+    "robotwin_aloha_v2_hwm_min_max": {
+        "config": "config_robotwin_dataset.py", "setting": "aloha_v2",
+        "semantics": "absolute_observed_joint_target",
+        "scale": [1.12735104, 1.45046443, 1.5324732, 1.80842297, 1.46318083, 2.79637467, 0.5] * 2,
+        "shift": [-0.11648428, 1.35436516, 1.45750941, -0.01855904, 0.16631192, 0.24332368, 0.5] * 2,
+    },
+    "robotwin_piper_hwm_min_max": {
+        "config": "config_robotwin_dataset.py", "setting": "piper",
+        "semantics": "absolute_observed_joint_target",
+        "scale": [1.2148041427135468, 1.5329843759536743, 1.351477067451924, 1.8320000171661377,
+                  1.2200000286102295, 3.1352850198745728, 0.5, 1.257849007844925, 1.5490366220474243,
+                  1.355304169934243, 1.8296949863433838, 1.2200000286102295, 3.130632758140564, 0.5],
+        "shift": [-0.5527651607990265, 1.5329843759536743, -1.3455229592509568, 0., 0., 0.00451505184173584,
+                  0.5, 0.5348821580410004, 1.5490366220474243, -1.341695856768638, -0.0023050308227539062,
+                  0., 0.00936734676361084, 0.5],
+    },
+}
+HWM_NATIVE_MIN_MAX["agilex_observed_hwm_min_max"] = {
+    **HWM_NATIVE_MIN_MAX["agilex_hwm_min_max"], "semantics": "absolute_observed_joint_target",
+}
+
 
 def resolve_normalization(config):
     if not isinstance(config, dict) or config.get("mode") == "deferred":
         raise ValueError("trajectory normalization is deferred; select an explicit policy")
     if "profile" in config:
         if (set(config) != {"mode", "profile"} or config["mode"] != "hwm_affine"
-                or config["profile"] != "abc130k_hwm_min_max"):
+                or config["profile"] not in {"abc130k_hwm_min_max", *HWM_NATIVE_MIN_MAX}):
             raise ValueError("unknown or overridden immutable normalization profile")
-        return deepcopy(HWM_ABC130K_MIN_MAX)
+        if config["profile"] == "abc130k_hwm_min_max":
+            return deepcopy(HWM_ABC130K_MIN_MAX)
+        profile = deepcopy(HWM_NATIVE_MIN_MAX[config["profile"]])
+        return {
+            "mode": "hwm_affine", "fields": list(HWM_ABC130K_MIN_MAX["fields"]),
+            "semantics": profile["semantics"], "scale": profile["scale"], "shift": profile["shift"],
+            "provenance": {
+                "repository": "hwm", "commit": HWM_ABC130K_MIN_MAX["provenance"]["commit"],
+                "config": "starVLA/config/holobrain_data_configs/" + profile["config"],
+                "setting": profile["setting"], "normalization_method": "min_max",
+                "formula": "(action - shift) / scale; no clipping",
+            },
+        }
     resolved = deepcopy(config)
     resolved.setdefault("mode", "bounded")
     if resolved["mode"] not in ("bounded", "hwm_affine") or not resolved.get("provenance"):

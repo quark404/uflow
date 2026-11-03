@@ -8,14 +8,35 @@
   },
   "trajectory_inventory": {
     "catalog": "data/trajectory_sources.json",
-    "abc_catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.sqlite",
-    "abc_catalog_report": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.json",
+    "abc_catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/catalog.sqlite",
+    "abc_catalog_report": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/catalog.json",
     "abc_catalog_sha256": "7284dcf5338943c6647477385cc81c2069eb93f6a910714c491b5beaecf4e56c",
+    "abc_catalog_publication": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/PUBLISHED.json",
+    "abc_bucket_load_report": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/LOAD_VALIDATED.json",
     "abc_wam_root": "/horizon-bucket/robot_lab/users/tingyang.xiao/wam_annotation/abc_130k",
     "abc_wam_full_task_count_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/abc-full-task-counts-20261029/report.json",
-    "hwm_catalog_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1",
-    "hwm_full_status_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-full/status.json",
-    "action_normalization_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_action_audit_v1/consolidated.json"
+    "hwm_legacy_catalog_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1",
+    "hwm_legacy_status_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-full/status.json",
+    "action_normalization_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_action_audit_v1/consolidated.json",
+    "hwm_selected": {
+      "source_config": "data/trajectory_datasets/hwm_selected.yaml",
+      "task_config": "data/trajectory_tasks/hwm_selected_full.yaml",
+      "catalog_root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba",
+      "jfs_build_catalog_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_selected_v1",
+      "offline_build_config": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/catalog-publication-20261103/hwm_selected_jfs.yaml",
+      "publication": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba/PUBLISHED.json",
+      "bucket_load_report": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba/LOAD_VALIDATED.json",
+      "run_root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103",
+      "catalog_progress": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103/catalog-work/collection-progress.json",
+      "catalog_exit_code": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103/catalog-exit-code",
+      "status_report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103/status.json",
+      "native_check": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103/native-check.json",
+      "contract_check": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103/contract-check.json",
+      "full_catalog_load_check": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/hwm-expansion-20261103/catalog-load.json",
+      "validation_scope": "2_train_episodes_per_source_primary_images_4_tasks_hwm_affine_padded32_runtime_windows_no_gpu_training",
+      "catalog_bucket_published": true,
+      "model_training_run": false
+    }
   },
   "raw_collections": {
     "juice_pretrain": {
@@ -43,6 +64,43 @@
     }
   },
   "derived_collections": {
+    "coco_qa_train_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1",
+      "package": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/package",
+      "conversion_log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/conversion.log",
+      "report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/package/coco_qa_report.json",
+      "validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/package/validation.json",
+      "policy": "In progress. Do not select or migrate before conversion, full metadata validation and GPU short training pass."
+    },
+    "bucket_vqa_caption_smoke_20261103": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket-vqa-caption-smoke-20261103",
+      "config": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket-vqa-caption-smoke-20261103/config.yaml",
+      "log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket-vqa-caption-smoke-20261103/train.log",
+      "result": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket-vqa-caption-smoke-20261103/bucket_vqa_caption_100step/result.json",
+      "summary": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket-vqa-caption-smoke-20261103/summary.json",
+      "scope": "Bounded local single-GPU VQA and caption test; selected media paths are bucket only, not a cluster or full-corpus run."
+    },
+    "dataset_1k_training_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600",
+      "launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/bounded-launch.json",
+      "summary": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/summary.json",
+      "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/catalog.json",
+      "bounded_catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/bounded_shards/catalog.json",
+      "pretrain_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/juice-pretrain-audit.json",
+      "resource_retry": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/resource_retry/summary.json",
+      "migration_plan": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/bounded_shards/migration/plan.json",
+      "migration_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103/status.json",
+      "previous_migration_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/dataset-short-train-20261103_103600/bounded_shards/migration/status.json",
+      "parallel_migration": {
+        "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103",
+        "handoff": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103/handoff.json",
+        "long_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103/blip3o_long_caption/status.json",
+        "cambrian_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103/cambrian10m/status.json",
+        "active_owner_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103/active-owner-status.json",
+        "launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/parallel-bucket-transfer-20261103/launch.json",
+        "policy": "PixelProse keeps its original copier; Long and Cambrian have independent reserved destinations. Original frozen plan is unchanged; its later stages are stopped only after PixelProse completes."
+      }
+    },
     "vqa_image_count_v1": {
       "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1",
       "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/dataset_info.json",

@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from juice.data.lmdb_reader import unpack
-from juice.data.trajectories.schema import Episode, EpisodeRef, register_adapter
+from juice.data.trajectories.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
 from juice.data.trajectories.storage import HWMStore
 
 
@@ -18,6 +18,29 @@ PRIMARY_CAMERAS = {
     "droid": ("ext1",), "egodex": ("camera",), "interna1": ("head",),
     "libero": ("agentview",), "table30v2": ("cam_global", "cam_high"),
     "behavior": ("head",), "rh20t": (), "robocasa": ("robot0_agentview_left",),
+}
+
+ROBOTWIN_DEFAULT_INSTRUCTIONS = {
+    "block_hammer_beat": "Hit the block with a hammer.",
+    "block_handover": "Left arm picks up a block and passes it to the right arm, which places it on the blue mat.",
+    "blocks_stack_easy": "Stack red cubes first, then black cubes in a specific spot.",
+    "blocks_stack_hard": "Stack red cubes first, then green, then blue cubes in a specific spot.",
+    "bottle_adjust": "Pick up the bottle so its head faces up.",
+    "container_place": "Move containers to a fixed plate.",
+    "diverse_bottles_pick": "Lift two bottles with different designs to a designated location using both arms.",
+    "dual_bottles_pick_easy": "Pick up a red bottle from the left and a green bottle from the right, and move them together to a designated location.",
+    "dual_bottles_pick_hard": "Pick up a red bottle from the left and a green bottle from the right in any position, and move them together to a designated location.",
+    "dual_shoes_place": "Pick up shoes from each side and place them in a blue area with heads facing left.",
+    "empty_cup_place": "Place an empty cup on a cup mat.",
+    "mug_hanging_easy": "Move a mug to the middle and hang it on a fixed rack.",
+    "mug_hanging_hard": "Move a mug to the middle and hang it on a randomly placed rack.",
+    "pick_apple_messy": "Pick up an apple from among other items.",
+    "put_apple_cabinet": "Open a cabinet and place an apple inside.",
+    "shoe_place": "Move shoes to the shoebox or the blue area with heads facing left.",
+    "tool_adjust": "Pick up a tool so its head faces up.",
+    "put_bottles_dustbin": "Put the bottles into the dustbin.",
+    "bowls_stack": "Stack the bowls together and put them in a specific spot.",
+    "classify_tactile": "Classify the block according to its shapes and put them in the corresponding positions.",
 }
 
 
@@ -73,6 +96,8 @@ class HWMTrajectoryAdapter:
         if self.family not in PRIMARY_CAMERAS:
             raise ValueError(f"unsupported HWM family: {self.family}")
         self.options = source.get("options", {})
+        if self.options.get("index_length_policy", "strict") not in ("strict", "actual_records"):
+            raise ValueError("index_length_policy must be strict or actual_records")
         if source.get("annotations") is not None and self.family != "abc130k":
             raise ValueError("external WAM annotations are currently supported only for ABC130K")
         self.annotations = annotation_config(source)
@@ -180,7 +205,11 @@ class HWMTrajectoryAdapter:
                 if instruction:
                     break
         if not instruction:
+            index_record = self.store.get(Path(reference.path) / "index", reference.key)
             candidates = [(info.get("instruction"), "meta_data.instruction"),
+                          (index_record.get("instruction"), "index.instruction"),
+                          (ROBOTWIN_DEFAULT_INSTRUCTIONS.get(task_name) if self.family == "robotwin" else None,
+                           "hwm_default_instruction"),
                           (info.get("task_info", {}).get("task_name"), "meta_data.task_info.task_name"),
                           (info.get("task_name"), "meta_data.task_name"),
                           (task_name or info.get("task"), "index_or_explicit_prefix_map.task_name")]
@@ -325,6 +354,56 @@ class HWMTrajectoryAdapter:
                                lambda: self.store.sequence(reference, "timestamp", metadata["num_steps_per_shard"]))
         episode.validate()
         return episode
+
+    def read_window(self, reference, action_steps):
+        if self.family not in ("agilex", "robotwin"):
+            return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
+        steps = validate_action_steps(action_steps, reference.length)
+        header = self.read_metadata(reference)
+        metadata = dict(header["metadata"])
+        shard_size = metadata["num_steps_per_shard"]
+        stride = shard_size or reference.length
+        present = steps >= 0
+        shards = sorted(set((steps[present] // stride).tolist())) or [0]
+        actions, master_present = None, None
+        semantics = "absolute_observed_joint_target"
+        with self.store.transaction(Path(reference.path) / "meta") as transaction:
+            for shard in shards:
+                start = shard * stride
+                prefix = f"{reference.uuid}/" + (f"{shard}/" if shard_size else "")
+                key = prefix + "observation/robot_state/joint_positions"
+                observed = self.store.get(Path(reference.path) / "meta", key, array=True, transaction=transaction)
+                if observed.ndim != 2 or len(observed) != min(stride, reference.length - start):
+                    raise ValueError("joint shard length disagrees with index")
+                fields, grippers = joint_fields(observed.shape[1], self.family)
+                if actions is None:
+                    actions = np.zeros((len(steps), len(fields)), dtype=np.float32)
+                if observed.shape[1] != actions.shape[1]:
+                    raise ValueError("joint layout changes between shards")
+                selection = present & (steps // stride == shard)
+                actions[selection] = observed[steps[selection] - start]
+                if self.family == "agilex":
+                    master = self.store.get(Path(reference.path) / "meta",
+                                            prefix + "observation/robot_state/master_joint_positions",
+                                            array=True, optional=True, transaction=transaction)
+                    if master_present is not None and master_present != (master is not None):
+                        raise ValueError("incomplete optional master joint sequence")
+                    master_present = master is not None
+                    if master is not None:
+                        if master.shape != observed.shape:
+                            raise ValueError("master and observed joint layouts differ")
+                        for column in grippers:
+                            actions[selection, column] = master[steps[selection] - start, column]
+                        semantics = "absolute_observed_joint_target_with_master_gripper"
+        valid = np.isfinite(actions) & present[:, None]
+        actions[~valid] = 0
+        metadata.update(action_alignment="observed_target_at_t", gripper_indices=list(grippers),
+                        raw_action_width=len(fields), coordinate_frame="source_native",
+                        media_validation="decode_on_access_not_all_frames_verified")
+        metadata["action_units"] = ["native_gripper_coordinate" if column in grippers else "radian"
+                                    for column in range(len(fields))]
+        return EpisodeWindow(reference, header["instruction"], header["cameras"], actions, valid, fields,
+                             semantics, metadata)
 
     def read_image(self, reference, step, camera):
         if camera != "top":

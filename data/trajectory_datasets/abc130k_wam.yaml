@@ -2,7 +2,7 @@ version: 1
 name: abc130k
 adapter: abc130k_lmdb
 primary_camera: top
-catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.sqlite
+catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/catalog.sqlite
 splits:
   train: /horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train
   val: /horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/val

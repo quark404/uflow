@@ -94,10 +94,14 @@ def collection_sources(config_path, selected_sources=None):
             options["instruction_paths"] = instruction_paths
             options["instruction_fingerprints"] = [instruction_stamp(directory) for directory in instruction_paths]
         override = config.get("overrides", {}).get(name, {})
-        if set(override) - {"camera", "normalization", "annotations"}:
-            raise ValueError("only camera, normalization and annotations may be overridden; paths/splits live in the inventory")
+        if set(override) - {"camera", "normalization", "annotations", "index_length_policy"}:
+            raise ValueError("only camera, normalization, annotations and index_length_policy may be overridden; paths/splits live in the inventory")
         if "camera" in override:
             options["camera"] = override["camera"]
+        if "index_length_policy" in override:
+            if override["index_length_policy"] not in ("strict", "actual_records"):
+                raise ValueError("index_length_policy must be strict or actual_records")
+            options["index_length_policy"] = override["index_length_policy"]
         source = {"version": 1, "name": name, "adapter": "hwm_lmdb", "options": options,
                   "primary_camera": "top", "splits": splits, "catalog": str(root / name / "catalog.sqlite"),
                   "normalization": override.get("normalization", config.get("normalization", {"mode": "deferred"}))}

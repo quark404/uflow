@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -105,6 +106,69 @@ class TransferTest(unittest.TestCase):
         self.plan["jobs"].append(dict(self.plan["jobs"][0]))
         with self.assertRaisesRegex(ValueError, "duplicate source or destination"):
             transfer.validate_plan(self.plan)
+
+    def test_plan_path_checks_can_run_in_parallel(self):
+        other = self.source / "other"
+        other.mkdir()
+        job = self.plan["jobs"][0]
+        second = dict(job, source_spec=dict(job["source_spec"], root=str(other)),
+                      target_spec=dict(self.target, root=str(self.bucket / "docmatix/second")))
+        plan = dict(self.plan, jobs=[job, second])
+        barrier = threading.Barrier(2)
+        original = transfer.within
+
+        def within(path, root, *, exists):
+            if exists:
+                barrier.wait(timeout=2)
+            return original(path, root, exists=exists)
+
+        with mock.patch.object(transfer, "within", side_effect=within):
+            transfer.validate_plan(plan)
+
+    def test_reserved_empty_member_copies_once_without_overwriting(self):
+        job = self.plan["jobs"][0]
+        directory = Path(self.target["root"]) / "train"
+        directory.mkdir(parents=True)
+        reservation = self.evidence / "reservation.json"
+        reservation.write_text(json.dumps({
+            "destination": str(directory), "name": job["name"], "marker_sha256": job["marker_sha256"],
+        }))
+        result = transfer.copy_one(job, 65536, reservation=reservation)
+        self.assertEqual(result["target_spec"], self.target)
+        self.assertEqual((directory / "COMPLETED.json").read_bytes(), self.marker.read_bytes())
+        before = (directory / "image/data.mdb").read_bytes()
+        with self.assertRaises(FileExistsError):
+            transfer.copy_one(job, 65536, reservation=reservation)
+        self.assertEqual((directory / "image/data.mdb").read_bytes(), before)
+
+    def test_reserved_directory_with_existing_contents_is_rejected(self):
+        job = self.plan["jobs"][0]
+        directory = Path(self.target["root"]) / "train"
+        directory.mkdir(parents=True)
+        (directory / "existing").write_bytes(b"preserve")
+        reservation = self.evidence / "reservation.json"
+        reservation.write_text(json.dumps({
+            "destination": str(directory), "name": job["name"], "marker_sha256": job["marker_sha256"],
+        }))
+        with self.assertRaisesRegex(FileExistsError, "empty"):
+            transfer.copy_one(job, 65536, reservation=reservation)
+        self.assertEqual((directory / "existing").read_bytes(), b"preserve")
+        self.assertFalse((directory / "COMPLETED.json").exists())
+
+    def test_frozen_plan_without_optional_member_can_publish(self):
+        self.plan["jobs"][0].pop("member")
+        self.write_plan()
+        self.assertEqual(transfer.transfer(self.path, workers=1)["status"], "complete")
+        collection = json.loads((self.bucket / "docmatix/collection.json").read_text())
+        member = collection["families"]["docmatix"]["members"][0]
+        self.assertEqual(member["kind"], "vqa")
+        self.assertEqual(member["spec"], self.target)
+
+    def test_direct_copy_rejects_wrong_counts_before_creating_destination(self):
+        job = {**self.plan["jobs"][0], "images": 999}
+        with self.assertRaisesRegex(ValueError, "counts"):
+            transfer.copy_one(job, 65536)
+        self.assertFalse((Path(self.target["root"]) / "train").exists())
 
     def test_multi_image_counts_share_one_directory_and_video_is_separate(self):
         self.assertEqual(media_group(1), "images_01")

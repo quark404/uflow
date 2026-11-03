@@ -151,7 +151,10 @@
     },
     "blip3o_long_caption": {
       "task": "caption",
-      "locations": {"jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/blip3o_long_caption"},
+      "locations": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/blip3o_long_caption",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_long_caption"
+      },
       "usage": "not_selected"
     },
     "journeydb": {
@@ -165,7 +168,10 @@
     },
     "pixelprose": {
       "task": "caption",
-      "locations": {"jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/pixelprose"},
+      "locations": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/pixelprose",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/pixelprose"
+      },
       "usage": "not_selected"
     },
     "blip3o_60k": {
@@ -204,7 +210,10 @@
     },
     "cambrian10m": {
       "task": ["vqa", "caption"],
-      "locations": {"jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1"},
+      "locations": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m"
+      },
       "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/dataset_info.json",
       "usage": "not_selected"
     },
@@ -212,7 +221,7 @@
       "task": "trajectory",
       "source_config": "data/trajectory_datasets/abc130k_wam.yaml",
       "task_config": "data/trajectory_tasks/abc130k_wam_full.yaml",
-      "catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow/trajectory_catalogs/abc130k_v1_20261101_7284dcf53389/catalog.sqlite"
+      "catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/catalog.sqlite"
     }
   }
 }

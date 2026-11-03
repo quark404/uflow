@@ -1,0 +1,36 @@
+version: 1
+kind: collection
+inventory: ../trajectory_sources.json
+catalog_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba
+sources:
+  - challenge
+  - challenge_finetune
+  - challenge_self_collect
+  - horizon_grasp_anything
+  - horizon_beijing
+  - horizon_beijing_piper_x
+  - horizon_shanghai
+  - horizon_shanghai_fold_clothes
+  - agilex
+  - robotwin1_0
+  - robotwin2_0
+  - robotwin2_0_piper
+normalization: {mode: hwm_affine, profile: agilex_hwm_min_max}
+overrides:
+  horizon_grasp_anything:
+    index_length_policy: actual_records
+  horizon_beijing:
+    index_length_policy: actual_records
+  horizon_beijing_piper_x:
+    index_length_policy: actual_records
+  horizon_shanghai_fold_clothes:
+    index_length_policy: actual_records
+  agilex:
+    normalization: {mode: hwm_affine, profile: agilex_observed_hwm_min_max}
+  robotwin1_0:
+    normalization: {mode: hwm_affine, profile: robotwin_aloha_v1_hwm_min_max}
+  robotwin2_0:
+    index_length_policy: actual_records
+    normalization: {mode: hwm_affine, profile: robotwin_aloha_v2_hwm_min_max}
+  robotwin2_0_piper:
+    normalization: {mode: hwm_affine, profile: robotwin_piper_hwm_min_max}

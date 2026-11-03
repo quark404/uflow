@@ -47,9 +47,11 @@ def unpack_numeric(payload):
 
 
 class HWMStore(ReadonlyStore):
-    def get(self, path, key, array=False, optional=False):
-        with self.environment(path).begin() as transaction:
-            payload = transaction.get(key.encode())
+    def get(self, path, key, array=False, optional=False, transaction=None):
+        if transaction is None:
+            with self.transaction(path) as transaction:
+                return self.get(path, key, array=array, optional=optional, transaction=transaction)
+        payload = transaction.get(key.encode())
         if payload is None:
             if optional:
                 return None

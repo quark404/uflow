@@ -42,8 +42,7 @@ def within(path, root, *, exists):
 def validate_plan(plan):
     if plan.get("format") != "uflow_lmdb_bucket_transfer_plan_v1" or not plan.get("jobs"):
         raise ValueError("invalid or empty LMDB transfer plan")
-    seen_sources, seen_targets = set(), set()
-    for job in plan["jobs"]:
+    def identities(job):
         family = job["family"]
         if not family or family in {".", ".."} or Path(family).name != family:
             raise ValueError("invalid dataset directory name")
@@ -55,12 +54,15 @@ def validate_plan(plan):
         for spec in (source, target):
             if spec["split"] not in {"train", "review", "validation", "test"}:
                 raise ValueError("unsupported source split")
-        source_identity = (str(source_root), source["split"])
-        target_identity = (str(target_root), target["split"])
-        if source_identity in seen_sources or target_identity in seen_targets:
-            raise ValueError("duplicate source or destination")
-        seen_sources.add(source_identity)
-        seen_targets.add(target_identity)
+        return (str(source_root), source["split"]), (str(target_root), target["split"])
+
+    seen_sources, seen_targets = set(), set()
+    with ThreadPoolExecutor(max_workers=min(8, len(plan["jobs"]))) as executor:
+        for source_identity, target_identity in executor.map(identities, plan["jobs"]):
+            if source_identity in seen_sources or target_identity in seen_targets:
+                raise ValueError("duplicate source or destination")
+            seen_sources.add(source_identity)
+            seen_targets.add(target_identity)
 
 
 def create_json(path, value):
@@ -102,12 +104,14 @@ def transfer_one(job, bandwidth_kib, evidence):
     return results
 
 
-def copy_one(job, bandwidth_kib):
+def copy_one(job, bandwidth_kib, *, reservation=None):
     source_spec, target_spec = job["source_spec"], job["target_spec"]
     source, marker = checked_source(source_spec, training=False)
     marker_path = source / "COMPLETED.json"
     if digest(marker_path) != job["marker_sha256"]:
         raise ValueError(f"source completion marker changed: {source}")
+    if marker["images"] != job["images"] or marker["questions"] != job["pairs"]:
+        raise ValueError(f"source counts differ from plan: {source}")
     destination = Path(target_spec["root"]) / target_spec["split"]
     files = [f"{component}/data.mdb" for component in COMPONENTS]
     source_stats = {}
@@ -115,7 +119,17 @@ def copy_one(job, bandwidth_kib):
         path = within(source / relative, SOURCE_ROOT, exists=True)
         info = path.stat()
         source_stats[relative] = (info.st_size, info.st_mtime_ns)
-    destination.mkdir(parents=True, exist_ok=False)
+    if reservation is None:
+        destination.mkdir(parents=True, exist_ok=False)
+    else:
+        reservation = within(reservation, SOURCE_ROOT, exists=True)
+        claim = json.loads(reservation.read_text())
+        if (claim.get("destination") != str(destination) or claim.get("name") != job["name"]
+                or claim.get("marker_sha256") != job["marker_sha256"]):
+            raise ValueError("reservation does not match the frozen transfer job")
+        if not destination.is_dir() or any(destination.iterdir()):
+            raise FileExistsError("reserved destination must still be empty; never reuse partial data")
+        create_json(reservation.with_suffix(".started.json"), {"pid": os.getpid()})
     command = ["rsync", "-r", "--inplace", "--ignore-existing", "--no-perms",
                "--no-owner", "--no-group", "--omit-dir-times", "--stats",
                f"--bwlimit={bandwidth_kib}"]
@@ -158,7 +172,13 @@ def publish_family(family, jobs, results, plan):
     root = BUCKET_ROOT / family
     counts = Counter()
     members = []
-    original = {job["name"]: job["member"] for job in jobs}
+    original = {
+        job["name"]: job.get("member", {
+            "family": family, "spec": job["source_spec"],
+            "kind": "caption" if job["source_spec"]["adapter"] == "lmdb_caption" else "vqa",
+            "images": job["images"], "pairs": job["pairs"],
+        }) for job in jobs
+    }
     for result in results:
         name = result["name"]
         origin = original.get(name)

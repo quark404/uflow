@@ -131,6 +131,115 @@ class LMDBVQATest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evaluation/non-train"):
             checked_source(dict(self.fixture.spec, usage="evaluation_only"))
 
+    def test_unselected_train_requires_explicit_approval(self):
+        self.fixture.write_marker(usage="not_selected")
+        with self.assertRaisesRegex(ValueError, "evaluation/non-train"):
+            checked_source(self.fixture.spec)
+        checked_source(dict(self.fixture.spec, training_approved=True))
+        for usage in ("review_only", "evaluation_only"):
+            self.fixture.write_marker(usage=usage)
+            with self.assertRaisesRegex(ValueError, "evaluation/non-train"):
+                checked_source(dict(self.fixture.spec, training_approved=True))
+
+    def collection_spec(self, members):
+        path = self.fixture.root / "collection.json"
+        path.write_text(json.dumps({
+            "format": "canonical_image_text_lmdb_v1",
+            "families": {"fixture": {"members": members}},
+        }))
+        return dict(self.fixture.spec, root=str(self.fixture.root), collection="collection.json",
+                    training_approved=True)
+
+    def test_collection_sampling_reuses_all_members_without_source_writes(self):
+        (self.fixture.root / "other").mkdir()
+        other = LMDBVQAFixture(self.fixture.root / "other")
+        members = [{"kind": "vqa", "spec": fixture.spec, "images": 12, "pairs": 24}
+                   for fixture in (self.fixture, other)]
+        spec = self.collection_spec(members)
+        before = self.fixture.snapshot(), other.snapshot()
+        records, summary = sample_dataset("collection", spec, 10, self.fixture.tokenizer, self.fixture.cfg)
+        self.assertEqual(len(records), 10)
+        self.assertEqual(summary["source_questions"], 48)
+        self.assertEqual(summary["index_episodes"], 24)
+        self.assertEqual(summary["physical_shards"], 2)
+        self.assertEqual(before, (self.fixture.snapshot(), other.snapshot()))
+        all_records, full = sample_dataset("collection", spec, 0, self.fixture.tokenizer, self.fixture.cfg)
+        self.assertEqual(len(all_records), 48)
+        self.assertTrue(full["complete_scan"])
+
+    def test_collection_cannot_promote_review_or_wrong_kind(self):
+        member = {"kind": "vqa", "spec": self.fixture.spec, "images": 12, "pairs": 24}
+        for changed in (dict(member, kind="caption"),
+                        dict(member, spec=dict(self.fixture.spec, usage="review_only"))):
+            spec = self.collection_spec([changed])
+            with self.assertRaises(ValueError):
+                sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+
+    def test_bounded_collection_only_opens_sampled_index_stores(self):
+        (self.fixture.root / "other").mkdir()
+        other = LMDBVQAFixture(self.fixture.root / "other")
+        members = [{"kind": "vqa", "spec": fixture.spec, "images": 12, "pairs": 24}
+                   for fixture in (self.fixture, other)]
+        spec = self.collection_spec(members)
+        opened = set()
+        original = ImageReader.environment
+
+        def environment(reader, directory):
+            if Path(directory).name == "index":
+                opened.add(str(directory))
+            return original(reader, directory)
+
+        with mock.patch.object(ImageReader, "environment", new=environment):
+            records, _ = sample_dataset("collection", spec, 1, self.fixture.tokenizer, self.fixture.cfg)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(len(opened), 1)
+
+    def test_collection_rejects_duplicate_members_and_changed_provenance(self):
+        member = {"kind": "vqa", "spec": self.fixture.spec, "images": 12, "pairs": 24}
+        for members in ([member, member], [dict(member, images=13)],
+                        [dict(member, marker_sha256="0" * 64)]):
+            spec = self.collection_spec(members)
+            with self.assertRaises(ValueError):
+                sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+
+    def test_collection_selects_kind_and_split_without_opening_excluded_sources(self):
+        member = {"kind": "vqa", "spec": self.fixture.spec, "images": 12, "pairs": 24}
+        review = dict(member, spec=dict(self.fixture.spec, root="/not-opened/review", split="review",
+                                       usage="review_only"))
+        caption = dict(member, kind="caption", spec=dict(self.fixture.spec, adapter="lmdb_caption",
+                                                        root="/not-opened/caption"))
+        spec = self.collection_spec([member, review, caption])
+        records, summary = sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+        self.assertEqual(len(records), 4)
+        self.assertEqual(summary["source_questions"], 24)
+
+    def test_collection_rejects_malformed_members(self):
+        for members in ([None], [{"kind": "vqa", "spec": None}]):
+            spec = self.collection_spec(members)
+            with self.assertRaises(ValueError):
+                sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+
+    def test_collection_caption_uses_caption_adapter_and_native_targets(self):
+        self.fixture.spec["adapter"] = "lmdb_caption"
+        self.fixture.write_marker(sample_kind="caption", usage="not_selected")
+        member = {"kind": "caption", "spec": self.fixture.spec, "images": 12, "pairs": 24}
+        spec = self.collection_spec([member])
+        records, _ = sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+        self.assertEqual(len(records), 4)
+        self.assertTrue(all(record.metadata["sample_kind"] == "caption" for record in records))
+        self.assertTrue(all(not record.caption.startswith("Question:") for record in records))
+
+    def test_explicit_english_policy_applies_without_mixed_training(self):
+        self.fixture.put("labels", "fixture:train:0/question_answer",
+                         [(0, [("这是啥?", "red"), ("Color?", "red")])])
+        counts = Counter()
+        with ImageReader() as reader:
+            records = episode_records(
+                "fixture", dict(self.fixture.spec, english_only=True), self.fixture.directory,
+                reader, 0, self.fixture.tokenizer, self.fixture.cfg, counts)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(counts["mixed_question_language_filtered"], 1)
+
     def test_validation_split_and_escaping_paths_are_blocked(self):
         self.fixture.directory.rename(self.fixture.dataset / "validation")
         marker = self.fixture.dataset / "validation/COMPLETED.json"

@@ -138,10 +138,17 @@ def initialize(connection, config):
 def scan_pack(connection, config, split, path, stamp):
     adapter = make_adapter(config["adapter"], config)
     total, declared = 0, None
+    actual_records = config["adapter"] == "hwm_lmdb" and config.get("options", {}).get("index_length_policy") == "actual_records"
     try:
         with adapter.store.environment(path / "index").begin() as transaction:
             payload = transaction.get(b"__len__")
-            declared = unpack(payload) if payload is not None else None
+            if payload is not None:
+                if actual_records and len(payload) <= 20 and payload.isdigit():
+                    declared = int(payload)
+                else:
+                    declared = unpack(payload)
+                if type(declared) is not int or declared < 0:
+                    raise ValueError("index declared length must be a nonnegative integer")
             for key, payload in transaction.cursor():
                 if key == b"__len__":
                     continue
@@ -173,7 +180,7 @@ def scan_pack(connection, config, split, path, stamp):
                         (str(path), split, key_text, identity, task, length, json.dumps(header, ensure_ascii=False)))
                 except Exception as error:
                     connection.execute("INSERT INTO issues VALUES (?,?,?)", (str(path), key_text, str(error)[:2000]))
-        if type(declared) is not int or declared != total:
+        if not actual_records and (type(declared) is not int or declared != total):
             raise ValueError(f"index length mismatch: declared={declared!r}, actual={total}")
         if fingerprint(path) != stamp:
             raise ValueError("source pack changed during scan")
@@ -197,6 +204,11 @@ def catalog_report(connection):
             "episode_issue_examples": [dict(zip(("pack", "key", "reason"), row)) for row in connection.execute(
                 "SELECT pack,key,reason FROM issues WHERE key IS NOT NULL ORDER BY pack,key LIMIT 20")],
             "pack_failures": connection.execute("SELECT COUNT(*) FROM packs WHERE status='failed'").fetchone()[0],
+            "index_length_warnings": connection.execute(
+                "SELECT COUNT(*) FROM packs WHERE status != 'failed' AND (declared IS NULL OR declared != records)").fetchone()[0],
+            "index_length_warning_examples": [dict(zip(("path", "declared", "actual_records"), row))
+                for row in connection.execute(
+                    "SELECT path,declared,records FROM packs WHERE status != 'failed' AND (declared IS NULL OR declared != records) ORDER BY path LIMIT 20")],
             "validation": "all_index_records_and_episode_headers_only",
             "all_action_shards_validated": False, "all_images_decoded": False,
             "task_windows_generated": False, "model_training_run": False,
@@ -280,6 +292,7 @@ def scan_catalog(config_path, work_dir, workers=4):
             report = catalog_report(connection)
             report.update(source=config["name"], primary_camera=config["primary_camera"], catalog=str(output),
                           workers=workers, requested_workers=requested_workers,
+                          index_length_policy=config.get("options", {}).get("index_length_policy", "strict"),
                           signature=signature(config), status="complete_with_pack_failures" if report["pack_failures"] else "complete")
             connection.execute("INSERT OR REPLACE INTO metadata VALUES ('report', ?)", (json.dumps(report),))
             connection.commit()

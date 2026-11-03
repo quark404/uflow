@@ -24,7 +24,77 @@ FRAME_PROMPT = ("Video frames are arranged left to right, top to bottom, from ea
                 "The last frame is the current view. ")
 
 
+def checked_collection(spec, training):
+    root_value = spec.get("root")
+    if not isinstance(root_value, str) or not Path(root_value).is_absolute():
+        raise ValueError("LMDB collection root must be an absolute directory")
+    root = Path(root_value).resolve(strict=True)
+    path = source_path(root, spec["collection"]).resolve(strict=True)
+    if not path.is_relative_to(root):
+        raise ValueError("LMDB collection escapes the registered root")
+    payload = path.read_bytes()
+    if spec.get("collection_sha256") and hashlib.sha256(payload).hexdigest() != spec["collection_sha256"]:
+        raise ValueError("LMDB collection differs from its frozen SHA256")
+    collection = json.loads(payload)
+    if not isinstance(collection, dict) or not isinstance(collection.get("families"), dict):
+        raise ValueError("invalid LMDB collection")
+    family = collection.get("families", {}).get(spec.get("source"))
+    if collection.get("format") != "canonical_image_text_lmdb_v1" or not isinstance(family, dict):
+        raise ValueError("invalid or mismatched LMDB collection")
+    entries = family.get("members")
+    if not isinstance(entries, list):
+        raise ValueError("LMDB collection members must be a list")
+    kind = "caption" if spec.get("adapter") == "lmdb_caption" else "vqa"
+    media_group = spec.get("media_group")
+    if media_group is not None and (not isinstance(media_group, str)
+                                   or media_group not in {"images_01", "images_02", "video"}):
+        raise ValueError("invalid LMDB collection media group")
+    requests = []
+    for member in entries:
+        if not isinstance(member, dict) or not isinstance(member.get("spec"), dict):
+            raise ValueError("invalid LMDB collection member")
+        child = member.get("spec", {})
+        if member.get("kind") != kind or child.get("split") != spec.get("split"):
+            continue
+        if (child.get("adapter") != spec.get("adapter") or child.get("format") != spec.get("format")
+                or "collection" in child):
+            raise ValueError("collection member kind, split or format differs")
+        if not isinstance(child.get("root"), str) or not Path(child["root"]).is_absolute():
+            raise ValueError("collection member root must be an absolute directory")
+        if media_group is not None and media_group not in Path(child["root"]).parts:
+            continue
+        if training and child.get("usage") in {"review_only", "evaluation_only"}:
+            raise ValueError("collection cannot promote review/evaluation data")
+        child = dict(child, usage=spec.get("usage"), image_policy=spec.get("image_policy", "single"),
+                     training_approved=spec.get("training_approved") is True,
+                     english_only=spec.get("english_only") is True)
+        requests.append((member, child))
+    if not requests:
+        raise ValueError("empty LMDB collection")
+
+    def check(request):
+        member, child = request
+        directory, marker, nested = checked_sources(child, training=training)
+        if (marker.get("images"), marker.get("questions")) != (member.get("images"), member.get("pairs")):
+            raise ValueError("collection counts differ from completion marker")
+        if member.get("marker_sha256") and hashlib.sha256(
+                (directory / "COMPLETED.json").read_bytes()).hexdigest() != member["marker_sha256"]:
+            raise ValueError("collection completion marker differs from provenance")
+        return nested
+
+    with ThreadPoolExecutor(max_workers=min(4, len(requests))) as executor:
+        members = [nested for result in executor.map(check, requests) for nested in result]
+    identities = [(str(directory), child["split"]) for directory, child, _ in members]
+    if len(set(identities)) != len(identities):
+        raise ValueError("duplicate collection member")
+    completed = {"format": spec.get("format"), "images": sum(marker["images"] for _, _, marker in members),
+                 "questions": sum(marker["questions"] for _, _, marker in members)}
+    return root, completed, members
+
+
 def checked_sources(spec, training=True):
+    if "collection" in spec:
+        return checked_collection(spec, training)
     root_value = spec.get("root")
     if not isinstance(root_value, str) or not Path(root_value).expanduser().is_absolute():
         raise ValueError("lmdb_vqa root must be an absolute directory")
@@ -51,7 +121,8 @@ def checked_sources(spec, training=True):
     if layout not in {"uuid_v1", "sequential_v1"} or completed.get("image_key_layout", "uuid_v1") != layout:
         raise ValueError(f"{directory}: image-key layout differs from completion marker")
     if training and (split != "train" or spec.get("usage") != "train"
-                     or completed.get("usage") in {"evaluation_only", "review_only", "not_selected"}):
+                     or completed.get("usage") in {"evaluation_only", "review_only"}
+                     or (completed.get("usage") == "not_selected" and spec.get("training_approved") is not True)):
         raise ValueError(f"{directory}: evaluation/non-train data must not enter training")
     if spec.get("image_policy", "single") not in {"single", "chronological_grid", "reference_grid"}:
         raise ValueError("unknown LMDB image policy")
@@ -245,7 +316,7 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
             stats["eligible_seen"] += 1
             continue
         prompt = FRAME_PROMPT + question if frame_indices is not None else question
-        if getattr(cfg, "mixed_training", False):
+        if getattr(cfg, "mixed_training", False) or spec.get("english_only") is True:
             reason = mixed_text_rejection_reason(tokenizer, prompt, answer, cfg.text_canvas)
             if reason is not None:
                 stats[reason] += 1
@@ -290,7 +361,8 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
     records, counters = [], Counter()
     selected_count = 0
     last_reported = time.monotonic()
-    with ImageReader(max_open=max(16, 3 * len(members) + 4)) as reader, ThreadPoolExecutor(
+    max_open = max(16, 3 * len(members) + 4)
+    with ImageReader(max_open=min(max_open, 128) if limit else max_open) as reader, ThreadPoolExecutor(
             max_workers=preparation.io_threads, thread_name_prefix="vqa-prepare") as executor:
         def image_counts():
             counts = []
@@ -301,7 +373,8 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
                 counts.append(count)
             return counts
 
-        counts = preparation.checked(image_counts)
+        counts = [marker["images"] for _, _, marker in members] if limit else preparation.checked(image_counts)
+        checked_indices = set()
         ends = []
         for count in counts:
             ends.append(count + (ends[-1] if ends else 0))
@@ -314,6 +387,10 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
             member_index = bisect_right(ends, index)
             location, child, marker = members[member_index]
             local_index = index - (ends[member_index - 1] if member_index else 0)
+            if limit and member_index not in checked_indices:
+                if reader.environment(location / "index").stat()["entries"] != marker["images"]:
+                    raise ValueError(f"{location}: index count differs from completion marker")
+                checked_indices.add(member_index)
             return location, child, local_index
 
         grouped = None
@@ -380,7 +457,7 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
                "sampling": "shuffled image/episode traversal, then shuffled QA; not uniform QA reservoir",
                "complete_scan": counters["episodes_seen"] == episodes,
                "integrity": "completion identity and file sizes; full SHA256 not recomputed"}
-    if spec.get("storage_layout") == "sharded_v1":
+    if spec.get("storage_layout") == "sharded_v1" or "collection" in spec:
         summary["physical_shards"] = len(members)
     if getattr(cfg, "mixed_training", False):
         summary["mixed_text_policy"] = "English question, English/numeric answer, no unknown tokens, separate text canvases; reject and count before sampling"

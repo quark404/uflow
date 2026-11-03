@@ -16,6 +16,7 @@
 | 数据路径与处理运行记录 | [按数据集登记](data/dataset_info.json)、[处理记录入口](data/processing_info.json) |
 | 处理状态、待办与实际训练选择 | [状态页](data/DATA_PROCESSING_STATUS.md)、[训练台账](data/TRAINING_DATASETS.md) |
 | 训练与损失 | [训练手册](docs/TRAIN.md)、[损失约定](docs/MIXED_TRAINING_LOSS.md) |
+| 独立评测 | [evaluation/README.md](evaluation/README.md)：仿真与VQA分目录，不把回归测试当benchmark成绩 |
 | 集群与镜像 | [H20提交](training_submit/H20/README.md)、[环境说明](docs/INSTALL.md) |
 | 性能结论 | [加载优化](DATA_LOADING_OPTIMIZATION.md)、[训练性能](TRAINING_PERFORMANCE.md) |
 
@@ -27,14 +28,17 @@
 | 自有JFS `uflow-data/`、`uflow-training/` | 自下载/派生数据、日志、checkpoint、冻结源码和运行证据，按登记目录复用 |
 | 集群 `/job_data/uflow/<唯一run_name>/` | 当前集群输出；不假定跨节点共享、任务结束后永久保留或已同步JFS |
 | 本地仓库/home | 只放代码、配置和精简文档；`outputs`是JFS软链接，`juice.egg-info`是当前editable安装元数据，不能当垃圾删除 |
+| `evaluation/.result/` | 评测JSON、probe和缓存统一入口，Git忽略；本机软链接到JFS，不上传GitLab，不误删有效评测结果 |
 
 Bucket获准新增时只写新位置，不使用源端rename、覆盖、删除或 `rsync --delete`。当前迁移布局为自有用户目录下 `<dataset>/{images_01,images_02,video}/`：单图、所有>=2张的多图、明确的视频来源分别存放，不拼图、不取首图/首帧。JFS原件和旧bucket版本保留。
+
+轨迹catalog统一使用自有 `<用户-labs>/catalog/<集合名>/<版本>/`。当前ABC和12源source YAML均固定引用bucket版本，不依赖JFS或可变latest。新版本在可写盘离线生成，校验后仅新增发布；不要对当前bucket配置运行 `prepare.py`。发布及bucket加载收据在 `processing_info.json → trajectory_inventory`，方法见轨迹README。
 
 ## 数据与后台任务
 
 - `dataset_info.json` v2每个数据集只登记一项，JFS/bucket是位置，单图/多图/视频和train/review是分区，不是额外数据集。训练通过 `load_catalog()`兼容已有配置名称与v1快照；不直接把主表 `datasets` 当作扁平训练来源。
 - 运行记录只放 `processing_info.json`。实时迁移查其 `derived_collections.bucket_dataset_lmdb_v1`；新版Cambrian查 `derived_collections.cambrian10m_image_count_v1.active_status`；其他转换查登记的 `conversion_status.json`。先确认进程，不再启动第二套。
-- 当前迁移只选整套转换完成的下载范围。旧Cambrian7M不用；仍转换中的新版Cambrian、BLIP3o-Long、PixelProse先不搬。每套目标出现 `TRANSFER_COMPLETED.json` 才算发布完成。
+- 当前迁移只选整套转换完成并通过短训的下载范围。旧Cambrian7M不用。PixelProse原进程继续，Long和新Cambrian由独立进程并行复制；现行总览查 `dataset_1k_training_v1.migration_status`，不要重启旧总队列或再次领取已预约目录。每套目标出现 `TRANSFER_COMPLETED.json` 才算发布完成。
 - 当前D04为基础四源VQA＋单图Robo2VLM＋ABC全train，不含RoboVQA视频、新Cambrian或caption。迁移、读取通过都不等于正式模型训练通过，不自动改选源、配比或任务。
 - ABC仅主视角、英文、H16；动作按来源HWM affine再补零到32维，不统一裁剪到[-1,1]，不假设所有来源满足 `state[t]=action[t-1]`。其他轨迹独立确认契约。
 - 每次训练启动按实际tokenizer、英文和长度规则过滤，随后按需读图；不在每个batch重扫，不保存持久筛选索引或展开任务文件。数据数量只在状态页/登记表维护，不复制进交接文档。

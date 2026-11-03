@@ -6,10 +6,12 @@
 
 | 文件 / 模块 | 职责 |
 |---|---|
-| `hwm.yaml` | 统一集合入口，复用 `../trajectory_sources.json` 的41项来源定义，不依赖导入HWM |
+| `hwm.yaml` | 历史41源调查/离线准备入口，复用 `../trajectory_sources.json`；不是当前训练入口 |
+| `hwm_selected.yaml` | 本轮12源，来源特定HWM动作表；读取自有bucket的固定catalog版本 |
 | `abc130k.yaml` | 已发布的独立ABC目录，保留train/val及原目录签名 |
 | `abc130k_wam.yaml` | 同一ABC目录叠加外部英文段，不复制数据或改变动作目录签名 |
 | `prepare.py` | 可续扫元数据目录；会执行扫描，只在需要时显式运行 |
+| `publish.py` | 只将已完成的catalog/报告发布到自有bucket新版本；校验SHA256和SQLite计数，不复制媒体 |
 | `status.py` | 只读已发布目录的规模/签名/状态，不扫描动作或图片 |
 | `inspect.py` / `check_hwm.py` | 单来源目录抽查 / HWM多来源动作、主图和任务抽查 |
 | `audit_hwm_actions.py` | 动作范围审计，结论见[ACTION_NORMALIZATION.md](ACTION_NORMALIZATION.md) |
@@ -19,7 +21,7 @@ ABC入口在 `../dataset_info.json` 的 `datasets.abc130k`，扫描和证据在 
 
 ## 已覆盖来源
 
-**2026-11-01：ABC 清单已按授权复制到 bucket 新版本目录**，两个 ABC source YAML 均已引用；数据入口在 `dataset_info.json`，SHA256和报告在 `processing_info.json`。仅新增 `catalog.sqlite`（124,219,392 字节）及原报告，SHA256 与 JFS 原件一致，SQLite `quick_check=ok`；原始 LMDB、图片、动作和 WAM 标注未复制、未修改。清单为 **106,165 条 train / 1,359 条 val**，训练只取 train，运行时继续重新过滤与构造任务。
+**2026-11-03：ABC及本轮12源统一使用自有 `-labs/catalog/` 版本目录**。两个ABC source YAML共用新位置，ABC SQLite内容与11月1日版本一致：124,219,392字节、**106,165条train / 1,359条val**；旧位置保留。新12源目录也已全部完成并发布，路径和发布收据只维护在 `processing_info.json`。原始LMDB、图片、动作和WAM标注未复制、未修改；训练仍只取train，启动时重新过滤与构造任务。
 
 bucket 文件只新增，不覆盖、不删除、不重命名。更新清单时在可写盘生成，再发布到新版本路径，不能对 bucket 路径运行 `prepare.py`；原报告内部的 JFS 路径只是生成记录。
 
@@ -111,6 +113,65 @@ CUDA_VISIBLE_DEVICES='' python -m data.trajectory_datasets.inspect --samples-per
 
 全量任务入口是 `../trajectory_tasks/hwm_full.yaml`，可添加 `episode_sources: [droid, agibot]` 或通过API `selected_sources`选择；两处指定不同列表会报错。任务构建会顺序读所选全集动作及可用语言段，生成有效锚点，**比只读目录重得多**。开发机查询规模用status，不展开full任务。
 
-原生adapter仍返回原生值，不除π、不clip、不拟合统计。ABC已确认并接入HWM固定仿射表，其他未确认来源仍为 `deferred` 并被训练bridge拒绝。`ActionNormalizer / register_action_normalizer / normalize_episode_actions`为显式扩展接口，策略获取来源、字段、语义、metadata及有效mask，不能修改原始数组；ABC共用正反变换与checkpoint契约，见 [动作归一化](ACTION_NORMALIZATION.md#6-uflow-的处理建议与当前状态)。旧单轨迹debug物理边界不是全集统计。
+原生adapter仍返回原生值，不除π、不clip、不拟合统计。ABC及本轮12源有显式HWM仿射入口；原 `hwm.yaml` 的未确认来源仍为 `deferred` 并被训练bridge拒绝。`ActionNormalizer / register_action_normalizer / normalize_episode_actions`为显式扩展接口，策略获取来源、字段、语义、metadata及有效mask，不能修改原始数组；共用正反变换与checkpoint契约，见 [动作归一化](ACTION_NORMALIZATION.md#6-uflow-的处理建议与当前状态)。旧单轨迹debug物理边界不是全集统计。
 
 新来源实现 `discover / read_episode / read_image / close`，登记split、动作对齐与主相机，补样本/测试后再复用任务层。新增任务只修改任务层，不另存展开数据；跨源动作映射、源混合权重、持久化任务索引和冷启动优化分别验收。
+
+## 本轮扩展：12个HWM来源
+
+入口为 `hwm_selected.yaml` → `../trajectory_tasks/hwm_selected_full.yaml`。来源路径仍只维护在 `trajectory_sources.json`，不复制或转换bucket原始媒体。
+
+| 来源 | 动作表 / 主相机 |
+|---|---|
+| `challenge`、`challenge_finetune` | AgileX默认min_max；`front` |
+| `challenge_self_collect` | AgileX默认min_max；`middle` |
+| `horizon_grasp_anything`、`horizon_beijing`、`horizon_beijing_piper_x` | AgileX默认min_max；`middle` |
+| `horizon_shanghai`、`horizon_shanghai_fold_clothes` | AgileX默认min_max；`middle` |
+| `agilex` | 同一仿射表，但保留原生观测夹爪，不虚构master；`mid` |
+| `robotwin1_0` | ALOHA v1，夹爪scale/shift为0.0325/0.0125；`head_camera` |
+| `robotwin2_0` | ALOHA v2，夹爪scale/shift为0.5/0.5；`head_camera` |
+| `robotwin2_0_piper` | Piper独立表，夹爪scale/shift为0.5/0.5；`head_camera` |
+
+- 与ABC复用同一Episode、任务、训练bridge：**H16、stride=1、仅主视角、英文、224×224，14维先归一化再补零到32维**。动作仍是目标观测行，窗口为 `t+1…t+16`；不是擅自改成控制命令。
+- 本轮启用 `action_policy / goal_prediction / world_model / joint_va`。没有接入已验收的英文分帧子任务，不生成 `joint_la / joint_lv / joint_lva`；不能用整条指令冒充分帧标注。ABC原七任务配方不变。
+- Grasp-Anything先于Beijing/Piper-X，集合仍按物理包＋UUID去重。同一轨迹不因属于两个来源重复计入。
+- 五个旧失败来源显式使用 `index_length_policy: actual_records`：沿用HWM遍历索引键的方式，不把过时的 `__len__` 当作真值；兼容已核实的ASCII数字计数。空包不造轨迹，坏记录仍隔离，计数差异写入目录报告。原配置保持strict，不放宽pickle安全限制。
+- 轻量目录已发布到bucket固定版本，训练不读取JFS目录。JFS仅保留离线生成和历史证据；本轮复用七个目录，重扫其余五源。**没有保存训练筛选索引或展开任务文件**，每次训练启动仍重新过滤、生成内存窗口；本轮不提交训练。
+- AgileX/RoboTwin运行时按动作窗口读取所需时间分片，不再每个样本重读整条动作；完整动作检查仍在训练初始化执行。
+
+验收记录（2026-11-03）：每来源2条，共24条真实train轨迹，原生动作、主图、四任务读取、来源仿射和32维训练契约通过；这是有界CPU检查，**不是全集动作/图片验收或GPU短训**。全量目录状态和证据只查 `processing_info.json → trajectory_inventory.hwm_selected`。
+
+```bash
+python -m data.trajectory_datasets.status \
+  --config data/trajectory_datasets/hwm_selected.yaml --require-ready
+python -m data.trajectory_datasets.check_hwm \
+  --config data/trajectory_datasets/hwm_selected.yaml \
+  --samples-per-source 2 --horizon 16 --training-contract \
+  --output outputs/data-check/hwm-selected/contract-check.json
+```
+
+当前12个目录全部ready，集合去除5,839条跨源别名后为 **187,807条train轨迹**。`build_task_dataset("data/trajectory_tasks/hwm_selected_full.yaml")`默认覆盖这些合格轨迹；调试时通过API选择来源或使用临时有界配置，不改full入口为单轨迹。该数是轨迹数，不是任务窗口数，也不是全集图片/动作验收结论。
+
+## Catalog版本发布
+
+训练入口只使用明确版本，不通过可变的 `latest`、软链接或JFS回退寻找清单：
+
+```text
+<自有-labs>/catalog/
+  abc130k/v1_20261103_7284dcf53389/{catalog.sqlite,catalog.json,PUBLISHED.json}
+  hwm_selected/v1_20261103_e96b0d2bddba/
+    <source>/{catalog.sqlite,catalog.json}
+    PUBLISHED.json
+```
+
+当前路径来自 source YAML；原始媒体路径仍来自来源清单。`PUBLISHED.json`记录文件大小、SHA256、来源签名和split计数；`LOAD_VALIDATED.json`记录发布后的只读加载结果。catalog报告内部旧JFS路径只是生成出处，不会作为读取或回退路径。
+
+新版本流程：**在可写盘生成 → 全部目录ready → 发布新bucket版本 → 从bucket加载验证 → 切换source YAML**。不对当前bucket配置运行 `prepare.py`；离线配置入口在 `processing_info.json → trajectory_inventory.hwm_selected.offline_build_config`，生成下一版时使用新的可写输出目录。
+
+```bash
+python -m data.trajectory_datasets.publish \
+  --config "$WRITABLE_SOURCE_CONFIG" \
+  --destination "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/<集合名>/<新版本>"
+```
+
+发布器只复制SQLite和原报告，采用排他创建、顺序写入；不rename、不覆盖、不删旧版本、不复制原始媒体。复制前后核对哈希、SQLite `quick_check`、来源签名和实际计数，最后写 `PUBLISHED.json`。失败留下的未完成版本不能复用或覆盖，修复后另选新版本。配置只在验证通过后更新；已提交集群快照不随本地配置改变。

@@ -9,7 +9,9 @@
 | 自下载VQA/caption原包 | `plan.py`、`readers.py`、`convert.py` | 固定清单→实体分片；保留完整文本、图片和train/review |
 | 原始SAT、InfoVQA分片 | `repack.py`、`normalization.py` | 归并重复、规范SAT选项、保留答案别名；InfoVQA冲突问答另存review |
 | 真正的 `Cambrian10M.jsonl` | `cambrian10m.py` | 统一逻辑数据集、64个内容哈希分片槽；caption、review、无图对话隔离 |
+| Cambrian10M COCO QA＋官方图像划分 | `coco_qa_train.py` | 只用train2014图像，排除val2014/val2017及已知probe，另建去重后的单图QA训练分区 |
 | 已完成的实体LMDB | `media_groups.py`、`transfer.py` | 单图/所有多图/视频分组→JFS读回→SHA256校验→自有bucket发布 |
+| 已排队且目标仍为空的集合 | `parallel_transfer.py` | 保留活跃复制器，预约未写数据的成员目录后交给独立进程；不复用中断文件、不改冻结源清单 |
 | 已发布分片 | `audit.py`、`collection_inventory.py` | 只读抽样、结构/文本规则与库存统计，不等于图片解码或训练验收 |
 
 旧Cambrian7M子集不作为新版输入，也不与新版重复选用。Cambrian同图固定落入同一内容哈希片，跨来源精确去重；来源名只保留在元数据中，不按原始来源分配训练权重，也不合成巨型LMDB。
@@ -33,6 +35,7 @@
 ```bash
 python -m data.image_text_lmdb.repack --help
 python -m data.image_text_lmdb.cambrian10m --help
+python -m data.image_text_lmdb.coco_qa_train --help
 python -m data.image_text_lmdb.transfer --help
 ```
 

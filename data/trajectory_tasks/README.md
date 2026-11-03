@@ -11,6 +11,7 @@
 | `abc130k_va2v_full.yaml` | ABC train的无语言动作条件视觉预测 | 仅 `world_model_no_language`，HWM仿射；不读取WAM附加标注 |
 | `abc130k_debug.yaml` / `abc130k_full.yaml` | 无外部语言段的V/A对照；debug为1条订书机轨迹 | 4任务；旧debug物理边界，full使用HWM表，模式不可混用 |
 | `hwm_debug.yaml` / `hwm_full.yaml` | 共用41来源集合，分别为每源1条 / 全部所选train | 4任务，其他来源仍deferred，不自动添加其他来源的WAM段 |
+| `hwm_selected_full.yaml` | 本轮12源全部合格train，来源名单见数据层 | 4任务、来源特定HWM仿射、padded 32D；不混入未经确认的英文子任务段 |
 | `train_debug.yaml` | 旧无语言段对照的可选2步微型训练模板 | fixed 14D，指向 `abc130k_debug.yaml`；不是正式训练方案 |
 | `../../configs/vla/mixed_vqa_abc130k_debug.yaml` | 单卡2步模板，四源各64条QA＋WAM单轨迹七任务 | padded 32D、HWM仿射；不代表全量训练 |
 | `../../configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml` | 基础四源全部合格QA＋ABC full七任务；4×8 H20配方 | padded 32D、HWM仿射；ABC全量构造已验证，四节点训练仍待验收 |
@@ -81,7 +82,7 @@ mixed_training + trajectory_config
 
 原始图像保留 `[1,3,224,224]`，编码时为 `[B,3,224,224]`；不拼其他相机。输入英文与目标英文独立编码。语言段或规则改变后重新构建，不复用旧筛选结果。
 
-原始训练bridge支持 fixed / padded连续动作，要求显式归一化契约及provenance。ABC沿用HWM仿射、允许结果超出[-1,1]；未确认的deferred来源拒绝训练。padded允许跨来源宽度不同，但来源内部字段/语义必须稳定，且不支持逐字段部分有效标签。详细边界见 [动作手册](../../docs/ACTION_INTERFACES.md)。
+原始训练bridge支持 fixed / padded连续动作，要求显式归一化契约及provenance。ABC及本轮12源入口沿用来源特定HWM仿射、允许结果超出[-1,1]；未确认的deferred来源拒绝训练。padded允许跨来源宽度不同，但来源内部字段/语义必须稳定，且不支持逐字段部分有效标签。详细边界见 [动作手册](../../docs/ACTION_INTERFACES.md)。
 
 ## VQA＋ABC混训
 

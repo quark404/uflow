@@ -128,3 +128,14 @@ HWM保存的 `dataset_statistics.json` 主要导出已选择的配置表，不�
 - **这里只对齐HWM仿射缩放，不声称复现完整HWM预处理。** HWM另有原始±3.14裁剪/mask与运动起点处理；uflow不新增这些操作，保留当前原始有效性、逐帧锚点与horizon。表名 `min_max` 本身不能证明覆盖真实全集极值，也不据此推测作者为何选择这些数值。
 
 原始数据未修改，没有全量重打包。实际HWM函数/表对照、本地真实GPU混训和恢复结果统一在 [混训验收](../../docs/MIXED_TRAINING_LOSS.md#验证与后续)。**本地短测是集群启动前的必要条件，不代替全集/32卡验收。**
+
+### 本轮12源契约（2026-11-03）
+
+`hwm_selected.yaml`为独立选源入口，未修改ABC表或原41源deferred配置。沿用同一HWM提交的min_max默认分支，参数集中在 `normalization.py → HWM_NATIVE_MIN_MAX`，不使用z_score或重新拟合。
+
+- Challenge/Horizon八源：AgileX默认表，绝对观测关节＋可用master夹爪。
+- 外部 `agilex`：抽样没有master序列，用独立语义profile保留观测夹爪；缩放参数仍是同一AgileX表。来源内部语义变化仍报错，不静默混用。
+- RoboTwin三个来源分别采用ALOHA v1、ALOHA v2、Piper表；特别不能将v1的物理夹爪范围当作v2的0/1范围。
+- 所有来源先对原生14维做 `(raw-shift)/scale`，再补零到32维并屏蔽padding损失。不裁剪、不更改目标步、不套用ABC统计。
+
+每源两条真实轨迹的动作、归一化和运行时窗口已检查；全量初始化仍逐条核对字段、语义、有限值和有效mask。英文帧级标注、本地GPU短训和集群验证不属于这项通过结论。

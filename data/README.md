@@ -11,8 +11,11 @@
 | 下载/转换/迁移的状态文件和运行证据 | [processing_info.json](processing_info.json) |
 | 处理到哪一步、接下来做什么 | [处理状态与待办](DATA_PROCESSING_STATUS.md) |
 | 每版训练实际选了哪些数据及比例 | [训练数据台账](TRAINING_DATASETS.md) |
+| JUICE Stage 1有哪些来源、还缺什么 | [Pretrain数据复用](JUICE_PRETRAIN.md) |
 | Reader契约、adapter扩展与可选WebDataset | [数据接口](../docs/DATA.md)、[加载策略](LOADING.md) |
 | 全量准备如何提速 | [加载优化](../DATA_LOADING_OPTIMIZATION.md) |
+| 本轮新增12个轨迹来源如何加载 | [HWM选源与任务入口](trajectory_datasets/README.md#本轮扩展12个hwm来源) |
+| 轨迹catalog存放与版本发布 | [Catalog版本发布](trajectory_datasets/README.md#catalog版本发布) |
 
 **下载完成、转换完成、加载通过、训练通过是四个阶段，不能混称。** QA、图片组、caption、轨迹、任务窗口分别统计；JFS与bucket副本不算两份新增数据，跨集合未去重时不合计为唯一训练量。
 
@@ -32,6 +35,7 @@
 - **自下载数据留自有JFS**：固定revision、split、清单与校验收据，先查已有资产，只补缺失；不重复启动同目录下载、转换或迁移。
 - **获准迁移时只写新bucket位置**：JFS原件保留；原包、评测隔离和review边界不变。路径只在来源登记和冻结清单中维护。
 - **当前训练只选单图train**：多图、视频、caption和review即使迁移完成，也不会自动进入VQA＋轨迹配方。
+- **轨迹清单使用自有bucket固定版本**：ABC和本轮12源从 `<自有-labs>/catalog/<集合名>/<版本>/` 读取，不回退JFS；JFS只用于离线准备与历史证据。
 
 自有bucket用户目录下，每个数据集独立组织：
 
@@ -58,6 +62,8 @@
 | 6. 正式登记 | 确认用途、来源权重、训练配置和台账 | 明确落盘量、运行时过滤量、实际训练选择 |
 
 Caption、多图和视频需要各自明确的任务入口，不能改adapter名称强行通过单图VQA验收。CPU单测、小模型反向和旧版本训练结果不能替代新数据的正式GPU短训。
+
+分片库通过 `collection` 引用原始成员，由同一LMDB reader在内存聚合，不给每个物理分片独立训练权重。`adapter`、`split`及可选 `media_group`决定读取分区；源清单不保存筛选后的样本索引。明确获准短训的train候选可在冻结配置中设置 `usage: train` 和 `training_approved: true`，不修改原库 `not_selected` 标记；review、validation、test仍禁止进入训练。`english_only: true`复用已有英文/unknown检查，不改变32-token答案窗口。
 
 模型相关过滤在每次训练启动时执行，之后按需读取图片；不在每个batch重扫，也不保存训练筛选索引或展开后的海量任务文件。原始英文/分词/窗口检查拒绝不合格样本，不截断原库文本来凑数量。
 

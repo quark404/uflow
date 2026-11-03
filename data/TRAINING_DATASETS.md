@@ -6,6 +6,16 @@
 
 本地仅作短时开发；本次正式提交不另跑本地或集群 smoke。Robo2VLM 与未选用的视频数据 RoboVQA 是不同来源。任务已提交不等于已完成训练 step，运行状态以服务端日志为准。
 
+## 2026-11-03数据接入验收
+
+**bucket混训短测通过**：在本地1张H20上从bucket读取基础五源VQA、SAT、InfoVQA、单图Docmatix、COCO caption和BLIP3o-Short caption，10个来源各选256条，2.1B VL骨干、AdamW、micro4完成100步；累计曝光400条，图像和文本目标均有执行，未保存checkpoint。选入的是Docmatix和BLIP3o-Short各一个物理分片，此结果不是全量数据、轨迹联合、分布式吞吐或收敛验收；本轮实际选择和结果查 `processing_info.json` 的 `bucket_vqa_caption_smoke_20261103`，不改D04。
+
+本轮独立验收JFS新数据，不修改D04、不提交新集群任务。SAT、InfoVQA、Docmatix、COCO caption、BLIP3o-Short、JourneyDB、BLIP3o-Long、PixelProse、Cambrian10M train QA共9套完成各自1,000条内存池、20步2.1B VL/fused AdamW短训。Caption采用图文pretrain目标，不作为QA别名；没有轨迹或动作目标，不是三模态联合训练性能验收。
+
+大分片集按固定seed选择4个随机完整分片后抽取1k；SAT的micro1曝光20条，其余通过的micro4曝光80条，不声称GPU遍历全部1k或全量。VisualWebInstruct未达到1k数量，RoboPoint准备阶段超时，均保持未通过。Docmatix/COCO的初次资源OOM及换卡成功结果分别留证，不把资源冲突当作数据不兼容。
+
+各次实际配置、来源分片清单、loss/梯度、进程回执与迁移清单统一由 `data/processing_info.json` 的 `dataset_1k_training_v1` 引用；未生成checkpoint或持久训练筛选索引。JUICE Stage 1基础池与尚缺的COCO QA train视图见 [JUICE_PRETRAIN.md](JUICE_PRETRAIN.md)，不把这些扩展候选自动加入原pretrain配方。
+
 ## 数据配方
 
 “基础四源”按配置顺序固定为 VQAv2、GQA Balanced、TextVQA、A-OKVQA，登记名分别为 `bucket_vqav2_train`、`bucket_gqa_train`、`bucket_textvqa_train`、`bucket_aokvqa_train`。

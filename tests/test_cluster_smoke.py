@@ -266,6 +266,7 @@ class ClusterSmokeTests(unittest.TestCase):
         requirements = runtime_requirements(ROOT / 'pyproject.toml')
         self.assertIn('torch>=2.5', requirements)
         self.assertIn('webdataset>=0.2.100,<1', requirements)
+        self.assertIn('tensorboard>=2.21,<2.22', requirements)
         self.assertIn('transformers>=4.46,<5.14', requirements)
         with patch.dict(os.environ, {}, clear=True), patch('training_submit.H20.install_runtime.subprocess.run') as install:
             with self.assertRaisesRegex(ValueError, 'confirmed cluster job'):

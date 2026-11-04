@@ -12,7 +12,8 @@ RUN python3 -c "import sys, torch, torchvision; assert sys.version_info[:2] == (
        'torch==2.8.0+cu128' 'torchvision==0.23.0+cu128' 'nvidia-nccl-cu12==2.27.3' \
        'transformers==5.13.1' 'tokenizers==0.22.2' 'huggingface_hub==1.33.0' \
        'safetensors==0.8.0' 'numpy==1.26.4' 'pillow==11.3.0' 'pyyaml==6.0.3' \
-       'webdataset==0.2.111' 'lmdb==2.3.0' 'tomli==2.2.1' 'requests==2.34.2'
+       'webdataset==0.2.111' 'lmdb==2.3.0' 'tomli==2.2.1' 'requests==2.34.2' \
+       'tensorboard==2.21.0'
 
 RUN python3 -c "import site, sys; from pathlib import Path; system_site = Path(next(path for path in site.getsitepackages() if path in sys.path)); (system_site / 'uflow_runtime.pth').write_text('import sys; sys.path.insert(0, ' + repr(site.getusersitepackages()) + ')\n')" \
-    && python3 -c "import torch, torchvision, transformers, webdataset, lmdb, tomli, requests; from transformers import AutoTokenizer, SiglipVisionModel, T5EncoderModel; assert torch.cuda.nccl.version() == (2, 27, 3); print('uflow runtime imports OK:', torch.__version__, torch.version.cuda, torch.cuda.nccl.version())"
+    && python3 -c "import torch, torchvision, transformers, webdataset, lmdb, tomli, requests; from torch.utils.tensorboard import SummaryWriter; from transformers import AutoTokenizer, SiglipVisionModel, T5EncoderModel; assert torch.cuda.nccl.version() == (2, 27, 3); print('uflow runtime imports OK:', torch.__version__, torch.version.cuda, torch.cuda.nccl.version())"

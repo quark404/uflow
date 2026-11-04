@@ -35,6 +35,9 @@ from juice.train.config import TrainConfig
 from juice.train.data import make_loader
 from juice.train.loss import joint_flow_loss
 from juice.train.profiling import check_cuda_headroom
+from juice.train.tensorboard import (
+    check_tensorboard_available, create_tensorboard_writer, write_training_scalars, write_validation_scalars,
+)
 
 WARMUP_START_LR = 1e-6
 
@@ -149,11 +152,12 @@ def _train(cfg, resume, max_steps, resources):
     run_started = time.monotonic()
     world = dist.get_world_size() if dist.is_initialized() else int(os.environ.get("WORLD_SIZE", "1"))
     cfg.validate_batch_size(world)
+    check_tensorboard_available(cfg)
     payload = torch.load(resume, map_location="cpu", weights_only=True, mmap=True) if resume else None
     start_step = int(payload["step"]) if payload is not None else 0
     if payload is not None:
         check_loss_reduction(cfg, payload)
-    loader = data = None
+    loader = data = validation = None
     normalization_contract = {}
     if cfg.trajectory_config:
         from juice.train.trajectory_data import validate_training_sources
@@ -177,6 +181,10 @@ def _train(cfg, resume, max_steps, resources):
                               "preparation_readahead": cfg.data_preparation_readahead}), flush=True)
         prefetch_started = time.monotonic()
         data = resources.enter_context(contextlib.closing(iter(loader)))
+        validation = loader.validation
+        if validation is not None:
+            resources.callback(validation.close)
+            validation.start()
         if rank == 0:
             print(json.dumps({"event": "data_prefetch_started", "seconds": time.monotonic() - prefetch_started,
                               "workers_per_domain_per_rank": cfg.num_workers, "prefetch_batches_per_worker": cfg.prefetch,
@@ -199,8 +207,16 @@ def _train(cfg, resume, max_steps, resources):
     if rank == 0:
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "config.json").write_text(json.dumps(cfg.to_dict(), indent=2))
+        if validation is not None:
+            (out_dir / "validation_split.json").write_text(
+                json.dumps({**validation.manifest, "split_sha256": validation.fingerprint}, indent=2))
         print(json.dumps({"event": "initializing", "run_directory": str(out_dir),
                           "backbone_initialization": "resume" if resume else ("weights" if cfg.init_from else "random")}), flush=True)
+    tensorboard_writer = create_tensorboard_writer(cfg, out_dir, rank, start_step)
+    if tensorboard_writer is not None:
+        resources.callback(tensorboard_writer.close)
+        print(json.dumps({"event": "tensorboard_ready", "log_directory": tensorboard_writer.log_dir,
+                          "rank": rank, "flush_seconds": 30}), flush=True)
 
     text_encoder = image_encoder = None
     if not cfg.action_dim or cfg.trajectory_config:
@@ -280,12 +296,14 @@ def _train(cfg, resume, max_steps, resources):
     if data is None:
         data = iter(loader)
     end_step = cfg.num_steps if max_steps is None else min(cfg.num_steps, start_step + max_steps)
-    log_file = (out_dir / "log.jsonl").open("a") if rank == 0 else None
+    log_file = resources.enter_context((out_dir / "log.jsonl").open("a")) if rank == 0 else None
+    validation_log = resources.enter_context((out_dir / "validation.jsonl").open("a")) if rank == 0 and validation is not None else None
     torch.cuda.synchronize(device)
     torch.cuda.reset_peak_memory_stats(device)
     t_start = time.monotonic()
     done = start_step
     stop_reason = None
+    validation_seconds = 0.
     if rank == 0:
         print(json.dumps({"event": "training_ready", "parameters": sum(parameter.numel() for parameter in raw_model.parameters()),
                           "world_size": world, "initialization_seconds": t_start - run_started,
@@ -383,16 +401,17 @@ def _train(cfg, resume, max_steps, resources):
             if distributed:
                 dist.all_reduce(values)
                 values /= world
-            resources = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
-                                      torch.cuda.max_memory_reserved(device) / 2**30], device=device)
+            usage = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
+                                  torch.cuda.max_memory_reserved(device) / 2**30], device=device)
             if distributed:
-                dist.all_reduce(resources, op=dist.ReduceOp.MAX)
+                dist.all_reduce(usage, op=dist.ReduceOp.MAX)
             if rank == 0:
                 record = {"step": done, "lr": lr, "grad_norm": float(grad_norm),
-                          "sec_per_step": (time.monotonic() - t_start) / (done - start_step),
-                          "last_step_seconds": float(resources[0]),
-                          "samples_per_second": cfg.batch_size / float(resources[0]),
-                          "peak_allocated_gib": float(resources[1]), "peak_reserved_gib": float(resources[2]),
+                          "sec_per_step": (time.monotonic() - t_start - validation_seconds) / (done - start_step),
+                          "validation_seconds": validation_seconds,
+                          "last_step_seconds": float(usage[0]),
+                          "samples_per_second": cfg.batch_size / float(usage[0]),
+                          "peak_allocated_gib": float(usage[1]), "peak_reserved_gib": float(usage[2]),
                           "elapsed_seconds": time.monotonic() - run_started,
                           "samples_seen": (done - start_step) * cfg.batch_size}
                 logged_metrics = {key: float(value) for key, value in zip(keys, values)}
@@ -408,6 +427,18 @@ def _train(cfg, resume, max_steps, resources):
                 print(json.dumps(record), flush=True)
                 log_file.write(json.dumps(record) + "\n")
                 log_file.flush()
+                write_training_scalars(tensorboard_writer, record)
+                if tensorboard_writer is not None and done == start_step + 1:
+                    tensorboard_writer.flush()
+        if validation is not None and done % cfg.validation_every == 0:
+            validation_record = validation.run(raw_model, image_encoder, text_encoder, device, done)
+            validation_seconds += validation_record["seconds"]
+            if rank == 0:
+                message = json.dumps(validation_record, allow_nan=False)
+                print(message, flush=True)
+                validation_log.write(message + "\n")
+                validation_log.flush()
+                write_validation_scalars(tensorboard_writer, validation_record)
         if cfg.save_checkpoints and (done % cfg.ckpt_every == 0 or done in cfg.ckpt_milestones or final_step):
             if rank == 0:
                 checkpoint_started = time.monotonic()
@@ -424,11 +455,9 @@ def _train(cfg, resume, max_steps, resources):
             break
     if rank == 0:
         result = {"event": "training_finished", "step": done, "reason": stop_reason or "num_steps",
-                  "elapsed_seconds": time.monotonic() - run_started}
+                  "elapsed_seconds": time.monotonic() - run_started, "validation_seconds": validation_seconds}
         (out_dir / "result.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result), flush=True)
-    if log_file is not None:
-        log_file.close()
     if distributed:
         dist.barrier()
         if owns_process_group:

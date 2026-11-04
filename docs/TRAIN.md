@@ -1,6 +1,6 @@
 # uflow 训练手册
 
-当前主线是 **VQA＋ABC 轨迹混训**，统一使用 `scripts.train.train → juice.train.trainer.train`。集群入口只增加资源检查、100 步验收与恢复，不另写训练循环。框架与优化路线见 [技术路线](../TECHNICAL_ROADMAP.md)。
+当前主线是 **VQA＋ABC 轨迹混训**，统一使用 `scripts.train.train → juice.train.trainer.train`。集群入口只增加资源检查与预算控制，不另写训练循环。框架与优化路线见 [技术路线](../TECHNICAL_ROADMAP.md)。
 
 ## 选择入口
 
@@ -79,6 +79,39 @@ python -m scripts.train.train \
 
 `domain_window_v1` 在整步内按域、模态统计有效目标分母；CPU 先准备 mask，GPU 逐 micro 编码和反向，不持有整步计算图。DDP bucket-view 下原地清零梯度，避免重复分配。公式见 [混训损失](MIXED_TRAINING_LOSS.md)，性能和 OOM 根因见 [训练性能报告](../TRAINING_PERFORMANCE.md)。
 
+## 训练中验证
+
+完整混训配方设置 `validation_every: 1000`。每次启动完成数据过滤后，在内存中随机留出 **1,000 条 VQA QA、100 条有效完整轨迹**，先从训练池移除，再启动训练。各 rank 使用相同划分；单次运行中不重新抽样。`validation_seed` 默认使用训练 `seed`，相同种子和数据可复现划分，换种子可重新抽取；不受恢复 step 影响。兼容配置默认 `validation_every: 0`，不启用验证；数据不足直接报错，不偷偷缩小验证集。
+
+- **轨迹隔离**：100 条轨迹的所有帧、窗口、任务都不参与训练。验证在每条轨迹的每种可用任务中固定随机取一个窗口；当前七任务最多 700 个窗口，不遍历全部帧。实际数量写入划分清单。
+- **VQA 隔离**：按 QA 身份排除 1,000 条样本；不保证同一图像的其他问题也被排除，不等同于图像级泛化评测。
+- **不参与更新**：使用当前模型的 `eval()` / `no_grad()` 前向，不做 backward、AdamW 或 EMA 更新；恢复训练模式和训练 RNG。验证噪声与时间采样固定，便于比较 loss 变化。
+- **读取与归约**：独立持久 CPU worker 在 CUDA 前启动；各 rank 无重复切分、不补齐、不丢尾批。有效目标误差与分母全局汇总，按原域比例和模态权重组合 loss。
+- **日志与审计**：`validation_split.json` 保存当次划分，`validation.jsonl` 保存验证曲线和耗时；清单不是下次启动的过滤缓存。`sec_per_step` 排除验证时间，总墙钟包含验证。
+
+本机完整模型四卡已通过 **100 step、每 10 step 验证**；耗时、显存和证据统一见 [性能报告](../TRAINING_PERFORMANCE.md#固定验证集开销)。实现位于 `juice/train/validation.py`，与 `evaluation/` 的 benchmark 分离。
+
+## TensorBoard 可视化
+
+完整混训配方启用 `tensorboard: true`，兼容配置默认关闭。它把现有 JSON 指标同时写为事件文件，不增加前向、验证次数或分布式通信，仅全局 rank 0 写入。
+
+| 配置 / 指标 | 约定 |
+|---|---|
+| 日志位置 | `tensorboard_dir` 优先于环境变量 `TENSORBOARD_DIR`，均作为根目录并追加 `run_name`；均未设置时为 `<output_dir>/<run_name>/tensorboard` |
+| `train/*` | 总 loss、VQA / 轨迹 loss、模态和任务 loss，与训练 JSON 同频率 |
+| `validation/*` | 固定验证集的总 loss、分域 / 模态 / 任务 loss、样本数和验证耗时，每 1,000 step 一次 |
+| `optim/*`、`performance/*`、`memory/*` | 学习率、梯度范数、单步时间、吞吐和峰值显存 |
+
+本地安装可选依赖 `python -m pip install -e '.[train,tensorboard]'`，再运行 `tensorboard --logdir <JFS运行目录>/tensorboard`；若显式设置日志根目录，使用对应的实际目录。同一条记录的标量合并为一个事件，后台每 30 秒刷新；首个训练点、每次验证和退出时主动刷新。不记录计算图、直方图或图片，不增加前向和通信。
+
+**集群参考 HWM：容器写 `/job_tboard/<run_name>/`**，24 / 32 卡模板已设置 `TENSORBOARD_DIR=/job_tboard`。网页显示的 `/cpfs/plat_gpu/platform/tensorboard/<job_id>` 是平台侧目录，不应在开发机上创建它，也不要把 job ID 写死进配置。需在实际容器核实 `/job_tboard` 挂载与网页目录对应；本机不能验证平台挂载。
+
+**尚需发布新镜像并做集群验收**：现用 `uflow-h20-20261030-1` 缺少 TensorBoard。Dockerfile 已补充依赖和导入检查，但尚未发布新标签；禁止覆盖旧标签或在训练节点在线安装。启用但缺包会在全量准备前报错，旧任务不会自动获得功能。
+
+出现 `No dashboards are active` 时，先确认日志出现 `tensorboard_ready` 及实际目录，再核对该目录存在 `events.out.tfevents.*` 且首个训练点已写入；JSON 日志本身不会产生 TensorBoard 曲线。准备数据和初始化完成前没有训练 loss 曲线是正常的。
+
+本地已验证事件与 JSON 指标一致、TensorBoard 标量面板可用；不等于集群网页已验收。恢复训练沿用 optimizer step 并隐藏恢复点之后的旧曲线；不因此启用自动续训。
+
 ## 保存与恢复
 
 | 运行产物 | 内容 |
@@ -86,6 +119,9 @@ python -m scripts.train.train \
 | `config.json` | 当次实际训练配置 |
 | `console.log` / 标准输出 | 来源过滤统计、轨迹任务统计、初始化与验收信息；启动器需保留标准输出 |
 | `log.jsonl` | step、分域/模态 loss、任务/来源曝光等 |
+| `validation_split.json` | 当次固定留出的 QA / 轨迹身份、验证窗口和划分 SHA256，仅审计 |
+| `validation.jsonl` | 每次验证的 step、分域/任务/模态 loss、有效样本数与耗时 |
+| `events.out.tfevents.*` | TensorBoard 事件，实际目录见 `tensorboard_ready`；Git 忽略 |
 | `checkpoints/checkpoint_*.pt` | 模型、AdamW、双 EMA、step、配置、架构和动作归一化契约 |
 | `result.json` | 最终 step、停止原因、运行时长 |
 

@@ -3,6 +3,7 @@
 from collections import OrderedDict
 import io
 from pathlib import Path
+from threading import RLock
 
 import numpy as np
 from PIL import Image
@@ -86,6 +87,7 @@ class HWMTrajectoryAdapter:
     def __init__(self):
         self.store = HWMStore()
         self.headers = OrderedDict()
+        self.header_lock = RLock()
         self.config = None
 
     def configure(self, source):
@@ -147,9 +149,10 @@ class HWMTrajectoryAdapter:
 
     def read_metadata(self, reference):
         identity = (reference.path, reference.uuid)
-        if identity in self.headers:
-            self.headers.move_to_end(identity)
-            return self.headers[identity]
+        with self.header_lock:
+            if identity in self.headers:
+                self.headers.move_to_end(identity)
+                return self.headers[identity]
         meta = Path(reference.path) / "meta"
         get = lambda key: self.store.get(meta, f"{reference.uuid}/{key}", optional=True)
         info = get("meta_data")
@@ -234,9 +237,10 @@ class HWMTrajectoryAdapter:
                 raise ValueError("EgoDex requires distinct transform_names at the global meta key")
             metadata["transform_names"] = list(names)
         header = {"instruction": instruction, "cameras": ("top",), "metadata": metadata}
-        self.headers[identity] = header
-        while len(self.headers) > 8:
-            self.headers.popitem(last=False)
+        with self.header_lock:
+            self.headers[identity] = header
+            while len(self.headers) > 8:
+                self.headers.popitem(last=False)
         return header
 
     def read_episode(self, reference):

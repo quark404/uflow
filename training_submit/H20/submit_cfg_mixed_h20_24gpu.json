@@ -12,6 +12,7 @@
     "max_retries": 0,
     "execute": false,
     "env": {
+        "TENSORBOARD_DIR": "/job_tboard",
         "JUICE_CLUSTER_IO_CONFIRMED": "0",
         "JUICE_T5_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small",
         "JUICE_SIGLIP2_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224",

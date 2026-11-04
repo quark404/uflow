@@ -59,7 +59,7 @@ def vla_target_counts(enc, cfg):
     return torch.stack(counts).float()
 
 
-def vla_flow_loss(model, enc, cfg, *, loss_normalization=None):
+def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True):
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     action_kwargs = {}
@@ -159,7 +159,7 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None):
     totals = torch.stack((torch.stack([*local_sums.detach().unbind(), *[pair[0] for pair in diagnostics.values()]]),
                           torch.stack([*denominators, *[pair[1] for pair in diagnostics.values()]])))
     world = 1
-    if getattr(cfg, "mixed_training", False) and dist.is_initialized():
+    if reduce_metrics and getattr(cfg, "mixed_training", False) and dist.is_initialized():
         world = dist.get_world_size()
         dist.all_reduce(totals)
     scales = local_sums.new_tensor([cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action])

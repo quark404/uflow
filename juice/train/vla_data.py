@@ -12,7 +12,7 @@ from juice.representations import IMAGE_SPACES
 from juice.train.data import read_manifest, balanced_slot_assignment
 
 
-def prepare_record(record, cfg):
+def prepare_record(record, cfg, *, _known_finite=()):
     dims = {"V": (256, IMAGE_SPACES[cfg.image_space].latent_dim),
             "L": (cfg.text_canvas, 512), "A": (cfg.action_horizon, cfg.action_dim)}
     out = {}
@@ -46,7 +46,8 @@ def prepare_record(record, cfg):
         raise ValueError("native action layout metadata requires action_mode=heterogeneous")
     for key, shape in {"current_vision": dims["V"], "instruction": dims["L"]}.items():
         value = torch.as_tensor(record[key], dtype=torch.float32)
-        if tuple(value.shape) != shape or not torch.isfinite(value).all():
+        if (tuple(value.shape) != shape
+                or (not any(value is known for known in _known_finite) and not torch.isfinite(value).all())):
             raise ValueError(f"{key}: expected finite {shape}")
         out[key] = value
         mask_value = record["instruction_mask"] if key == "instruction" else record.get(f"{key}_mask", torch.ones(shape[0]))
@@ -66,7 +67,9 @@ def prepare_record(record, cfg):
         mask = torch.as_tensor(record.get(f"{key}_mask", torch.ones(dims[m][0]) if present else torch.zeros(dims[m][0])), dtype=torch.bool)
         if m == "A" and heterogeneous:
             mask = element_mask.any(-1) & present
-        if tuple(x.shape) != dims[m] or not torch.isfinite(x).all() or mask.shape != dims[m][:1]:
+        if (tuple(x.shape) != dims[m]
+                or (present and not any(x is known for known in _known_finite) and not torch.isfinite(x).all())
+                or mask.shape != dims[m][:1]):
             raise ValueError(f"{key}: invalid shape, mask, or nonfinite values")
         if present and not mask.any():
             raise ValueError(f"{key}: present group has no valid tokens")
@@ -93,7 +96,9 @@ def prepare_record(record, cfg):
     out["goal_present"] = torch.tensor(goal is not None)
     out["goal_vision"] = torch.zeros(dims["V"]) if goal is None else torch.as_tensor(goal, dtype=torch.float32)
     out["goal_valid"] = torch.full(dims["V"][:1], goal is not None, dtype=torch.bool)
-    if out["goal_vision"].shape != dims["V"] or not torch.isfinite(out["goal_vision"]).all():
+    if (out["goal_vision"].shape != dims["V"]
+            or (goal is not None and not any(out["goal_vision"] is known for known in _known_finite)
+                and not torch.isfinite(out["goal_vision"]).all())):
         raise ValueError("invalid goal_vision")
     normalization_mode = getattr(cfg, "action_normalization", "bounded")
     if "action_normalization" in record or (normalization_mode == "hwm_affine" and out["present"]["A"]):

@@ -11,8 +11,8 @@
 | RoboVQA | bucket已有，多帧读取检查可用 | 视频/多帧数据，当前单图混训不用 |
 | InfoVQA | 单图 **23,934 QA**、review的10 QA均已发布到自有 `infovqa/` | 单图1k/20步GPU短训通过；review隔离，不自动加入D04 |
 | SAT-v2 | 单图 **151,036 QA**、双图20,660 QA均已发布到自有 `sat/` | 单图1k/20步GPU短训通过；双图不进入本轮验收 |
-| Cambrian10M全量 | **已完成转换与验收**：16来源train **7,438,465 QA**；其余review **5,127,016 QA**，64个哈希分片槽 | train的1k/20步GPU短训通过；bucket独立迁移进行中，COCO QA单独构造中 |
-| Cambrian COCO QA | train2014图像与两版官方验证图像ID已核对；新train LMDB正在JFS构造 | 新分区尚未验收或迁移；原review不变，跨来源去重仍待核对 |
+| Cambrian10M原整理包 | **已完成转换与验收**：16来源train **7,438,465 QA**；review **5,127,016 QA**（包含原COCO），64个哈希分片槽 | 原包bucket迁移继续；整理完成不等于COCO训练分区当时已补齐 |
+| Cambrian COCO QA补充分区 | **82,693图片、1,760,532 QA**；全量标注、1k/20步GPU短训、四库SHA256迁移和bucket旧四源联合加载均通过 | 已在Cambrian增量目录发布；统一train版本仍等原包迁移，原review不改，不另列来源 |
 | Cambrian7M旧子集 | 17源旧VQA LMDB已完成 | 仅保留历史产物；后续不用旧版，等待新版10M完成后接入，不纳入本次迁移 |
 | ScienceQA | 旧Cambrian已发布 **12,436 QA**；官方问题与split标注已下载 | 基础QA不等于完整MCQ/解释任务已适配；不以test替代train |
 | VisualWebInstruct | 已迁移：单图 **80,092 QA**、多图17,202 QA | 单图全量读取完成，但现行文本规则仅保留175条；长推理答案和数学符号需专项适配，未做GPU短训 |
@@ -36,6 +36,8 @@
 旧队列预建但未写数据的两个目录已做独立归属预约，每个成员只允许一个新发布者写入；PixelProse完成后结束旧队列的后续阶段，防止重复复制。不是恢复或覆盖中断文件，已有bucket对象不修改。原冻结计划、PixelProse原进度和验收回执保留。
 
 只有出现 `TRANSFER_COMPLETED.json` 才算整套发布完成。数据迁移、短训通过不自动修改D04或启用caption/多图训练。
+
+**COCO补充已增量发布，不重跑原Cambrian迁移。** 13.98 GiB四个LMDB文件已核对源/目标SHA256，新增目录的 `TRANSFER_COMPLETED.json` 已发布；与旧四源完成bucket联合加载。原64个train片和COCO补充1片作为同一个Cambrian来源：JFS清单65片元数据及每片首图读回通过，bucket统一版本由后台流程等待原迁移完成后新增发布。旧清单、review与媒体不修改，跨两批QA去重仍未完成。入口查 `processing_info.json → derived_collections.coco_qa_train_v1`。
 
 已发布bucket数据的有界VQA＋caption混训完成100步；实际来源及范围见[训练数据台账](TRAINING_DATASETS.md#2026-11-03数据接入验收)，不是全量或集群验收。
 
@@ -81,7 +83,7 @@ TextCaps、PixMo-Cap、LAION-COCO、原版CC3M/CC12M、DFN-5B不能因其他集�
 ## 下一步
 
 - 完成新一批Long/PixelProse/Cambrian的bucket发布与SHA256校验；不覆盖、改名、删除或重拷已有目标。
-- 构造COCO QA的train视图并按图像ID排除验证重叠；按原JUICE选行核对16个已具备来源，不宣称新10M就是原7M。
+- 等原Cambrian迁移完成后发布统一train版本，COCO补充已发布且加载通过。按原JUICE选行核对来源与跨两批QA重复，不宣称新10M就是原7M。
 - 32-token问题本轮按用户要求暂不改。VisualWebInstruct与RoboPoint保持未通过；caption不冒充VQA，短测不自动成为正式联合训练版本。
 - ScienceQA复用已有图片和官方标注，保留完整问题、选项与解释条件，不用裸“why?”生成任务。PixMo/DataComp缺失媒体另行确认；PixMo已发现15个train/评测重叠hash须排除，LVIS/Objects365和旧补包不自动恢复。
 - 其他轨迹逐来源确认动作时间对齐、HWM归一化与英文段，不能照搬ABC语义；全量ready/failed以登记的状态报告为准。

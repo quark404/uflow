@@ -67,6 +67,10 @@ compile_model: false
 ddp_gradient_as_bucket_view: true
 ddp_bf16_compress: false
 log_every: 10
+tensorboard: true
+validation_every: 1000
+validation_vqa_samples: 1000
+validation_trajectory_episodes: 100
 ckpt_every: 1000
 save_keep: 1
 ckpt_milestones: []

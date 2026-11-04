@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import pickle
 import tempfile
+from threading import Barrier, get_ident
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +46,121 @@ class FullTrajectoryTest(unittest.TestCase):
 
     def scan(self, selected_sources=None):
         return scan_collection(self.collection, self.root / "work", workers=1, selected_sources=selected_sources)
+
+    def test_native_bulk_reads_use_threads_and_preserve_duplicate_request_order(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        dataset = episodes.datasets[0]
+        dataset.resources()
+        original = dataset.adapter.read_episode
+        barrier = Barrier(3)
+        threads = set()
+
+        def read(reference):
+            threads.add(get_ident())
+            barrier.wait(timeout=5)
+            return original(reference)
+
+        with patch.object(dataset.adapter, "read_episode", side_effect=read):
+            loaded = episodes.read_many([2, 0, 1, 0], workers=3)
+        self.assertEqual(len(threads), 3)
+        self.assertEqual([episode.ref.uuid for episode in loaded],
+                         ["robotwin-2", "robotwin-0", "robotwin-1", "robotwin-0"])
+        self.assertIs(loaded[1], loaded[3])
+
+    def test_collection_two_frame_reads_match_sequential_for_distinct_sources(self):
+        self.scan()
+        episodes = build_episode_dataset(self.collection)
+        self.addCleanup(episodes.close)
+        for index in (0, 3):
+            expected = []
+            for step in (0, 3):
+                with episodes.read_image(index, step, "top") as image:
+                    expected.append(image.tobytes())
+            images = episodes.read_images(index, (0, 3), "top")
+            try:
+                self.assertEqual([image.tobytes() for image in images], expected)
+            finally:
+                for image in images:
+                    image.close()
+            dataset, _ = episodes.locate(index)
+            self.assertIsNone(dataset.image_executor)
+
+    def test_source_switching_reuses_readers_until_the_bounded_cache_evicts(self):
+        from juice.data.trajectories.schema import make_adapter
+
+        self.scan()
+        episodes = build_episode_dataset(self.collection)
+        self.addCleanup(episodes.close)
+        with patch("juice.data.trajectories.catalog.make_adapter", wraps=make_adapter) as factory:
+            episodes[0]
+            episodes[3]
+            episodes[0]
+        self.assertEqual(factory.call_count, 2)
+        self.assertIsNotNone(episodes.datasets[0].adapter)
+        self.assertIsNotNone(episodes.datasets[2].adapter)
+        episodes.close()
+        self.assertTrue(all(dataset.adapter is None for dataset in episodes.datasets))
+
+    def test_multiple_sources_can_reuse_one_external_instruction_lmdb(self):
+        instruction_path = self.root / "shared_instructions"
+        with lmdb.open(str(instruction_path), map_size=1024 * 1024) as environment:
+            with environment.begin(write=True) as transaction:
+                transaction.put(b"robotwin-0/instruction", pickle.dumps("Move the robotwin object."))
+                transaction.put(b"droid-0/instruction", pickle.dumps("Move the droid object."))
+        for family in ("robotwin", "droid"):
+            self.inventory["sources"][family]["instruction_paths"] = [str(instruction_path)]
+            pack = self.root / "train" / family / "0"
+            with lmdb.open(str(pack / "meta")) as environment:
+                with environment.begin(write=True) as transaction:
+                    transaction.delete(f"{family}-0/instructions".encode())
+        (self.root / "inventory.json").write_text(json.dumps(self.inventory))
+        self.scan()
+        episodes = build_episode_dataset(self.collection)
+        self.addCleanup(episodes.close)
+        self.assertEqual(episodes[0].instruction, "Move the robotwin object.")
+        self.assertEqual(episodes[3].instruction, "Move the droid object.")
+        first = episodes.datasets[0].adapter.store.environments[str(instruction_path.resolve())]
+        second = episodes.datasets[2].adapter.store.environments[str(instruction_path.resolve())]
+        self.assertIs(first, second)
+        episodes.datasets[0].close()
+        self.assertEqual(episodes[3].instruction, "Move the droid object.")
+
+    def test_source_reader_lru_remains_bounded_when_more_sources_are_loaded(self):
+        for number in range(4):
+            pack = self.root / "train" / f"extra-{number}" / "0"
+            write_hwm_pack(pack, "robotwin", identity=f"extra-{number}")
+            self.inventory["sources"][f"extra_{number}"] = {
+                "dataset_type": "robotwin", "path_patterns": [str(pack)]}
+        (self.root / "inventory.json").write_text(json.dumps(self.inventory))
+        self.scan()
+        episodes = build_episode_dataset(self.collection)
+        self.addCleanup(episodes.close)
+        for index in (0, 3, 5, 6, 7, 8):
+            episodes[index]
+            self.assertLessEqual(sum(dataset.adapter is not None for dataset in episodes.datasets), 4)
+        self.assertIsNone(episodes.datasets[0].adapter)
+        self.assertIsNone(episodes.datasets[2].adapter)
+        episodes[0]
+        self.assertIsNotNone(episodes.datasets[0].adapter)
+        self.assertEqual(sum(dataset.adapter is not None for dataset in episodes.datasets), 4)
+
+    def test_repeated_episode_context_uses_one_catalog_row_and_fresh_public_headers(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        dataset = episodes.datasets[0]
+        dataset.resources()
+        queries = []
+        dataset.connection.set_trace_callback(queries.append)
+        _, header = dataset.descriptor(0)
+        header["instruction"] = "changed by caller"
+        self.assertNotEqual(dataset.descriptor(0)[1]["instruction"], "changed by caller")
+        dataset.read_window(0, (1, 2))
+        with dataset.read_image(0, 0):
+            pass
+        self.assertEqual(sum("SELECT * FROM episodes" in query for query in queries), 1)
 
     def test_full_selection_loads_every_train_episode_and_deduplicates_aliases(self):
         self.scan()

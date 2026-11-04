@@ -14,7 +14,7 @@
 | 已排队且目标仍为空的集合 | `parallel_transfer.py` | 保留活跃复制器，预约未写数据的成员目录后交给独立进程；不复用中断文件、不改冻结源清单 |
 | 已发布分片 | `audit.py`、`collection_inventory.py` | 只读抽样、结构/文本规则与库存统计，不等于图片解码或训练验收 |
 
-旧Cambrian7M子集不作为新版输入，也不与新版重复选用。Cambrian同图固定落入同一内容哈希片，跨来源精确去重；来源名只保留在元数据中，不按原始来源分配训练权重，也不合成巨型LMDB。
+旧Cambrian7M子集不作为新版输入，也不与新版重复选用。原Cambrian整理包同图固定落入同一内容哈希片并做跨来源精确去重；COCO补充完成同图QA去重，但与原train的QA重叠仍待核对。统一collection不等于跨两批去重；来源名仅作元数据，不给子来源或分片独立训练权重，也不合成巨型LMDB。
 
 ## 格式与分组
 
@@ -42,6 +42,8 @@ python -m data.image_text_lmdb.transfer --help
 `repack --verify-only`核对完整实体包的索引、QA、元数据与数量，并抽查图像哈希/解码。`audit`只检查抽样结构和文本，不解码图片；二者都不替代正式混合加载与GPU短训。
 
 `transfer --plan <冻结清单> --workers 2 --bandwidth-kib 65536`按计划复制，单worker限速64 MiB/s。目标数据集目录必须全新；先校验四个数据文件，再发布原始分片标记和整套 `TRANSFER_COMPLETED.json`。不修改或删除已有bucket对象，不自动修复中断目录，不生成持久训练筛选索引。
+
+已有Cambrian补充分区不重跑上述整套CLI。增量流程复用 `transfer_one` 校验并复制到全新子目录，仅发布该增量的完成标记；两批成员均完成后再新增统一train collection。当前脚本与回执由 `processing_info.json → coco_qa_train_v1` 指向，不修改正在运行的原迁移或原bucket清单。
 
 ## 写入实现
 

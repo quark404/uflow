@@ -1,8 +1,10 @@
 """Opt-in bridge from regenerated raw trajectory tasks to existing VLA objectives."""
 
+from bisect import bisect_right
 from functools import lru_cache
 import json
 import math
+import multiprocessing
 import random
 from pathlib import Path
 
@@ -99,6 +101,81 @@ def task_partitions(dataset, task_weights, indices):
     return firsts, counts, np.cumsum(weights)
 
 
+class _SharedTaskProposal:
+    def __init__(self, dataset, task_weights, stride):
+        if type(stride) is not int or stride < 1:
+            raise ValueError("trajectory sampling stride must be positive")
+        self.stride = stride
+        self.owner = id(dataset)
+        self.blocks_id, self.ends_id = id(dataset.blocks), id(dataset.ends)
+        self.signature = tuple((rule.name, task_weights[rule.name], dataset.counts.get(rule.name, 0))
+                               for rule in dataset.rules)
+        self.ends = np.array(dataset.ends, dtype=np.int64, copy=True)
+        if not len(self.ends):
+            raise ValueError("trajectory sampling requires nonempty task blocks")
+        starts = np.empty_like(self.ends)
+        starts[0], starts[1:] = 0, self.ends[:-1]
+        lengths = self.ends - starts
+        if (lengths <= 0).any():
+            raise ValueError("trajectory task blocks must be nonempty and ordered")
+        numbers = np.fromiter((block[1] for block in dataset.blocks), dtype=np.int32, count=len(self.ends))
+        weights = np.asarray([entry[1] for entry in self.signature], dtype=np.float64)
+        counts = np.asarray([entry[2] for entry in self.signature], dtype=np.float64)
+        used = np.unique(numbers)
+        if ((used < 0).any() or (used >= len(weights)).any() or (counts[used] <= 0).any()
+                or (weights[used] <= 0).any() or not np.isfinite(weights[used]).all()):
+            raise ValueError("invalid trajectory task counts or weights")
+        self.max_counts = (lengths + stride - 1) // stride
+        self.cumulative = np.cumsum(self.max_counts * weights[numbers] / counts[numbers])
+        if not np.isfinite(self.cumulative[-1]) or self.cumulative[-1] <= 0:
+            raise ValueError("trajectory sampling proposal has no positive probability")
+
+    def matches(self, dataset, task_weights, stride):
+        if (id(dataset) != self.owner or id(dataset.blocks) != self.blocks_id or id(dataset.ends) != self.ends_id
+                or stride != self.stride or len(dataset.ends) != len(self.ends)
+                or len(dataset.ends) == 0 or dataset.ends[-1] != self.ends[-1]):
+            return False
+        try:
+            signature = tuple((rule.name, task_weights[rule.name], dataset.counts.get(rule.name, 0))
+                              for rule in dataset.rules)
+        except KeyError:
+            return False
+        return signature == self.signature
+
+    def sample(self, slot, rng, max_attempts):
+        for _ in range(max_attempts):
+            position = bisect_right(self.cumulative, rng.random() * self.cumulative[-1], 0, len(self.ends) - 1)
+            end = int(self.ends[position])
+            start = int(self.ends[position - 1]) if position else 0
+            first = start + (slot - start) % self.stride
+            count = max(0, (end - first + self.stride - 1) // self.stride)
+            offset = rng.randrange(int(self.max_counts[position]))
+            if offset < count:
+                return first + self.stride * offset
+        return None
+
+
+class _TaskSlotSampler:
+    def __init__(self, proposal, dataset, task_weights, indices, rng, max_attempts=64):
+        if (not isinstance(indices, range) or indices.step != proposal.stride
+                or indices.stop != int(proposal.ends[-1]) or not 0 <= indices.start < proposal.stride
+                or not indices or type(max_attempts) is not int or max_attempts < 1):
+            raise ValueError("invalid trajectory worker slot")
+        self.proposal, self.dataset, self.task_weights = proposal, dataset, task_weights
+        self.indices, self.rng, self.max_attempts = indices, rng, max_attempts
+        self.fallback = None
+
+    def sample(self):
+        if self.fallback is None:
+            index = self.proposal.sample(self.indices.start, self.rng, self.max_attempts)
+            if index is not None:
+                return index
+            self.fallback = task_partitions(self.dataset, self.task_weights, self.indices)
+        firsts, counts, cumulative = self.fallback
+        position = self.rng.choices(range(len(firsts)), cum_weights=cumulative, k=1)[0]
+        return int(firsts[position]) + self.indices.step * self.rng.randrange(int(counts[position]))
+
+
 class TrajectoryStream(IterableDataset):
     def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None):
         if not 0 <= rank < world:
@@ -136,10 +213,25 @@ class TrajectoryStream(IterableDataset):
 
         options = {"preparation": preparation} if preparation is not None else {}
         self.dataset = build_task_dataset(cfg.trajectory_config, dataset_factory=factory, **options)
+        self.validation = None
         try:
+            if cfg.validation_every:
+                from juice.train.validation import split_trajectory_holdout
+
+                def split():
+                    self.validation = split_trajectory_holdout(self.dataset, cfg)
+
+                preparation.checked(split) if preparation is not None else split()
             validate_dataset(self.dataset, cfg, check_episodes=False)
             if len(self.dataset) < world * max(cfg.num_workers, 1):
                 raise ValueError("fewer trajectory tasks than rank/worker slots")
+
+            def build_proposal():
+                if cfg.num_workers > 1 and multiprocessing.get_context().get_start_method() == "fork":
+                    return _SharedTaskProposal(self.dataset, cfg.vla_tasks, world * cfg.num_workers)
+                return None
+
+            self._sampling_proposal = preparation.checked(build_proposal) if preparation is not None else build_proposal()
         except BaseException:
             self.dataset.close()
             raise
@@ -151,19 +243,29 @@ class TrajectoryStream(IterableDataset):
     def indices_for_slot(self, worker, workers):
         return range(self.rank * workers + worker, len(self.dataset), self.world * workers)
 
+    def __getstate__(self):
+        return {**self.__dict__, "_sampling_proposal": None}
+
     def __iter__(self):
         info = get_worker_info()
         worker, workers = (info.id, info.num_workers) if info else (0, 1)
         indices = self.indices_for_slot(worker, workers)
         if not indices:
             raise ValueError("empty trajectory worker partition")
-        firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices)
-        partitions = range(len(firsts))
         rng = random.Random(self.seed + 104729 * (self.rank * workers + worker + 1))
+        proposal = getattr(self, "_sampling_proposal", None)
+        sampler = (_TaskSlotSampler(proposal, self.dataset, self.cfg.vla_tasks, indices, rng)
+                   if proposal is not None and proposal.matches(self.dataset, self.cfg.vla_tasks, indices.step) else None)
+        if sampler is None:
+            firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices)
+            partitions = range(len(firsts))
         try:
             while True:
-                partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
-                index = int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
+                if sampler is None:
+                    partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
+                    index = int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
+                else:
+                    index = sampler.sample()
                 item = self.dataset[index]
                 item["normalization"] = self.dataset.sources[item["source"]].get("normalization")
                 yield item
@@ -186,6 +288,9 @@ def tile_views(views):
     if views.ndim != 4 or views.shape[1] != 3 or views.dtype != torch.uint8 or not views.shape[0]:
         raise ValueError("trajectory views must be uint8 [C,3,H,W]")
     count, _, height, width = views.shape
+    if (count == 1 and height and width and views.device.type == "cpu"
+            and torch.get_default_device().type == "cpu" and torch.get_default_dtype() == torch.float32):
+        return views[0].to(dtype=torch.float32, memory_format=torch.contiguous_format).div_(255)
     columns = math.ceil(math.sqrt(count))
     rows = math.ceil(count / columns)
     canvas = torch.zeros(3, rows * height, columns * width)
@@ -252,7 +357,7 @@ def prepare_trajectory_batch(items, cfg, tokenizer):
             future_pixels.append(tile_views(visual_group["future_vision"]))
             future_rows.append(row)
             goal_rows.append(is_goal)
-        prepared = prepare_record(record, cfg)
+        prepared = prepare_record(record, cfg, _known_finite=(image_placeholder, text_placeholder))
         prepared["task_ids"] = torch.tensor(list(TASKS).index(name), dtype=torch.long)
         records.append(prepared)
     return {"encoded": default_collate(records), "text_batch": text_batch, "plan_batch": plan_batch,

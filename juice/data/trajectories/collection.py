@@ -1,7 +1,7 @@
 """One source registry for all HWM families, independent of task construction."""
 
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Sequence
 from contextlib import closing
 import hashlib
@@ -147,7 +147,8 @@ class CollectionEpisodes(Sequence):
         if max_episodes_per_source is not None and (type(max_episodes_per_source) is not int or max_episodes_per_source < 1):
             raise ValueError("max_episodes_per_source must be positive")
         self.datasets, self.ends, self.sources = [], [], {}
-        self.cameras, self.active = ("top",), None
+        self.cameras = ("top",)
+        self.active_sources = OrderedDict()
         self.skipped_splits = [source["name"] for source in sources if split not in source["splits"]]
         self.duplicate_alias_rows = 0
         selected = [source for source in sources if split in source["splits"]]
@@ -198,6 +199,18 @@ class CollectionEpisodes(Sequence):
     def __len__(self):
         return self.ends[-1]
 
+    def set_contexts(self, contexts):
+        if contexts is not None and len(contexts) != len(self):
+            raise ValueError("prepared contexts must match selected collection episodes")
+        start = 0
+        for dataset, stop in zip(self.datasets, self.ends):
+            dataset.set_contexts(None if contexts is None else contexts[start:stop])
+            start = stop
+
+    def set_prepared_packs(self, paths):
+        for dataset in self.datasets:
+            dataset.set_prepared_packs(paths.get(dataset.config["name"], ()))
+
     @property
     def lengths(self):
         return np.concatenate([dataset.lengths for dataset in self.datasets])
@@ -206,9 +219,12 @@ class CollectionEpisodes(Sequence):
         if not 0 <= index < len(self):
             raise IndexError(index)
         position = bisect_right(self.ends, index)
-        if self.active is not None and self.active != position:
-            self.datasets[self.active].close()
-        self.active = position
+        if position not in self.active_sources:
+            if len(self.active_sources) >= 4:
+                previous, _ = self.active_sources.popitem(last=False)
+                self.datasets[previous].close()
+            self.active_sources[position] = None
+        self.active_sources.move_to_end(position)
         return self.datasets[position], index - (self.ends[position - 1] if position else 0)
 
     def descriptor(self, index):
@@ -236,7 +252,11 @@ class CollectionEpisodes(Sequence):
         dataset, local = self.locate(index)
         return dataset.read_image(local, step, camera)
 
+    def read_images(self, index, steps, camera=None):
+        dataset, local = self.locate(index)
+        return dataset.read_images(local, steps, camera)
+
     def close(self):
         for dataset in self.datasets:
             dataset.close()
-        self.active = None
+        self.active_sources.clear()

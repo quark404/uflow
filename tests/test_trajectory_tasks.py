@@ -138,6 +138,84 @@ class TrajectoryTaskTest(unittest.TestCase):
 
 
 class ABCAdapterTest(unittest.TestCase):
+    def test_multiple_readonly_stores_share_environment_until_last_close(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "instructions"
+            path.mkdir()
+            with lmdb.open(str(path), map_size=1024 * 1024) as environment:
+                with environment.begin(write=True) as transaction:
+                    transaction.put(b"instruction", pickle.dumps("move the object"))
+            alias = Path(temporary) / "alias"
+            alias.symlink_to(path, target_is_directory=True)
+            first, second = ReadonlyStore(max_open=1), ReadonlyStore(max_open=1)
+            try:
+                self.assertEqual(first.get(path, "instruction"), "move the object")
+                self.assertEqual(second.get(alias, "instruction"), "move the object")
+                self.assertIs(next(iter(first.environments.values())), next(iter(second.environments.values())))
+                first.close()
+                self.assertEqual(second.get(path, "instruction"), "move the object")
+                first.get(path, "instruction")
+                second.close()
+                self.assertEqual(first.get(path, "instruction"), "move the object")
+            finally:
+                first.close()
+                second.close()
+            with lmdb.open(str(path), readonly=True, lock=False) as reopened:
+                self.assertIsNotNone(reopened)
+
+    def test_shared_environment_remains_open_across_overlapping_store_transactions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "instructions"
+            path.mkdir()
+            with lmdb.open(str(path), map_size=1024 * 1024) as environment:
+                with environment.begin(write=True) as transaction:
+                    transaction.put(b"instruction", pickle.dumps("move the object"))
+            first, second = ReadonlyStore(), ReadonlyStore()
+            try:
+                with second.transaction(path) as transaction:
+                    self.assertEqual(first.get(path, "instruction"), "move the object")
+                    first.close()
+                    self.assertEqual(second.get(path, "instruction", transaction=transaction), "move the object")
+                second.close()
+                self.assertEqual(first.get(path, "instruction"), "move the object")
+            finally:
+                first.close()
+                second.close()
+
+    def test_child_process_can_reopen_parent_store_path_after_fork(self):
+        import multiprocessing
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "instructions"
+            path.mkdir()
+            with lmdb.open(str(path), map_size=1024 * 1024) as environment:
+                with environment.begin(write=True) as transaction:
+                    transaction.put(b"instruction", pickle.dumps("move the object"))
+            parent = ReadonlyStore()
+            self.addCleanup(parent.close)
+            self.assertEqual(parent.get(path, "instruction"), "move the object")
+            receiver, sender = multiprocessing.get_context("fork").Pipe(duplex=False)
+
+            def read_in_child():
+                child = ReadonlyStore()
+                try:
+                    sender.send(("ok", child.get(path, "instruction")))
+                except Exception as error:
+                    sender.send(("error", repr(error)))
+                finally:
+                    child.close()
+                    sender.close()
+
+            process = multiprocessing.get_context("fork").Process(target=read_in_child)
+            process.start()
+            sender.close()
+            self.assertTrue(receiver.poll(10))
+            result = receiver.recv()
+            process.join(10)
+            self.assertEqual(process.exitcode, 0)
+            self.assertEqual(result, ("ok", "move the object"))
+            self.assertEqual(parent.get(path, "instruction"), "move the object")
+
     def test_scan_readahead_is_metadata_only_and_cannot_change_active_handles(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "pack"
@@ -313,6 +391,83 @@ class ABCAdapterTest(unittest.TestCase):
         finally:
             iterator._shutdown_workers()
 
+    def test_shared_sampler_workers_preserve_partition_and_are_reproducible(self):
+        import multiprocessing
+        from juice.data.trajectories.dataset import TrajectoryTaskDataset
+        from juice.train import trajectory_data
+
+        if multiprocessing.get_context().get_start_method() != "fork":
+            self.skipTest("shared sampler requires fork")
+        cfg = training_config(self.path, workers=2)
+        stream = TrajectoryStream(cfg, 0, 1, 0)
+        self.addCleanup(stream.dataset.close)
+        self.assertIsNotNone(getattr(stream, "_sampling_proposal", None))
+        original_item = TrajectoryTaskDataset.__getitem__
+
+        def marked(dataset, index):
+            item = original_item(dataset, index)
+            item["_test_index"] = index
+            return item
+
+        def consume():
+            loader = torch.utils.data.DataLoader(stream, batch_size=2, num_workers=2, prefetch_factor=2,
+                                                 collate_fn=trajectory_data.collate_tasks, drop_last=True)
+            with patch("juice.train.trajectory_data.task_partitions",
+                       side_effect=AssertionError("unexpected worker-wide partition scan")), \
+                 patch.object(TrajectoryTaskDataset, "__getitem__", side_effect=marked, autospec=True):
+                iterator = iter(loader)
+                try:
+                    batches = [next(iterator) for _ in range(6)]
+                finally:
+                    iterator._shutdown_workers()
+            for batch_number, batch in enumerate(batches):
+                self.assertTrue(all(item["_test_index"] % 2 == batch_number % 2 for item in batch))
+            return [[(item["_test_index"], item["episode_id"], item["task"], item["anchor_step"], item["target_step"])
+                     for item in batch] for batch in batches]
+
+        self.assertEqual(consume(), consume())
+        restored = pickle.loads(pickle.dumps(stream))
+        self.addCleanup(restored.dataset.close)
+        self.assertIsNone(restored._sampling_proposal)
+
+    def test_shared_sampler_falls_back_after_task_weight_change(self):
+        import multiprocessing
+        from types import SimpleNamespace
+        from juice.train import trajectory_data
+
+        if multiprocessing.get_context().get_start_method() != "fork":
+            self.skipTest("shared sampler requires fork")
+        cfg = training_config(self.path, workers=2)
+        stream = TrajectoryStream(cfg, 0, 1, 0)
+        self.addCleanup(stream.dataset.close)
+        self.assertIsNotNone(stream._sampling_proposal)
+        cfg.vla_tasks["action_policy"] = 2.
+        original = trajectory_data.task_partitions
+        with patch("juice.train.trajectory_data.get_worker_info", return_value=SimpleNamespace(id=0, num_workers=2)), \
+             patch("juice.train.trajectory_data.task_partitions", wraps=original) as partitions:
+            iterator = iter(stream)
+            try:
+                next(iterator)
+            finally:
+                iterator.close()
+        self.assertEqual(partitions.call_count, 1)
+
+    def test_shared_sampler_spawn_loader_uses_original_fallback(self):
+        from juice.train.trajectory_data import collate_tasks
+
+        cfg = training_config(self.path, workers=2)
+        stream = TrajectoryStream(cfg, 0, 1, 0)
+        self.addCleanup(stream.dataset.close)
+        loader = torch.utils.data.DataLoader(stream, batch_size=2, num_workers=2, prefetch_factor=2,
+                                             multiprocessing_context="spawn",
+                                             collate_fn=collate_tasks, drop_last=True)
+        iterator = iter(loader)
+        try:
+            batch = next(iterator)
+            self.assertEqual(len(batch), 2)
+        finally:
+            iterator._shutdown_workers()
+
     def test_regeneration_and_bridge_configuration_guards(self):
         first = build_task_dataset(self.path)
         write_config(self.path, self.source, horizon=3)
@@ -356,6 +511,71 @@ class ABCAdapterTest(unittest.TestCase):
         encoded["task_ids"][0] = -1
         with self.assertRaisesRegex(ValueError, "eligible"):
             vla_flow_loss(model, encoded, cfg)
+
+    def test_raw_batch_only_marks_locally_created_zero_placeholders(self):
+        from juice.train import trajectory_data
+
+        dataset = build_task_dataset(self.path)
+        self.addCleanup(dataset.close)
+        cfg = training_config(self.path)
+        items = [dataset[index] for index in (0, dataset.ends[0], dataset.ends[1])]
+        for item in items:
+            item["normalization"] = self.source["normalization"]
+        original = trajectory_data.prepare_record
+        observed = []
+
+        def capture(record, config, **kwargs):
+            known = kwargs.get("_known_finite")
+            self.assertIsNotNone(known)
+            self.assertEqual(len(known), 2)
+            self.assertIs(record["current_vision"], known[0])
+            self.assertIs(record["instruction"], known[1])
+            self.assertTrue(all(torch.count_nonzero(value) == 0 for value in known))
+            observed.append(known)
+            return original(record, config, **kwargs)
+
+        with patch("juice.train.trajectory_data.prepare_record", side_effect=capture):
+            trajectory_data.prepare_trajectory_batch(items, cfg, FakeTextEncoder().tokenizer)
+        self.assertEqual(len(observed), len(items))
+
+    def test_internal_placeholder_optimization_preserves_loss_and_gradients(self):
+        from juice.model import MMRiT, MMRiTConfig
+        from juice.train import trajectory_data
+
+        dataset = build_task_dataset(self.path)
+        self.addCleanup(dataset.close)
+        cfg = training_config(self.path)
+        items = [dataset[index] for index in (0, dataset.ends[0], dataset.ends[1])]
+        for item in items:
+            item["normalization"] = self.source["normalization"]
+        original = trajectory_data.prepare_record
+        text_encoder, image_encoder = FakeTextEncoder(), FakeImageEncoder()
+
+        def baseline(record, config, **kwargs):
+            return original(record, config)
+
+        with patch("juice.train.trajectory_data.prepare_record", side_effect=baseline):
+            before = trajectory_data.prepare_trajectory_batch(items, cfg, text_encoder.tokenizer)
+        after = trajectory_data.prepare_trajectory_batch(items, cfg, text_encoder.tokenizer)
+        before = trajectory_data.encode_prepared_trajectory_batch(before, "cpu", image_encoder, text_encoder)
+        after = trajectory_data.encode_prepared_trajectory_batch(after, "cpu", image_encoder, text_encoder)
+        model = MMRiT(MMRiTConfig(image_latent_dim=1152, image_grid=16, text_dim=512,
+            text_bottleneck_dim=4, hidden_size=16, depth=1, text_preamble_depth=1,
+            num_heads=2, head_dim=8, time_tokens=1, action_dim=14))
+        torch.manual_seed(92)
+        before_loss, _ = vla_flow_loss(model, before, cfg)
+        before_loss.backward()
+        gradients = [None if parameter.grad is None else parameter.grad.clone() for parameter in model.parameters()]
+        model.zero_grad(set_to_none=True)
+        torch.manual_seed(92)
+        after_loss, _ = vla_flow_loss(model, after, cfg)
+        after_loss.backward()
+        torch.testing.assert_close(before_loss, after_loss, rtol=0, atol=0)
+        for expected, parameter in zip(gradients, model.parameters()):
+            if expected is None:
+                self.assertIsNone(parameter.grad)
+            else:
+                torch.testing.assert_close(expected, parameter.grad, rtol=0, atol=0)
 
     def test_joint_va_raw_targets_and_explicit_joint_backward(self):
         from juice.model import MMRiT, MMRiTConfig
@@ -416,6 +636,31 @@ class ABCAdapterTest(unittest.TestCase):
 
 
 class TrajectorySafetyTest(unittest.TestCase):
+    def test_single_view_avoids_resampling_without_changing_pixels(self):
+        for height, width in ((1, 1), (8, 12), (224, 224), (224, 320)):
+            pixels = (torch.arange(height * width * 3) % 256).to(torch.uint8).reshape(1, height, width, 3)
+            views = pixels.permute(0, 3, 1, 2)
+            expected = torch.nn.functional.interpolate(views.float() / 255, size=(height, width),
+                                                       mode="bilinear", align_corners=False)[0]
+            with self.subTest(height=height, width=width), \
+                 patch("juice.train.trajectory_data.functional.interpolate", side_effect=AssertionError("resampling")):
+                actual = tile_views(views)
+                self.assertTrue(actual.is_contiguous())
+                torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+    def test_single_view_preserves_nondefault_dtype_and_empty_input_behavior(self):
+        previous = torch.get_default_dtype()
+        try:
+            torch.set_default_dtype(torch.float64)
+            views = torch.arange(24, dtype=torch.uint8).reshape(1, 3, 2, 4)
+            result = tile_views(views)
+            self.assertEqual(result.dtype, torch.float64)
+            torch.testing.assert_close(result, (views[0].float() / 255).double(), rtol=0, atol=0)
+        finally:
+            torch.set_default_dtype(previous)
+        with self.assertRaises((ValueError, RuntimeError)):
+            tile_views(torch.empty((1, 3, 0, 1), dtype=torch.uint8))
+
     def test_numeric_pickle_protocols_and_forbidden_globals(self):
         array = np.arange(12, dtype=np.float32).reshape(3, 4)
         for protocol in (4, 5):

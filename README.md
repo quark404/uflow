@@ -25,7 +25,7 @@ python -m scripts.train.train --config configs/vla/mixed_vqa_abc130k_debug.yaml 
 |---|---|
 | VQA＋ABC 有界功能调试 | `configs/vla/mixed_vqa_abc130k_debug.yaml` |
 | VQA＋ABC 全量 32 卡训练配方 | `configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml` |
-| 本地训练、模型状态与损失 | [训练手册](docs/TRAIN.md) |
+| 本地训练、固定验证集与TensorBoard | [训练手册](docs/TRAIN.md) |
 | H20 镜像与集群提交 | [training_submit/H20/](training_submit/H20/README.md) |
 | 独立仿真与通用 VQA 评测 | [evaluation/](evaluation/README.md)，两条路线分开维护 |
 
@@ -33,7 +33,7 @@ python -m scripts.train.train --config configs/vla/mixed_vqa_abc130k_debug.yaml 
 
 ## 数据概况（汇报口径）
 
-库存核对：**2026-11-03**；ABC 七任务统计沿用 **2026-10-29** 的全量报告。数据路径见 [登记表](data/dataset_info.json)，处理与迁移进度见 [状态页](data/DATA_PROCESSING_STATUS.md)，实际选源和配比见 [训练台账](data/TRAINING_DATASETS.md)。
+库存核对：**2026-11-03**；ABC 七任务统计沿用 **2026-10-29** 的全量报告。数据路径见 [登记表](data/dataset_info.json)，处理与迁移进度见 [状态页](data/DATA_PROCESSING_STATUS.md)，实际选源和配比见 [训练台账](data/TRAINING_DATASETS.md)。本页统计库存，不维护后台进度或逐次验收日志。
 
 **库存不等于可训练数量或训练配方。** QA 是问答对，caption 是图文记录；train/review、多图和视频分开统计。源标注、LMDB 落盘、运行时过滤是不同口径，跨来源未完成去重，不相加为唯一总量。
 
@@ -59,9 +59,10 @@ python -m scripts.train.train --config configs/vla/mixed_vqa_abc130k_debug.yaml 
 | VisualWebInstruct | 80,092 | 多图 17,202 | 网页图文、数学与长推理 |
 | Docmatix | 870,866 | 多图 1,249,547 | 文档理解、问答 |
 | RoboPoint | 666,578 | — | 空间定位、坐标与指向 |
-| 新 Cambrian10M | 7,438,465 | review 5,127,016 | 自然图像、科学、OCR、图表、计数等 |
+| 新 Cambrian10M | 基础7,438,465；COCO补充1,760,532 | review 5,127,016 | 自然图像、科学、OCR、图表、计数等 |
 
-新 Cambrian 是**一个逻辑来源、64 个内容哈希分片槽**，不合成超级大库；上表是已转换下载范围，不等同原论文 Cambrian7M。旧 Cambrian 子集不再用于后续选源。COCO QA 的新 train 视图另行处理，review 不自动转训练。
+新 Cambrian 是**一个逻辑来源、64 个内容哈希分片槽**，不合成超级大库；上表是已转换下载范围，不等同原论文 Cambrian7M。旧 Cambrian 子集不再用于后续选源。COCO以新增train视图补齐，原review保持隔离。
+COCO补充与原64片作为同一Cambrian来源登记，不额外增加来源权重；验收和统一版本发布进度只在状态页维护，两部分记录数不称跨来源去重后的唯一QA数。
 
 多图独立存储，不拼图、不取首图凑单图。VisualWebInstruct 按现行文本规则仅保留 175 条，RoboPoint 长坐标答案尚未通过短训；因此不能把 LMDB 库存直接标成可训练量。验收与新增数据步骤见 [data/README.md](data/README.md)。
 
@@ -84,7 +85,7 @@ RoboVQA 视频/多帧不加入当前 D04 单图混训；评估集合不计入训
 | 新增 HWM 12 源 | 集合别名去重后 **187,807 train** | 真实/仿真机器人操作 |
 | DROID、LIBERO、RoboCasa、InternData 等其他已登记来源 | 全量数量待逐源确认 | 桌面、厨房、移动及其他操作 |
 
-新增 12 源包括 Challenge 三源、Horizon 五源、AgileX，以及 RoboTwin 1.0/2.0/Piper。全量 catalog 已发布至 bucket，复用 ABC 的来源/任务接口；默认四个非语言目标任务，未接入英文分帧标注，未加入语言 joint 任务。
+新增 12 源包括 Challenge 三源、Horizon 五源、AgileX，以及 RoboTwin 1.0/2.0/Piper。全量 catalog 已发布至 bucket，复用 ABC 的来源/任务接口；默认四个非语言目标任务，未接入英文分帧标注。**目录发布不等于训练就绪**：AgileX源内夹爪语义混用仍需明确契约，当前12源全量训练未通过。
 
 ABC 英文 WAM 匹配全部 train 轨迹、199 类任务，不新增轨迹数量。规模基于元数据，不代表全量媒体验收；逐源说明见 [轨迹清单](data/TRAJECTORIES.md) 与 [轨迹数据层](data/trajectory_datasets/README.md)。
 
@@ -138,7 +139,7 @@ ABC 英文 WAM 匹配全部 train 轨迹、199 类任务，不新增轨迹数量
 在仓库根目录、已激活的环境中运行离线 CPU 回归：
 
 ```bash
-CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 \
+CUDA_VISIBLE_DEVICES='' TMPDIR=/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 \
   python -m unittest discover -s tests -t .
 ```
 

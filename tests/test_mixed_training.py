@@ -6,7 +6,6 @@ import itertools
 import json
 import os
 from pathlib import Path
-import tempfile
 import unittest
 from unittest import mock
 
@@ -22,32 +21,11 @@ from juice.train.trainer import build_model, train
 from juice.train.vla import TASKS, vla_flow_loss
 from juice.train.vla_data import make_vla_loader, prepare_record
 from juice.vla_sampling import sample_vla
-from tests.helpers import lmdb_vqa as vqa_fixtures
 from tests.helpers import trajectories as trajectory_fixtures
+from tests.helpers.mixed_training import MixedDataTestCase, Tokenizer
 from juice.data.catalog import load_image_captions
 from juice.data.trajectories import build_task_dataset
 from juice.data.trajectories.dataset import TaskRule
-
-
-class Tokenizer(vqa_fixtures.Tokenizer):
-    unk_token_id = 2
-
-    def __init__(self):
-        self.calls = []
-
-    def __call__(self, texts, max_length=128, **kwargs):
-        if isinstance(texts, str):
-            return super().__call__(texts, max_length=max_length, **kwargs)
-        self.calls.append(list(texts))
-        rows = [[sum(word.encode()) % 1000 + 3 for word in text.split()] + [1] for text in texts]
-        width = max(max_length, max(map(len, rows)))
-        tokens = torch.tensor([row + [0] * (width - len(row)) for row in rows])
-        return {"input_ids": tokens, "attention_mask": tokens != 0}
-
-
-class TextEncoder(trajectory_fixtures.FakeTextEncoder):
-    def __init__(self):
-        self.tokenizer = Tokenizer()
 
 
 class FilteringTokenizer(Tokenizer):
@@ -61,27 +39,6 @@ class FilteringTokenizer(Tokenizer):
         if special:
             result["input_ids"].append(1)
         return result
-
-
-class MixedDataTestCase(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        fixture = vqa_fixtures.LMDBVQAFixture(Path(temporary.name))
-        self.vqa_fixture = fixture
-        self.root = fixture.root
-        pack = self.root / "trajectory/train/task/chunk_000"
-        trajectory_fixtures.write_pack(pack)
-        self.source = trajectory_fixtures.source_config(pack)
-        self.path = self.root / "tasks.yaml"
-        trajectory_fixtures.write_config(self.path, self.source)
-        self.cfg = replace(fixture.cfg, run_name="mixed-test", trajectory_config=str(self.path),
-                           action_mode="padded", action_dim=32, action_horizon=2, mixed_training=True,
-                           vla_tasks={name: 1. for name in ("vqa_answer", "action_policy", "goal_prediction", "world_model")},
-                           image_size=8, text_canvas=16, hidden_size=16, depth=1, num_heads=2, head_dim=8,
-                           micro_batch_size=2, grad_accum_steps=2, batch_size=4)
-        self.text_encoder = TextEncoder()
-        self.image_encoder = trajectory_fixtures.FakeImageEncoder()
 
 
 class MixedTrainingTest(MixedDataTestCase):

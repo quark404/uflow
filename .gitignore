@@ -24,6 +24,7 @@ tmp*/
 .planning/
 *.prof
 *.trace
+events.out.tfevents.*
 training_submit/**/*.local.json
 aidi_job_submit.json
 /evaluation/.result

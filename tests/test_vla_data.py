@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 import torch
 from juice.action import ActionNormalizer
 from juice.train.vla_data import prepare_record, make_vla_loader
@@ -34,6 +35,94 @@ class VLADataTest(unittest.TestCase):
                 prepare_record({**record(), "action": bad}, config())
         with self.assertRaises(KeyError):
             prepare_record({k: v for k, v in record().items() if k != "instruction_mask"}, config())
+
+    def test_absent_targets_are_zero_without_rechecking_generated_tensors(self):
+        finite = torch.isfinite
+        checked = []
+
+        def capture(value):
+            checked.append(value)
+            return finite(value)
+
+        with patch("juice.train.vla_data.torch.isfinite", side_effect=capture):
+            result = prepare_record(record(), config())
+        self.assertFalse(bool(result["present"]["V"]))
+        self.assertFalse(bool(result["present"]["L"]))
+        self.assertFalse(bool(result["goal_present"]))
+        for value in (result["V"], result["L"], result["goal_vision"]):
+            self.assertTrue(torch.equal(value, torch.zeros_like(value)))
+            self.assertFalse(any(value is tensor for tensor in checked))
+        self.assertTrue(any(result["A"] is tensor for tensor in checked))
+
+    def test_present_visual_and_language_targets_still_reject_nonfinite(self):
+        for key, shape in (("current_vision", (256, 1152)), ("instruction", (8, 512)),
+                           ("future_vision", (256, 1152)), ("language_plan", (8, 512)),
+                           ("goal_vision", (256, 1152))):
+            for invalid in (float("nan"), float("inf")):
+                value = torch.zeros(shape)
+                value.flatten()[0] = invalid
+                sample = {**record(), key: value}
+                if key == "language_plan":
+                    sample["language_plan_mask"] = torch.ones(8, dtype=torch.bool)
+                with self.subTest(key=key, invalid=invalid), self.assertRaises(ValueError):
+                    prepare_record(sample, config())
+        future = torch.zeros(256, 1152)
+        future[0, 0] = float("nan")
+        mask = torch.ones(256, dtype=torch.bool)
+        mask[0] = False
+        with self.assertRaises(ValueError):
+            prepare_record({**record(), "future_vision": future, "future_vision_mask": mask}, config())
+
+    def test_internal_zero_placeholders_skip_repeated_finite_scans(self):
+        image, text = torch.zeros(256, 1152), torch.zeros(8, 512)
+        sample = {**record(), "current_vision": image, "instruction": text, "future_vision": image,
+                  "language_plan": text, "language_plan_mask": torch.ones(8, dtype=torch.bool),
+                  "goal_vision": image}
+        expected = prepare_record(sample, config())
+        checked = []
+        finite = torch.isfinite
+
+        def capture(value):
+            checked.append(value)
+            return finite(value)
+
+        with patch("juice.train.vla_data.torch.isfinite", side_effect=capture):
+            try:
+                actual = prepare_record(sample, config(), _known_finite=(image, text))
+            except TypeError as error:
+                self.fail(f"internal placeholder optimization is unavailable: {error}")
+        self.assertFalse(any(value is image or value is text for value in checked))
+        self.assertTrue(any(value is sample["action"] for value in checked))
+        for key in ("current_vision", "instruction", "V", "L", "A", "goal_vision"):
+            torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
+
+    def test_internal_placeholders_do_not_trust_external_values(self):
+        image, text = torch.zeros(256, 1152), torch.zeros(8, 512)
+        sample = {**record(), "current_vision": image, "instruction": text}
+        for key, shape in (("current_vision", (256, 1152)), ("instruction", (8, 512)),
+                           ("future_vision", (256, 1152)), ("language_plan", (8, 512)),
+                           ("goal_vision", (256, 1152)), ("action", (4, 3))):
+            for invalid in (float("nan"), float("inf")):
+                value = torch.zeros(shape)
+                value.flatten()[0] = invalid
+                modified = {**sample, key: value}
+                if key == "language_plan":
+                    modified["language_plan_mask"] = torch.ones(8, dtype=torch.bool)
+                with self.subTest(key=key, invalid=invalid), self.assertRaises(ValueError):
+                    prepare_record(modified, config(), _known_finite=(image, text))
+        with self.assertRaises(ValueError):
+            prepare_record({**sample, "instruction_mask": torch.zeros(8, dtype=torch.bool)},
+                           config(), _known_finite=(image, text))
+        invalid_future = torch.zeros(256, 1152)
+        invalid_future[0, 0] = float("nan")
+        future_mask = torch.ones(256, dtype=torch.bool)
+        future_mask[0] = False
+        with self.assertRaises(ValueError):
+            prepare_record({**sample, "future_vision": invalid_future, "future_vision_mask": future_mask},
+                           config(), _known_finite=(image, text))
+        wrong_shape = torch.zeros(1, 1)
+        with self.assertRaises(ValueError):
+            prepare_record({**sample, "current_vision": wrong_shape}, config(), _known_finite=(wrong_shape, text))
 
     def test_manifest_loader_roundtrip(self):
         cfg = config()

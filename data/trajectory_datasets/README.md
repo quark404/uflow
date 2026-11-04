@@ -67,7 +67,7 @@ CUDA_VISIBLE_DEVICES='' python -m data.trajectory_datasets.status \
 
 `ready`表示目录完成、签名匹配且无包失败；`missing / failed / stale / unreadable`不能绕过。状态按每来源独立计数，尚未去除跨来源别名，不能直接相加。实时状态以该命令及JFS进度报告为准，不在README维护PID或“仍在运行”的断言。
 
-2026-10-28记录过RoboTwin2.0的 `agilex_demo_clean` 声明100、实际4,474条索引的包失败；未修改源数据或伪装ready。单独选已就绪来源无需打开未选来源的目录。
+来源包的声明与实际索引不一致时保持失败，不修改源数据或伪装ready。单独选择已就绪来源无需打开未选来源的目录。
 
 确需准备目录时，先检查JFS的 `scan.pid / scan.log / collection-progress.json`，不要与既有扫描重复启动：
 
@@ -101,7 +101,7 @@ finally:
     episodes.close()
 ```
 
-构造episode dataset只读轻量目录；`descriptor`读元数据，`episodes[index]`才读该条完整动作，`read_image`只解码指定步主图。episode缓存有界，切换来源关闭上个reader，多worker在本进程打开只读LMDB。
+构造episode dataset只读轻量目录；`descriptor`读元数据，`episodes[index]`才读该条完整动作，`read_image`只解码指定步主图。episode缓存有界，最多保留4个来源reader，按最近使用顺序淘汰；多worker在本进程打开只读LMDB。
 
 `max_episodes`限制集合总数，`max_episodes_per_source`限制每来源数量，均在别名去重后应用。单来源ABC可改用 `abc130k.yaml` 或 `abc130k_wam.yaml`。抽查命令：
 
@@ -150,7 +150,7 @@ python -m data.trajectory_datasets.check_hwm \
   --output outputs/data-check/hwm-selected/contract-check.json
 ```
 
-当前12个目录全部ready，集合去除5,839条跨源别名后为 **187,807条train轨迹**。`build_task_dataset("data/trajectory_tasks/hwm_selected_full.yaml")`默认覆盖这些合格轨迹；调试时通过API选择来源或使用临时有界配置，不改full入口为单轨迹。该数是轨迹数，不是任务窗口数，也不是全集图片/动作验收结论。
+当前12个目录全部ready，集合去除5,839条跨源别名后为 **187,807条train轨迹**。`hwm_selected_full.yaml`选择这一完整范围，不等于训练契约全部通过：AgileX源内观测/master夹爪语义混用仍待明确，当前全量训练会按契约拒绝。调试时通过API选择来源或临时有界配置，不改full入口为单轨迹；详见[动作契约](ACTION_NORMALIZATION.md#本轮12源契约2026-11-03)。
 
 ## Catalog版本发布
 

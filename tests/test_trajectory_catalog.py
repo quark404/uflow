@@ -1,6 +1,8 @@
 import json
+import os
 from pathlib import Path
 import pickle
+import socket
 import sqlite3
 import tempfile
 from threading import Barrier, get_ident
@@ -9,11 +11,15 @@ from unittest.mock import patch
 
 import lmdb
 import numpy as np
+from PIL import Image
+import torch
+import torch.multiprocessing as multiprocessing
 import yaml
 
 from juice.data.trajectories import build_episode_dataset, build_task_dataset
 from juice.data.trajectories.abc130k import ABC130KAdapter
-from juice.data.trajectories.catalog import scan_catalog
+from juice.data.preparation import DataPreparation, collective_preparation
+from juice.data.trajectories.catalog import fingerprint, is_immutable_pack, scan_catalog
 from juice.data.trajectories.schema import EpisodeWindow
 from data.trajectory_datasets.inspect import inspect
 from juice.train.config import TrainConfig
@@ -21,7 +27,31 @@ from juice.train.vla_data import make_vla_loader
 from tests.helpers.trajectories import write_pack
 
 
+def distributed_immutable_pack_check(rank, world, port, task_path):
+    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE=str(world))
+    torch.set_num_threads(1)
+    chunks = lambda lengths: ((index, index + 1) for index in range(len(lengths)))
+    with patch("juice.data.trajectories.catalog.is_immutable_pack", return_value=True), \
+         patch("juice.data.trajectories.dataset.trajectory_chunks", side_effect=chunks):
+        with collective_preparation(rank, world, io_threads=2) as preparation:
+            dataset = build_task_dataset(task_path, preparation=preparation)
+            try:
+                if len(dataset.episodes.prepared_packs) != 3:
+                    raise AssertionError("each rank needs all pack checks from every preparation rank")
+                with patch("juice.data.trajectories.catalog.fingerprint", side_effect=AssertionError("repeat pack check")):
+                    for index in range(len(dataset.ends)):
+                        dataset[dataset.ends[index] - 1]
+            finally:
+                dataset.close()
+
+
 class TrajectoryCatalogTest(unittest.TestCase):
+    def test_immutable_pack_check_requires_normalized_bucket_path(self):
+        self.assertTrue(is_immutable_pack("/horizon-bucket/robot_lab/example"))
+        self.assertFalse(is_immutable_pack("/jfs-public/example"))
+        self.assertFalse(is_immutable_pack("/horizon-bucket/../tmp/example"))
+        self.assertFalse(is_immutable_pack("horizon-bucket/example"))
+
     def test_parallel_preparation_keeps_order_and_bounded_cache(self):
         for number in range(1, 4):
             write_pack(self.root / "train" / "task" / f"chunk_{number:03}", identity=f"parallel-{number}")
@@ -55,6 +85,124 @@ class TrajectoryCatalogTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "read failure"):
                 dataset.read_many(range(4), workers=4)
         self.assertFalse(dataset.adapter.store.active)
+
+    def test_two_frame_read_overlaps_and_preserves_order(self):
+        self.scan()
+        dataset = build_episode_dataset(self.path)
+        self.addCleanup(dataset.close)
+        dataset.resources()
+        original = dataset.adapter.read_image
+        expected = []
+        for step in (0, 3):
+            with original(dataset.descriptor(0)[0], step, "top") as image:
+                expected.append(np.asarray(image).copy())
+        barrier, threads = Barrier(2, timeout=10), set()
+
+        def read(reference, step, camera):
+            threads.add(get_ident())
+            barrier.wait()
+            return original(reference, step, camera)
+
+        self.assertTrue(callable(getattr(dataset, "read_images", None)))
+        with patch.object(dataset.adapter, "read_image", side_effect=read):
+            images = dataset.read_images(0, (0, 3), "top")
+        try:
+            self.assertEqual(len(threads), 2)
+            for actual, wanted in zip(images, expected):
+                np.testing.assert_array_equal(np.asarray(actual), wanted)
+        finally:
+            for image in images:
+                image.close()
+        restored = pickle.loads(pickle.dumps(dataset))
+        self.addCleanup(restored.close)
+        restored_images = restored.read_images(0, (0, 3))
+        try:
+            np.testing.assert_array_equal(np.asarray(restored_images[0]), expected[0])
+        finally:
+            for image in restored_images:
+                image.close()
+        dataset.close()
+        self.assertIsNone(dataset.image_executor)
+
+    def test_two_frame_read_closes_successful_image_on_peer_failure(self):
+        self.scan()
+        dataset = build_episode_dataset(self.path)
+        self.addCleanup(dataset.close)
+        dataset.resources()
+        barrier, returned = Barrier(2, timeout=10), []
+
+        def read(reference, step, camera):
+            barrier.wait()
+            if step == 3:
+                raise ValueError("bad future image")
+            image = Image.new("RGB", (2, 2))
+            returned.append(image)
+            return image
+
+        self.assertTrue(callable(getattr(dataset, "read_images", None)))
+        with patch.object(dataset.adapter, "read_image", side_effect=read):
+            with self.assertRaisesRegex(ValueError, "bad future image"):
+                dataset.read_images(0, (0, 3))
+        self.assertEqual(len(returned), 1)
+        with self.assertRaises(ValueError):
+            returned[0].getpixel((0, 0))
+
+    def test_two_frame_reader_reopens_safely_after_fork(self):
+        self.scan()
+        dataset = build_episode_dataset(self.path)
+        self.addCleanup(dataset.close)
+        for image in dataset.read_images(0, (0, 3)):
+            image.close()
+        receiver, sender = multiprocessing.get_context("fork").Pipe(duplex=False)
+
+        def child_read():
+            try:
+                images = dataset.read_images(0, (0, 3))
+                try:
+                    sender.send(("ok", [image.getpixel((0, 0)) for image in images]))
+                finally:
+                    for image in images:
+                        image.close()
+            except Exception as error:
+                sender.send(("error", repr(error)))
+            finally:
+                dataset.close()
+                sender.close()
+
+        process = multiprocessing.get_context("fork").Process(target=child_read)
+        process.start()
+        sender.close()
+        self.assertTrue(receiver.poll(10))
+        result = receiver.recv()
+        process.join(10)
+        self.assertEqual(process.exitcode, 0)
+        self.assertEqual(result, ("ok", [(0, 30, 40), (60, 30, 40)]))
+        for image in dataset.read_images(0, (0, 3)):
+            image.close()
+
+    def test_task_pair_reads_match_sequential_and_single_frame_stays_single(self):
+        self.scan()
+        task_path = self.root / "tasks.yaml"
+        task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml", "cameras": ["top"],
+                                             "image_size": 8, "tasks": [{"name": "action_policy", "horizon": 2},
+                                                                        {"name": "joint_va", "horizon": 2}]}))
+        dataset = build_task_dataset(task_path)
+        self.addCleanup(dataset.close)
+        self.assertTrue(callable(getattr(dataset.episodes, "read_images", None)))
+        index = dataset.ends[0]
+        with patch.object(dataset.episodes, "read_images",
+                          side_effect=lambda episode, steps, camera=None:
+                          [dataset.episodes.read_image(episode, step, camera) for step in steps]):
+            expected = dataset[index]
+        with patch.object(dataset.episodes, "read_images", wraps=dataset.episodes.read_images) as pair:
+            actual = dataset[index]
+            self.assertEqual(pair.call_count, 1)
+            dataset[0]
+            self.assertEqual(pair.call_count, 1)
+        for section, field in (("condition", "vision"), ("target", "future_vision"), ("target", "action")):
+            torch.testing.assert_close(actual[section][field], expected[section][field], rtol=0, atol=0)
+        self.assertEqual((actual["episode_id"], actual["anchor_step"], actual["target_step"]),
+                         (expected["episode_id"], expected["anchor_step"], expected["target_step"]))
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -172,6 +320,60 @@ class TrajectoryCatalogTest(unittest.TestCase):
             build_episode_dataset(self.path)
         with self.assertRaisesRegex(ValueError, "configuration changed"):
             self.scan()
+
+    def test_immutable_packs_checked_during_preparation_are_reused_after_close(self):
+        for number in range(1, 3):
+            write_pack(self.root / "train" / "task" / f"chunk_{number:03}", identity=f"train-{number + 1}")
+        self.scan()
+        task_path = self.root / "tasks.yaml"
+        task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml",
+                                             "cameras": ["top"], "image_size": 8,
+                                             "tasks": [{"name": "joint_va", "horizon": 2}]}))
+        with patch("juice.data.trajectories.catalog.is_immutable_pack", return_value=True, create=True), \
+             patch("juice.data.trajectories.catalog.fingerprint", wraps=fingerprint) as checked:
+            dataset = build_task_dataset(task_path, preparation=DataPreparation(io_threads=2))
+            self.addCleanup(dataset.close)
+            self.assertEqual(checked.call_count, 3)
+            checked.reset_mock()
+            for episode in range(3):
+                reference = dataset.task_reference(dataset.ends[episode] - 1)
+                self.assertEqual(reference.episode, episode)
+                dataset[dataset.ends[episode] - 1]
+            self.assertEqual(checked.call_count, 0)
+            dataset.close()
+            restored = pickle.loads(pickle.dumps(dataset))
+            self.addCleanup(restored.close)
+            restored[0]
+            self.assertEqual(checked.call_count, 0)
+
+        with patch("juice.data.trajectories.catalog.fingerprint", return_value="changed"):
+            with self.assertRaisesRegex(ValueError, "source pack changed"):
+                build_task_dataset(task_path, preparation=DataPreparation(io_threads=2))
+
+    def test_mutable_packs_are_rechecked_after_preparation(self):
+        self.scan()
+        task_path = self.root / "tasks.yaml"
+        task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml",
+                                             "cameras": ["top"], "image_size": 8,
+                                             "tasks": [{"name": "joint_va", "horizon": 2}]}))
+        dataset = build_task_dataset(task_path, preparation=DataPreparation(io_threads=2))
+        self.addCleanup(dataset.close)
+        with patch("juice.data.trajectories.catalog.fingerprint", return_value="changed"):
+            with self.assertRaisesRegex(ValueError, "source pack changed"):
+                dataset[0]
+
+    def test_distributed_preparation_shares_only_checked_immutable_pack_set(self):
+        for number in range(1, 3):
+            write_pack(self.root / "train" / "task" / f"chunk_{number:03}", identity=f"train-{number + 1}")
+        self.scan()
+        task_path = self.root / "tasks.yaml"
+        task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml",
+                                             "cameras": ["top"], "image_size": 8,
+                                             "tasks": [{"name": "joint_va", "horizon": 2}]}))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        multiprocessing.spawn(distributed_immutable_pack_check, args=(3, port, str(task_path)), nprocs=3, join=True)
 
     def test_tasks_reuse_catalog_and_horizon_changes_do_not_rewrite_source(self):
         self.scan()

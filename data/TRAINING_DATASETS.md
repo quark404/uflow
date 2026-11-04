@@ -75,6 +75,8 @@ D02–D04 共用以下任务规则；两次 D02 性能实验的数据选择相�
 
 ## Cambrian 的位置与后续维护
 
+2026-11-03，COCO补充train分区完成单卡H20的1k/20步验收：选择1,000 QA、micro4、实际曝光80样本，使用原2.1B VL骨干和fused AdamW，无checkpoint，loss/梯度有限。另与旧四源通过正式VQAStream联合加载；这不是全量或VQA＋轨迹GPU混训。报告入口为 `processing_info.json → derived_collections.coco_qa_train_v1`；D04配方不变。
+
 Cambrian 16 个 train 格式 LMDB 已完成转换并登记，但**尚未绑定任何上述 GPU 训练版本**；早期五源直读、前三源与 bucket 的联合读取都只是 CPU 数据检查。COCO review、caption、缺包的其他 19 个前缀均未进入 D03。
 
 下一版加入 Cambrian 前，先完成英文/长度过滤统计、重复及评测隔离检查，明确来源清单和配比，再新增配方编号；不能因为 `dataset_info.json` 多了登记项就称已用于训练。

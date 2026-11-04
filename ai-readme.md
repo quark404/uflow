@@ -18,7 +18,7 @@
 | 训练与损失 | [训练手册](docs/TRAIN.md)、[损失约定](docs/MIXED_TRAINING_LOSS.md) |
 | 独立评测 | [evaluation/README.md](evaluation/README.md)：仿真与VQA分目录，不把回归测试当benchmark成绩 |
 | 集群与镜像 | [H20提交](training_submit/H20/README.md)、[环境说明](docs/INSTALL.md) |
-| 性能结论 | [加载优化](DATA_LOADING_OPTIMIZATION.md)、[训练性能](TRAINING_PERFORMANCE.md) |
+| 数据加载与训练性能 | [加载优化](DATA_LOADING_OPTIMIZATION.md)、[训练性能](TRAINING_PERFORMANCE.md) |
 
 ## 存储红线
 

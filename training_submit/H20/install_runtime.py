@@ -20,7 +20,8 @@ def runtime_requirements(project_file: Path) -> list[str]:
         import tomli as tomllib
 
     project = tomllib.loads(project_file.read_text(encoding='utf-8'))['project']
-    requirements = project['dependencies'] + project['optional-dependencies']['train']
+    requirements = (project['dependencies'] + project['optional-dependencies']['train']
+                    + project['optional-dependencies'].get('tensorboard', []))
     if not requirements or any(not isinstance(requirement, str) or not requirement for requirement in requirements):
         raise ValueError('Expected nonempty training dependencies in pyproject.toml.')
     return requirements

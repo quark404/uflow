@@ -100,6 +100,11 @@ def fingerprint(path):
     return json.dumps(result, sort_keys=True)
 
 
+def is_immutable_pack(path):
+    normalized = Path(os.path.normpath(path))
+    return normalized.is_absolute() and normalized.is_relative_to("/horizon-bucket")
+
+
 def writable_output(path):
     path = Path(path).absolute()
     if path.resolve().is_relative_to(Path("/horizon-bucket")):
@@ -346,10 +351,22 @@ class CatalogEpisodes(Sequence):
                                             "split": split, "max_episodes": max_episodes}, sort_keys=True)
         self.connection, self.adapter = None, None
         self.cache, self.checked_packs = OrderedDict(), set()
+        self.references = OrderedDict()
+        self.contexts = None
+        self.prepared_packs = set()
+        self.image_executor = None
         self.pid = os.getpid()
 
     def __len__(self):
         return len(self.ids)
+
+    def set_contexts(self, contexts):
+        if contexts is not None and len(contexts) != len(self):
+            raise ValueError("prepared contexts must match selected catalog episodes")
+        self.contexts = contexts
+
+    def set_prepared_packs(self, paths):
+        self.prepared_packs = {path for path in paths if is_immutable_pack(path)}
 
     def resources(self):
         if self.pid != os.getpid():
@@ -363,16 +380,26 @@ class CatalogEpisodes(Sequence):
                 raise ValueError("catalog snapshot changed since dataset construction; rebuild the loader")
             self.adapter = make_adapter(self.config["adapter"], self.config)
 
-    def descriptor(self, index):
+    def reference_data(self, index):
         if not 0 <= index < len(self):
             raise IndexError(index)
         self.resources()
-        row = self.connection.execute("SELECT * FROM episodes WHERE id=?", (int(self.ids[index]),)).fetchone()
-        reference = EpisodeRef(self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
-        return reference, json.loads(row["header"])
+        identity = int(self.ids[index])
+        if identity not in self.references:
+            row = self.connection.execute("SELECT * FROM episodes WHERE id=?", (identity,)).fetchone()
+            reference = EpisodeRef(self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
+            self.references[identity] = reference, row["header"]
+            while len(self.references) > self.cache_episodes:
+                self.references.popitem(last=False)
+        self.references.move_to_end(identity)
+        return self.references[identity]
+
+    def descriptor(self, index):
+        reference, header = self.reference_data(index)
+        return reference, json.loads(header)
 
     def check_pack(self, reference):
-        if reference.path not in self.checked_packs:
+        if reference.path not in self.checked_packs and reference.path not in self.prepared_packs:
             expected = self.connection.execute("SELECT fingerprint FROM packs WHERE path=?", (reference.path,)).fetchone()[0]
             if fingerprint(reference.path) != expected:
                 raise ValueError("source pack changed since inventory; rescan before reading")
@@ -383,7 +410,7 @@ class CatalogEpisodes(Sequence):
             raise IndexError(index)
         self.resources()
         if index not in self.cache:
-            reference, _ = self.descriptor(index)
+            reference, _ = self.reference_data(index)
             self.check_pack(reference)
             episode = self.adapter.read_episode(reference)
             self.cache[index] = episode
@@ -393,9 +420,11 @@ class CatalogEpisodes(Sequence):
         return self.cache[index]
 
     def read_window(self, index, action_steps):
-        reference, _ = self.descriptor(index)
+        reference, _ = self.reference_data(index)
         self.check_pack(reference)
         if hasattr(self.adapter, "read_window"):
+            if self.contexts is not None and self.contexts[index] is not None:
+                return self.adapter.read_window(reference, action_steps, context=self.contexts[index])
             return self.adapter.read_window(reference, action_steps)
         return EpisodeWindow.from_episode(self[index], action_steps)
 
@@ -403,12 +432,11 @@ class CatalogEpisodes(Sequence):
         if type(workers) is not int or not 1 <= workers <= 16:
             raise ValueError("episode read workers must be between 1 and 16")
         indices = list(indices)
-        if self.config["adapter"] != "abc130k_lmdb":
-            return [self[index] for index in indices]
         if not indices:
             return []
         self.resources()
-        self.adapter.store.set_readahead(readahead)
+        if self.config["adapter"] == "abc130k_lmdb":
+            self.adapter.store.set_readahead(readahead)
         if workers == 1:
             return [self[index] for index in indices]
         loaded, pending = {}, {}
@@ -418,12 +446,12 @@ class CatalogEpisodes(Sequence):
             if index in self.cache:
                 loaded[index] = self.cache[index]
             elif index not in pending:
-                reference, _ = self.descriptor(index)
+                reference, _ = self.reference_data(index)
                 self.check_pack(reference)
                 pending[index] = reference
         if pending:
             ordered = sorted(pending, key=lambda index: (pending[index].path, -pending[index].length))
-            with ThreadPoolExecutor(max_workers=min(workers, len(pending)), thread_name_prefix="abc-read") as executor:
+            with ThreadPoolExecutor(max_workers=min(workers, len(pending)), thread_name_prefix="trajectory-read") as executor:
                 loaded.update(zip(ordered, executor.map(self.adapter.read_episode, [pending[index] for index in ordered])))
         result = [loaded[index] for index in indices]
         for index in indices:
@@ -436,11 +464,55 @@ class CatalogEpisodes(Sequence):
     def read_image(self, index, step, camera=None):
         if camera is not None and camera != self.cameras[0]:
             raise ValueError("only the configured primary camera may be read")
-        reference, _ = self.descriptor(index)
+        reference, _ = self.reference_data(index)
         self.check_pack(reference)
         return self.adapter.read_image(reference, step, self.cameras[0])
 
+    def read_images(self, index, steps, camera=None):
+        steps = tuple(steps)
+        if len(steps) != 2:
+            raise ValueError("parallel trajectory image reads require exactly two frames")
+        if camera is not None and camera != self.cameras[0]:
+            raise ValueError("only the configured primary camera may be read")
+        reference, _ = self.reference_data(index)
+        self.check_pack(reference)
+        if self.config["adapter"] != "abc130k_lmdb":
+            images = []
+            try:
+                for step in steps:
+                    images.append(self.adapter.read_image(reference, step, self.cameras[0]))
+            except BaseException:
+                for image in images:
+                    image.close()
+                raise
+            return images
+        if self.image_executor is None:
+            self.image_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="trajectory-image")
+        futures = []
+        images = []
+        failure = None
+        try:
+            for step in steps:
+                futures.append(self.image_executor.submit(self.adapter.read_image, reference, step, self.cameras[0]))
+        except BaseException as error:
+            failure = error
+        for future in futures:
+            try:
+                images.append(future.result())
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            for image in images:
+                image.close()
+            raise failure
+        return images
+
     def close(self):
+        if self.image_executor is not None:
+            if self.pid == os.getpid():
+                self.image_executor.shutdown(wait=True, cancel_futures=True)
+            self.image_executor = None
         if self.adapter is not None:
             self.adapter.close()
         if self.connection is not None:
@@ -448,9 +520,11 @@ class CatalogEpisodes(Sequence):
         self.connection, self.adapter = None, None
         self.cache.clear()
         self.checked_packs.clear()
+        self.references.clear()
 
     def __getstate__(self):
-        return {**self.__dict__, "connection": None, "adapter": None, "cache": OrderedDict(), "checked_packs": set()}
+        return {**self.__dict__, "connection": None, "adapter": None, "cache": OrderedDict(),
+                "checked_packs": set(), "references": OrderedDict(), "image_executor": None}
 
 
 def build_episode_dataset(config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,

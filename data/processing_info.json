@@ -4,7 +4,20 @@
   "archive_sha256": "818669994c45d1ada1042ddc5ae4b8b344acec85cedaed417bffceeb6dc2c206",
   "development_artifacts": {
     "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs",
-    "data_preparation_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/data-preparation-20261031.json"
+    "data_preparation_audit": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/outputs/data-check/data-preparation-20261031.json",
+    "trajectory_loading_full_v1": {
+      "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706",
+      "scope": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/scope.json",
+      "baseline_launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/baseline-launch-01.json",
+      "baseline_log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/baseline-01.log",
+      "baseline_summary": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/baseline/summary.json",
+      "candidate_source": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/candidate-source.json",
+      "candidate_schedule": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/candidate-schedule.json",
+      "candidate_summary": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/candidate-v1/summary.json",
+      "regression_log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/trajectory-loading-full-20261103_180706/candidate-tests.log",
+      "source_commit": "55a81b6d8aa8db70e4302de648ff0876b768d31e",
+      "policy": "Each performance run scans the full accepted bucket VQA corpus and all ABC plus selected HWM train trajectories with 32 CPU cooperation ranks and 16 I/O threads. Runtime checks read one real window from every eligible trajectory, not all billions of windows. No CUDA training, persisted filter index, source writes or small-corpus extrapolation."
+    }
   },
   "trajectory_inventory": {
     "catalog": "data/trajectory_sources.json",
@@ -70,7 +83,21 @@
       "conversion_log": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/conversion.log",
       "report": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/package/coco_qa_report.json",
       "validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/coco_qa_train_v1/package/validation.json",
-      "policy": "In progress. Do not select or migrate before conversion, full metadata validation and GPU short training pass."
+      "acceptance_run": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320",
+      "acceptance": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/acceptance.json",
+      "joint_load": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/joint-load.json",
+      "mixed_vqa_load": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/mixed-vqa-load.json",
+      "migration_plan": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/transfer-plan.json",
+      "migration_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/transfer-status.json",
+      "migration_launch": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/publisher-launch.json",
+      "bucket_load": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/bucket-load.json",
+      "bucket_partition": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/images_01/vqa/additions/coco_train_v1_20261103",
+      "bucket_publication": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/images_01/vqa/additions/coco_train_v1_20261103/TRANSFER_COMPLETED.json",
+      "combined_jfs_catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/combined-jfs/dataset_info.json",
+      "combined_jfs_validation": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/combined-jfs-validation.json",
+      "combined_bucket_catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/collections/train_v2_20261103_coco/dataset_info.json",
+      "combined_bucket_status": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/combined-bucket-status.json",
+      "policy": "COCO conversion, full metadata validation, the 1k/20-step GPU smoke, additive bucket transfer with four-file SHA256 verification and legacy-VQA bucket joint loading passed. The unified Cambrian train collection publisher is waiting for the original Cambrian transfer to finish. Existing review and frozen transfer plans remain unchanged; current state is in the referenced receipts."
     },
     "bucket_vqa_caption_smoke_20261103": {
       "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/bucket-vqa-caption-smoke-20261103",

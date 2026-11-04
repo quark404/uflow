@@ -131,19 +131,39 @@ class TrainConfig(YamlConfig):
 
     # Logs and checkpoints
     log_every: int = 50
+    tensorboard: bool = False
+    tensorboard_dir: str | None = None
     ckpt_every: int = 2500               # rolling checkpoints (the last save_keep are kept)
     ckpt_milestones: list[int] = field(default_factory=list)  # kept forever
     save_keep: int = 3
     save_checkpoints: bool = True
     max_runtime_seconds: float | None = None
     checkpoint_reserve_seconds: float = 300.0
+    validation_every: int = 0
+    validation_vqa_samples: int = 1000
+    validation_trajectory_episodes: int = 100
+    validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if type(self.tensorboard) is not bool:
+            raise ValueError("tensorboard must be boolean")
+        if self.tensorboard_dir is not None and (
+                not isinstance(self.tensorboard_dir, str) or not self.tensorboard_dir.strip()):
+            raise ValueError("tensorboard_dir must be a nonempty directory or null")
         for name in ("batch_size", "micro_batch_size", "grad_accum_steps", "num_steps"):
             if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be a positive integer")
         if type(self.profile_steps) is not int or self.profile_steps < 0:
             raise ValueError("profile_steps must be a nonnegative integer")
+        if type(self.validation_every) is not int or self.validation_every < 0:
+            raise ValueError("validation_every must be a nonnegative integer")
+        for name in ("validation_vqa_samples", "validation_trajectory_episodes"):
+            if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.validation_seed is not None and (type(self.validation_seed) is not int or self.validation_seed < 0):
+            raise ValueError("validation_seed must be a nonnegative integer or null")
+        if self.validation_every and not self.mixed_training:
+            raise ValueError("held-out validation currently requires mixed_training")
         for name in ("t_lognorm_mu", "text_t_mu", "action_t_mu", "t_lognorm_sigma", "text_t_sigma",
                      "action_t_sigma", "t_shift", "text_t_shift", "action_t_shift", "noise_scale",
                      "text_noise_scale", "action_noise_scale", "lambda_img", "lambda_txt", "lambda_action"):

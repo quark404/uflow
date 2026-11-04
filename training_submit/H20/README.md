@@ -13,7 +13,7 @@
 
 训练超参数放 `configs/`；提交 JSON 只管理资源、镜像、上传和启动；所有训练复用 `juice.train.trainer.train`，不复制训练循环。开发机使用标准 `scripts.train.train`，不再维护旧 VQA 专用 shell 启动器。
 
-新镜像选用 DLP CUDA 12.8 / Torch 2.8 底座，网页与本地共用同一构建入口，方法及验证边界见 [容器环境](../../docs/INSTALL.md#集群镜像)。**提交模板统一使用已发布的 `yaoting.huang-test:uflow-h20-20261030-1`，启动时仅执行 `--check-only`，不在线安装依赖。** 平台本次拒绝该镜像的 `@sha256` 引用，因此提交使用标签，提交前核对并归档其 digest；不要覆盖正在使用的标签。历史 5090 提交模板已删除，通用小主干 smoke 与其回归测试仍保留。
+新镜像选用 DLP CUDA 12.8 / Torch 2.8 底座，网页与本地共用同一构建入口，方法及验证边界见 [容器环境](../../docs/INSTALL.md#集群镜像)。**模板仍引用 `yaoting.huang-test:uflow-h20-20261030-1`，该镜像不含 TensorBoard，下一次启用可视化前须发布新标签。** 启动时仅执行 `--check-only`，不在线安装依赖。平台拒绝该镜像的 `@sha256` 引用，实际提交使用标签并归档 digest；不要覆盖旧标签。
 
 其他开发机（包括 5090）使用 `scripts.train.train`，先 `--dry-run` 再实机短测；不要删除 `mixed_h20.py` 的 H20/24或32-rank 门槛冒充通用启动器。新机器的显存与分片限制见 [训练手册](../../docs/TRAIN.md#迁移到-5090-等新机器)。
 
@@ -54,8 +54,8 @@ env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u AL
 
 **运行目录为主节点 `/job_data/uflow/<run_name>/`**，缓存同样在 `/job_data`，IPC 临时目录保持 `/tmp`；集群不读取开发机 JFS 快照。仅主节点滚动保存最新 checkpoint，不创建跨节点恢复副本。`/job_data` 的任务结束保留/导出由平台策略决定，不能当作已持久化到 bucket 或 JFS；结束前需核实导出方式。
 
-## 历史验收与故障结论（2026-10-26）
+## TensorBoard
 
-`aidc01-3fd55865d784` 完成 8×5090 小主干的 20 步＋恢复 2 步检查：132,580,736 参数，仅 V/L，非当前完整模型。旧运行目录为 `/job_data/juice_smoke/base_vl_smoke_small_8gpu_5090_20261026_11`，不能假定产物已迁到 JFS。
+混训模板设置 `TENSORBOARD_DIR=/job_tboard`，训练配方启用 `tensorboard: true`；仅全局 rank 0 将训练 / 固定验证集 loss、学习率、吞吐和显存写入 `/job_tboard/<run_name>/events.out.tfevents.*`。参考 HWM 使用这一容器入口，网页 `/cpfs/plat_gpu/platform/tensorboard/<job_id>` 的实际挂载对应仍须在集群核实，不把具体 job ID 写死。
 
-之前的安装、IPC 路径、显存预检和进程组生命周期问题已有对应实现与回归测试，不再逐次保留失败提交流水账，也不执行历史 `execute=true` 配置。
+**现用 `uflow-h20-20261030-1` 镜像实测缺少 TensorBoard**。Dockerfile 已加入 `tensorboard==2.21.0`；下一次启用可视化前先构建、发布新的镜像标签并更新私有提交配置，不覆盖旧标签，不在训练节点在线装包。模板仍保留原镜像，不代表新功能已在该镜像通过。未重建前仅测试旧流程可显式设置 `tensorboard: false`；不能因此声称网页可视化可用。完整配置、曲线和排查说明见[训练手册](../../docs/TRAIN.md#tensorboard-可视化)。

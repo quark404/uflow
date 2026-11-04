@@ -1,7 +1,8 @@
 """ABC LMDB adapter, independent of HWM imports, CUDA and model encoders."""
 
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from copy import deepcopy
 import io
 from importlib import import_module
 import os
@@ -15,7 +16,7 @@ from PIL import Image
 
 from juice.data.lmdb_reader import unpack
 from juice.data.trajectories.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
-from juice.data.trajectories.abc130k_annotations import annotation_config, attach_annotations
+from juice.data.trajectories.abc130k_annotations import annotation_config, attach_annotations, check_annotation_snapshot
 
 
 class ArrayUnpickler(pickle.Unpickler):
@@ -54,6 +55,46 @@ def unpack_array(payload):
     return value
 
 
+_shared_environment_lock = RLock()
+_shared_environments = {}
+
+
+def _reset_shared_environments():
+    global _shared_environment_lock, _shared_environments
+    for environment, _ in _shared_environments.values():
+        environment.close()
+    _shared_environment_lock = RLock()
+    _shared_environments = {}
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_shared_environments)
+
+
+def acquire_environment(path, readahead):
+    import lmdb
+
+    with _shared_environment_lock:
+        entry = _shared_environments.get(path)
+        if entry is None:
+            environment = lmdb.open(path, readonly=True, lock=False, create=False, readahead=readahead)
+            entry = [environment, 0]
+            _shared_environments[path] = entry
+        entry[1] += 1
+        return entry[0]
+
+
+def release_environment(path, environment):
+    with _shared_environment_lock:
+        entry = _shared_environments[path]
+        if entry[0] is not environment:
+            raise RuntimeError("shared trajectory LMDB environment mismatch")
+        entry[1] -= 1
+        if entry[1] == 0:
+            del _shared_environments[path]
+            environment.close()
+
+
 class ReadonlyStore:
     def __init__(self, max_open=4):
         self.environments = OrderedDict()
@@ -76,8 +117,6 @@ class ReadonlyStore:
             return self._environment(path)
 
     def _environment(self, path):
-        import lmdb
-
         if self.pid != os.getpid():
             raise RuntimeError("trajectory LMDB handles must be created inside the current worker")
         if str(path) in self.environments:
@@ -86,8 +125,7 @@ class ReadonlyStore:
         path = str(Path(path).resolve())
         if path not in self.environments:
             self._trim(self.max_open - 1)
-            self.environments[path] = lmdb.open(path, readonly=True, lock=False, create=False,
-                                               readahead=self.readahead and Path(path).name == "meta")
+            self.environments[path] = acquire_environment(path, self.readahead and Path(path).name == "meta")
         self.environments.move_to_end(path)
         return self.environments[path]
 
@@ -96,7 +134,8 @@ class ReadonlyStore:
             if len(self.environments) <= limit:
                 break
             if not self.active.get(environment):
-                self.environments.pop(key).close()
+                self.environments.pop(key)
+                release_environment(key, environment)
 
     @contextmanager
     def transaction(self, path):
@@ -145,8 +184,9 @@ class ReadonlyStore:
         with self.lock:
             if self.active:
                 raise RuntimeError("cannot close trajectory LMDB while transactions are active")
-            for environment in self.environments.values():
-                environment.close()
+            for path, environment in self.environments.items():
+                if self.pid == os.getpid():
+                    release_environment(path, environment)
             self.environments.clear()
 
 
@@ -245,11 +285,16 @@ class ABC130KAdapter:
         with self.store.transaction(Path(reference.path) / "meta") as transaction:
             return self._read_episode(reference, transaction)
 
-    def read_window(self, reference, action_steps):
+    def read_window(self, reference, action_steps, *, context=None):
         steps = validate_action_steps(action_steps, reference.length)
+        if context is not None:
+            if context["reference"] != reference:
+                raise ValueError("prepared context belongs to a different episode")
+            check_annotation_snapshot(context["metadata"])
         meta = Path(reference.path) / "meta"
-        with self.store.transaction(meta) as transaction:
-            header = self.read_metadata(reference, transaction=transaction)
+        transaction_scope = self.store.transaction(meta) if context is None or (steps >= 0).any() else nullcontext(None)
+        with transaction_scope as transaction:
+            header = self.read_metadata(reference, transaction=transaction) if context is None else deepcopy(context)
             shard_size = header["metadata"]["num_steps_per_shard"]
             stride = shard_size or reference.length
             present = steps >= 0
@@ -276,8 +321,11 @@ class ABC130KAdapter:
                            for field in [*(f"joint_{number}" for number in range(1, 7)), "gripper"])
             window = EpisodeWindow(reference, header["instruction"], header["cameras"], actions, valid,
                                    fields, "absolute_observed_joint_target_with_master_gripper", header["metadata"])
-            attach_annotations(window, self.annotations,
-                               lambda: self.read_timestamps(reference, shard_size, transaction=transaction))
+            if context is None:
+                attach_annotations(window, self.annotations,
+                                   lambda: self.read_timestamps(reference, shard_size, transaction=transaction))
+            else:
+                window.language_segments = header["language_segments"]
             return window
 
     def _read_episode(self, reference, transaction):

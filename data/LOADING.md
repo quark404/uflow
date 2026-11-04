@@ -7,7 +7,7 @@
 | 来源情况 | 处理方式 |
 |---|---|
 | bucket 已有 VQA / 轨迹 LMDB | 原生只读，不转换 tar、不复制原数据 |
-| JFS 新下载的 Cambrian | 已在独立目录构造 LMDB；caption 单列；原包保留，未迁移 bucket |
+| JFS 新下载的图文数据 | 在独立目录构造LMDB，caption单列；获准后发布至自有bucket新目录，进度见状态页 |
 | bucket 散图与标注，不能重打包 | 原文件 adapter，图像按需读 |
 | 已有可用 WebDataset tar | 独立 WDS 图文路径，不修改原 tar |
 

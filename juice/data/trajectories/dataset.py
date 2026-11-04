@@ -1,7 +1,8 @@
 """Regenerate compact task indexes at loader construction; decode images on demand."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from bisect import bisect_right
+from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -90,6 +91,8 @@ class TrajectoryTaskDataset(Dataset):
         self.blocks, self.ends = [], []
         self.episode_lengths = []
         self.language_identities = []
+        self.episode_contexts = []
+        self.prepared_packs = defaultdict(set)
         self.counts = Counter()
         self.filtered_counts = Counter()
         self.source_counts = Counter()
@@ -116,8 +119,16 @@ class TrajectoryTaskDataset(Dataset):
                     for text in (segment.text, *segment.variants):
                         require_english_text(text, "trajectory language_plan")
             self.source_counts[episode.ref.source] += 1
+            self.prepared_packs[episode.ref.source].add(episode.ref.path)
             self.episode_lengths.append(episode.ref.length)
             self.language_identities.append(language_identity(episode) if has_language_tasks else ())
+            report = episode.metadata.get("language_annotation", {})
+            context = None
+            if sources[episode.ref.source]["adapter"] == "abc130k_lmdb" and report.get("status") != "rejected":
+                context = deepcopy({"reference": episode.ref, "instruction": episode.instruction,
+                                    "cameras": episode.cameras, "metadata": episode.metadata,
+                                    "language_segments": episode.language_segments})
+            self.episode_contexts.append(context)
             identity = (episode.ref.source, episode.ref.uuid)
             if identity in seen:
                 raise ValueError(f"duplicate selected episode: {identity}")
@@ -184,6 +195,8 @@ class TrajectoryTaskDataset(Dataset):
             chunk = TrajectoryTaskDataset(episodes, self.sources, self.rules, self.cameras, self.image_size,
                                           episode_validator=episode_validator, text_filter=text_filter, _allow_empty=True)
             return {"blocks": chunk.blocks, "lengths": chunk.episode_lengths, "language": chunk.language_identities,
+                    "contexts": chunk.episode_contexts,
+                    "packs": dict(chunk.prepared_packs),
                     "counts": chunk.counts, "filtered": chunk.filtered_counts, "sources": chunk.source_counts,
                     "identities": [(episode.ref.source, episode.ref.uuid) for episode in episodes]}
 
@@ -204,6 +217,9 @@ class TrajectoryTaskDataset(Dataset):
                 self.ends.append((self.ends[-1] if self.ends else 0) + len(anchors))
             self.episode_lengths.extend(chunk["lengths"])
             self.language_identities.extend(chunk["language"])
+            self.episode_contexts.extend(chunk["contexts"])
+            for source, paths in chunk["packs"].items():
+                self.prepared_packs[source].update(paths)
             self.counts.update(chunk["counts"])
             self.filtered_counts.update(chunk["filtered"])
             self.source_counts.update(chunk["sources"])
@@ -241,7 +257,10 @@ class TrajectoryTaskDataset(Dataset):
             self.adapters[source_name] = make_adapter(self.sources[source_name]["adapter"], self.sources[source_name])
         return self.adapters[source_name]
 
-    def vision(self, episode_number, step):
+    def vision(self, episode_number, step, *, image=None):
+        if image is not None:
+            with ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
+                return torch.from_numpy(np.array(resized, copy=True)).permute(2, 0, 1)[None]
         if hasattr(self.episodes, "read_image"):
             read_image = lambda camera: self.episodes.read_image(episode_number, step, camera)
         else:
@@ -269,7 +288,18 @@ class TrajectoryTaskDataset(Dataset):
             segment = next(segment for segment in episode.language_segments
                            if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
             target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
-        condition = {"vision": self.vision(reference.episode, reference.anchor)}
+        future_vision = None
+        if reference.target_step is not None and hasattr(self.episodes, "read_images") and len(self.cameras) == 1:
+            images = self.episodes.read_images(reference.episode, (reference.anchor, reference.target_step), self.cameras[0])
+            try:
+                current_vision = self.vision(reference.episode, reference.anchor, image=images[0])
+                future_vision = self.vision(reference.episode, reference.target_step, image=images[1])
+            finally:
+                for image in images:
+                    image.close()
+        else:
+            current_vision = self.vision(reference.episode, reference.anchor)
+        condition = {"vision": current_vision}
         if rule.name not in NO_INSTRUCTION_TASKS:
             condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
         if reference.action_steps:
@@ -277,7 +307,8 @@ class TrajectoryTaskDataset(Dataset):
             destination.update(action=torch.from_numpy(episode.action_targets), action_mask=torch.from_numpy(episode.action_valid))
         if reference.target_step is not None:
             destination = condition if rule.name == "inverse_dynamics" else target
-            destination["future_vision"] = self.vision(reference.episode, reference.target_step)
+            destination["future_vision"] = (future_vision if future_vision is not None
+                                            else self.vision(reference.episode, reference.target_step))
         return {"task": rule.name, "source": episode.ref.source, "episode_id": episode.ref.uuid,
                 "anchor_step": reference.anchor, "target_step": reference.target_step,
                 "action_steps": reference.action_steps, "cameras": self.cameras,
@@ -287,7 +318,7 @@ class TrajectoryTaskDataset(Dataset):
                 "goal_kind": episode.metadata.get("goal_kind") if rule.name == "goal_prediction" else None}
 
     def summary(self):
-        return {"episodes": len(self.episodes), "candidate_tasks": len(self), "tasks": dict(self.counts),
+        return {"episodes": getattr(self, "episode_count", len(self.episodes)), "candidate_tasks": len(self), "tasks": dict(self.counts),
                 "episodes_per_source": dict(self.source_counts),
                 "filtered_tasks": dict(self.filtered_counts),
                 "image_size": self.image_size, "cameras": self.cameras,
@@ -347,6 +378,11 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
                 raise ValueError("task cameras must match the source primary camera")
             dataset = dataset_factory(episodes, episodes.sources, rules, config["cameras"], config.get("image_size", 224))
             dataset.config_signature = json.dumps(config, sort_keys=True) + episodes.config_signature + dataset.language_signature()
+            episodes.set_contexts(dataset.episode_contexts)
+            if hasattr(episodes, "datasets"):
+                episodes.set_prepared_packs(dataset.prepared_packs)
+            else:
+                episodes.set_prepared_packs(dataset.prepared_packs.get(episodes.config["name"], ()))
             episodes.close()
             return dataset
         except BaseException:

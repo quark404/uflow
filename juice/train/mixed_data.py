@@ -22,6 +22,16 @@ def validate_vqa_sources(cfg):
             raise ValueError(f"{name}: mixed VQA requires single-image train LMDB QA, not video/caption/validation")
 
 
+def read_vqa_task(record, image_size, reader):
+    with reader.read(record.image) as image:
+        pixels = np.array(image.convert("RGB").resize(
+            (image_size, image_size), Image.Resampling.BICUBIC), copy=True)
+    return {"task": "vqa_answer", "source": record.dataset, "sample_id": record.source_id,
+            "condition": {"vision": torch.from_numpy(pixels).permute(2, 0, 1)[None],
+                          "instruction": record.metadata["model_question"]},
+            "target": {"language_plan": record.metadata["answer"]}, "action_fields": ()}
+
+
 class VQAStream(IterableDataset):
     def __init__(self, cfg, rank, world, tokenizer, resume_key=0, preparation=None):
         if not 0 <= rank < world:
@@ -35,6 +45,14 @@ class VQAStream(IterableDataset):
         self.cfg, self.rank, self.world = cfg, rank, world
         self.seed = cfg.seed + resume_key * 7_368_787
         self.records, summaries = load_image_captions(cfg, tokenizer, preparation=preparation)
+        self.validation = None
+        if cfg.validation_every:
+            from juice.train.validation import split_vqa_holdout
+
+            def split():
+                self.records, self.validation = split_vqa_holdout(self.records, cfg)
+
+            preparation.checked(split) if preparation is not None else split()
         self.groups = {name: [] for name in cfg.train_datasets}
         for index, record in enumerate(self.records):
             metadata = record.metadata or {}
@@ -66,13 +84,7 @@ class VQAStream(IterableDataset):
             while True:
                 name = rng.choices(names, weights=self.weights, k=1)[0]
                 record = self.records[rng.choice(groups[name])]
-                with reader.read(record.image) as image:
-                    pixels = np.array(image.convert("RGB").resize(
-                        (self.cfg.image_size, self.cfg.image_size), Image.Resampling.BICUBIC), copy=True)
-                yield {"task": "vqa_answer", "source": name, "sample_id": record.source_id,
-                       "condition": {"vision": torch.from_numpy(pixels).permute(2, 0, 1)[None],
-                                     "instruction": record.metadata["model_question"]},
-                       "target": {"language_plan": record.metadata["answer"]}, "action_fields": ()}
+                yield read_vqa_task(record, self.cfg.image_size, reader)
 
 
 class MixedLoader:
@@ -131,8 +143,18 @@ def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=Non
                      collate_fn=collate_tasks, drop_last=True,
                      prefetch_factor=cfg.prefetch if cfg.num_workers else None)
     trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
-    return MixedLoader({"vqa": vqa, "trajectory": trajectory}, cfg.mixed_domain_cycle,
-                       resume_key * cfg.grad_accum_steps)
+    loader = MixedLoader({"vqa": vqa, "trajectory": trajectory}, cfg.mixed_domain_cycle,
+                         resume_key * cfg.grad_accum_steps)
+    loader.validation = None
+    if cfg.validation_every:
+        from juice.train.validation import HeldOutValidation
+
+        loader.validation = HeldOutValidation(stream.validation, trajectory.dataset.validation, cfg, rank, world)
+        if preparation is not None:
+            preparation.agree(loader.validation.fingerprint)
+        if rank == 0:
+            print(json.dumps({"event": "validation_split", **loader.validation.summary}), flush=True)
+    return loader
 
 
 def validate_mixed_batch(batch):

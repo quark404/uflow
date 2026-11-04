@@ -215,6 +215,10 @@
         "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m"
       },
       "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/dataset_info.json",
+      "train_catalogs": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/combined-jfs/dataset_info.json",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/collections/train_v2_20261103_coco/dataset_info.json"
+      },
       "usage": "not_selected"
     },
     "abc130k": {

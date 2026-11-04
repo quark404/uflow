@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import pickle
 import sqlite3
@@ -11,10 +12,13 @@ from unittest.mock import patch
 import lmdb
 import numpy as np
 import torch
+import yaml
 
+from juice.data.preparation import DataPreparation
+from juice.data.trajectories import build_task_dataset
 from juice.data.trajectories.abc130k import ABC130KAdapter
-from juice.data.trajectories.abc130k_annotations import align_annotation, annotation_config, annotation_path, attach_annotations
-from juice.data.trajectories.catalog import signature
+from juice.data.trajectories.abc130k_annotations import align_annotation, annotation_config, annotation_path, attach_annotations, check_annotation_snapshot
+from juice.data.trajectories.catalog import scan_catalog, signature
 from juice.data.trajectories.dataset import LANGUAGE_TASKS, TaskRule, TrajectoryTaskDataset
 from juice.data.trajectories.hwm import HWMTrajectoryAdapter
 from juice.data.trajectories.schema import EpisodeWindow, LanguageSegment
@@ -72,6 +76,84 @@ class WAMAnnotationTests(unittest.TestCase):
     def align(self, document=None, timestamps=None):
         return align_annotation(self.document if document is None else document, self.reference,
                                 self.times if timestamps is None else timestamps, str(self.path))
+
+    def catalog_dataset(self, preparation=None):
+        self.path.write_text(json.dumps(self.document))
+        self.adapter.close()
+        source = {"version": 1, "name": "abc", "adapter": "abc130k_lmdb", "primary_camera": "top",
+                  "catalog": str(self.root / "catalog.sqlite"), "splits": {"train": str(self.root / "train")},
+                  "annotations": self.config}
+        source_path = self.root / "source.yaml"
+        source_path.write_text(yaml.safe_dump(source))
+        scan_catalog(source_path, self.root / "work")
+        task_path = self.root / "tasks.yaml"
+        names = ("action_policy", "goal_prediction", "world_model", "joint_va", "joint_la", "joint_lv", "joint_lva")
+        task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml", "cameras": ["top"],
+                                           "image_size": 8, "tasks": [{"name": name, "horizon": 2} for name in names]}))
+        dataset = build_task_dataset(task_path, preparation=preparation)
+        self.addCleanup(dataset.close)
+        return dataset
+
+    def test_prepared_catalog_reuses_context_after_close_and_pickle(self):
+        dataset = self.catalog_dataset(DataPreparation(io_threads=2))
+        dataset.close()
+        restored = pickle.loads(pickle.dumps(dataset))
+        self.addCleanup(restored.close)
+        seen = set()
+        with patch.object(ABC130KAdapter, "read_metadata", side_effect=AssertionError("repeated episode header")), \
+             patch.object(ABC130KAdapter, "read_timestamps", side_effect=AssertionError("repeated full timestamps")):
+            for index in range(len(restored)):
+                item = restored[index]
+                seen.add(item["task"])
+                self.assertEqual(item["condition"]["instruction"], "test task")
+                if item["task"] in LANGUAGE_TASKS:
+                    self.assertEqual(item["target"]["language_plan"], "Pick up the towel.")
+            item["action_metadata"]["language_annotation"]["sha256"] = "modified by consumer"
+            self.assertNotEqual(restored[0]["action_metadata"]["language_annotation"]["sha256"], "modified by consumer")
+        self.assertEqual(seen, set(dataset.counts))
+
+    def test_prepared_context_rejects_changed_annotation_even_for_action_only(self):
+        dataset = self.catalog_dataset()
+        self.assertEqual(dataset.task_reference(0).rule, 0)
+        self.document["episode_records"][0]["subtask_segments"][0]["instruction_variants"]["en"] = ["Move the towel."]
+        self.path.write_text(json.dumps(self.document))
+        with patch.object(dataset, "vision", side_effect=AssertionError("images read before stale annotation check")):
+            with self.assertRaisesRegex(ValueError, "annotations changed"):
+                dataset[0]
+
+    def test_mutable_annotation_change_with_preserved_size_and_mtime_is_rejected(self):
+        dataset = self.catalog_dataset()
+        original = self.path.read_text()
+        info = self.path.stat()
+        changed = original.replace("Pick up the towel.", "Lift up the towel.")
+        self.assertNotEqual(changed, original)
+        self.assertEqual(len(changed.encode()), len(original.encode()))
+        self.path.write_text(changed)
+        os.utime(self.path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        with patch.object(dataset, "vision", side_effect=AssertionError("stale annotation accepted")):
+            with self.assertRaisesRegex(ValueError, "annotations changed"):
+                dataset[0]
+
+    def test_immutable_bucket_annotation_snapshot_needs_no_per_sample_stat(self):
+        metadata = {"language_annotation": {"origin": "/horizon-bucket/robot_lab/example/episode_annotation.json",
+                                             "status": "aligned", "file_signature": [33188, 32, 1234, 42],
+                                             "immutable_origin": True}}
+        with patch.object(Path, "stat", side_effect=AssertionError("repeated annotation stat")):
+            check_annotation_snapshot(metadata)
+
+    def test_normalized_bucket_path_does_not_trust_escaped_mutable_annotation(self):
+        metadata = {"language_annotation": {"origin": "/horizon-bucket/../tmp/example",
+                                             "status": "aligned", "file_signature": [33188, 32, 1234, 42],
+                                             "immutable_origin": True}}
+        with patch.object(Path, "stat", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(ValueError, "annotations changed"):
+                check_annotation_snapshot(metadata)
+
+    def test_bucket_alias_to_mutable_path_does_not_get_immutable_trust(self):
+        from juice.data.trajectories.abc130k_annotations import immutable_annotation_path
+
+        with patch.object(Path, "resolve", return_value=self.root / "mutable.json"):
+            self.assertFalse(immutable_annotation_path(Path("/horizon-bucket/robot_lab/alias.json")))
 
     def test_half_open_retained_timestamps_survive_nonuniform_static_filter(self):
         segments, report = self.align()

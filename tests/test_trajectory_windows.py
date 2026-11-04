@@ -14,6 +14,7 @@ import torch
 from juice.data.trajectories.abc130k import ABC130KAdapter
 from juice.data.trajectories.dataset import SUPPORTED_TASKS, TaskRule, TrajectoryTaskDataset
 from juice.data.trajectories.schema import EpisodeWindow, LanguageSegment
+from juice.train import trajectory_data
 from juice.train.trajectory_data import task_partitions
 from tests.helpers.trajectories import source_config, write_pack
 
@@ -140,6 +141,54 @@ class TrajectoryWindowTests(unittest.TestCase):
 
 
 class TaskPartitionTests(unittest.TestCase):
+    def test_shared_proposal_matches_partition_probabilities(self):
+        names = ("action_policy", "goal_prediction", "joint_va", "joint_la")
+        lengths, rules = (2, 13, 1, 25, 4, 17, 7), (0, 1, 2, 0, 1, 2, 0)
+        counts = {name: sum(length for length, rule in zip(lengths, rules) if names[rule] == name)
+                  for name in names}
+        dataset = SimpleNamespace(blocks=[(number, rule, range(length))
+                                          for number, (rule, length) in enumerate(zip(rules, lengths))],
+                                  ends=list(accumulate(lengths)), rules=[TaskRule(name) for name in names], counts=counts)
+        weights = dict(zip(names, (0.3, 1.7, 2.0, 0.0)))
+        self.assertTrue(hasattr(trajectory_data, "_SharedTaskProposal"))
+        for stride in (1, 2, 8, 32):
+            proposal = trajectory_data._SharedTaskProposal(dataset, weights, stride)
+            for slot in range(stride):
+                firsts, sizes, cumulative = task_partitions(dataset, weights, range(slot, dataset.ends[-1], stride))
+                expected, actual = {}, {}
+                previous = 0.
+                for first, count, value in zip(firsts, sizes, cumulative):
+                    for offset in range(int(count)):
+                        expected[int(first) + offset * stride] = (value - previous) / int(count)
+                    previous = value
+                previous, start = 0., 0
+                for end, maximum, value in zip(proposal.ends, proposal.max_counts, proposal.cumulative):
+                    first = start + (slot - start) % stride
+                    for index in range(first, int(end), stride):
+                        actual[index] = (value - previous) / int(maximum)
+                    previous, start = value, int(end)
+                self.assertEqual(expected.keys(), actual.keys())
+                for index in expected:
+                    self.assertAlmostEqual(expected[index], actual[index], places=13)
+
+    def test_shared_proposal_fallback_and_reproducibility(self):
+        size = 512
+        dataset = SimpleNamespace(blocks=[(number, 0, range(1)) for number in range(size)],
+                                  ends=list(range(1, size + 1)), rules=[TaskRule("action_policy")],
+                                  counts={"action_policy": size})
+        weights = {"action_policy": 1.}
+        self.assertTrue(hasattr(trajectory_data, "_SharedTaskProposal"))
+        proposal = trajectory_data._SharedTaskProposal(dataset, weights, size)
+        first = trajectory_data._TaskSlotSampler(proposal, dataset, weights, range(size - 1, size, size),
+                                                random.Random(17), max_attempts=1)
+        second = trajectory_data._TaskSlotSampler(proposal, dataset, weights, range(size - 1, size, size),
+                                                 random.Random(17), max_attempts=1)
+        self.assertEqual([first.sample() for _ in range(100)], [second.sample() for _ in range(100)])
+        self.assertIsNotNone(first.fallback)
+        self.assertTrue(proposal.matches(dataset, weights, size))
+        self.assertFalse(proposal.matches(dataset, {"action_policy": 2.}, size))
+        self.assertFalse(proposal.matches(dataset, weights, size - 1))
+
     def test_vectorized_partitions_preserve_weights_order_and_random_draws(self):
         randomizer = random.Random(123)
         names = ("action_policy", "goal_prediction", "joint_va")

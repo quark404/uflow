@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -11,7 +12,7 @@ from PIL import Image
 from evaluation.outputs import new_output, writable_output_path
 
 
-def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0):
+def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0, progress=None):
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
     identities = [item["question_id"] for item in items]
@@ -39,13 +40,15 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
                 raise ValueError("VQA policy did not answer every question")
             rows.extend({"question_id": item["question_id"], "answer": answer}
                         for item, answer in zip(batch, answers))
+            if progress is not None:
+                progress(len(rows), len(items))
         finally:
             for image in images:
                 image.close()
     return rows
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--text-head", required=True)
@@ -60,7 +63,7 @@ def main():
     parser.add_argument("--cfg-scale", type=float, default=1.)
     parser.add_argument("--skip-batches", type=int, default=0)
     parser.add_argument("--max-batches", type=int, default=0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.cfg_scale != 1:
         parser.error("current uflow mixed VQA uses cfg_scale=1; the original model's CFG=3 is not interchangeable")
     destination = writable_output_path(args.out)
@@ -81,21 +84,33 @@ def main():
     probe_path = Path(args.probe)
     probe_bytes = probe_path.read_bytes()
     probe = json.loads(probe_bytes)
-    policy = CheckpointPolicy.from_checkpoint(args.checkpoint, device=args.device, weights=args.weights,
-                                              steps=args.steps, seed=args.seed, text_head=args.text_head)
+    started = time.monotonic()
+    policy = CheckpointPolicy.from_checkpoint(
+        args.checkpoint, device=args.device, weights=args.weights,
+        steps=args.steps, seed=args.seed, text_head=args.text_head,
+    )
+    inference_started = time.monotonic()
+
+    def report_progress(answered, total):
+        if answered % (args.batch * 25) == 0 or answered == total:
+            print(json.dumps({"event": "vqa_progress", "answered": answered, "total": total,
+                              "elapsed_seconds": round(time.monotonic() - inference_started, 3)}), flush=True)
+
     rows = predict_probe(policy, probe["items"], args.image_root, args.batch, seed=args.seed,
-                         skip_batches=args.skip_batches, max_batches=args.max_batches)
+                         skip_batches=args.skip_batches, max_batches=args.max_batches, progress=report_progress)
     metadata = {"category": "vqa", "checkpoint": args.checkpoint, "weight_variant": args.weights,
                 "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
                 "text_head": args.text_head, "probe": args.probe, **probe.get("meta", {}),
-                "protocol": "uflow_separate_question_answer_v1", "answer_start": 0,
-                "text_policy": "reference_inputs_no_extra_oov_filter",
+                "model_adapter": "uflow", "protocol": "uflow_separate_question_answer_v1",
+                "answer_start": 0, "text_policy": "reference_inputs_no_extra_oov_filter",
+                "answer_window": policy.config.qa_answer_window, "text_canvas": policy.config.text_canvas,
                 "probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
                 "steps": args.steps, "seed": args.seed, "batch": args.batch, "cfg_scale": args.cfg_scale,
                 "precision": "bf16" if args.device.startswith("cuda") else "fp32",
                 "skip_batches": args.skip_batches, "max_batches": args.max_batches,
-                "n_items": len(probe["items"]), "answer_window": policy.config.qa_answer_window,
-                "text_canvas": policy.config.text_canvas, "n_answered": len(rows)}
+                "n_items": len(probe["items"]), "n_answered": len(rows),
+                "model_load_seconds": round(inference_started - started, 3),
+                "inference_seconds": round(time.monotonic() - inference_started, 3)}
     with new_output(args.out) as output:
         json.dump({"meta": metadata, "rows": rows}, output, indent=2)
 

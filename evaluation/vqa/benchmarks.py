@@ -35,14 +35,11 @@ BENCHMARKS = {
                            ["test-*.parquet"], 2017, [429, 429, 428, 428]),
     "realworldqa": _entry("RealWorldQA", "test, multiple choice", "letter_accuracy", "RealWorldQA/data",
                          ["test-*.parquet"], 765, [107, 107, 107, 106]),
-    "vqav2_testdev": _entry("VQAv2 test-dev", "test-dev2015", "submission_only", "vqav2",
-                          ["v2_OpenEnded_mscoco_test-dev2015_questions.json"],
-                          107394, [26849, 26849, 26848, 26848], "coco/test2015"),
 }
 
 
 def select_benchmarks(value):
-    names = [name for name in BENCHMARKS if name != "vqav2_testdev"] if value == "all" else value.split(",")
+    names = list(BENCHMARKS) if value == "all" else [name.strip() for name in value.split(",")]
     if not names or len(set(names)) != len(names) or set(names) - BENCHMARKS.keys():
-        raise ValueError("select the reference benchmark names or all; training dataset names are not benchmarks")
+        raise ValueError("select the eleven benchmark names or all; VQAv2 supports only vqav2_n1000")
     return names

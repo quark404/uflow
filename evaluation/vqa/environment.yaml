@@ -1,6 +1,6 @@
 version: 1
-source_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/evaluation/vqa/benchmarks
-output_root: evaluation/.result/vqa/v1
+source_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1/raw
+output_root: evaluation/.result/vqa/prepared
 t5_dir: /horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small
 vision_dir: /horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224
 text_head: /horizon-bucket/robot_lab/users/yaoting.huang-labs/JUICE-2B-SigLIP2/text_head

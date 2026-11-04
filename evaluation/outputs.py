@@ -7,7 +7,7 @@ def writable_output_path(path):
     path = Path(path).expanduser().resolve()
     repository = Path(__file__).resolve().parent.parent
     if ((path.is_relative_to(repository) and not path.is_relative_to(repository / "evaluation/.result"))
-            or str(path).startswith("/horizon-bucket/")):
+            or path.is_relative_to("/horizon-bucket")):
         raise ValueError("evaluation outputs must use evaluation/.result or writable external storage, never bucket")
     return path
 

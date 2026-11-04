@@ -88,12 +88,18 @@ def doctor(config, names):
             "gpu_inference_started": False}
 
 
-def commands(config, phase, names):
+def commands(config, phase, names, *, probe_root=None, image_root=None):
+    select_benchmarks(",".join(names))
+    if probe_root is not None and phase not in ("run", "score"):
+        raise ValueError("external probe_root is read-only and only used for run/score")
+    if image_root is not None and phase != "run":
+        raise ValueError("image_root is only used for inference")
     root, source_root = Path(config["output_root"]), Path(config["source_root"])
+    probes = Path(probe_root) if probe_root is not None else root / "probes"
     jobs = []
     for name in names:
         definition = BENCHMARKS[name]
-        probe_dir = root / "probes" / name
+        probe_dir = probes / name
         source = source_root / definition["source_dir"]
         if phase == "prepare":
             command = [sys.executable, "-m", "evaluation.vqa.build_probes", "--bench", name,
@@ -108,15 +114,16 @@ def commands(config, phase, names):
             if not config["checkpoint"]:
                 raise ValueError("set checkpoint to the uflow model to evaluate; do not substitute training data or old weights")
             for shard in range(len(definition["shards"])):
-                jobs.append([sys.executable, "-m", "evaluation.vqa.run", "--checkpoint", config["checkpoint"],
-                             "--text-head", config["text_head"], "--probe", str(probe_dir / f"probe_shard{shard}.json"),
-                             "--out", str(root / "answers" / name / f"shard{shard}.json"),
-                             "--weights", config["weights"], "--device", config["device"],
-                             "--batch", str(config["batch"]), "--steps", str(config["steps"]),
-                             "--seed", str(config["seed"]), "--cfg-scale", str(config["cfg_scale"])])
+                command = [sys.executable, "-m", "evaluation.vqa.run", "--checkpoint", config["checkpoint"],
+                           "--text-head", config["text_head"], "--probe", str(probe_dir / f"probe_shard{shard}.json"),
+                           "--out", str(root / "answers" / name / f"shard{shard}.json"),
+                           "--weights", config["weights"], "--device", config["device"],
+                           "--batch", str(config["batch"]), "--steps", str(config["steps"]),
+                           "--seed", str(config["seed"]), "--cfg-scale", str(config["cfg_scale"])]
+                if image_root is not None:
+                    command += ["--image-root", str(image_root)]
+                jobs.append(command)
         elif phase == "score":
-            if name == "vqav2_testdev":
-                raise ValueError("test-dev uses submission, not a local score")
             answer_paths = sorted((root / "answers" / name).glob("shard*.json"))
             if not answer_paths:
                 answer_paths = [root / "answers" / name / f"shard{shard}.json"
@@ -157,9 +164,15 @@ def main():
     parser.add_argument("--bench", default="all", help="all eleven benchmarks, or comma-separated names")
     parser.add_argument("--checkpoint")
     parser.add_argument("--output-root")
+    parser.add_argument("--probe-root", help="read-only prepared probes, containing benchmark subdirectories (run/score)")
+    parser.add_argument("--image-root", help="root for relative image_file paths in portable probes (run)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--out", help="optional doctor/summary JSON path")
     args = parser.parse_args()
+    if args.probe_root is not None and args.phase not in ("run", "score"):
+        parser.error("--probe-root is only used for run/score; prepare always writes to output-root")
+    if args.image_root is not None and args.phase != "run":
+        parser.error("--image-root is only used for run")
     config, names = load_config(args.config), select_benchmarks(args.bench)
     for field in ("checkpoint", "output_root"):
         if getattr(args, field):
@@ -173,7 +186,7 @@ def main():
             with new_output(destination) as output:
                 json.dump(report, output, indent=2, ensure_ascii=False)
         return
-    jobs = commands(config, args.phase, names)
+    jobs = commands(config, args.phase, names, probe_root=args.probe_root, image_root=args.image_root)
     if args.dry_run:
         for command in jobs:
             print(shlex.join(command))

@@ -47,6 +47,21 @@ def distributed_immutable_pack_check(rank, world, port, task_path):
 
 
 class TrajectoryCatalogTest(unittest.TestCase):
+    def test_catalog_selection_avoids_storage_page_reads(self):
+        self.scan()
+        from juice.data.trajectories.catalog import connect_readonly
+
+        config = yaml.safe_load(self.path.read_text())
+        with connect_readonly(config["catalog"]) as connection:
+            expected = connection.execute(
+                "SELECT id,length FROM episodes WHERE split='train' AND status='ready' ORDER BY pack,key").fetchall()
+        with patch("juice.data.trajectories.catalog.connect_readonly",
+                   side_effect=AssertionError("catalog selection still reads storage in small pages")):
+            dataset = build_episode_dataset(self.path)
+        self.addCleanup(dataset.close)
+        np.testing.assert_array_equal(dataset.ids, [row["id"] for row in expected])
+        np.testing.assert_array_equal(dataset.lengths, [row["length"] for row in expected])
+
     def test_image_read_modes_preserve_pixels_order_and_detailed_timings(self):
         self.scan()
         dataset = build_episode_dataset(self.path)

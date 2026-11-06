@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from juice.data.adapters.lmdb_vqa import checked_sources
+from juice.data.adapters.lmdb_vqa import COMPONENTS, checked_sources
 from juice.data.catalog import source_path
 
 
@@ -75,6 +75,11 @@ def verify_member(member):
     actual, marker, nested = checked_sources(spec)
     if len(nested) != 1 or actual != directory.resolve() or (marker["images"], marker["questions"]) != (images, pairs):
         raise ValueError(f"{directory}: member identity or counts differ from collection")
+    if directory.is_relative_to("/horizon-bucket"):
+        bucket = Path(*directory.parts[:3])
+        for path in (actual, *(actual / component / "data.mdb" for component in COMPONENTS)):
+            if not path.resolve().is_relative_to(bucket):
+                raise ValueError(f"{directory}: LMDB member escapes its input bucket")
     if marker_hash and hashlib.sha256((actual / "COMPLETED.json").read_bytes()).hexdigest() != marker_hash:
         raise ValueError(f"{directory}: completion marker differs from collection")
     return actual

@@ -19,6 +19,7 @@ import yaml
 
 from juice.data.lmdb_reader import unpack
 from juice.data.profiling import captured_data_call, merge_data_timings
+from juice.data.trajectory_cache_io import read_index_connection
 from juice.data.trajectories import abc130k, hwm
 from juice.data.trajectories.schema import EpisodeRef, EpisodeWindow, make_adapter
 
@@ -341,11 +342,11 @@ class CatalogEpisodes(Sequence):
             raise ValueError("max_episodes must be positive or omitted for the full split")
         if not Path(self.config["catalog"]).is_file():
             raise ValueError("published catalog is not ready; run source preparation and wait for completion")
-        with closing(connect_readonly(self.config["catalog"])) as connection:
+        with read_index_connection(self.config["catalog"], named_rows=True) as connection:
             report = connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
             if not report:
                 raise ValueError("catalog has not completed scanning")
-            self.report = json.loads(report[0])
+            self.report = json.loads(report["value"])
             if self.report["signature"] != signature(self.config) or self.report["pack_failures"] or self.report.get("status") != "complete":
                 raise ValueError("catalog is stale or has failed packs; rescan before loading")
             query = "SELECT id,length,pack,uuid FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key"

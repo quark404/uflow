@@ -121,6 +121,22 @@ class TensorBoardEventsTests(unittest.TestCase):
         writer.close()
         self.assertEqual(self.accumulator().Scalars("train/loss")[0].step, 10)
 
+    def test_streaming_validation_includes_caption_and_image_text_modalities(self):
+        writer = create_tensorboard_writer(self.cfg, self.root, 0)
+        self.addCleanup(writer.close)
+        write_validation_scalars(writer, {
+            "step": 10, "loss": 1.0, "seconds": 2.0,
+            "domains": {"vqa": {"loss": .8, "loss_target_L": .4, "loss_target_V": .7,
+                                "rows_vqa_answer": 3, "loss_task_vqa_answer": .1,
+                                "rows_caption_joint": 2, "loss_task_caption_joint": .9,
+                                "rows_caption_t2i": 0, "loss_task_caption_t2i": 0.0}},
+        })
+        events = self.accumulator()
+        self.assertAlmostEqual(events.Scalars("validation/image_text/loss_V")[0].value, .7, places=6)
+        self.assertAlmostEqual(events.Scalars("validation/image_text/loss_task_caption_joint")[0].value, .9, places=6)
+        self.assertNotIn("validation/image_text/loss_task_caption_t2i", events.Tags()["scalars"])
+        self.assertNotIn("validation/vqa/loss", events.Tags()["scalars"])
+
     def test_resume_keeps_checkpoint_step_and_purges_abandoned_future(self):
         writer = create_tensorboard_writer(self.cfg, self.root, 0)
         write_training_scalars(writer, {"step": 10, "loss": 1.})

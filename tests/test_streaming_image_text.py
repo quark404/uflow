@@ -16,10 +16,11 @@ from juice.data.shard_catalog import collection_members, verify_member
 from juice.train.mixed_data import make_mixed_loader, prepare_mixed_window
 from juice.train.streaming_image_text import StreamingImageText, slot_members
 from juice.train.trajectory_data import collate_tasks, encode_prepared_trajectory_batch, prepare_trajectory_batch
-from juice.train.trainer import build_model
+from juice.train.trainer import build_model, train
 from juice.train.vla import vla_flow_loss
+from tests.helpers import trajectories as trajectory_fixtures
 from tests.helpers.lmdb_vqa import LMDBVQAFixture
-from tests.helpers.mixed_training import MixedDataTestCase
+from tests.helpers.mixed_training import MixedDataTestCase, cpu_training
 
 
 class StreamingImageTextTest(MixedDataTestCase):
@@ -89,6 +90,58 @@ class StreamingImageTextTest(MixedDataTestCase):
         self.assertGreater(counts["qa"], 260)
         self.assertLess(counts["qa"], 340)
 
+    def test_fixed_validation_excludes_entire_images_for_all_ranks_and_resume(self):
+        cfg = replace(self.cfg, validation_every=10, validation_vqa_samples=6)
+        first = self.stream(cfg, rank=0, world=2)
+        resumed = self.stream(cfg, rank=1, world=2, resume_key=100)
+        self.assertEqual(first.validation.selected, resumed.validation.selected)
+        self.assertEqual(first.held_images, resumed.held_images)
+        self.assertEqual(len(first.validation), 6)
+        self.assertEqual({record.dataset for record in first.validation.records}, {"qa", "caption"})
+        self.assertTrue(any(task.startswith("caption_") for _, _, task in first.validation.selected))
+        for rank, stream in enumerate((first, resumed)):
+            for name in stream.sources:
+                with ImageReader() as reader:
+                    records = stream.records(name, stream.sources[name], rank, 2, reader, random.Random(123))
+                    sampled = list(itertools.islice(records, 30))
+                self.assertFalse(any((str(record.image.directory.parent), record.metadata["index"])
+                                     in stream.held_images for record in sampled))
+
+    def test_streaming_validation_and_checkpoint_training(self):
+        paths = list(self.source["paths"])
+        for number in range(1, 4):
+            path = self.root / f"trajectory/train/task/chunk_{number:03}"
+            trajectory_fixtures.write_pack(path, identity=f"episode-{number + 1}")
+            paths.append(str(path))
+        source = {**self.source, "paths": paths, "episode_ids": [f"episode-{number}" for number in range(1, 5)],
+                  "max_episodes": 4}
+        trajectory_fixtures.write_config(self.path, source)
+        cfg = replace(self.cfg, validation_every=1, validation_vqa_samples=6,
+                      validation_trajectory_episodes=1, num_steps=2, num_workers=0,
+                      compile_model=False, log_every=1, save_checkpoints=True,
+                      ckpt_every=1, save_keep=2, output_dir=str(self.root))
+        with cpu_training(self.image_encoder, self.text_encoder):
+            train(cfg)
+        directory = self.root / cfg.run_name
+        records = [json.loads(line) for line in (directory / "validation.jsonl").read_text().splitlines()]
+        manifest = json.loads((directory / "validation_split.json").read_text())
+        self.assertEqual([record["step"] for record in records], [1, 2])
+        self.assertEqual(records[0]["domains"]["vqa"]["examples"], 6)
+        self.assertEqual(manifest["vqa_isolation"], "physical_image_within_configured_lmdb_directories")
+        for step in (1, 2):
+            checkpoint = torch.load(directory / "checkpoints" / f"checkpoint_{step:06}.pt",
+                                    map_location="cpu", weights_only=True)
+            self.assertEqual(checkpoint["step"], step)
+            self.assertEqual(checkpoint["validation_split_sha256"], manifest["split_sha256"])
+        checkpoint_path = directory / "checkpoints/checkpoint_000002.pt"
+        with cpu_training(self.image_encoder, self.text_encoder):
+            with self.assertRaisesRegex(ValueError, "validation split differs"):
+                train(replace(cfg, num_steps=3, validation_seed=123), resume=str(checkpoint_path))
+            train(replace(cfg, num_steps=3), resume=str(checkpoint_path))
+        resumed = torch.load(directory / "checkpoints/checkpoint_000003.pt", map_location="cpu", weights_only=True)
+        self.assertEqual(resumed["step"], 3)
+        self.assertEqual(resumed["validation_split_sha256"], manifest["split_sha256"])
+
     def test_collection_hash_and_lazy_member_validation(self):
         spec = dict(self.caption.spec, adapter="lmdb_caption")
         marker = self.caption.directory / "COMPLETED.json"
@@ -109,6 +162,24 @@ class StreamingImageTextTest(MixedDataTestCase):
         path.write_text(path.read_text() + " ")
         with self.assertRaisesRegex(ValueError, "SHA256"):
             collection_members(parent)
+
+    def test_bucket_members_reject_symlink_escape_on_first_use(self):
+        directory = Path("/horizon-bucket/robot_lab/images/train")
+        marker = {"images": 12, "questions": 24}
+        member = (directory, {}, 12, 24, None)
+        with mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda path: path), \
+                mock.patch("juice.data.shard_catalog.checked_sources",
+                           return_value=(directory, marker, [None])):
+            self.assertEqual(verify_member(member), directory)
+        for escaped in (directory, directory / "image/data.mdb"):
+            def resolve(path):
+                return Path("/jfs-public/escaped") if path == escaped else path
+
+            with mock.patch.object(Path, "resolve", autospec=True, side_effect=resolve), \
+                    mock.patch("juice.data.shard_catalog.checked_sources",
+                               return_value=(resolve(directory), marker, [None])):
+                with self.assertRaisesRegex(ValueError, "escapes its input bucket"):
+                    verify_member(member)
 
     def test_collection_family_can_contain_a_different_physical_source(self):
         spec = dict(self.caption.spec, adapter="lmdb_caption")

@@ -222,6 +222,15 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             tokenizer = preparation.checked(lambda: load_tokenizer(canvas=cfg.text_canvas))
             loader = make_mixed_loader(cfg, min(rank, world - 1), world, tokenizer,
                                        resume_key=start_step, preparation=preparation)
+            if payload is not None and loader.validation is not None:
+                def check_validation_split():
+                    saved = payload.get("validation_split_sha256")
+                    if saved is not None and saved != loader.validation.fingerprint:
+                        raise ValueError("checkpoint validation split differs from the current data")
+                    if cfg.mixed_streaming_image_text and saved is None:
+                        raise ValueError("streaming validation resume requires a checkpoint with its split fingerprint")
+
+                preparation.checked(check_validation_split)
         if training_world_size is not None:
             if not finish_mixed_preparation(loader, rank, world):
                 return
@@ -572,6 +581,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                 checkpoint_path = ckpt_dir / f"checkpoint_{done:06d}.pt"
                 print(json.dumps({"event": "checkpoint_start", "step": done, "path": str(checkpoint_path)}), flush=True)
                 payload = checkpoint_payload(cfg, raw_model, ema, ema_fast, opt, done)
+                if validation is not None:
+                    payload["validation_split_sha256"] = validation.fingerprint
                 save_checkpoint(payload, checkpoint_path)
                 prune_checkpoints(ckpt_dir, cfg.save_keep, cfg.ckpt_milestones)
                 print(json.dumps({"event": "checkpoint_saved", "step": done, "path": str(checkpoint_path),

@@ -96,7 +96,7 @@ class TaskRef:
 
 class TrajectoryTaskDataset(Dataset):
     def __init__(self, episodes, sources, rules, cameras, image_size=224, *, episode_validator=None, text_filter=None,
-                 preparation=None, _allow_empty=False):
+                 preparation=None, _allow_empty=False, _prepared_index=None):
         if type(image_size) is not int or image_size < 1:
             raise ValueError("image_size must be positive")
         if not rules or len({rule.name for rule in rules}) != len(rules):
@@ -116,6 +116,9 @@ class TrajectoryTaskDataset(Dataset):
         self.source_counts = Counter()
         self.adapters = {}
         self.pid = os.getpid()
+        if _prepared_index is not None:
+            self.__dict__.update(_prepared_index)
+            return
         if preparation is not None and (preparation.world > 1 or preparation.io_threads > 1):
             self._prepare_distributed(preparation, episode_validator, text_filter)
             if not self.ends:
@@ -372,7 +375,7 @@ class TrajectoryTaskDataset(Dataset):
                 "episodes_per_source": dict(self.source_counts),
                 "filtered_tasks": dict(self.filtered_counts),
                 "image_size": self.image_size, "cameras": self.cameras,
-                "generation": "rebuilt_in_memory_at_loader_construction_no_persisted_windows",
+                "generation": getattr(self, "_index_generation", "rebuilt_in_memory_at_loader_construction_no_persisted_windows"),
                 "media_validation": "lazy_decode_on_access_not_full_media_validation"}
 
     def language_signature(self):

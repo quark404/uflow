@@ -28,9 +28,21 @@ ABC入口在 `../dataset_info.json` 的 `datasets.abc130k`，扫描和证据在 
 
 ## 已覆盖来源
 
-**2026-11-03：ABC及本轮12源统一使用自有 `-labs/catalog/` 版本目录**。两个ABC source YAML共用新位置，ABC SQLite内容与11月1日版本一致：124,219,392字节、**106,165条train / 1,359条val**；旧位置保留。新12源目录也已全部完成并发布，路径和发布收据只维护在 `processing_info.json`。原始LMDB、图片、动作和WAM标注未复制、未修改；训练仍只取train，启动时重新过滤与构造任务。
+**2026-11-03：ABC及本轮12源统一使用自有 `-labs/catalog/` 版本目录**。两个ABC source YAML共用新位置，ABC SQLite内容与11月1日版本一致：124,219,392字节、**106,165条train / 1,359条val**；旧位置保留。新12源目录也已全部完成并发布，路径和发布收据只维护在 `processing_info.json`。原始LMDB、图片、动作和WAM标注未复制、未修改；训练仍只取train。ABC 可选择复用下述离线任务索引，其余来源仍按各自配置准备。
 
 bucket 文件只新增，不覆盖、不删除、不重命名。更新清单时在可写盘生成，再发布到新版本路径，不能对 bucket 路径运行 `prepare.py`；原报告内部的 JFS 路径只是生成记录。
+
+### ABC 轨迹任务索引
+
+轨迹任务索引记录已筛选的 episode、上下文及任务窗口引用，不复制图片或动作；训练仍按需读取源数据。它当前仅支持单个 catalog-backed ABC 来源，默认关闭。
+
+1. 在本地可写目录用 `torchrun --standalone --nnodes=1 --nproc_per_node=<准备进程数> -m scripts.train.prepare_trajectory_cache --config <训练配置.yaml> --cache-dir <本地目录>` 离线生成，使用与训练相同的代码、数据、tokenizer 和轨迹任务配置。
+2. 检查完成事件、episode 数和 SQLite 完整性，再以独占新建方式复制到自有 bucket 新目录，核对源和目标 SHA256；不要在 bucket 上生成临时文件、覆盖、删除或重命名。
+3. 训练配置指定 `trajectory_task_cache_dir` 后只读：加载时验证来源、标注、配置、tokenizer、实现和索引完整性。缺失或不匹配直接报错，不自动重建；来源或契约变更须离线生成新版本。加载时仍有校验成本，并非零初始化。
+
+分布式加载由准备组 rank0 直接从原 bucket 读取并完整校验任务索引，再通过 Gloo 内存广播给其他准备进程；不复制到本地目录，不修改 bucket 文件。读取失败或缓存不匹配会传播到整个准备组。来源及标注的原有校验不变；仅为本次两份经过回归的读取代码精确兼容旧指纹，未审批的源码变更仍使缓存失效。
+
+2026-11-06 全量 ABC train 索引已生成并发布到 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/trajectory_task_cache/abc130k_full_v0_20261106/`：106,165 条 episode，1,187,958,095 个候选任务窗口，SQLite 文件 SHA256 为 `d6b35ca328da5aea4191ff3324412fd5b3c8835e8e7004ea92c59182ff3c505e`。四卡 500 步任务 `bcloud-bj-zone1-105859bdc8d8` 已确认命中并正常结束；这是旧的逐 rank 索引读取版本，不代表新的协作读取或全量媒体已验收。协作读取对照及训练验收见 [5090 优化总结](../../training_submit/5090/optimization/README.md)。
 
 截至2026-10-28，12类reader、41项配置已接入；每项抽查2条train轨迹，共82条、43,631步、246张主图和328个四任务样本通过。**这是抽样读取，不是全量媒体/动作验收或联合训练就绪。** 额外LeRobot overlay、AgiBot历史副本和无确定路径的EgoSuite不在这41项配置内。
 

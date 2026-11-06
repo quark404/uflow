@@ -45,6 +45,19 @@ class VQAValidationDataset(Dataset):
         return {**self.__dict__, "reader": None}
 
 
+class ImageTextValidationDataset(VQAValidationDataset):
+    def __init__(self, selected, image_size):
+        super().__init__([record for record, _, _, _ in selected], image_size)
+        self.selected = [(directory, index, task) for _, directory, index, task in selected]
+
+    def __getitem__(self, index):
+        from juice.train.streaming_image_text import image_text_task
+
+        if self.reader is None:
+            self.reader = ImageReader()
+        return image_text_task(self.records[index], self.image_size, self.reader, self.selected[index][2])
+
+
 def split_vqa_holdout(records, cfg):
     count = cfg.validation_vqa_samples
     if len(records) <= count:
@@ -170,6 +183,13 @@ class HeldOutValidation:
             "windows": [{"episode_number": episode, "task": trajectory.dataset.rules[rule].name,
                          "anchor": anchors[0]} for episode, rule, anchors in trajectory.dataset.blocks],
         }
+        if isinstance(vqa, ImageTextValidationDataset):
+            self.manifest["vqa_isolation"] = "physical_image_within_configured_lmdb_directories"
+            self.manifest["vqa"] = [
+                {"source": record.dataset, "sample_id": record.source_id,
+                 "directory": directory, "image_index": index, "task": task}
+                for record, (directory, index, task) in zip(vqa.records, vqa.selected)
+            ]
         self.fingerprint = hashlib.sha256(json.dumps(self.manifest, sort_keys=True).encode()).hexdigest()
         self.summary = {key: value for key, value in self.manifest.items() if key not in ("vqa", "trajectory", "windows")}
         self.summary["split_sha256"] = self.fingerprint

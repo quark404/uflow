@@ -64,6 +64,7 @@ class TrainConfig(YamlConfig):
     data_profile_every: int = 0
     profile_image_io: bool = False
     trajectory_image_read_mode: str = "parallel"
+    trajectory_task_cache_dir: str | None = None
 
     # Objective (juice/train/loss.py)
     task_mixture: list[float] = field(default_factory=lambda: [0.556, 0.222, 0.222])  # joint, t2i, i2t
@@ -172,6 +173,11 @@ class TrainConfig(YamlConfig):
             raise ValueError("trajectory_image_read_mode must be parallel, serial or batched")
         if self.trajectory_image_read_mode != "parallel" and not self.mixed_training:
             raise ValueError("trajectory_image_read_mode experiments require mixed_training")
+        if self.trajectory_task_cache_dir is not None:
+            if (not isinstance(self.trajectory_task_cache_dir, str)
+                    or not Path(self.trajectory_task_cache_dir).is_absolute()
+                    or not self.trajectory_config):
+                raise ValueError("trajectory_task_cache_dir requires an absolute path and trajectory_config")
         if type(self.mixed_worker_tokenize) is not bool or (self.mixed_worker_tokenize and not self.mixed_training):
             raise ValueError("mixed_worker_tokenize requires boolean opt-in mixed_training")
         if type(self.mixed_non_blocking) is not bool or (self.mixed_non_blocking and not self.mixed_training):
@@ -185,8 +191,6 @@ class TrainConfig(YamlConfig):
         if self.mixed_copy_stream and not (self.mixed_pin_memory and self.mixed_non_blocking):
             raise ValueError("mixed_copy_stream requires mixed_pin_memory and mixed_non_blocking")
         if self.mixed_streaming_image_text:
-            if self.validation_every:
-                raise ValueError("streaming image-text validation is not yet supported")
             if self.vqa_compact_index or any(self.train_dataset_samples):
                 raise ValueError("streaming image-text requires unlimited sources without compact indexing")
             if any(self.vla_tasks.get(name, 0) <= 0 for name in

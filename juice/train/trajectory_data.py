@@ -6,6 +6,8 @@ import json
 import math
 import multiprocessing
 import random
+import sqlite3
+import time
 from pathlib import Path
 
 import numpy as np
@@ -235,7 +237,7 @@ class _TaskSlotSampler:
 
 
 class TrajectoryStream(IterableDataset):
-    def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None):
+    def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None, *, build_task_cache=False):
         if not 0 <= rank < world:
             raise ValueError("invalid trajectory distributed rank")
         def validate_sources():
@@ -266,16 +268,70 @@ class TrajectoryStream(IterableDataset):
             return "text_canvas" if len(tokens) > cfg.text_canvas else None
 
         def factory(episodes, sources, rules, cameras, image_size):
-            dataset = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size,
-                                            episode_validator=lambda episode: validate_episode(episode, cfg, sources, layouts),
-                                            text_filter=text_filter if tokenizer is not None else None,
-                                            preparation=preparation)
+            cache_path = cache_key = None
+            cache_preparation = preparation
+            if getattr(cfg, "trajectory_task_cache_dir", None) is not None:
+                from juice.data.preparation import DataPreparation
+                from juice.data.trajectories.catalog import writable_output
+                from juice.data.trajectories.task_cache import read_index, snapshot_key, write_index
+                from juice.data.trajectory_cache_io import read_once
+
+                cache_preparation = preparation or DataPreparation()
+                started = time.monotonic()
+                cache_key = snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
+                                         cache_preparation)
+                cache_path = Path(cfg.trajectory_task_cache_dir) / f"abc-tasks-{cache_key}.sqlite"
+
+                def load_cache():
+                    if not cache_path.is_file():
+                        return None, "missing"
+                    try:
+                        return read_index(cache_path, cache_key, episodes, rules), None
+                    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError,
+                            OverflowError, AttributeError) as error:
+                        return None, f"{type(error).__name__}: {error}"
+
+                cached, reason = read_once(cache_preparation, load_cache)
+                reasons = list(cache_preparation.exchange(reason))
+                if all(value is None for value in reasons):
+                    dataset = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size,
+                                                    _prepared_index=cached)
+                    dataset._index_generation = "loaded_persisted_task_index"
+                    if cache_preparation.rank == 0:
+                        print(json.dumps({"event": "trajectory_task_cache", "status": "hit",
+                                          "seconds": time.monotonic() - started, "path": str(cache_path)}), flush=True)
+                    return dataset
+                if not build_task_cache:
+                    raise RuntimeError(f"trajectory task cache missing or invalid: {cache_path}; "
+                                       f"reasons: {sorted(set(value for value in reasons if value))}; "
+                                       "prepare it offline before training")
+                cache_preparation.checked(lambda: writable_output(cache_path) if cache_preparation.rank == 0 else None)
+                if cache_preparation.rank == 0:
+                    print(json.dumps({"event": "trajectory_task_cache", "status": "miss",
+                                      "reasons": sorted(set(value for value in reasons if value)),
+                                      "seconds": time.monotonic() - started}), flush=True)
+                cached = None
+            dataset = TrajectoryTaskDataset(
+                episodes, sources, rules, cameras, image_size,
+                episode_validator=lambda episode: validate_episode(episode, cfg, sources, layouts),
+                text_filter=text_filter if tokenizer is not None else None, preparation=preparation)
             if preparation is not None:
                 all_layouts = list(preparation.exchange(layouts))
                 for peer in all_layouts:
                     for name, layout in peer.items():
                         if layouts.setdefault(name, layout) != layout:
                             raise ValueError("native action layouts/semantics differ across preparation ranks")
+            if cache_path is not None:
+                cache_preparation.checked(lambda: validate_dataset(dataset, cfg, check_episodes=False))
+                current = snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
+                                       cache_preparation)
+                if current != cache_key:
+                    raise ValueError("trajectory source changed during task preparation; refusing to publish cache")
+                cache_preparation.checked(
+                    lambda: write_index(cache_path, cache_key, dataset) if cache_preparation.rank == 0 else None)
+                if cache_preparation.rank == 0:
+                    print(json.dumps({"event": "trajectory_task_cache", "status": "written",
+                                      "seconds": time.monotonic() - started, "path": str(cache_path)}), flush=True)
             return dataset
 
         options = {"preparation": preparation} if preparation is not None else {}

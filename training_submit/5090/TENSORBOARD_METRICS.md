@@ -1,5 +1,7 @@
 # 5090 混合训练 TensorBoard 指标
 
+V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validation/image_text/loss_V`、`validation/image_text/loss_L` 和各实际出现的 `validation/image_text/loss_task_*`；它们包括 VQA 与 caption，不等同于下方旧版的 `validation/vqa/loss`。轨迹标签保持不变。
+
 本文按当前代码和 `training_submit/5090/configs/mixed_1b_4gpu_20k.yaml` 整理，说明精简后保留的曲线。
 
 ## 查看前先了解

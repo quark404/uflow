@@ -100,6 +100,16 @@ def write_validation_scalars(writer, record):
         },
     }
     for domain, metrics in record["domains"].items():
+        if domain == "vqa" and any(metrics.get(f"rows_{task}", 0) for task in
+                                    ("caption_joint", "caption_t2i", "caption_i2t")):
+            fields["vqa"] = {
+                "loss": "validation/image_text/loss",
+                "loss_target_L": "validation/image_text/loss_L",
+                "loss_target_V": "validation/image_text/loss_V",
+                **{f"loss_task_{task}": f"validation/image_text/loss_task_{task}"
+                   for task in ("vqa_answer", "caption_joint", "caption_t2i", "caption_i2t")
+                   if metrics.get(f"rows_{task}", 0)},
+            }
         for name, tag in fields.get(domain, {}).items():
             value = metrics.get(name)
             if type(value) in (float, int):

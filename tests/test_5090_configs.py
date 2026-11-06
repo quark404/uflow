@@ -16,20 +16,21 @@ RECIPES = {"mixed_338m_smoke.yaml": 338012064, "mixed_1b_smoke.yaml": 998724256}
 
 
 class RTX5090ConfigTests(unittest.TestCase):
-    def test_cluster_recipes_match_measured_o05cl_except_run_schedule(self):
+    def test_legacy_cluster_recipes_share_optimization_settings(self):
         directory = ROOT / "training_submit/5090/configs"
-        baseline = TrainConfig.from_yaml(directory / "performance/o05cl.yaml").to_dict()
-        common = {"run_name", "profile_steps", "batch_size", "num_steps", "log_every",
-                  "save_checkpoints", "checkpoint_reserve_seconds", "learning_rate", "warmup_steps"}
-        differences = {
-            "mixed_1b_4gpu_20k.yaml": common | {"ckpt_milestones"},
-            "mixed_1b_48gpu_40k.yaml": common | {"tensorboard", "tensorboard_dir", "ckpt_every",
-                                                "save_keep", "validation_every", "validation_seed"},
-        }
-        for filename, allowed in differences.items():
+        baseline = TrainConfig.from_yaml(directory / "mixed_1b_4gpu_20k.yaml")
+        for filename in ("mixed_1b_4gpu_20k.yaml", "mixed_1b_48gpu_40k.yaml"):
             with self.subTest(recipe=filename):
-                current = TrainConfig.from_yaml(directory / filename).to_dict()
-                self.assertEqual({key for key in baseline if baseline[key] != current[key]}, allowed)
+                config = TrainConfig.from_yaml(directory / filename)
+                self.assertTrue(config.compile_model)
+                self.assertTrue(config.mixed_worker_tokenize)
+                self.assertTrue(config.mixed_merge_text)
+                self.assertEqual((config.num_workers, config.prefetch), (4, 4))
+        current = TrainConfig.from_yaml(directory / "mixed_1b_48gpu_40k.yaml").to_dict()
+        baseline = baseline.to_dict()
+        self.assertEqual({key for key in baseline if baseline[key] != current[key]},
+                         {"run_name", "batch_size", "num_steps", "tensorboard", "tensorboard_dir",
+                          "ckpt_every", "ckpt_milestones", "save_keep", "validation_every", "validation_seed"})
 
     def test_formal_recipes_match_pretraining_learning_rate_schedule(self):
         for filename in ("mixed_1b_4gpu_20k.yaml", "mixed_1b_48gpu_40k.yaml"):

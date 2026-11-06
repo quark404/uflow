@@ -1,6 +1,8 @@
 """Bounded, per-worker streams over immutable image-text LMDB shards."""
 
 from collections import Counter
+from bisect import bisect_right
+from itertools import accumulate
 import json
 import random
 
@@ -49,6 +51,52 @@ def shuffled_records(records, capacity, rng):
     yield from buffer
 
 
+def image_text_task(record, image_size, reader, task):
+    if task == "vqa_answer":
+        return read_vqa_task(record, image_size, reader)
+    with reader.read(record.image) as image:
+        pixels = torch.from_numpy(np.array(
+            image.convert("RGB").resize((image_size, image_size), Image.Resampling.BICUBIC),
+            copy=True)).permute(2, 0, 1)[None]
+    target = {"language_plan": record.caption}
+    if task != "caption_i2t":
+        target["future_vision"] = pixels
+    return {"task": task, "source": record.dataset, "sample_id": record.source_id,
+            "condition": {"vision": pixels, "instruction": ""},
+            "target": target, "action_fields": ()}
+
+
+def select_holdout(name, members, count, tokenizer, cfg):
+    if not count:
+        return []
+    ends = list(accumulate(member[2] for member in members))
+    if ends[-1] <= count:
+        raise ValueError(f"{name}: not enough images for image-text validation and training")
+    seed = cfg.seed if cfg.validation_seed is None else cfg.validation_seed
+    rng = random.Random(f"{seed}:{name}")
+    candidates = rng.sample(range(ends[-1]), min(ends[-1], max(1000, count * 100)))
+    selected, verified = [], set()
+    with ImageReader(max_open=64) as reader:
+        for candidate in candidates:
+            position = bisect_right(ends, candidate)
+            member = members[position]
+            directory, spec, _, _, _ = member
+            index = candidate - (ends[position - 1] if position else 0)
+            if directory not in verified:
+                verify_member(member)
+                verified.add(directory)
+            records = episode_records(name, spec, directory, reader, index, tokenizer, cfg,
+                                      Counter(), allow_mixed_caption=True)
+            if records:
+                record = rng.choice(records)
+                task = (rng.choices(CAPTION_TASKS, weights=cfg.task_mixture, k=1)[0]
+                        if record.metadata.get("sample_kind") == "caption" else "vqa_answer")
+                selected.append((record, str(directory), index, task))
+                if len(selected) == count:
+                    return selected
+    raise ValueError(f"{name}: unable to find {count} eligible image-text validation samples")
+
+
 class StreamingImageText(IterableDataset):
     def __init__(self, cfg, rank, world, tokenizer, resume_key=0, preparation=None):
         if not 0 <= rank < world or tokenizer is None:
@@ -69,6 +117,24 @@ class StreamingImageText(IterableDataset):
 
         self.sources = preparation.checked(load) if preparation is not None else load()
         self.weights = cfg.vqa_source_weights or [1.] * len(self.sources)
+        self.validation = None
+        self.held_images = set()
+        if cfg.validation_every:
+            from juice.train.validation import ImageTextValidationDataset
+
+            names = list(self.sources)
+            counts = [cfg.validation_vqa_samples // len(names) + (index < cfg.validation_vqa_samples % len(names))
+                      for index in range(len(names))]
+            jobs = list(zip(names, counts))
+
+            def select(job):
+                name, count = job
+                return select_holdout(name, self.sources[name], count, tokenizer, cfg)
+
+            selected = ([entry for _, entries in preparation.map(select, jobs) for entry in entries]
+                        if preparation is not None else [entry for job in jobs for entry in select(job)])
+            self.held_images = {(directory, index) for _, directory, index, _ in selected}
+            self.validation = ImageTextValidationDataset(selected, cfg.image_size)
         summary = [{"dataset": name, "physical_shards": len(members),
                     "candidate_images": sum(member[2] for member in members),
                     "candidate_pairs": sum(member[3] for member in members)}
@@ -94,6 +160,8 @@ class StreamingImageText(IterableDataset):
                         verify_member(member)
                         verified.add(directory)
                     for index in range(part, images, parts):
+                        if (str(directory), index) in self.held_images:
+                            continue
                         stats = Counter()
                         yield from episode_records(name, spec, directory, reader, index, self.tokenizer,
                                                    self.cfg, stats, allow_mixed_caption=True)
@@ -116,17 +184,6 @@ class StreamingImageText(IterableDataset):
             while True:
                 name = rng.choices(names, weights=self.weights, k=1)[0]
                 record = next(streams[name])
-                if record.metadata.get("sample_kind") == "caption":
-                    task = rng.choices(CAPTION_TASKS, weights=self.cfg.task_mixture, k=1)[0]
-                    with reader.read(record.image) as image:
-                        pixels = torch.from_numpy(np.array(
-                            image.convert("RGB").resize((self.cfg.image_size, self.cfg.image_size),
-                                                        Image.Resampling.BICUBIC), copy=True)).permute(2, 0, 1)[None]
-                    target = {"language_plan": record.caption}
-                    if task != "caption_i2t":
-                        target["future_vision"] = pixels
-                    yield {"task": task, "source": name, "sample_id": record.source_id,
-                           "condition": {"vision": pixels, "instruction": ""},
-                           "target": target, "action_fields": ()}
-                else:
-                    yield read_vqa_task(record, self.cfg.image_size, reader)
+                task = (rng.choices(CAPTION_TASKS, weights=self.cfg.task_mixture, k=1)[0]
+                        if record.metadata.get("sample_kind") == "caption" else "vqa_answer")
+                yield image_text_task(record, self.cfg.image_size, reader, task)

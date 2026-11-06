@@ -1,0 +1,25 @@
+version: 1
+image_size: 224
+cameras: [top]
+sources:
+  - name: abc130k_va_5090_debug
+    adapter: abc130k_lmdb
+    split: train
+    paths:
+      - /horizon-bucket/robot_lab2/datasets/all_data/abc_130k/lmdb/train/roll_the_towels/chunk_000
+    episode_ids:
+      - roll_the_towels_episode_0d61971e-36aa-414e-801b-470b80e14efe
+    max_episodes: 1
+    annotations:
+      format: abc130k_wam_v2
+      language: en
+      root: /horizon-bucket/robot_lab/users/tingyang.xiao/wam_annotation/abc_130k
+      on_error: raise
+    normalization:
+      mode: hwm_affine
+      profile: abc130k_hwm_min_max
+tasks:
+  - {name: action_policy, horizon: 16, anchor_stride: 1, tail: drop}
+  - {name: goal_prediction, anchor_stride: 1, require_success: false}
+  - {name: world_model, horizon: 16, anchor_stride: 1, tail: drop}
+  - {name: joint_va, horizon: 16, anchor_stride: 1, tail: drop}

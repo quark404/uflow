@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ! "${JUICE_RUN_NAME:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
+  echo 'A unique JUICE_RUN_NAME is required.' >&2
+  exit 2
+fi
+if [[ ! -d /job_data ]] || ! mountpoint -q /horizon-bucket/robot_lab || ! mountpoint -q /horizon-bucket/robot_lab2; then
+  echo 'Training requires platform /job_data and both input bucket mounts.' >&2
+  exit 2
+fi
+output_root=/job_data/juice_train
+platform_root=$(readlink -f /job_data)
+for forbidden_root in /horizon-bucket /jfs-public; do
+  forbidden_root=$(readlink -m "$forbidden_root")
+  case "$platform_root" in
+    "$forbidden_root"|"$forbidden_root"/*)
+      echo "Platform /job_data must not resolve to JFS or bucket storage: $platform_root" >&2
+      exit 2
+      ;;
+  esac
+done
+resolved_output=$(readlink -m "$output_root/$JUICE_RUN_NAME")
+if [[ "$resolved_output" != "$platform_root/juice_train/$JUICE_RUN_NAME" ]]; then
+  echo "The job_data output must not be redirected below the platform root: $resolved_output" >&2
+  exit 2
+fi
+mkdir -p "$output_root/$JUICE_RUN_NAME"
+printf 'Job output: %s -> %s\n' "$output_root/$JUICE_RUN_NAME" "$resolved_output"
+export HOME="/tmp/juice-$JUICE_RUN_NAME"
+export TMPDIR="$HOME/tmp"
+export HF_HOME="$HOME/huggingface"
+export XDG_CACHE_HOME="$HOME/cache"
+export TORCH_HOME="$HOME/torch"
+export TRITON_CACHE_DIR="$HOME/triton"
+export CUDA_CACHE_PATH="$HOME/cuda"
+export HF_HUB_CACHE="$HF_HOME/hub"
+export HF_ASSETS_CACHE="$HF_HOME/assets"
+export HF_DATASETS_CACHE="$HF_HOME/datasets"
+export TRANSFORMERS_CACHE="$HF_HUB_CACHE"
+export TORCHINDUCTOR_CACHE_DIR="$HOME/torchinductor"
+mkdir -p "$HOME" "$TMPDIR" "$HF_HOME" "$XDG_CACHE_HOME" "$TORCH_HOME" "$TRITON_CACHE_DIR" "$CUDA_CACHE_PATH" "$HF_HUB_CACHE" "$HF_ASSETS_CACHE" "$HF_DATASETS_CACHE" "$TORCHINDUCTOR_CACHE_DIR"
+exec > >(tee "$output_root/$JUICE_RUN_NAME/node_${MACHINE_RANK:-0}.console.log") 2>&1

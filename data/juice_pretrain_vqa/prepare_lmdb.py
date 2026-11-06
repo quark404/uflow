@@ -21,7 +21,7 @@ import tempfile
 
 from PIL import Image
 
-from juice.data.adapters.cambrian_vqa import IMAGE_TAG, PROBE_HASHES, SHORT_CUE, normalized_row
+from juice.data.adapters.cambrian_vqa import IMAGE_TAG, SHORT_CUE, normalized_row
 from juice.data.adapters.lmdb_vqa import COMPONENTS, checked_source, read_episode
 from juice.data.lmdb_reader import ImageReader
 from juice.data.lmdb_writer import Writer
@@ -109,7 +109,7 @@ def identity(root, probes):
     annotation = next(item for item in manifest["files"] if item["filename"] == "jsons/Cambrian7M.jsonl")
     if (root / annotation["filename"]).stat().st_size != annotation["bytes"]:
         raise ValueError("annotation size differs from the pinned manifest")
-    payload = {"version": VERSION, "manifest": manifest, "probe_sha256": digest_file(probes),
+    payload = {"version": VERSION, "manifest": manifest, "probe_sha256": digest_file(probes) if probes else None,
                "caption_prompts": sorted(CAPTION_PROMPTS), "caption_ocr_prefix": CAPTION_OCR_PREFIX,
                "caption_style_prefixes": CAPTION_STYLE_PREFIXES}
     signature = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -125,7 +125,7 @@ def database(path, readonly=False):
     return connection
 
 
-def prepare(root, output, probes, scratch=None):
+def prepare(root, output, probes=None, scratch=None):
     manifest, annotation, signature = identity(root, probes)
     marker = output / "annotations/COMPLETED.json"
     if marker.exists():
@@ -144,7 +144,7 @@ def prepare(root, output, probes, scratch=None):
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
     write_json(staging / "OWNER.json", {"signature": signature})
-    excluded = set(probes.read_text().splitlines())
+    excluded = set(probes.read_text().splitlines()) if probes else set()
     matched_probes = set()
     counts, prefixes = Counter(), Counter()
     digest = hashlib.sha256()
@@ -457,7 +457,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--probes", type=Path, default=PROBE_HASHES)
+    parser.add_argument("--probes", type=Path, help="optional explicit exclusion policy; no default probe holdout")
     parser.add_argument("--sources", nargs="+")
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--prepare-only", action="store_true")

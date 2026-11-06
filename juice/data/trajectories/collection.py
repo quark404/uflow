@@ -94,19 +94,27 @@ def collection_sources(config_path, selected_sources=None):
             options["instruction_paths"] = instruction_paths
             options["instruction_fingerprints"] = [instruction_stamp(directory) for directory in instruction_paths]
         override = config.get("overrides", {}).get(name, {})
-        if set(override) - {"camera", "normalization", "annotations", "index_length_policy"}:
-            raise ValueError("only camera, normalization, annotations and index_length_policy may be overridden; paths/splits live in the inventory")
+        if set(override) - {"camera", "normalization", "annotations", "index_length_policy", "identity_policy", "action_conversion", "episode_manifest"}:
+            raise ValueError("unsupported source override; paths/splits live in the inventory")
         if "camera" in override:
             options["camera"] = override["camera"]
         if "index_length_policy" in override:
             if override["index_length_policy"] not in ("strict", "actual_records"):
                 raise ValueError("index_length_policy must be strict or actual_records")
             options["index_length_policy"] = override["index_length_policy"]
+        if "identity_policy" in override:
+            if override["identity_policy"] not in ("uuid", "pack_uuid"):
+                raise ValueError("identity_policy must be uuid or pack_uuid")
+            options["identity_policy"] = override["identity_policy"]
         source = {"version": 1, "name": name, "adapter": "hwm_lmdb", "options": options,
                   "primary_camera": "top", "splits": splits, "catalog": str(root / name / "catalog.sqlite"),
                   "normalization": override.get("normalization", config.get("normalization", {"mode": "deferred"}))}
         if "annotations" in override:
             source["annotations"] = override["annotations"]
+        if "action_conversion" in override:
+            source["action_conversion"] = override["action_conversion"]
+        if "episode_manifest" in override:
+            source["episode_manifest"] = override["episode_manifest"]
         sources.append(load_source_config(source))
     return config, sources, hashlib.sha256(payload).hexdigest()
 
@@ -152,6 +160,9 @@ class CollectionEpisodes(Sequence):
         self.skipped_splits = [source["name"] for source in sources if split not in source["splits"]]
         self.duplicate_alias_rows = 0
         selected = [source for source in sources if split in source["splits"]]
+        if (max_episodes is not None or max_episodes_per_source is not None) and any(
+                source.get("episode_manifest") is not None for source in selected):
+            raise ValueError("manifest-pinned episode selection cannot be truncated")
         try:
             for source in selected:
                 self.datasets.append(CatalogEpisodes(source, split, cache_episodes=cache_episodes))
@@ -165,9 +176,10 @@ class CollectionEpisodes(Sequence):
             total = 0
             for dataset in self.datasets:
                 drop = set()
+                eligible_ids = set(dataset.ids.tolist()) if dataset.config.get("episode_manifest") else None
                 with closing(connect_readonly(dataset.config["catalog"])) as connection:
                     for row in connection.execute("SELECT id,pack,uuid FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key", (split,)):
-                        if row["pack"] not in shared:
+                        if (eligible_ids is not None and row["id"] not in eligible_ids) or row["pack"] not in shared:
                             continue
                         identity = (row["pack"], row["uuid"])
                         if identity in seen:
@@ -235,9 +247,9 @@ class CollectionEpisodes(Sequence):
         dataset, local = self.locate(index)
         return dataset[local]
 
-    def read_window(self, index, action_steps):
+    def read_window(self, index, action_steps, *, anchor=None):
         dataset, local = self.locate(index)
-        return dataset.read_window(local, action_steps)
+        return dataset.read_window(local, action_steps, anchor=anchor)
 
     def read_many(self, indices, *, workers=1, readahead=True):
         result = []
@@ -255,6 +267,10 @@ class CollectionEpisodes(Sequence):
     def read_images(self, index, steps, camera=None):
         dataset, local = self.locate(index)
         return dataset.read_images(local, steps, camera)
+
+    def set_image_read_mode(self, mode):
+        for dataset in self.datasets:
+            dataset.set_image_read_mode(mode)
 
     def close(self):
         for dataset in self.datasets:

@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import sqlite3
 import tarfile
 import tempfile
 import unittest
@@ -12,7 +11,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from data.image_text_lmdb.cambrian10m import ArchiveParts, REVISION, apply_protected_images, build_package, connection, index_annotations
+from data.image_text_lmdb.cambrian10m import ArchiveParts, REVISION, build_package, connection, index_annotations
 from juice.data.lmdb_reader import ImageReader
 
 
@@ -87,7 +86,10 @@ class Cambrian10MTest(unittest.TestCase):
             annotation.write_bytes(payload)
             inventory = root / "inventory.json"
             inventory.write_text(json.dumps({
-                "derived_collections": {"cambrian_lmdb_v1": {"raw_root": str(original)}},
+                "derived_collections": {
+                    "cambrian_lmdb_v1": {"raw_root": str(original)},
+                    "cambrian10m_image_count_v1": {"probe_image_policy": {"path": "/missing/retired-policy"}},
+                },
                 "raw_collections": {"cambrian_media_expansion": {"root": str(root / "extra")}},
                 "datasets": {"native": {"adapter": "lmdb_vqa", "source": "cambrian_scienceqa", "split": "train"}}}))
             repository_path = root / "repository.json"
@@ -96,6 +98,10 @@ class Cambrian10MTest(unittest.TestCase):
                     patch("data.image_text_lmdb.cambrian10m.NEW_MEDIA_ROOT", root / "new"), \
                     patch("data.image_text_lmdb.cambrian10m.ANNOTATION_SHA256", hashlib.sha256(payload).hexdigest()):
                 index_annotations(annotation, root / "work")
+                database = connection(root / "work/annotations.sqlite")
+                database.execute("UPDATE groups SET heldout=1")
+                database.commit()
+                database.close()
                 report = build_package(root / "work", root / "package", inventory, repository_path,
                                        metadata_scratch=root)
             self.assertEqual(sum(part["questions"] for part in report["partitions"]), 2)
@@ -133,24 +139,6 @@ class Cambrian10MTest(unittest.TestCase):
                 with ArchiveParts(parts) as stream:
                     with self.assertRaisesRegex(ValueError, "SHA256"):
                         stream.read()
-
-    def test_curated_probe_images_remain_protected_without_an_exact_dialogue_hash(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            database = sqlite3.connect(root / "conversion.sqlite")
-            try:
-                database.execute("CREATE TABLE groups(asset TEXT PRIMARY KEY, heldout INTEGER)")
-                path = "dvqa/images/probe.png"
-                asset = hashlib.sha256(json.dumps([path], ensure_ascii=False).encode()).hexdigest()
-                database.execute("INSERT INTO groups VALUES (?,0)", (asset,))
-                database.commit()
-                report = apply_protected_images(database, [path])
-                self.assertEqual(report["newly_protected"], 1)
-                self.assertEqual(database.execute("SELECT heldout FROM groups").fetchone()[0], 1)
-                self.assertEqual(apply_protected_images(database, [path])["already_protected"], 1)
-            finally:
-                database.close()
-
 
 if __name__ == "__main__":
     unittest.main()

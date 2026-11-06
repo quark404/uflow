@@ -7,8 +7,7 @@ convert_scienceqa_mcq.py.
 Pass 1 (cheap filters, file order):
   * keep the rows whose image path starts with one of --sources ("gqa/...", "coco/...");
     with --source-file-prefix, also the jsonl field `source` must start with that prefix;
-  * drop the 1,024 lines of the held-out probe (sha1 of the raw line, see
-    cambrian7m_mmu_valprobe1024.linehash);
+  * optionally exclude raw-line SHA1 hashes supplied via --exclude-linehash;
   * coco rows: --coco-val-mode exclude (default) drops the rows whose 12-digit image id is
     a COCO val2014 or val2017 image; only keeps exactly those rows; keep does not filter;
   * split each conversation into (human, gpt) pairs. The question loses the <image> tag.
@@ -46,7 +45,6 @@ from scripts.data.common import (CANVAS, SHORT_ANSWER_CUE, SHUFFLE_SEED, answer_
                                  load_t5_tokenizer, parse_shard, truncate_at_sentence, write_summary)
 from scripts.data.shards import ShardWriter
 
-DEFAULT_LINEHASH = Path(__file__).with_name("cambrian7m_mmu_valprobe1024.linehash")
 IMG_TAG = re.compile(r"<image>\s*", flags=re.IGNORECASE)
 CUE = re.compile(r"\s*Answer the question using a single word or phrase\.\s*$", flags=re.IGNORECASE)
 COCO_ID = re.compile(r"(\d{12})\.[a-zA-Z]+$")
@@ -143,7 +141,7 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", required=True, help="Cambrian-10M folder (jsons/, images/)")
     ap.add_argument("--jsonl", default="jsons/cambrian7m_mmu.jsonl", help="relative to --root")
-    ap.add_argument("--exclude-linehash", default=str(DEFAULT_LINEHASH), help="'' = exclude nothing")
+    ap.add_argument("--exclude-linehash", default="", help="optional raw-line SHA1 list; default excludes nothing")
     ap.add_argument("--sources", required=True, help="comma list of image folders, e.g. gqa,coco")
     ap.add_argument("--source-file-prefix", default="")
     ap.add_argument("--coco-val-mode", choices=["exclude", "only", "keep"], default="exclude")

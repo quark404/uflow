@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "checked_at": "2026-11-05",
+  "purpose": "robotwin2_arm_family_audit_only_not_training_selection",
+  "hwm_snapshot": {
+    "root": "/home/users/yaoting.huang-labs/hwm-main",
+    "archive": "/home/users/yaoting.huang-labs/hwm-main.zip",
+    "archive_sha256": "0b7fac93ae4a6b22338253b25d28cd86615fbb476811630a3b80352734392eaa",
+    "archive_comment_commit": "459c913e56b9725385f090752d388dc295925a01",
+    "git_commit_independently_verified": false,
+    "specs": "starVLA/config/dataset_specs.py",
+    "specs_sha256": "1361be10c72b5dae7e0d7c48964bdeaf92a7a4d16269cb57aa15fd841b3cba65",
+    "shared_source_count": 49,
+    "robot_settings": "starVLA/config/holobrain_data_configs"
+  },
+  "legacy_inventory": {
+    "path": "../trajectory_sources.json",
+    "sha256": "c67fbdf455f247bb98614682e67deb7a7ccab9def512ecfbaafd7d0ebe92f147",
+    "source_count": 41,
+    "modified": false
+  },
+  "catalog_roots": {
+    "published": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba",
+    "legacy_jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1"
+  },
+  "media_root": "/horizon-bucket/robot_lab2/datasets/all_data",
+  "count_method": "Read existing catalog.json and read-only SQLite COUNT/SUM over split=train,status=ready; compare the two. No raw media/actions read, no full source rescan, no new catalog prepared.",
+  "count_limits": [
+    "Complete catalog counts are eligible metadata rows, not model-filtered training examples.",
+    "Per-source counts are before cross-source alias deduplication unless a group explicitly says otherwise.",
+    "Path-plus-UUID alias deduplication is not cross-path content deduplication.",
+    "No full media hashes, robot geometry, camera calibration or GPU training validated in this audit.",
+    "A shared vendor, ALOHA label, action dimension or robot family does not establish identical hardware.",
+    "New source directory counts are configured candidate roots, not episode counts."
+  ],
+  "direct_robotwin2": {
+    "robotwin2_0": {"setting_type": "aloha_v2", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 29340, "retained_steps": 6750494, "task_names": 50, "arm_evidence": "config_robotwin_dataset.py:83; robotwin/aloha/arx5_description_isaac.pruned.urdf", "configured_media_source": "../trajectory_sources.json:sources.robotwin2_0.path_patterns", "resolved_media_root": "/horizon-bucket/robot_lab2/users/xuewu.lin/robotwin2.0", "clean_train_episodes": 4474, "randomized_train_episodes": 24866},
+    "robotwin2_0_piper": {"setting_type": "piper", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 13329, "retained_steps": 1913920, "task_names": 27, "arm_evidence": "config_robotwin_dataset.py:329; robotwin/piper/robotwin2_dual_arm_piper.pruned.urdf", "media_paths": ["robotwin2.0/aloha_piper_27tasks_clean_200", "robotwin2.0/aloha_piper_27tasks_noise_300"], "resolved_media_root": "/horizon-bucket/robot_lab2/users/tianwei.lin/data/robotwin2/data", "clean_train_episodes": 5333, "noise_train_episodes": 7996},
+    "robotwin2_0_ur5_wsg": {"setting_type": "ur5_wsg", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 2032, "retained_steps": 301619, "task_names": 47, "arm_evidence": "config_robotwin_dataset.py:160; robotwin/ur5_wsg/robotwin2_dual_arm_ur5_wsg.pruned.urdf", "media_paths": ["robotwin2.0/ur5_wsg_demo_clean"]},
+    "robotwin2_0_arx_x5a": {"setting_type": "arx_x5a", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 2306, "retained_steps": 367460, "task_names": 49, "arm_evidence": "config_robotwin_dataset.py:215; robotwin/arx_x5a/robotwin2_dual_arm_arx_x5a.pruned.urdf", "media_paths": ["robotwin2.0/arx-x5_demo_clean"]},
+    "robotwin2_0_franka_panda": {"setting_type": "franka_panda", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 2269, "retained_steps": 335408, "task_names": 48, "arm_evidence": "config_robotwin_dataset.py:270; robotwin/franka_panda/robotwin2_dual_arm_panda.pruned.urdf", "media_paths": ["robotwin2.0/franka-panda_demo_clean"]}
+  },
+  "direct_counts": {
+    "currently_selected_aloha_and_piper": 42669,
+    "all_five_robot_variants": 49276,
+    "semantics": "Sum of per-source eligible train records across separate configured pack roots; not one robot type, no cross-path content deduplication."
+  },
+  "related_existing_sources": {
+    "robotwin1_0": {"relation": "same_aloha_urdf_reference_different_version_and_gripper_normalization", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 1700, "retained_steps": 545543, "task_names": 17},
+    "challenge": {"relation": "piper_old_variant", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 1588, "retained_steps": 1626905, "task_names": 5},
+    "challenge_finetune": {"relation": "piper_family_candidate", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 100, "retained_steps": 78313, "task_names": 5},
+    "challenge_self_collect": {"relation": "piper_family_candidate", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 149, "retained_steps": 104591, "task_names": 2},
+    "horizon_grasp_anything": {"relation": "piper_family_candidate_overlaps_beijing_and_piper_x", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 5839, "retained_steps": 5198408, "task_names": 1},
+    "horizon_beijing": {"relation": "piper_family_candidate", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 69568, "retained_steps": 25507215, "task_names": 37},
+    "horizon_beijing_piper_x": {"relation": "piper_x_variant_not_identical_piper", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 22929, "retained_steps": 4385072, "task_names": 13},
+    "horizon_shanghai": {"relation": "piper_family_candidate", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 9944, "retained_steps": 3929128, "task_names": 8},
+    "horizon_shanghai_fold_clothes": {"relation": "piper_family_candidate", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 23967, "retained_steps": 15462612, "task_names": 2},
+    "agilex": {"relation": "piper_family_candidate_unresolved_gripper_semantics", "catalog_root": "published", "catalog_status": "complete", "train_episodes": 15193, "retained_steps": 13299950, "task_names": 15},
+    "table30v2_aloha": {"relation": "piper_urdf_despite_aloha_name", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 10554, "retained_steps": 10154810, "task_names": 10},
+    "interna1_agile_split_aloha": {"relation": "split_aloha_with_piper_different_mount", "catalog_root": "legacy_jfs", "catalog_status": "complete_with_pack_failures", "train_episodes": null, "observed_partial_train_episodes": 66096, "observed_partial_retained_steps": 46535455, "train_load_ready": false},
+    "table30v2_ur5": {"relation": "ur5_wsg_single_arm_candidate", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 3073, "retained_steps": 2733441, "task_names": 3},
+    "table30v2_arx5": {"relation": "arx_x5a_recorded_ee_candidate", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 6250, "retained_steps": 6023166, "task_names": 6},
+    "rh20t_ur5": {"relation": "ur5_family_gripper_and_mount_unverified", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 513, "retained_steps": 307064, "task_names": 63},
+    "rh20t_ur5_v2": {"relation": "ur5_family_gripper_and_mount_unverified", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 1545, "retained_steps": 861509, "task_names": 127},
+    "rh20t_franka": {"relation": "franka_family_exact_model_and_gripper_unverified", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 622, "retained_steps": 278467, "task_names": 78},
+    "droid": {"relation": "franka_panda_single_arm_candidate", "catalog_root": "legacy_jfs", "catalog_status": "complete", "train_episodes": 39481, "retained_steps": 9666381, "task_names": 1}
+  },
+  "piper_standard_candidate_group": {
+    "sources": ["challenge_finetune", "challenge_self_collect", "horizon_grasp_anything", "horizon_beijing", "horizon_shanghai", "horizon_shanghai_fold_clothes", "agilex"],
+    "raw_train_records": 124760,
+    "cross_source_alias_rows": 5273,
+    "after_pack_uuid_alias_dedup": 119487,
+    "exact_hardware_compatibility_verified": false,
+    "training_selection_changed": false
+  },
+  "piper_family_with_old_and_x": {
+    "sources": ["challenge", "challenge_finetune", "challenge_self_collect", "horizon_grasp_anything", "horizon_beijing", "horizon_beijing_piper_x", "horizon_shanghai", "horizon_shanghai_fold_clothes", "agilex"],
+    "raw_train_records": 149277,
+    "cross_source_alias_rows": 5839,
+    "after_pack_uuid_alias_dedup": 143438,
+    "includes_non_identical_robot_variants": true,
+    "training_selection_changed": false
+  },
+  "new_hwm_candidates": {
+    "horizon_pnp": {"setting_type": "horizon_piper_x_405_455", "spec_line": 530, "path_pattern_count": 9, "matched_directories": 9, "train_episodes": null, "path_expression": "instructions_v3/autolabel_20260908_v001/datasets/{nine explicitly listed Pnp names}", "catalog_prepared": false},
+    "horizon_shanghai_lowcam": {"setting_type": "horizon_piper_435_low_shanghai", "spec_line": 555, "path_pattern_count": 9, "matched_directories": 61, "train_episodes": null, "path_expression": "horizon_shanghai/{nine task globs}, exclude *piper_x*", "catalog_prepared": false},
+    "horizon_shanghai_highcam": {"setting_type": "horizon_piper_435_high", "spec_line": 574, "path_pattern_count": 4, "matched_directories": 141, "train_episodes": null, "path_expression": "horizon_shanghai/{four task globs}, exclude *piper_x*", "catalog_prepared": false},
+    "horizon_shanghai_piper_x": {"setting_type": "horizon_piper_x_405_455", "spec_line": 588, "path_pattern_count": 1, "matched_directories": 37, "train_episodes": null, "path_expression": "horizon_shanghai/*-piper_x-fold_t_shirt-*", "catalog_prepared": false},
+    "horizon_giga_piper": {"setting_type": "horizon_piper_435_low_shanghai", "spec_line": 598, "path_pattern_count": 3, "matched_directories": 48, "train_episodes": null, "path_expression": "horizon_giga/{bj_data*,gigabrain*,gigaworld*}", "catalog_prepared": false},
+    "horizon_giga_piper_x": {"setting_type": "horizon_giga_piper_x", "spec_line": 609, "path_pattern_count": 5, "matched_directories": 120, "train_episodes": null, "path_expression": "horizon_giga/piper_x/calibrated/{five explicit weekly ranges}/COL*-*", "catalog_prepared": false},
+    "horizon_agilex_piper": {"setting_type": "horizon_agilex_piper", "spec_line": 623, "path_pattern_count": 106, "matched_directories": 164, "train_episodes": null, "path_expression": "horizon_agilex/{106 explicitly listed task patterns}", "catalog_prepared": false},
+    "horizon_wuwen_piper_x": {"setting_type": "horizon_piper_x_435", "spec_line": 737, "path_pattern_count": 9, "matched_directories": 157, "train_episodes": null, "path_expression": "horizon_wuwen/{nine task globs}", "catalog_prepared": false}
+  },
+  "excluded_from_same_arm_totals": {
+    "abc130k": "HWM config_abc130k_dataset.py:30 references yam_dual_arm, not the explicit RoboTwin 2 arm settings.",
+    "interna1_arx_lift2": "ARX Lift-2 is not established as the RoboTwin ARX X5A robot.",
+    "libero_robocasa_and_other_simulators": "Simulator/task similarity is not evidence of matching robot, gripper or control representation."
+  },
+  "training_approved": false
+}

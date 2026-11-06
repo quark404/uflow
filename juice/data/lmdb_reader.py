@@ -13,6 +13,8 @@ import pickletools
 
 from PIL import Image, ImageOps
 
+from juice.data.profiling import data_phase, image_read_details
+
 
 class PrimitiveUnpickler(pickle.Unpickler):
     def find_class(self, module, name):
@@ -63,18 +65,21 @@ class ImageReader:
             if len(self.environments) >= self.max_open:
                 _, previous = self.environments.popitem(last=False)
                 previous.close()
-            self.environments[directory] = lmdb.open(
-                str(directory), readonly=True, lock=False, create=False, readahead=False,
-            )
+            with data_phase("lmdb_open"):
+                self.environments[directory] = lmdb.open(
+                    str(directory), readonly=True, lock=False, create=False, readahead=False,
+                )
         self.environments.move_to_end(directory)
         return self.environments[directory]
 
     def get(self, directory, key):
-        with self.environment(directory).begin() as transaction:
+        environment = self.environment(directory)
+        with data_phase("lmdb_get"), environment.begin() as transaction:
             value = transaction.get(key.encode())
         if value is None:
             raise ValueError(f"missing LMDB key: {directory}::{key}")
-        return unpack(value)
+        with data_phase("deserialize"):
+            return unpack(value)
 
     def read(self, source):
         if not isinstance(source, LMDBImage):
@@ -88,7 +93,9 @@ class ImageReader:
                 payload = self.get(source.directory, key)
                 if not isinstance(payload, bytes):
                     raise ValueError(f"image payload must be encoded bytes: {source.directory}::{key}")
-                with Image.open(io.BytesIO(payload)) as image:
+                with data_phase("image_decode"), Image.open(io.BytesIO(payload)) as image:
+                    image_read_details(path=str(source.directory), key=key, encoded_bytes=len(payload),
+                                       width=image.width, height=image.height, format=image.format)
                     frames.append(image.convert("RGB"))
             if len(frames) == 1:
                 return frames.pop()

@@ -17,9 +17,10 @@ from torch.utils.data import Dataset
 import yaml
 
 from juice.data.trajectories import abc130k, hwm
-from juice.data.trajectories.schema import EpisodeWindow, make_adapter
+from juice.data.trajectories.schema import EpisodeWindow, episode_identity, episode_public_id, make_adapter
 from juice.data.trajectories.language import require_english_text
 from juice.data.preparation import trajectory_chunks
+from juice.data.profiling import data_phase
 
 
 LANGUAGE_TASKS = frozenset(("joint_la", "joint_lv", "joint_lva"))
@@ -44,6 +45,23 @@ def segment_anchors(anchors, segments, horizon):
         else:
             selected = np.asarray(anchors, dtype=np.int64)
             selected = selected[(selected >= segment.start_step) & (selected < stop)]
+        if len(selected):
+            yield selected
+
+
+def exclude_anchors(anchors, rejected):
+    if not rejected:
+        yield anchors
+    elif isinstance(anchors, range):
+        start = anchors.start
+        for value in sorted(item for item in rejected if item in anchors):
+            if start < value:
+                yield range(start, value, anchors.step)
+            start = value + anchors.step
+        if start < anchors.stop:
+            yield range(start, anchors.stop, anchors.step)
+    else:
+        selected = np.asarray([value for value in anchors if value not in rejected], dtype=np.int64)
         if len(selected):
             yield selected
 
@@ -129,7 +147,7 @@ class TrajectoryTaskDataset(Dataset):
                                     "cameras": episode.cameras, "metadata": episode.metadata,
                                     "language_segments": episode.language_segments})
             self.episode_contexts.append(context)
-            identity = (episode.ref.source, episode.ref.uuid)
+            identity = episode_identity(episode.ref, sources[episode.ref.source])
             if identity in seen:
                 raise ValueError(f"duplicate selected episode: {identity}")
             seen.add(identity)
@@ -165,7 +183,20 @@ class TrajectoryTaskDataset(Dataset):
                     if rule.name in WORLD_MODEL_TASKS and not validity.all():
                         continue
                     anchors.append(anchor)
+                rejected = set()
+                conversion = sources[episode.ref.source].get("action_conversion") or {}
+                shard = episode.metadata.get("num_steps_per_shard")
+                if conversion.get("type") == "hwm_piper_ego_v1" and shard and rule.name not in ("goal_prediction", "joint_lv"):
+                    if rule.horizon > shard:
+                        raise ValueError("HWM ego horizon cannot exceed a metadata shard")
+                    # HWM does not load the next shard when remaining == pred_steps.
+                    selected = anchors if isinstance(anchors, range) else set(anchors)
+                    affected = [a for a in range(shard - rule.horizon, length - rule.horizon, shard)
+                                if a in selected]
+                    rejected = {a for a in affected if rule.name in WORLD_MODEL_TASKS
+                                or not episode.action_valid[a + 1:a + rule.horizon].any()}
                 groups = segment_anchors(anchors, episode.language_segments, rule.horizon) if rule.name in LANGUAGE_TASKS else [anchors]
+                groups = (part for group in groups for part in exclude_anchors(group, rejected))
                 for group in groups:
                     if len(group):
                         reason = None if rule.name in NO_INSTRUCTION_TASKS else instruction_reason
@@ -198,7 +229,7 @@ class TrajectoryTaskDataset(Dataset):
                     "contexts": chunk.episode_contexts,
                     "packs": dict(chunk.prepared_packs),
                     "counts": chunk.counts, "filtered": chunk.filtered_counts, "sources": chunk.source_counts,
-                    "identities": [(episode.ref.source, episode.ref.uuid) for episode in episodes]}
+                    "identities": [episode_identity(episode.ref, self.sources[episode.ref.source]) for episode in episodes]}
 
         seen = set()
         started = last_reported = time.monotonic()
@@ -225,7 +256,7 @@ class TrajectoryTaskDataset(Dataset):
             self.source_counts.update(chunk["sources"])
             if preparation.rank == 0 and time.monotonic() - last_reported >= 30:
                 print(json.dumps({"event": "preparing_trajectory_tasks", "episodes_seen": stop,
-                                  "episodes_total": len(self.episodes), "preparation_ranks": preparation.world,
+                                  "episodes_total": len(self.episodes), "preparation_ranks": preparation.worker_ranks,
                                   "seconds": time.monotonic() - started}), flush=True)
                 last_reported = time.monotonic()
 
@@ -259,7 +290,7 @@ class TrajectoryTaskDataset(Dataset):
 
     def vision(self, episode_number, step, *, image=None):
         if image is not None:
-            with ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
+            with data_phase("image_resize"), ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
                 return torch.from_numpy(np.array(resized, copy=True)).permute(2, 0, 1)[None]
         if hasattr(self.episodes, "read_image"):
             read_image = lambda camera: self.episodes.read_image(episode_number, step, camera)
@@ -269,17 +300,34 @@ class TrajectoryTaskDataset(Dataset):
             read_image = lambda camera: adapter.read_image(episode.ref, step, camera)
         views = []
         for camera in self.cameras:
-            with read_image(camera) as image:
-                with ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
+            with data_phase("trajectory_image_read_decode"):
+                image = read_image(camera)
+            with image:
+                with data_phase("image_resize"), ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
                     views.append(torch.from_numpy(np.array(resized, copy=True)).permute(2, 0, 1))
         return torch.stack(views)
 
     def __getitem__(self, index):
-        reference = self.task_reference(index)
-        if hasattr(self.episodes, "read_window"):
-            episode = self.episodes.read_window(reference.episode, reference.action_steps)
-        else:
-            episode = EpisodeWindow.from_episode(self.episodes[reference.episode], reference.action_steps)
+        with data_phase("task_resolve"):
+            reference = self.task_reference(index)
+        with data_phase("trajectory_window"):
+            if hasattr(self.episodes, "read_window"):
+                has_ego = any((source.get("action_conversion") or {}).get("type") == "hwm_piper_ego_v1"
+                              for source in self.sources.values())
+                source_episode = self.episodes.descriptor(reference.episode)[0] if has_ego else None
+                conversion = (self.sources[source_episode.source].get("action_conversion") or {}) if has_ego else {}
+                if conversion.get("type") == "hwm_piper_ego_v1":
+                    episode = self.episodes.read_window(reference.episode, reference.action_steps, anchor=reference.anchor)
+                else:
+                    episode = self.episodes.read_window(reference.episode, reference.action_steps)
+            else:
+                source_episode = self.episodes[reference.episode]
+                conversion = self.sources[source_episode.ref.source].get("action_conversion") or {}
+                if conversion.get("type") == "hwm_piper_ego_v1":
+                    episode = self._adapter(source_episode.ref.source).read_window(
+                        source_episode.ref, reference.action_steps, anchor=reference.anchor)
+                else:
+                    episode = EpisodeWindow.from_episode(source_episode, reference.action_steps)
         rule = self.rules[reference.rule]
         target = {}
         if rule.name in LANGUAGE_TASKS:
@@ -290,7 +338,8 @@ class TrajectoryTaskDataset(Dataset):
             target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
         future_vision = None
         if reference.target_step is not None and hasattr(self.episodes, "read_images") and len(self.cameras) == 1:
-            images = self.episodes.read_images(reference.episode, (reference.anchor, reference.target_step), self.cameras[0])
+            with data_phase("trajectory_image_read_decode"):
+                images = self.episodes.read_images(reference.episode, (reference.anchor, reference.target_step), self.cameras[0])
             try:
                 current_vision = self.vision(reference.episode, reference.anchor, image=images[0])
                 future_vision = self.vision(reference.episode, reference.target_step, image=images[1])
@@ -309,9 +358,10 @@ class TrajectoryTaskDataset(Dataset):
             destination = condition if rule.name == "inverse_dynamics" else target
             destination["future_vision"] = (future_vision if future_vision is not None
                                             else self.vision(reference.episode, reference.target_step))
-        return {"task": rule.name, "source": episode.ref.source, "episode_id": episode.ref.uuid,
+        return {"task": rule.name, "source": episode.ref.source,
+                "episode_id": episode_public_id(episode.ref, self.sources[episode.ref.source]),
                 "anchor_step": reference.anchor, "target_step": reference.target_step,
-                "action_steps": reference.action_steps, "cameras": self.cameras,
+                "action_steps": tuple(episode.metadata.get("action_steps", reference.action_steps)), "cameras": self.cameras,
                 "condition": condition, "target": target, "action_fields": episode.action_fields,
                 "action_semantics": episode.action_semantics, "temporal_unit": episode.metadata.get("temporal_unit"),
                 "action_metadata": episode.metadata,

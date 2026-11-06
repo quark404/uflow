@@ -68,6 +68,8 @@ def checked_collection(spec, training):
         child = dict(child, usage=spec.get("usage"), image_policy=spec.get("image_policy", "single"),
                      training_approved=spec.get("training_approved") is True,
                      english_only=spec.get("english_only") is True)
+        if kind == "caption":
+            child["caption_overflow"] = spec.get("caption_overflow", "reject")
         requests.append((member, child))
     if not requests:
         raise ValueError("empty LMDB collection")
@@ -93,6 +95,8 @@ def checked_collection(spec, training):
 
 
 def checked_sources(spec, training=True):
+    if spec.get("adapter") == "lmdb_caption" and spec.get("caption_overflow", "reject") not in {"reject", "truncate"}:
+        raise ValueError("caption_overflow must be reject or truncate")
     if "collection" in spec:
         return checked_collection(spec, training)
     root_value = spec.get("root")
@@ -268,7 +272,7 @@ def mixed_text_rejection_reason(tokenizer, question, answer, text_canvas):
 
 
 def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats, *,
-                    loaded_episode=None, loaded_annotations=None):
+                    loaded_episode=None, loaded_annotations=None, allow_mixed_caption=False):
     entry, pairs, image, frame_indices = (read_episode(reader, directory, index, spec)
                                          if loaded_episode is None else loaded_episode)
     uuid = entry["uuid"]
@@ -292,7 +296,7 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
             continue
         seen.add((question, answer))
         if spec.get("adapter") == "lmdb_caption":
-            if getattr(cfg, "mixed_training", False):
+            if getattr(cfg, "mixed_training", False) and not allow_mixed_caption:
                 raise ValueError("caption sources require an explicit caption training recipe, not a VQA alias")
             from juice.data.trajectories.language import require_english_text
 
@@ -306,8 +310,10 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
                 stats["caption_unknown_filtered"] += 1
                 continue
             if len(tokens) + 1 > cfg.text_canvas:
-                stats["text_canvas_filtered"] += 1
-                continue
+                if spec.get("caption_overflow", "reject") != "truncate":
+                    stats["text_canvas_filtered"] += 1
+                    continue
+                stats["text_canvas_truncated"] += 1
             sample_id = f"{uuid}:caption{question_index}"
             metadata = {"source": spec["source"], "split": spec["split"], "storage": "lmdb",
                         "sample_kind": "caption", "sample_id": sample_id, "uuid": uuid,
@@ -428,7 +434,7 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
                 if preparation.rank == 0 and time.monotonic() - last_reported >= 30:
                     print(json.dumps({"event": "scanning_lmdb", "dataset": name,
                                       "episodes_seen": len(grouped), "episodes_total": episodes,
-                                      "preparation_ranks": preparation.world,
+                                      "preparation_ranks": preparation.worker_ranks,
                                       "preparation_io_threads": preparation.io_threads}), flush=True)
                     last_reported = time.monotonic()
         for index in shuffled_indices(episodes, rng):

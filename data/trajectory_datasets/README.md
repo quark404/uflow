@@ -2,12 +2,19 @@
 
 这里回答“有哪些轨迹、怎样读取”，[任务层](../trajectory_tasks/README.md)回答“生成什么训练任务”。可复用实现统一在 `juice/data/trajectories/`，本目录只放来源配置、审计命令和说明。
 
+单臂 EEF 3+3+1 的真实路径检查、转换实验和验收证据见 `eef_checks/README.md`；它独立于当前训练，不修改原始轨迹或评测配置。
+RoboTwin Piper 双臂候选、抽样 FK 验证和默认关闭的在线转换见 [ROBOTWIN_PIPER_EEF.md](ROBOTWIN_PIPER_EEF.md)；尚未完成物理标定或后训练接入。
+Piper 预训练第一、二轮选源及各来源 EEF 处理状态见 [pretrain_traj.md](pretrain_traj.md)。
+
 ## 入口与职责
 
 | 文件 / 模块 | 职责 |
 |---|---|
 | `hwm.yaml` | 历史41源调查/离线准备入口，复用 `../trajectory_sources.json`；不是当前训练入口 |
 | `hwm_selected.yaml` | 本轮12源，来源特定HWM动作表；读取自有bucket的固定catalog版本 |
+| `HWM_DATASETS.md` | HWM全部49个原生来源、LeRobot的78个路径项及示例配方；按本体、任务、规模和状态选择预训练/后训练数据 |
+| `benchmark_recipes/README.md` | LIBERO与RoboTwin2-Piper预训练/后训练选源配方；独立留benchmark示范，未验收来源不冒充可启动配置 |
+| `ROBOTWIN2.md` / `robotwin2_inventory.json` | RoboTwin 2 五种机械臂版本、相关真实轨迹候选及新版HWM线索；只作统计，不改变选源 |
 | `abc130k.yaml` | 已发布的独立ABC目录，保留train/val及原目录签名 |
 | `abc130k_wam.yaml` | 同一ABC目录叠加外部英文段，不复制数据或改变动作目录签名 |
 | `prepare.py` | 可续扫元数据目录；会执行扫描，只在需要时显式运行 |

@@ -19,6 +19,7 @@ import yaml
 from juice.data.trajectories import build_episode_dataset, build_task_dataset
 from juice.data.trajectories.abc130k import ABC130KAdapter
 from juice.data.preparation import DataPreparation, collective_preparation
+from juice.data.profiling import sample_timings
 from juice.data.trajectories.catalog import fingerprint, is_immutable_pack, scan_catalog
 from juice.data.trajectories.schema import EpisodeWindow
 from data.trajectory_datasets.inspect import inspect
@@ -46,6 +47,65 @@ def distributed_immutable_pack_check(rank, world, port, task_path):
 
 
 class TrajectoryCatalogTest(unittest.TestCase):
+    def test_image_read_modes_preserve_pixels_order_and_detailed_timings(self):
+        self.scan()
+        dataset = build_episode_dataset(self.path)
+        self.addCleanup(dataset.close)
+        expected = None
+        for mode in ("parallel", "serial", "batched"):
+            dataset.set_image_read_mode(mode)
+            with sample_timings(True, image_io=True) as timings:
+                images = dataset.read_images(0, (3, 0), "top")
+            try:
+                actual = [np.asarray(image).copy() for image in images]
+                if expected is None:
+                    expected = actual
+                for pixels, baseline in zip(actual, expected):
+                    np.testing.assert_array_equal(pixels, baseline)
+            finally:
+                for image in images:
+                    image.close()
+            self.assertEqual([row["frame"] for row in timings["image_reads"]], [3, 0])
+            self.assertTrue(all(row["encoded_bytes"] > 0 and row["width"] > 0 for row in timings["image_reads"]))
+            for key in ("trajectory_lmdb_get_seconds", "trajectory_deserialize_seconds", "trajectory_image_decode_seconds"):
+                self.assertGreaterEqual(timings[key], 0)
+            restored = pickle.loads(pickle.dumps(dataset))
+            self.addCleanup(restored.close)
+            self.assertEqual(restored.image_read_mode, mode)
+            dataset.close()
+        with self.assertRaises(ValueError):
+            dataset.set_image_read_mode("unknown")
+
+    def test_batched_images_use_one_transaction_and_close_on_decode_failure(self):
+        self.scan()
+        dataset = build_episode_dataset(self.path)
+        self.addCleanup(dataset.close)
+        dataset.set_image_read_mode("batched")
+        dataset.resources()
+        store = dataset.adapter.store
+        with patch.object(store, "transaction", wraps=store.transaction) as transaction:
+            images = dataset.read_images(0, (0, 3))
+        for image in images:
+            image.close()
+        self.assertEqual(transaction.call_count, 1)
+        returned = []
+        original = dataset.adapter.decode_image
+
+        def decode(payload, reference, step, camera):
+            if step == 3:
+                raise ValueError("bad future image")
+            image = original(payload, reference, step, camera)
+            returned.append(image)
+            return image
+
+        with patch.object(dataset.adapter, "decode_image", side_effect=decode):
+            with self.assertRaisesRegex(ValueError, "bad future image"):
+                dataset.read_images(0, (0, 3))
+        self.assertFalse(store.active)
+        self.assertEqual(len(returned), 1)
+        with self.assertRaises(ValueError):
+            returned[0].getpixel((0, 0))
+
     def test_immutable_pack_check_requires_normalized_bucket_path(self):
         self.assertTrue(is_immutable_pack("/horizon-bucket/robot_lab/example"))
         self.assertFalse(is_immutable_pack("/jfs-public/example"))

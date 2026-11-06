@@ -5,6 +5,8 @@ build/
 dist/
 .venv/
 /outputs
+/.output/
+/.docker/
 checkpoints/
 *.safetensors
 *.pt
@@ -26,5 +28,6 @@ tmp*/
 *.trace
 events.out.tfevents.*
 training_submit/**/*.local.json
+/training_submit/5090/*.local.json
 aidi_job_submit.json
 /evaluation/.result

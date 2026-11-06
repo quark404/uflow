@@ -23,7 +23,7 @@ from data.image_text_lmdb.repack import Package, now, publish_metadata, validate
 from data.image_text_lmdb.normalization import digest
 from data.juice_pretrain_vqa.download import write_json
 from data.juice_pretrain_vqa.prepare_lmdb import classify, digest_file, safe_path
-from juice.data.adapters.cambrian_vqa import IMAGE_TAG, PROBE_HASHES, SHORT_CUE, normalized_row
+from juice.data.adapters.cambrian_vqa import IMAGE_TAG, SHORT_CUE, normalized_row
 from juice.data.adapters.lmdb_vqa import COMPONENTS
 from juice.data.catalog import load_inventory
 from juice.data.lmdb_reader import ImageReader
@@ -70,7 +70,6 @@ def index_annotations(annotation, work, scratch=None):
         CREATE TABLE dialogues (line INTEGER PRIMARY KEY, asset TEXT, payload TEXT NOT NULL);
         CREATE TABLE text_only (line INTEGER PRIMARY KEY, payload TEXT NOT NULL);
     """)
-    probes = set(PROBE_HASHES.read_text().splitlines())
     counts, prefixes = Counter(), Counter()
     checksum = hashlib.sha256()
     started = time.monotonic()
@@ -94,8 +93,7 @@ def index_annotations(annotation, work, scratch=None):
                     counts["invalid_dialogues"] += 1
                     rejected.write(json.dumps({"line": line_number, "reason": "invalid_conversations"}) + "\n")
                     continue
-                row_hash = hashlib.sha1((json.dumps(normalized, ensure_ascii=False) + "\n").encode()).hexdigest()
-                heldout = int(row_hash in probes)
+                heldout = 0
                 database.execute("""INSERT INTO groups(asset,paths,image_count,prefix,heldout) VALUES (?,?,?,?,?)
                     ON CONFLICT(asset) DO UPDATE SET heldout=MAX(heldout,excluded.heldout)""",
                     (asset, paths_json, len(paths), prefix, heldout))
@@ -335,35 +333,6 @@ def add_native_asset(package, item, train_prefixes):
             partition.writer.put("meta", f"{uuid}/source_metadata", metadata, overwrite=True)
 
 
-def load_protected_images(inventory):
-    policy = inventory.get("derived_collections", {}).get("cambrian10m_image_count_v1", {}).get("probe_image_policy")
-    if policy is None:
-        return []
-    payload = checked_path(policy["path"]).read_bytes()
-    if hashlib.sha256(payload).hexdigest() != policy["sha256"]:
-        raise ValueError("protected probe-image policy SHA256 differs")
-    images = json.loads(payload)["images"]
-    if not isinstance(images, list) or any(not isinstance(value, str) or safe_path(value) != value for value in images):
-        raise ValueError("invalid protected probe-image paths")
-    return sorted(set(images))
-
-
-def apply_protected_images(database, images):
-    report = {"requested": len(images), "already_protected": 0, "newly_protected": 0, "not_in_native": []}
-    for path in images:
-        asset = hashlib.sha256(json.dumps([path], ensure_ascii=False).encode()).hexdigest()
-        row = database.execute("SELECT heldout FROM groups WHERE asset=?", (asset,)).fetchone()
-        if row is None:
-            report["not_in_native"].append(path)
-        elif row[0]:
-            report["already_protected"] += 1
-        else:
-            database.execute("UPDATE groups SET heldout=1 WHERE asset=?", (asset,))
-            report["newly_protected"] += 1
-    database.commit()
-    return report
-
-
 def write_text_only(package, database):
     directory = package.root / "cambrian10m/images_00/text/review"
     directory.mkdir(parents=True, exist_ok=False)
@@ -433,9 +402,8 @@ def build_package(work, output, inventory_path, repository_path, metadata_scratc
         database_path = Path(temporary) / "annotations.sqlite"
         shutil.copyfile(work / "annotations.sqlite", database_path)
         database = connection(database_path)
-        protected = load_protected_images(inventory)
-        protection = apply_protected_images(database, protected)
-        write_json(package.root / "probe_protection.json", {"images": protected, **protection})
+        database.execute("UPDATE groups SET heldout=0")
+        database.commit()
         executor = ThreadPoolExecutor(max_workers=workers)
         try:
             with (package.root / "missing_media.jsonl").open("x") as missing_report:
@@ -494,9 +462,10 @@ def build_package(work, output, inventory_path, repository_path, metadata_scratc
                 "status": "complete", "annotation_rows": annotation["counts"]["rows"],
                 "image_groups_by_status": counts, "text_only": text,
                 "annotation_sha256": ANNOTATION_SHA256,
-                "probe_protection": protection,
+                "probe_policy": "retired_no_automatic_probe_exclusion",
                 "scope": "Actual Cambrian10M; all native prefixes processed. Missing archive members are explicit, "
-                         "not zero-filled, and do not enter train. Existing train/review and probe boundaries preserved."})
+                         "not zero-filled, and do not enter train. Source train/review boundaries preserved; "
+                         "legacy probe exclusions are disabled for this new package."})
             validate_package(package.root)
             return report
         finally:

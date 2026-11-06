@@ -1,0 +1,508 @@
+{
+  "scope": "index-selected whole episodes; FK on evenly sampled frames, no image or physical calibration",
+  "bounds": {
+    "packs_per_source": 3,
+    "episodes_per_pack": 1,
+    "frames_per_episode": 0
+  },
+  "code_sha256": {
+    "audit": "bdfb6fd957d0e195398d26d8a39c3286b58e5b27e544144b49569d38dde0bcfb",
+    "converter": "e147ec6e69739d51e1330e09623c1a0a326297c69d35bd0538c18d013ec7c311",
+    "hwm_specs": "1361be10c72b5dae7e0d7c48964bdeaf92a7a4d16269cb57aa15fd841b3cba65",
+    "hwm_kinematics": "40e063947f5d08df10fc2afde0163dbc4c77335626495bcc48039c779ddd6634"
+  },
+  "urdf_sha256": {
+    "real": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2",
+    "sim": "feed1958561bb1b40b851c45962d5a590114c7c63a78727ae56a1a4c555ab65e"
+  },
+  "sources": {
+    "robotwin2_0_piper": {
+      "packs": 1,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/tianwei.lin/data/robotwin2/data/aloha_piper_27tasks_clean_200",
+          "uuid": "blocks_ranking_rgb_base_clean_piper_seed1",
+          "steps": 335,
+          "sampled_frames": 335,
+          "cartesian_shape": [
+            335,
+            14
+          ],
+          "gripper_source": "observed",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "fk_candidate_only_cartesian_contract_unresolved"
+        }
+      ]
+    },
+    "challenge_self_collect": {
+      "packs": 2,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/xuewu.lin/agilex_data_0525",
+          "uuid": "pen_capping/xuewu.lin@horizon.auto/2025_05_25-18_09_33",
+          "steps": 739,
+          "sampled_frames": 739,
+          "cartesian_shape": [
+            739,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 3.716830159086735e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/xuewu.lin/agilex_data_0527_plates_stack",
+          "uuid": "plates_stack/tianwei.lin/2025_05_26-20_07_25",
+          "steps": 1090,
+          "sampled_frames": 1090,
+          "cartesian_shape": [
+            1090,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 3.5834859238494646e-07
+        }
+      ]
+    },
+    "horizon_beijing": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab/datasets/lmdb_packed/self-collected-data/pengfei.zhang-piper-place_objects_to_basket-2026_09_29",
+          "uuid": "place_objects_to_basket/pengfei.zhang/2026_09_29-18_21_08",
+          "steps": 1935,
+          "sampled_frames": 1935,
+          "cartesian_shape": [
+            1935,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 1.5359520546118537e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab/users/xuewu.lin/self-collected-data/yufei.tan-place_object_to_location-2026_03_11",
+          "uuid": "place_object_to_location/yufei.tan/2026_03_11-11_00_45",
+          "steps": 870,
+          "sampled_frames": 870,
+          "cartesian_shape": [
+            870,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.5946363953572027e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab/users/xuewu.lin/self-collected-data/zhixu.zhao-stack_bowls_three-20251023",
+          "uuid": "stack_bowls_three/zhixu.zhao/2025_10_23-10_42_27",
+          "steps": 712,
+          "sampled_frames": 712,
+          "cartesian_shape": [
+            712,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 3.2631740692162636e-07
+        }
+      ]
+    },
+    "horizon_shanghai": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_highcam_extrinsic_20251112/lmdb_dataset_empty_cup_place_2025_12_10_yuhang_zhou",
+          "uuid": "empty_cup_place/yuhang.zhou/episode_2025_12_10-14_09_14",
+          "steps": 256,
+          "sampled_frames": 256,
+          "cartesian_shape": [
+            256,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.0794288530985736e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_new_extrinsic_20250804/agilex_two_fold_towel_2025_08_07",
+          "uuid": "two_fold_towel/yuhang.zhou/episode_2025_08_07-16_51_25",
+          "steps": 395,
+          "sampled_frames": 395,
+          "cartesian_shape": [
+            395,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.3619727399855088e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_new_extrinsic_20250909/lmdb_dataset_two_fold_towel_2025_09_28",
+          "uuid": "two_fold_towel/yuhang.zhou/episode_2025_09_28-11_09_34",
+          "steps": 363,
+          "sampled_frames": 363,
+          "cartesian_shape": [
+            363,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.5359535564817765e-07
+        }
+      ]
+    },
+    "horizon_shanghai_fold_clothes": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_highcam_extrinsic_20251112/lmdb_dataset_flatten_clothes_2026_02_13_jinqi_huo",
+          "uuid": "flatten_clothes/jinqi.huo/episode_2026_02_13-11_11_32",
+          "steps": 1096,
+          "sampled_frames": 1096,
+          "cartesian_shape": [
+            1096,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.711770962892004e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_highcam_extrinsic_20251112/lmdb_dataset_fold_clothes_2025_12_19_yuhang_zhou",
+          "uuid": "fold_clothes/yuhang.zhou/episode_2025_12_19-10_20_48",
+          "steps": 176,
+          "sampled_frames": 176,
+          "cartesian_shape": [
+            176,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.2250722543439533e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_highcam_extrinsic_20251112/lmdb_dataset_fold_clothes_2026_02_11_yuhang_zhou",
+          "uuid": "fold_clothes/yuhang.zhou/episode_2026_02_11-10_06_54",
+          "steps": 3765,
+          "sampled_frames": 3765,
+          "cartesian_shape": [
+            3765,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.6995510736926656e-07
+        }
+      ]
+    },
+    "agilex": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab/users/yun01.du/agilex_pack_data/20260408/agilex_buss_table",
+          "uuid": "buss_table/agilex/1_23967aa65bcd",
+          "steps": 1775,
+          "sampled_frames": 1775,
+          "cartesian_shape": [
+            1775,
+            2,
+            7
+          ],
+          "gripper_source": "observed",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.369018084747807e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab/users/yun01.du/agilex_pack_data/20260408/agilex_pour_water",
+          "uuid": "pour_water/agilex/1_70576295283d",
+          "steps": 671,
+          "sampled_frames": 671,
+          "cartesian_shape": [
+            671,
+            2,
+            7
+          ],
+          "gripper_source": "observed",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.401349789964727e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab/users/yun01.du/agilex_pack_data/20260408/agilex_ziploc_slide",
+          "uuid": "ziploc_slide/agilex/23_19f1e9729f92",
+          "steps": 499,
+          "sampled_frames": 499,
+          "cartesian_shape": [
+            499,
+            2,
+            7
+          ],
+          "gripper_source": "observed",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.557824000550258e-07
+        }
+      ]
+    },
+    "horizon_shanghai_lowcam": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/agx_data_packed_0713/junxiao.jin-piper-microwave_food-2026_04_28",
+          "uuid": "microwave_food/junxiao.jin/2026_04_28-17_14_11",
+          "steps": 1577,
+          "sampled_frames": 1577,
+          "cartesian_shape": [
+            1577,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.533880981260747e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_new_extrinsic_20250804/agilex_stack_bowls_three_2025_08_15",
+          "uuid": "stack_bowls_three/yuhang.zhou/episode_2025_08_15-15_13_59",
+          "steps": 587,
+          "sampled_frames": 587,
+          "cartesian_shape": [
+            587,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.2958145698481446e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_new_extrinsic_20250909/lmdb_dataset_two_fold_towel_2025_09_28",
+          "uuid": "two_fold_towel/yuhang.zhou/episode_2025_09_28-11_09_34",
+          "steps": 363,
+          "sampled_frames": 363,
+          "cartesian_shape": [
+            363,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.5359535564817765e-07
+        }
+      ]
+    },
+    "horizon_shanghai_highcam": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab/users/yun01.du-labs/agx_data_packed_0503/jinqi.huo-piper-fold_t_shirt-2026_07_07",
+          "uuid": "fold_t_shirt/jinqi.huo/2026_07_07-14_21_19",
+          "steps": 165,
+          "sampled_frames": 165,
+          "cartesian_shape": [
+            165,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.2278202908836172e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_highcam_extrinsic_20251112/lmdb_dataset_fold_clothes_2025_12_15_jinqi_huo",
+          "uuid": "fold_clothes/jinqi.huo/episode_2025_12_15-14_32_39",
+          "steps": 1330,
+          "sampled_frames": 1330,
+          "cartesian_shape": [
+            1330,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.4165050400404826e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/yun01.du/data/agilex_real_data/shanghai_data_highcam_extrinsic_20251112/lmdb_dataset_fold_clothes_2026_02_11_yuhang_zhou",
+          "uuid": "fold_clothes/yuhang.zhou/episode_2026_02_11-10_06_54",
+          "steps": 3765,
+          "sampled_frames": 3765,
+          "cartesian_shape": [
+            3765,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 2.6995510736926656e-07
+        }
+      ]
+    },
+    "horizon_giga_piper": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/giga_agx_data_packed_shard/bj_data/blocks_20251217T005_blocks_hmr005_01/episodes_000000_000100",
+          "uuid": "giga/temp_dir/episode_000000",
+          "steps": 968,
+          "sampled_frames": 968,
+          "cartesian_shape": null,
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "fk_candidate_only_cartesian_contract_unresolved"
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/giga_agx_data_packed_shard/gigabrain/heat_up_food/episodes_000271_000577",
+          "uuid": "giga/heat_up_food/episode_000271",
+          "steps": 1231,
+          "sampled_frames": 1231,
+          "cartesian_shape": null,
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "fk_candidate_only_cartesian_contract_unresolved"
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/giga_agx_data_packed_shard/gigaworld/COL260210CD1/episodes_000000_000100",
+          "uuid": "giga/giga_world_dev_76875_66421/episode_000000",
+          "steps": 2045,
+          "sampled_frames": 2045,
+          "cartesian_shape": null,
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "fk_candidate_only_cartesian_contract_unresolved"
+        }
+      ]
+    },
+    "horizon_agilex_piper": {
+      "packs": 3,
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/agilex_agx_data_packed_0823/calculate_one_plus_one",
+          "uuid": "calculate_one_plus_one/agilex/数字运算1+1_ms_1",
+          "steps": 574,
+          "sampled_frames": 574,
+          "cartesian_shape": [
+            574,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 1.2515450741829366e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/agilex_agx_data_packed_0823/pick_and_fold_yellow_vest__part-02-of-02",
+          "uuid": "pick_and_fold_yellow_vest/agilex/叠黄色背心_ms_24",
+          "steps": 1680,
+          "sampled_frames": 1680,
+          "cartesian_shape": [
+            1680,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 1.584283472173952e-07
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/agilex_agx_data_packed_0823/wipe_spilled_water_from_table",
+          "uuid": "wipe_spilled_water_from_table/agilex/擦桌子_ms_100",
+          "steps": 665,
+          "sampled_frames": 665,
+          "cartesian_shape": [
+            665,
+            2,
+            7
+          ],
+          "gripper_source": "master",
+          "fk_finite": true,
+          "fk_physical_validation": false,
+          "status": "numerically_consistent_with_fk_not_physically_calibrated",
+          "position_max_abs_m": 5.960464477539063e-08,
+          "rotation_max_rad": 1.2524630653083532e-07
+        }
+      ]
+    }
+  }
+}

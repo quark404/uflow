@@ -25,10 +25,13 @@ def trajectory_chunks(lengths, nominal_size=32):
 
 
 class DataPreparation:
-    def __init__(self, rank=0, world=1, group=None, io_threads=1, io_readahead=True):
+    def __init__(self, rank=0, world=1, group=None, io_threads=1, io_readahead=True, worker_ranks=None):
         if not 0 <= rank < world:
             raise ValueError("invalid data preparation rank/world")
         self.rank, self.world, self.group = rank, world, group
+        self.worker_ranks = world if worker_ranks is None else worker_ranks
+        if type(self.worker_ranks) is not int or not 1 <= self.worker_ranks <= world:
+            raise ValueError("preparation worker_ranks must be between 1 and world")
         if type(io_threads) is not int or not 1 <= io_threads <= 16:
             raise ValueError("preparation I/O threads must be between 1 and 16")
         self.io_threads = io_threads
@@ -67,7 +70,7 @@ class DataPreparation:
 
     def map(self, function, jobs):
         iterator = iter(jobs)
-        while batch := list(islice(iterator, self.world)):
+        while batch := list(islice(iterator, self.worker_ranks)):
             result = self.checked(lambda: function(batch[self.rank]) if self.rank < len(batch) else None)
             for position, value in enumerate(self.exchange(result)):
                 if position < len(batch):
@@ -75,11 +78,11 @@ class DataPreparation:
 
 
 @contextmanager
-def collective_preparation(rank, world, io_threads=1, io_readahead=True):
+def collective_preparation(rank, world, io_threads=1, io_readahead=True, worker_ranks=None):
     if not 0 <= rank < world:
         raise ValueError("invalid data preparation rank/world")
     if world == 1:
-        yield DataPreparation(io_threads=io_threads, io_readahead=io_readahead)
+        yield DataPreparation(io_threads=io_threads, io_readahead=io_readahead, worker_ranks=worker_ranks)
         return
     initialized = dist.is_initialized()
     group = None
@@ -90,7 +93,8 @@ def collective_preparation(rank, world, io_threads=1, io_readahead=True):
             init_process_group("gloo", timeout=timedelta(minutes=30))
         if (dist.get_rank(group), dist.get_world_size(group)) != (rank, world):
             raise ValueError("data preparation rank/world mismatch")
-        yield DataPreparation(rank, world, group, io_threads=io_threads, io_readahead=io_readahead)
+        yield DataPreparation(rank, world, group, io_threads=io_threads, io_readahead=io_readahead,
+                              worker_ranks=worker_ranks)
     finally:
         if group is not None:
             dist.destroy_process_group(group)

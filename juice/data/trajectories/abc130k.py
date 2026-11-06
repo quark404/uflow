@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from juice.data.lmdb_reader import unpack
+from juice.data.profiling import data_phase, image_read_details
 from juice.data.trajectories.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
 from juice.data.trajectories.abc130k_annotations import annotation_config, attach_annotations, check_annotation_snapshot
 
@@ -125,7 +126,8 @@ class ReadonlyStore:
         path = str(Path(path).resolve())
         if path not in self.environments:
             self._trim(self.max_open - 1)
-            self.environments[path] = acquire_environment(path, self.readahead and Path(path).name == "meta")
+            with data_phase("trajectory_lmdb_open"):
+                self.environments[path] = acquire_environment(path, self.readahead and Path(path).name == "meta")
         self.environments.move_to_end(path)
         return self.environments[path]
 
@@ -139,7 +141,7 @@ class ReadonlyStore:
 
     @contextmanager
     def transaction(self, path):
-        with self.lock:
+        with data_phase("trajectory_lmdb_environment"), self.lock:
             environment = self.environment(path)
             self.active[environment] = self.active.get(environment, 0) + 1
         try:
@@ -156,12 +158,14 @@ class ReadonlyStore:
         if transaction is None:
             with self.transaction(path) as transaction:
                 return self.get(path, key, array=array, optional=optional, transaction=transaction)
-        payload = transaction.get(key.encode())
+        with data_phase("trajectory_lmdb_get"):
+            payload = transaction.get(key.encode())
         if payload is None:
             if optional:
                 return None
             raise ValueError(f"missing trajectory key: {path}::{key}")
-        return unpack_array(payload) if array else unpack(payload)
+        with data_phase("trajectory_deserialize"):
+            return unpack_array(payload) if array else unpack(payload)
 
     def get_many(self, path, keys, *, array=False, transaction=None):
         if transaction is None:
@@ -172,12 +176,14 @@ class ReadonlyStore:
         with transaction.cursor() as cursor:
             for start in range(0, len(keys), 128):
                 batch = [key.encode() for key in keys[start:start + 128]]
-                payloads = dict(cursor.getmulti(sorted(batch)))
+                with data_phase("trajectory_lmdb_get"):
+                    payloads = dict(cursor.getmulti(sorted(batch)))
                 for key in batch:
                     if key not in payloads:
                         raise ValueError(f"missing trajectory key: {path}::{key.decode()}")
                     payload = payloads[key]
-                    result.append(unpack_array(payload) if array else unpack(payload))
+                    with data_phase("trajectory_deserialize"):
+                        result.append(unpack_array(payload) if array else unpack(payload))
         return result
 
     def close(self):
@@ -360,11 +366,33 @@ class ABC130KAdapter:
         if not 0 <= step < reference.length:
             raise IndexError("image step outside episode")
         payload = self.store.get(Path(reference.path) / "image", f"{reference.uuid}/{camera}/{step}", array=True)
+        return self.decode_image(payload, reference, step, camera)
+
+    def read_images(self, reference, steps, camera):
+        steps = tuple(steps)
+        if not steps or any(not 0 <= step < reference.length for step in steps):
+            raise IndexError("image step outside episode")
+        payloads = self.store.get_many(
+            Path(reference.path) / "image", [f"{reference.uuid}/{camera}/{step}" for step in steps], array=True)
+        images = []
+        try:
+            for step, payload in zip(steps, payloads):
+                images.append(self.decode_image(payload, reference, step, camera))
+        except BaseException:
+            for image in images:
+                image.close()
+            raise
+        return images
+
+    def decode_image(self, payload, reference, step, camera):
         if isinstance(payload, np.ndarray):
             if payload.dtype != np.uint8 or payload.ndim != 1:
                 raise ValueError("ABC image must contain encoded bytes, not an ambiguous raw color array")
             payload = payload.tobytes()
-        with Image.open(io.BytesIO(payload)) as image:
+        with data_phase("trajectory_image_decode"), Image.open(io.BytesIO(payload)) as image:
+            image_read_details(path=str(Path(reference.path) / "image"), episode_id=reference.uuid,
+                               frame=step, camera=camera, encoded_bytes=len(payload),
+                               width=image.width, height=image.height, format=image.format)
             image.load()
             return image.convert("RGB")
 

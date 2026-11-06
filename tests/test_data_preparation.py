@@ -51,11 +51,11 @@ def legacy_vqa(spec, cfg):
     return records
 
 
-def distributed_checks(rank, world, port, spec, cfg):
+def distributed_checks(rank, world, port, spec, cfg, worker_ranks=None):
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE=str(world))
     torch.set_num_threads(1)
     check = unittest.TestCase()
-    with collective_preparation(rank, world, io_threads=2) as preparation:
+    with collective_preparation(rank, world, io_threads=2, worker_ranks=worker_ranks) as preparation:
         calls = []
         def square(value):
             calls.append(value)
@@ -63,6 +63,8 @@ def distributed_checks(rank, world, port, spec, cfg):
 
         check.assertEqual(list(preparation.map(square, range(7))), [(value, value * value) for value in range(7)])
         check.assertEqual(sorted(value for peer in preparation.exchange(calls) for value in peer), list(range(7)))
+        if rank >= preparation.worker_ranks:
+            check.assertEqual(calls, [])
         with check.assertRaisesRegex(RuntimeError, "rank 1.*ZeroDivisionError"):
             list(preparation.map(lambda value: 1 / (value - 1), range(world)))
         with check.assertRaisesRegex(ValueError, "inputs differ"):
@@ -110,6 +112,8 @@ def distributed_checks(rank, world, port, spec, cfg):
             with patch("juice.data.adapters.lmdb_vqa.episode_records", side_effect=counted):
                 records, summary = sample_dataset("fixture", spec, limit, Tokenizer(), cfg, preparation=preparation)
             all_reads = [value for peer in preparation.exchange(reads) for value in peer]
+            if not limit and rank >= preparation.worker_ranks:
+                check.assertEqual(reads, [])
             if not limit:
                 check.assertEqual(sorted(all_reads), list(range(257)))
                 check.assertEqual(records, expected)
@@ -150,6 +154,9 @@ class DataPreparationTest(unittest.TestCase):
         for value in (0, 17, True, 1.5):
             with self.assertRaisesRegex(ValueError, "I/O threads"):
                 DataPreparation(io_threads=value)
+        for value in (0, 4, True, 1.5):
+            with self.assertRaisesRegex(ValueError, "worker_ranks"):
+                DataPreparation(world=3, worker_ranks=value)
 
     def test_three_rank_equivalence_single_scan_errors_and_restart(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -169,11 +176,13 @@ class DataPreparationTest(unittest.TestCase):
                             transaction.put(key.encode(), pickle.dumps(value, protocol=4))
             fixture.write_marker(images=257, questions=514)
             before = fixture.snapshot()
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
-                port = listener.getsockname()[1]
-            multiprocessing.spawn(distributed_checks, args=(3, port, fixture.spec, replace(fixture.cfg, train_dataset_samples=[0])),
-                                  nprocs=3, join=True)
+            for worker_ranks in (None, 2):
+                with socket.socket() as listener:
+                    listener.bind(("127.0.0.1", 0))
+                    port = listener.getsockname()[1]
+                multiprocessing.spawn(distributed_checks,
+                                      args=(3, port, fixture.spec, replace(fixture.cfg, train_dataset_samples=[0]), worker_ranks),
+                                      nprocs=3, join=True)
             self.assertEqual(fixture.snapshot(), before)
 
 

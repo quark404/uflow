@@ -120,6 +120,17 @@ class TrainingValidationTests(MixedDataTestCase):
                 torch.testing.assert_close(value, optimizer_state["state"][position][name], rtol=0, atol=0)
         self.assertAlmostEqual(first["loss"], sum(result["loss"] for result in first["domains"].values()) / 2)
 
+    def test_prepared_training_tasks_leave_validation_unchanged(self):
+        model = build_model(self.cfg)
+        results = []
+        for cfg in (self.cfg, replace(self.cfg, mixed_prepare_tasks=True)):
+            validation = self.loader(cfg).validation
+            validation.start()
+            results.append(validation.run(model, self.image_encoder, self.text_encoder, "cpu", 10))
+        self.assertEqual(results[0]["split_sha256"], results[1]["split_sha256"])
+        self.assertEqual(results[0]["loss"], results[1]["loss"])
+        self.assertEqual(results[0]["domains"], results[1]["domains"])
+
     def test_failure_restores_rng_and_model_mode(self):
         validation = self.loader().validation
         validation.start()

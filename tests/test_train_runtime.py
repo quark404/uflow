@@ -13,11 +13,37 @@ import torch
 
 from juice.train.config import TrainConfig
 from juice.train.profiling import check_cuda_headroom
-from juice.train.trainer import runtime_stop_reason, train, training_summary
+from juice.train.trainer import micro_step_loss, runtime_stop_reason, train, training_summary
 from tests.helpers import vla as flow_fixtures
 
 
 class TrainRuntimeTests(unittest.TestCase):
+    def test_deferred_metrics_dispatch_requires_window_and_preserves_default(self):
+        cfg = flow_fixtures.config("action_policy")
+        cfg.action_dim, cfg.mixed_training, cfg.mixed_defer_metrics = 3, True, True
+        normalization = torch.ones(3)
+        with patch("juice.train.trainer.torch.autocast", return_value=contextlib.nullcontext()), \
+                patch("juice.train.vla.vla_flow_loss", return_value=(torch.tensor(1.), {})) as objective:
+            with self.assertRaisesRegex(ValueError, "window normalization"):
+                micro_step_loss(None, {}, cfg)
+            objective.assert_not_called()
+            micro_step_loss(None, {}, cfg, loss_normalization=normalization)
+            self.assertFalse(objective.call_args.kwargs["reduce_metrics"])
+            self.assertIs(objective.call_args.kwargs["loss_normalization"], normalization)
+
+    def test_loss_preserves_default_metric_collectives(self):
+        cfg = flow_fixtures.config("action_policy")
+        cfg.action_dim = 3
+        encoded = flow_fixtures.batch()
+        for normalization in (None, torch.ones(3)):
+            with self.subTest(normalization=normalization), \
+                    patch("juice.train.trainer.torch.autocast", return_value=contextlib.nullcontext()), \
+                    patch("juice.train.vla.vla_flow_loss", return_value=(torch.tensor(1.), {})) as objective:
+                micro_step_loss(None, encoded, cfg, loss_normalization=normalization)
+                self.assertNotIn("reduce_metrics", objective.call_args.kwargs)
+                self.assertNotIn("task_metadata", objective.call_args.kwargs)
+                self.assertIs(objective.call_args.kwargs["loss_normalization"], normalization)
+
     def test_resume_restores_adamw_after_backward_without_changing_updates_or_ema(self):
         torch.manual_seed(17)
         initial = flow_fixtures.model()

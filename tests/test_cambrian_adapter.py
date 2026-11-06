@@ -19,7 +19,6 @@ from juice.data.catalog import load_image_captions
 from juice.train.config import TrainConfig
 from juice.train.data import make_loader
 from juice.train.raw_data import ImageCaptionStream
-from scripts.data.make_cambrian_mmu_jsonl import convert_line
 
 
 class Tokenizer:
@@ -104,17 +103,12 @@ class CambrianAdapterTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs"):
             load_image_captions(self.cfg, self.tokenizer)
 
-    def test_probe_hash_matches_original_conversion_without_writing_annotations(self):
+    def test_no_legacy_probe_exclusion_or_annotation_rewrite(self):
         self.rows[0]["conversations"][0]["value"] += " 中文"
         self.save()
-        original = json.dumps(self.rows[0], ensure_ascii=False)
-        normalized = convert_line(original).encode()
-        hashes = self.root / "excluded.hashes"
-        hashes.write_text(hashlib.sha1(normalized).hexdigest() + "\n")
-        with mock.patch.object(cambrian_vqa, "PROBE_HASHES", hashes):
-            records, summaries = load_image_captions(self.cfg, self.tokenizer)
-        self.assertEqual(summaries[0]["probe_excluded_rows"], 1)
-        self.assertFalse(any(record.metadata["original_id"] == "science-0" for record in records))
+        records, summaries = load_image_captions(self.cfg, self.tokenizer)
+        self.assertNotIn("probe_excluded_rows", summaries[0])
+        self.assertTrue(any(record.metadata["original_id"] == "science-0" for record in records))
         self.assertFalse((self.root / "cambrian7m_mmu.jsonl").exists())
 
     def test_long_answers_and_malformed_conversations_are_filtered(self):

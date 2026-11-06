@@ -12,11 +12,10 @@ import zipfile
 
 from PIL import Image
 
-from data.image_text_lmdb.cambrian10m import ANNOTATION_SHA256, REVISION, load_protected_images
+from data.image_text_lmdb.cambrian10m import ANNOTATION_SHA256, REVISION
 from data.image_text_lmdb.plan import checked_path
 from data.image_text_lmdb.repack import Package, validate_package
 from data.juice_pretrain_vqa.download import write_json
-from juice.data.catalog import load_inventory
 
 
 NATIVE_PATH = re.compile(r"^coco/(train2017|val2017)/([0-9]{12})\.(?:jpg|jpeg|png)$", re.I)
@@ -31,7 +30,7 @@ def native_id(path):
     return int(match.group(2)), match.group(1).lower()
 
 
-def eligible_coco_images(groups, train_ids, val2014_ids, val2017_ids, protected_paths):
+def eligible_coco_images(groups, train_ids, val2014_ids, val2017_ids, protected_paths=()):
     protected = {native_id(path)[0] for path in protected_paths if path.startswith("coco/")}
     parsed = []
     for asset, paths, heldout in groups:
@@ -39,7 +38,7 @@ def eligible_coco_images(groups, train_ids, val2014_ids, val2017_ids, protected_
             raise ValueError("COCO train requires exactly one image per native group")
         identity, source_split = native_id(paths[0])
         parsed.append((identity, asset, source_split))
-        if heldout or source_split == "val2017":
+        if source_split == "val2017":
             protected.add(identity)
     selected, counts = defaultdict(list), Counter()
     for identity, asset, source_split in parsed:
@@ -59,7 +58,7 @@ def eligible_coco_images(groups, train_ids, val2014_ids, val2017_ids, protected_
     return dict(selected), dict(counts)
 
 
-def build(database_path, image_zip, output, train_ids, val2014_ids, val2017_ids, protected_paths,
+def build(database_path, image_zip, output, train_ids, val2014_ids, val2017_ids, protected_paths=(),
           metadata_scratch=None):
     database_path, image_zip = checked_path(database_path), checked_path(image_zip)
     database = sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True)
@@ -122,7 +121,8 @@ def build(database_path, image_zip, output, train_ids, val2014_ids, val2017_ids,
         report = {"status": "complete", "images": partition["images"], "questions": partition["questions"],
                   "counts": counts, "validation": validation,
                   "scope": "Native Cambrian10M COCO VQA on COCO train2014 images; val2014, val2017 "
-                           "and protected probe IDs excluded; exact pairs deduplicated per image. "
+                           "and any explicitly supplied protected IDs excluded; legacy probe flags ignored. "
+                           "Exact pairs deduplicated per image. "
                            "Cross-dataset QA overlap and full image decode are not audited."}
         write_json(package.root / "coco_qa_report.json", report)
         return report
@@ -170,7 +170,6 @@ def main(argv=None):
     parser.add_argument("--raw-root", type=Path, required=True)
     parser.add_argument("--annotations-2017", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
-    parser.add_argument("--inventory", type=Path, default=Path("data/processing_info.json"))
     parser.add_argument("--scratch", type=Path)
     args = parser.parse_args(argv)
     work = checked_path(args.work_root)
@@ -184,9 +183,8 @@ def main(argv=None):
     train = image_ids(annotations2014, "annotations/captions_train2014.json", 82783)
     val2014 = image_ids(annotations2014, "annotations/captions_val2014.json", 40504)
     val2017 = image_ids(args.annotations_2017, "annotations/captions_val2017.json", 5000)
-    protected = load_protected_images(load_inventory(args.inventory))
     report = build(work / "annotations.sqlite", images, args.output_root, train, val2014, val2017,
-                   protected, metadata_scratch=args.scratch)
+                   metadata_scratch=args.scratch)
     print(json.dumps(report, ensure_ascii=False), flush=True)
 
 

@@ -15,7 +15,7 @@ import torch.multiprocessing as multiprocessing
 from juice.model import MMRiT, MMRiTConfig
 from juice.train.loss import T_EPS
 from juice.train.mixed_data import mixed_window_normalizations
-from juice.train.vla import TASKS, vla_flow_loss
+from juice.train.vla import TASKS, summarize_vla_metrics, vla_flow_loss
 from tests.helpers import vla as flow_fixtures
 
 
@@ -342,7 +342,7 @@ class LossPartitionTest(unittest.TestCase):
             mixed_window_normalizations(encoded[:1], ["vqa"], self.fixture.cfg, "cpu")
 
 
-def window_ddp_worker(rank, rendezvous):
+def window_ddp_worker(rank, rendezvous, defer_metrics=False, prepare_tasks=False):
     torch.set_num_threads(1)
     dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2,
                             timeout=timedelta(seconds=90))
@@ -354,8 +354,11 @@ def window_ddp_worker(rank, rendezvous):
             distributed = torch.nn.parallel.DistributedDataParallel(model, gradient_as_bucket_view=True)
             cfg = copy.copy(fixture.cfg)
             cfg.mixed_training, cfg.grad_accum_steps = True, 16 // micro
+            cfg.action_dim, cfg.mixed_defer_metrics = 32, defer_metrics
+            cfg.mixed_prepare_tasks = prepare_tasks
             reference_cfg = copy.copy(cfg)
             reference_cfg.mixed_training = False
+            reference_cfg.mixed_prepare_tasks = False
             windows = []
             for offset in range(0, 8, micro):
                 indices = torch.arange(rank * 8 + offset, rank * 8 + offset + micro)
@@ -363,20 +366,45 @@ def window_ddp_worker(rank, rendezvous):
                     windows.append((domain, select_encoded(encoded, indices), times, noise, indices))
             normalizations = mixed_window_normalizations([entry[1] for entry in windows],
                 [entry[0] for entry in windows], cfg, "cpu")
+            if prepare_tasks:
+                from juice.train.vla import prepare_task_sampling
+
+                for entry in windows:
+                    entry[1]["task_sampling"] = prepare_task_sampling(entry[1], cfg)
             optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, betas=(.9, .95), weight_decay=.01)
             reference_optimizer = torch.optim.AdamW(reference.parameters(), lr=1e-4, betas=(.9, .95), weight_decay=.01)
             for _ in range(3):
                 optimizer.zero_grad(set_to_none=False)
                 reference_optimizer.zero_grad(set_to_none=False)
                 total_loss = 0.
-                for position, ((domain, encoded, times, noise, indices), normalization) in enumerate(zip(windows, normalizations)):
-                    sync = contextlib.nullcontext() if position == len(windows) - 1 else distributed.no_sync()
-                    with sync, mock.patch("juice.train.vla.sample_time", side_effect=[times[modality][indices] for modality in "VLA"]), \
-                         mock.patch("torch.randn_like", side_effect=[noise[modality][indices] for modality in "VLA"]):
-                        loss, metrics = vla_flow_loss(distributed, encoded, cfg, loss_normalization=normalization)
-                        (loss / cfg.grad_accum_steps).backward()
-                        total_loss += metrics["loss"] / cfg.grad_accum_steps
+                metric_totals = {}
+                with mock.patch("juice.train.vla.dist.all_reduce", wraps=dist.all_reduce) as loss_collectives:
+                    for position, ((domain, encoded, times, noise, indices), normalization) in enumerate(zip(windows, normalizations)):
+                        sync = contextlib.nullcontext() if position == len(windows) - 1 else distributed.no_sync()
+                        with sync, mock.patch("juice.train.vla.sample_time", side_effect=[times[modality][indices] for modality in "VLA"]), \
+                             mock.patch("torch.randn_like", side_effect=[noise[modality][indices] for modality in "VLA"]):
+                            if defer_metrics:
+                                from juice.train.trainer import micro_step_loss
+
+                                with mock.patch("juice.train.trainer.torch.autocast", return_value=contextlib.nullcontext()):
+                                    loss, metrics = micro_step_loss(distributed, encoded, cfg,
+                                                                   loss_normalization=normalization)
+                            else:
+                                loss, metrics = vla_flow_loss(distributed, encoded, cfg, loss_normalization=normalization)
+                            (loss / cfg.grad_accum_steps).backward()
+                            total_loss += metrics["loss"] / cfg.grad_accum_steps
+                            for name, value in metrics.items():
+                                metric_totals[name] = metric_totals.get(name, 0.) + value
+                    assert loss_collectives.call_count == (0 if defer_metrics else cfg.grad_accum_steps)
+                keys = sorted(metric_totals)
+                values = torch.stack([metric_totals[name] for name in keys]) / cfg.grad_accum_steps
+                dist.all_reduce(values)
+                values /= dist.get_world_size()
+                actual_metrics = summarize_vla_metrics(dict(zip(keys, values.tolist())), cfg)
+                dist.all_reduce(total_loss)
+                total_loss /= dist.get_world_size()
                 expected_loss = 0.
+                expected_totals = {}
                 for encoded, states, active, times, noise in fixture.domains.values():
                     indices = torch.arange(16)
                     with mock.patch("juice.train.vla.sample_time", side_effect=[times[modality][indices] for modality in "VLA"]), \
@@ -384,7 +412,13 @@ def window_ddp_worker(rank, rendezvous):
                         loss, metrics = vla_flow_loss(reference, select_encoded(encoded, indices), reference_cfg)
                         (loss / 2).backward()
                         expected_loss += metrics["loss"] / 2
+                        for name, value in metrics.items():
+                            expected_totals[name] = expected_totals.get(name, 0.) + float(value) / 2
                 torch.testing.assert_close(total_loss, expected_loss, rtol=2e-5, atol=2e-5)
+                expected_metrics = summarize_vla_metrics(expected_totals, reference_cfg)
+                for name in expected_metrics:
+                    if name.startswith(("loss", "weighted_loss", "time_")):
+                        torch.testing.assert_close(actual_metrics[name], expected_metrics[name], rtol=2e-5, atol=2e-5)
                 for parameter, expected in zip(model.parameters(), reference.parameters()):
                     torch.testing.assert_close(parameter.grad, expected.grad, rtol=3e-4, atol=3e-6)
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
@@ -401,6 +435,16 @@ def window_ddp_worker(rank, rendezvous):
 
 
 class MixedDDPTest(unittest.TestCase):
+    def test_prepared_tasks_preserve_global_adamw(self):
+        with tempfile.TemporaryDirectory() as directory:
+            multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "prepared-window"), False, True),
+                                  nprocs=2, join=True)
+
+    def test_deferred_metrics_preserve_global_adamw(self):
+        with tempfile.TemporaryDirectory() as directory:
+            multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "deferred-window"), True),
+                                  nprocs=2, join=True)
+
     def test_window_micro_partitions_match_global_adamw(self):
         with tempfile.TemporaryDirectory() as directory:
             multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "window"),), nprocs=2, join=True)

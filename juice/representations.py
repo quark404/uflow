@@ -198,8 +198,8 @@ class TextBatch(NamedTuple):
         ids = torch.where(valid, ids, torch.full_like(ids, pad_id))
         return TextBatch(ids=ids, valid=valid, content=valid & ~eos, eos=eos, pad=~valid, lengths=lengths)
 
-    def to(self, device) -> "TextBatch":
-        return TextBatch(*(t.to(device) for t in self))
+    def to(self, device, *, non_blocking=False) -> "TextBatch":
+        return TextBatch(*(tensor.to(device, non_blocking=non_blocking) for tensor in self))
 
 
 def load_tokenizer(model_id: str = TEXT_ENCODER_ID, revision: str = TEXT_ENCODER_REVISION, canvas: int = TEXT_CANVAS):

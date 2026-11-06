@@ -24,11 +24,15 @@ def main() -> None:
     ap.add_argument("--max-steps", type=int, default=None, help="stop after this many steps (for tests)")
     ap.add_argument("--dry-run", action="store_true", help="describe configuration and state memory without training")
     ap.add_argument("--world-size", type=int, default=None, help="planned GPU count for --dry-run only")
+    ap.add_argument("--training-world-size", type=int, default=None,
+                    help="GPU training ranks after CPU-only preparation by all launched ranks")
     args = ap.parse_args()
     if args.world_size is not None and not args.dry_run:
         ap.error("--world-size is only for --dry-run; use torchrun to launch distributed training")
     if args.dry_run and args.resume:
         ap.error("--dry-run describes the configuration, not checkpoint compatibility; omit --resume")
+    if args.dry_run and args.training_world_size is not None:
+        ap.error("--training-world-size is for execution; use --world-size for --dry-run")
 
     overrides = parse_config_overrides(args.set)
     cfg = TrainConfig.from_yaml(args.config, **overrides)
@@ -36,7 +40,10 @@ def main() -> None:
         world_size = args.world_size if args.world_size is not None else int(os.environ.get("WORLD_SIZE", "1"))
         print(json.dumps(training_summary(cfg, world_size), indent=2))
         return
-    train(cfg, resume=args.resume, max_steps=args.max_steps)
+    if args.training_world_size is None:
+        train(cfg, resume=args.resume, max_steps=args.max_steps)
+    else:
+        train(cfg, resume=args.resume, max_steps=args.max_steps, training_world_size=args.training_world_size)
 
 
 if __name__ == "__main__":

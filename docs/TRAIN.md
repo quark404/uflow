@@ -71,6 +71,8 @@ python -m scripts.train.train \
 
 既有 SQLite catalog 是源轨迹清单，不是过滤结果缓存。图片只在采样时解码；准备通过不等于全部图像已验收。
 
+`vqa_compact_index` 默认关闭；设为 `true` 时，混训在筛选和留出之后只为训练 VQA 构建内存紧凑索引，验证集仍保留原始记录，不写入数据源。该选项尚未完成全量或 GPU 性能验收，转换阶段会同时持有新旧数据，不能保证降低启动峰值。
+
 32 卡配方选择 **32 个 rank×每 rank 16 个准备 I/O 线程**，每节点 8×16，训练 `num_workers=2`。ABC 单机全量端到端实测约 6 分 55 秒，不包括 VQA、模型初始化或四节点验收。技术细节只在 [数据加载报告](../DATA_LOADING_OPTIMIZATION.md) 维护。
 
 ## 单步训练与损失
@@ -99,10 +101,12 @@ python -m scripts.train.train \
 |---|---|
 | 日志位置 | `tensorboard_dir` 优先于环境变量 `TENSORBOARD_DIR`，均作为根目录并追加 `run_name`；均未设置时为 `<output_dir>/<run_name>/tensorboard` |
 | `train/*` | 总 loss、VQA / 轨迹 loss、模态和任务 loss，与训练 JSON 同频率 |
-| `validation/*` | 固定验证集的总 loss、分域 / 模态 / 任务 loss、样本数和验证耗时，每 1,000 step 一次 |
+| `validation/*` | 当前混训配方仅展示 12 条：总 loss、两个分域 loss、三个模态 loss、四个轨迹任务 loss、真实动作维度 loss、验证耗时；频率由 `validation_every` 决定 |
 | `optim/*`、`performance/*`、`memory/*` | 学习率、梯度范数、单步时间、吞吐和峰值显存 |
 
 本地安装可选依赖 `python -m pip install -e '.[train,tensorboard]'`，再运行 `tensorboard --logdir <JFS运行目录>/tensorboard`；若显式设置日志根目录，使用对应的实际目录。同一条记录的标量合并为一个事件，后台每 30 秒刷新；首个训练点、每次验证和退出时主动刷新。不记录计算图、直方图或图片，不增加前向和通信。
+
+验证模态曲线直接命名为 `validation/loss_V`、`validation/loss_L`、`validation/loss_A`，不加 VQA/trajectory 前缀。它们分别取轨迹的 `loss_target_V`、VQA 的 `loss_target_L`、轨迹的 `loss_target_A`，均为未加模态权重的有效目标误差，不把另一域无对应目标的零值混入。样本计数、采样时间、padding 和任务×模态诊断仍完整保存在 `validation.jsonl`，只从 TensorBoard 面板移除；已有事件文件不会被改写。
 
 **集群参考 HWM：容器写 `/job_tboard/<run_name>/`**，24 / 32 卡模板已设置 `TENSORBOARD_DIR=/job_tboard`。网页显示的 `/cpfs/plat_gpu/platform/tensorboard/<job_id>` 是平台侧目录，不应在开发机上创建它，也不要把 job ID 写死进配置。需在实际容器核实 `/job_tboard` 挂载与网页目录对应；本机不能验证平台挂载。
 

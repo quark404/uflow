@@ -4,6 +4,7 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
+from contextvars import copy_context
 from datetime import datetime
 import fcntl
 import glob
@@ -17,17 +18,22 @@ import numpy as np
 import yaml
 
 from juice.data.lmdb_reader import unpack
+from juice.data.profiling import captured_data_call, merge_data_timings
 from juice.data.trajectories import abc130k, hwm
 from juice.data.trajectories.schema import EpisodeRef, EpisodeWindow, make_adapter
 
 
 def load_source_config(path):
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
-    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options", "annotations"}
+    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options", "annotations", "action_conversion", "episode_manifest"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
     if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb"):
         raise ValueError("this catalog scanner requires an ABC or HWM LMDB adapter")
+    if config.get("options", {}).get("identity_policy", "uuid") not in ("uuid", "pack_uuid"):
+        raise ValueError("identity_policy must be uuid or pack_uuid")
+    if config.get("adapter") != "hwm_lmdb" and config.get("options", {}).get("identity_policy", "uuid") != "uuid":
+        raise ValueError("pack_uuid identity is only supported for HWM")
     for key in ("name", "primary_camera", "catalog"):
         if not isinstance(config.get(key), str) or not config[key]:
             raise ValueError(f"source config requires {key}")
@@ -59,6 +65,7 @@ def load_source_config(path):
 
 
 def signature(config):
+    # Catalogs index native metadata; task signatures/checkpoints separately pin conversion.
     identity = {key: config[key] for key in ("version", "name", "adapter", "splits", "primary_camera")}
     if "options" in config:
         identity["options"] = config["options"]
@@ -292,9 +299,15 @@ def scan_catalog(config_path, work_dir, workers=4):
                     work.with_name("progress.json").write_text(json.dumps(progress, indent=2) + "\n")
                     print(json.dumps(progress), flush=True)
             connection.execute("UPDATE episodes SET status='ready'")
-            connection.execute("""UPDATE episodes SET status='duplicate_uuid' WHERE uuid IN
-                (SELECT uuid FROM episodes GROUP BY uuid HAVING COUNT(*)>1)""")
+            if config.get("options", {}).get("identity_policy", "uuid") == "pack_uuid":
+                connection.execute("""UPDATE episodes SET status='duplicate_uuid' WHERE (pack,uuid) IN
+                    (SELECT pack,uuid FROM episodes GROUP BY pack,uuid HAVING COUNT(*)>1)""")
+            else:
+                connection.execute("""UPDATE episodes SET status='duplicate_uuid' WHERE uuid IN
+                    (SELECT uuid FROM episodes GROUP BY uuid HAVING COUNT(*)>1)""")
             report = catalog_report(connection)
+            if config.get("options", {}).get("identity_policy", "uuid") == "pack_uuid":
+                report["duplicate_policy"] = "exclude_repeated_pack_uuid_not_cross_pack_content_dedup"
             report.update(source=config["name"], primary_camera=config["primary_camera"], catalog=str(output),
                           workers=workers, requested_workers=requested_workers,
                           index_length_policy=config.get("options", {}).get("index_length_policy", "strict"),
@@ -335,19 +348,49 @@ class CatalogEpisodes(Sequence):
             self.report = json.loads(report[0])
             if self.report["signature"] != signature(self.config) or self.report["pack_failures"] or self.report.get("status") != "complete":
                 raise ValueError("catalog is stale or has failed packs; rescan before loading")
-            query = "SELECT id,length FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key"
+            query = "SELECT id,length,pack,uuid FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key"
             parameters = [split]
-            if max_episodes is not None:
-                query += " LIMIT ?"
-                parameters.append(max_episodes)
-            rows = np.asarray([tuple(row) for row in connection.execute(query, parameters)], dtype=np.int64).reshape(-1, 2)
+            manifest_path = self.config.get("episode_manifest")
+            manifest_hash = None
+            if manifest_path is not None:
+                from juice.data.trajectories.eef_statistics import parse_eef_train_manifest
+
+                if (split != "train" or max_episodes is not None or not isinstance(manifest_path, str)
+                        or not Path(manifest_path).is_absolute()):
+                    raise ValueError("episode_manifest requires train, an absolute path, and no max_episodes")
+                expected, manifest_hash = parse_eef_train_manifest(json.loads(Path(manifest_path).read_text()))
+                provenance = (self.config.get("normalization") or {}).get("provenance", {})
+                if (isinstance(provenance, dict)
+                        and provenance.get("method") == "eef_train_xyz_q01_q99_rotvec_pi_gripper_v1"
+                        and provenance.get("manifest_sha256") != manifest_hash):
+                    raise ValueError("EEF normalization manifest hash disagrees with catalog selection")
+                wanted = {key for key in expected if key[0] == self.config["name"]}
+                if not wanted:
+                    raise ValueError("episode_manifest contains no episodes for source")
+                rows = []
+                found = set()
+                for row in connection.execute(query, parameters):
+                    key = (self.config["name"], str(Path(row["pack"]).resolve()), row["uuid"])
+                    if key in wanted:
+                        if key in found:
+                            raise ValueError("episode_manifest identity is ambiguous in catalog")
+                        rows.append((row["id"], row["length"]))
+                        found.add(key)
+                if found != wanted:
+                    raise ValueError("episode_manifest has episodes missing from ready train catalog")
+            else:
+                if max_episodes is not None:
+                    query += " LIMIT ?"
+                    parameters.append(max_episodes)
+                rows = [(row["id"], row["length"]) for row in connection.execute(query, parameters)]
+            rows = np.asarray(rows, dtype=np.int64).reshape(-1, 2)
             self.ids, self.lengths = rows[:, 0].copy(), rows[:, 1].copy()
         if not len(self.ids):
             raise ValueError("catalog split contains no eligible episodes")
         self.split, self.cache_episodes = split, cache_episodes
         self.cameras = (self.config["primary_camera"],)
         self.sources = {self.config["name"]: {**self.config, "split": split}}
-        self.config_signature = json.dumps({"source": self.config, "catalog_signature": self.report,
+        self.config_signature = json.dumps({"source": self.config, "catalog_signature": self.report, "episode_manifest_sha256": manifest_hash,
                                             "split": split, "max_episodes": max_episodes}, sort_keys=True)
         self.connection, self.adapter = None, None
         self.cache, self.checked_packs = OrderedDict(), set()
@@ -355,6 +398,7 @@ class CatalogEpisodes(Sequence):
         self.contexts = None
         self.prepared_packs = set()
         self.image_executor = None
+        self.image_read_mode = "parallel"
         self.pid = os.getpid()
 
     def __len__(self):
@@ -419,10 +463,12 @@ class CatalogEpisodes(Sequence):
         self.cache.move_to_end(index)
         return self.cache[index]
 
-    def read_window(self, index, action_steps):
+    def read_window(self, index, action_steps, *, anchor=None):
         reference, _ = self.reference_data(index)
         self.check_pack(reference)
         if hasattr(self.adapter, "read_window"):
+            if (self.config.get("action_conversion") or {}).get("type") == "hwm_piper_ego_v1":
+                return self.adapter.read_window(reference, action_steps, anchor=anchor)
             if self.contexts is not None and self.contexts[index] is not None:
                 return self.adapter.read_window(reference, action_steps, context=self.contexts[index])
             return self.adapter.read_window(reference, action_steps)
@@ -468,6 +514,13 @@ class CatalogEpisodes(Sequence):
         self.check_pack(reference)
         return self.adapter.read_image(reference, step, self.cameras[0])
 
+    def set_image_read_mode(self, mode):
+        if mode not in ("parallel", "serial", "batched"):
+            raise ValueError("invalid trajectory image read mode")
+        if self.config["adapter"] != "abc130k_lmdb":
+            raise ValueError("image read experiments require the ABC LMDB adapter")
+        self.image_read_mode = mode
+
     def read_images(self, index, steps, camera=None):
         steps = tuple(steps)
         if len(steps) != 2:
@@ -476,7 +529,9 @@ class CatalogEpisodes(Sequence):
             raise ValueError("only the configured primary camera may be read")
         reference, _ = self.reference_data(index)
         self.check_pack(reference)
-        if self.config["adapter"] != "abc130k_lmdb":
+        if self.image_read_mode == "batched":
+            return self.adapter.read_images(reference, steps, self.cameras[0])
+        if self.image_read_mode == "serial" or self.config["adapter"] != "abc130k_lmdb":
             images = []
             try:
                 for step in steps:
@@ -493,12 +548,15 @@ class CatalogEpisodes(Sequence):
         failure = None
         try:
             for step in steps:
-                futures.append(self.image_executor.submit(self.adapter.read_image, reference, step, self.cameras[0]))
+                futures.append(self.image_executor.submit(
+                    copy_context().run, captured_data_call, self.adapter.read_image, reference, step, self.cameras[0]))
         except BaseException as error:
             failure = error
         for future in futures:
             try:
-                images.append(future.result())
+                image, timings = future.result()
+                images.append(image)
+                merge_data_timings(timings)
             except BaseException as error:
                 if failure is None:
                     failure = error

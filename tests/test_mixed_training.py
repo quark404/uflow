@@ -14,7 +14,7 @@ import torch
 from juice.action_schema import check_action_checkpoint
 from juice.model import MMRiT
 from juice.train.config import TrainConfig
-from juice.train.mixed_data import MixedLoader, VQAStream, encode_mixed_batch, make_mixed_loader, mixed_metrics, prepare_mixed_window, summarize_mixed_metrics
+from juice.train.mixed_data import MixedLoader, VQAStream, make_mixed_loader, mixed_metrics, prepare_mixed_window, summarize_mixed_metrics
 from juice.train.trajectory_data import TrajectoryStream, encode_prepared_trajectory_batch, encode_trajectory_batch, validate_dataset, validate_episode
 from juice.train.checkpoint import check_loss_reduction, checkpoint_payload, load_backbone_weights
 from juice.train.trainer import build_model, train
@@ -42,6 +42,107 @@ class FilteringTokenizer(Tokenizer):
 
 
 class MixedTrainingTest(MixedDataTestCase):
+    def test_image_read_experiments_preserve_worker_samples_pixels_and_holdout(self):
+        import yaml
+        from juice.data.trajectories.catalog import scan_catalog
+
+        for number in (1, 2):
+            trajectory_fixtures.write_pack(
+                self.root / f"trajectory/train/task/chunk_{number:03}", identity=f"image-mode-{number}")
+        source = self.root / "source.yaml"
+        catalog = self.root / "trajectory_catalog.sqlite"
+        source.write_text(yaml.safe_dump({
+            "version": 1, "name": self.source["name"], "adapter": "abc130k_lmdb",
+            "primary_camera": "top", "catalog": str(catalog),
+            "splits": {"train": str(self.root / "trajectory/train")},
+            "normalization": self.source["normalization"],
+        }))
+        scan_catalog(source, self.root / "scan")
+        tasks = yaml.safe_load(self.path.read_text())
+        tasks.pop("sources")
+        tasks["episode_config"] = source.name
+        self.path.write_text(yaml.safe_dump(tasks))
+        observed, fingerprints = [], []
+        original_catalog, original_vqa = catalog.read_bytes(), self.vqa_fixture.snapshot()
+        for mode, diagnostics in (("parallel", False), ("parallel", True), ("serial", True), ("batched", True)):
+            cfg = replace(self.cfg, num_workers=2, prefetch=4, train_dataset_samples=[0],
+                          validation_every=5000, validation_vqa_samples=3, validation_trajectory_episodes=1,
+                          trajectory_image_read_mode=mode, profile_image_io=diagnostics,
+                          profile_steps=16, data_profile_every=8)
+            loader = make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer)
+            fingerprints.append(loader.validation.fingerprint)
+            iterator = iter(loader)
+            try:
+                samples = [item for unused in range(8) for item in next(iterator)["items"]]
+            finally:
+                iterator.close()
+                loader.validation.close()
+            observed.append(samples)
+            if diagnostics:
+                profiled = [item["_data_profile"] for item in samples if "_data_profile" in item]
+                self.assertTrue(profiled)
+                self.assertTrue(all("produced_unix" in row and row.get("image_reads") for row in profiled))
+        self.assertEqual(len(set(fingerprints)), 1)
+        for candidate in observed[1:]:
+            for baseline, actual in zip(observed[0], candidate):
+                for key in ("task", "source", "sample_id", "episode_id", "anchor_step", "target_step"):
+                    self.assertEqual(baseline.get(key), actual.get(key))
+                for section in ("condition", "target"):
+                    for key, value in baseline[section].items():
+                        if isinstance(value, torch.Tensor):
+                            torch.testing.assert_close(value, actual[section][key], rtol=0, atol=0)
+                        else:
+                            self.assertEqual(value, actual[section][key])
+        self.assertEqual(catalog.read_bytes(), original_catalog)
+        self.assertEqual(self.vqa_fixture.snapshot(), original_vqa)
+
+    def test_data_profiling_and_prefetch_preserve_worker_samples(self):
+        observed = []
+        for every, prefetch in ((0, 2), (1, 2), (1, 4)):
+            cfg = replace(self.cfg, num_workers=2, data_profile_every=every, prefetch=prefetch,
+                          train_dataset_samples=[0])
+            iterator = iter(make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer))
+            try:
+                batches = [next(iterator) for unused in range(8)]
+            finally:
+                iterator.close()
+            samples = [item for batch in batches for item in batch["items"]]
+            for item in samples:
+                self.assertEqual("_data_profile" in item, bool(every))
+                if every:
+                    self.assertIn("sample_total_seconds", item["_data_profile"])
+                    self.assertTrue(all(value >= 0 for value in item["_data_profile"].values()))
+                    if item["task"] == "vqa_answer":
+                        self.assertIn("lmdb_get_seconds", item["_data_profile"])
+                        self.assertIn("image_decode_seconds", item["_data_profile"])
+                    else:
+                        self.assertIn("trajectory_window_seconds", item["_data_profile"])
+            observed.append(samples)
+        for candidate in observed[1:]:
+            for baseline, item in zip(observed[0], candidate):
+                for key in ("task", "source", "sample_id", "episode_id", "anchor_step", "target_step"):
+                    self.assertEqual(baseline.get(key), item.get(key))
+                self.assertTrue(torch.equal(baseline["condition"]["vision"], item["condition"]["vision"]))
+            baseline_prepared = prepare_mixed_window(
+                [{"domain": "vqa", "items": [observed[0][0]]},
+                 {"domain": "trajectory", "items": [observed[0][2]]}], self.cfg,
+                self.text_encoder.tokenizer, "cpu")
+            candidate_prepared = prepare_mixed_window(
+                [{"domain": "vqa", "items": [candidate[0]]},
+                 {"domain": "trajectory", "items": [candidate[2]]}], self.cfg,
+                self.text_encoder.tokenizer, "cpu")
+            for (baseline_batch, baseline_norm), (candidate_batch, candidate_norm) in zip(baseline_prepared, candidate_prepared):
+                torch.testing.assert_close(baseline_norm, candidate_norm, rtol=0, atol=0)
+                for key, value in baseline_batch["encoded"].items():
+                    torch.testing.assert_close(value, candidate_batch["encoded"][key], rtol=0, atol=0)
+
+    def test_mixed_window_rejects_invalid_domains_and_tasks(self):
+        for domain, task in (("caption", "vqa_answer"), ("trajectory", "vqa_answer"),
+                             ("vqa", "action_policy"), ("vqa", None)):
+            batch = {"domain": domain, "items": [{"task": task}] if task else []}
+            with self.subTest(domain=domain, task=task), self.assertRaises(ValueError):
+                prepare_mixed_window([batch], self.cfg, self.text_encoder.tokenizer, "cpu")
+
     def test_configuration_is_explicit_and_legacy_is_unchanged(self):
         self.assertFalse(TrainConfig(run_name="legacy").mixed_training)
         self.assertEqual(build_model(replace(self.cfg, mixed_training=False, train_datasets=[],
@@ -208,7 +309,7 @@ class MixedTrainingTest(MixedDataTestCase):
                 "condition": {"instruction": "What color?", "vision": torch.zeros(1, 3, 8, 8, dtype=torch.uint8)},
                 "target": {"language_plan": "red"}}
         def encode():
-            return encode_mixed_batch({"domain": "vqa", "items": [item]}, self.cfg, "cpu", self.image_encoder, self.text_encoder)
+            return encode_trajectory_batch([item], self.cfg, "cpu", self.image_encoder, self.text_encoder)
         first = encode()
         item["target"]["language_plan"] = "blue"
         second = encode()
@@ -238,10 +339,9 @@ class MixedTrainingTest(MixedDataTestCase):
         item = {"task": "vqa_answer", "source": "fixture", "action_fields": (),
                 "condition": {"instruction": "How many?", "vision": torch.zeros(1, 3, 8, 8, dtype=torch.uint8)},
                 "target": {"language_plan": "2"}}
-        batch = {"domain": "vqa", "items": [item]}
         for answer in ("2", "0.5", "1/2", "10:30"):
             item["target"]["language_plan"] = answer
-            encoded = encode_mixed_batch(batch, self.cfg, "cpu", self.image_encoder, self.text_encoder)
+            encoded = encode_trajectory_batch([item], self.cfg, "cpu", self.image_encoder, self.text_encoder)
             self.assertTrue(encoded["present"]["L"].all())
             self.assertFalse(encoded["present"]["A"].any())
             with self.assertRaises(ValueError):
@@ -249,7 +349,7 @@ class MixedTrainingTest(MixedDataTestCase):
         for answer in ("", "  ", "2个", "两个"):
             item["target"]["language_plan"] = answer
             with self.assertRaises(ValueError):
-                encode_mixed_batch(batch, self.cfg, "cpu", self.image_encoder, self.text_encoder)
+                encode_trajectory_batch([item], self.cfg, "cpu", self.image_encoder, self.text_encoder)
 
     def test_padding_normalizes_native_fields_then_supervises_zero_tail(self):
         dataset = build_task_dataset(self.path)
@@ -311,7 +411,7 @@ class MixedTrainingTest(MixedDataTestCase):
         for domain in ("vqa", "trajectory"):
             batch = next(iterator)
             self.assertEqual(batch["domain"], domain)
-            encoded = encode_mixed_batch(batch, cfg, "cpu", self.image_encoder, self.text_encoder)
+            encoded = encode_trajectory_batch(batch["items"], cfg, "cpu", self.image_encoder, self.text_encoder)
             if domain == "trajectory":
                 self.assertGreater(float(encoded["A"].abs().max()), 1.)
                 self.assertEqual(float(encoded["A"][..., 14:].abs().sum()), 0.)

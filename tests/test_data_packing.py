@@ -179,7 +179,7 @@ class PackerEndToEndTest(unittest.TestCase):
             row = {"image": "gqa/1.JPEG", "conversations": conv("<image>\nIs it red?", "yes")}
             (root / "jsons" / "rows.jsonl").write_text(json.dumps(row) + "\n")
             with mock.patch.object(pack_cambrian, "load_t5_tokenizer", WordTokenizer):
-                pack_cambrian.main(["--root", str(root), "--jsonl", "jsons/rows.jsonl", "--exclude-linehash", "",
+                pack_cambrian.main(["--root", str(root), "--jsonl", "jsons/rows.jsonl",
                                     "--sources", "gqa", "--qa-window", "12", "--out", f"{tmp}/out", "--tar-prefix", "p"])
             members = read_tar(Path(tmp) / "out" / "p_00000.tar")
             self.assertEqual([n for n, _ in members], ["gqa_0000000_00.jpg", "gqa_0000000_00.txt", "gqa_0000000_00.json"])

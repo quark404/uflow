@@ -114,6 +114,15 @@ class CambrianConversionTest(unittest.TestCase):
         completed = conversion.export_source(self.root, self.output, "fixture", prepared)
         self.assertEqual((completed["images"], completed["questions"], completed["excluded_probe_questions"]), (1, 1, 2))
 
+    def test_default_prepare_has_no_probe_dependency(self):
+        self.fixture([row()])
+        self.probes.unlink()
+        destination = self.base / "without-probes"
+        destination.mkdir()
+        prepared = conversion.prepare(self.root, destination)
+        self.assertEqual(prepared["heldout_images"], 0)
+        self.assertEqual(prepared["probe_audit"]["expected_hashes"], 0)
+
     def test_coco_is_review_not_training(self):
         prepared = self.fixture([row(image="coco/train2017/000000000001.jpg")], source="coco",
                                 members=[("coco/train2017/000000000001.jpg", self.payload)])

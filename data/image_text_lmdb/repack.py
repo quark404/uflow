@@ -5,15 +5,12 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
-import io
 import json
 from pathlib import Path
 import random
 import shutil
 import tempfile
 import time
-
-from PIL import Image
 
 from data.image_text_lmdb.audit import selected_members
 from data.image_text_lmdb.plan import checked_path

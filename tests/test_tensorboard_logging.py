@@ -2,6 +2,7 @@ import contextlib
 from dataclasses import replace
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -80,15 +81,39 @@ class TensorBoardEventsTests(unittest.TestCase):
         write_training_scalars(writer, {"step": 10, "loss": 1.5, "loss_vqa": .2, "loss_target_A": .8,
                                        "lr": .0001, "grad_norm": 2., "last_step_seconds": 2.1,
                                        "peak_allocated_gib": 88., "event": "train"})
-        write_validation_scalars(writer, {"step": 10, "loss": 1.2, "seconds": 19., "trajectory_episodes": 100,
-                                         "domains": {"vqa": {"loss": .1, "examples": 1000},
-                                                     "trajectory": {"loss": 2.3, "examples": 700,
-                                                                    "loss_task_joint_va": 1.6}}})
+        record = {"step": 10, "loss": 1.2, "seconds": 19., "trajectory_episodes": 100,
+                  "domains": {"vqa": {"loss": .1, "examples": 1000, "loss_target_L": .4,
+                                      "loss_target_V": 0., "loss_target_A": 0., "time_L": .2},
+                              "trajectory": {"loss": 2.3, "examples": 700, "loss_target_L": 0.,
+                                             "loss_target_V": 1.5, "loss_target_A": .8,
+                                             "loss_A_native": 1.1, "loss_A_padding": .2,
+                                             "loss_task_action_policy": .7, "loss_task_goal_prediction": 1.4,
+                                             "loss_task_world_model": 1.3, "loss_task_joint_va": 1.6,
+                                             "loss_task_joint_va_L": 0., "rows_joint_va": 100}}}
+        original = json.dumps(record, sort_keys=True)
+        with mock.patch.object(writer.file_writer, "add_summary", wraps=writer.file_writer.add_summary) as append:
+            write_validation_scalars(writer, record)
+            append.assert_called_once()
+            self.assertEqual(len(append.call_args.args[0].value), 12)
+        self.assertEqual(json.dumps(record, sort_keys=True), original)
         events = self.accumulator()
         self.assertAlmostEqual(events.Scalars("train/loss")[0].value, 1.5)
         self.assertAlmostEqual(events.Scalars("validation/loss")[0].value, 1.2)
-        self.assertEqual(events.Scalars("validation/trajectory/examples")[0].value, 700)
         self.assertEqual(events.Scalars("validation/trajectory/loss_task_joint_va")[0].step, 10)
+        expected = {
+            "validation/loss": 1.2, "validation/seconds": 19.,
+            "validation/vqa/loss": .1, "validation/trajectory/loss": 2.3,
+            "validation/loss_L": .4, "validation/loss_V": 1.5, "validation/loss_A": .8,
+            "validation/trajectory/loss_A_native": 1.1,
+            "validation/trajectory/loss_task_action_policy": .7,
+            "validation/trajectory/loss_task_goal_prediction": 1.4,
+            "validation/trajectory/loss_task_world_model": 1.3,
+            "validation/trajectory/loss_task_joint_va": 1.6,
+        }
+        self.assertEqual({tag for tag in events.Tags()["scalars"] if tag.startswith("validation/")}, set(expected))
+        for tag, value in expected.items():
+            with self.subTest(tag=tag):
+                self.assertAlmostEqual(events.Scalars(tag)[0].value, value, places=6)
         self.assertIn("optim/lr", events.Tags()["scalars"])
         self.assertIn("memory/peak_allocated_gib", events.Tags()["scalars"])
         self.assertIn("performance/last_step_seconds", events.Tags()["scalars"])
@@ -114,6 +139,56 @@ class TensorBoardEventsTests(unittest.TestCase):
             append.assert_called_once()
             self.assertEqual(len(append.call_args.args[0].value), 3)
 
+    def test_training_keeps_distinct_losses_and_omits_redundant_curves(self):
+        writer = create_tensorboard_writer(self.cfg, self.root, 0)
+        self.addCleanup(writer.close)
+        record = {"step": 10, "loss": 1., "loss_V": .2, "loss_L": .3, "loss_A": .4,
+                  "weighted_loss_V": .2, "weighted_loss_L": .075, "weighted_loss_A": .4,
+                  "loss_target_V": .5, "loss_target_L": .6, "loss_target_A": .7,
+                  "loss_vqa": .15, "loss_trajectory": .8, "loss_task_vqa_answer": .15,
+                  "loss_task_vqa_answer_L": .6, "loss_task_action_policy": .4,
+                  "loss_task_action_policy_A": .4, "loss_task_action_policy_V": 0.,
+                  "loss_task_joint_va": .9, "loss_task_joint_va_V": .5,
+                  "loss_task_joint_va_A": .4, "loss_task_joint_va_L": 0.,
+                  "domain_vqa": .5, "domain_trajectory": .5,
+                  "rows_vqa_answer": 16., "rows_action_policy": 4., "rows_goal_prediction": 4.,
+                  "rows_world_model": 4., "rows_joint_va": 4.,
+                  "rows_source_bucket_vqav2_train": 2., "rows_source_bucket_gqa_train": 2.,
+                  "rows_source_bucket_textvqa_train": 2., "rows_source_bucket_aokvqa_train": 2.,
+                  "rows_source_bucket_robo2vlm_train": 8., "rows_source_other": 1., "rows_t2i": 3.,
+                  "last_step_seconds": 2., "samples_per_second": 16.}
+        original = dict(record)
+        write_training_scalars(writer, record)
+        writer.flush()
+        tags = set(self.accumulator().Tags()["scalars"])
+        self.assertEqual(record, original)
+        self.assertTrue({"train/loss", "train/loss_V", "train/loss_L", "train/loss_A",
+                         "train/loss_target_V", "train/loss_target_L", "train/loss_target_A",
+                         "train/loss_vqa", "train/loss_trajectory", "train/loss_task_action_policy",
+                         "train/loss_task_joint_va", "train/loss_task_joint_va_V",
+                         "train/loss_task_joint_va_A", "train/domain_vqa", "train/rows_t2i",
+                         "performance/last_step_seconds"}.issubset(tags))
+        self.assertTrue({"train/weighted_loss_V", "train/weighted_loss_L", "train/weighted_loss_A",
+                         "train/loss_task_vqa_answer", "train/loss_task_vqa_answer_L",
+                         "train/loss_task_action_policy_A", "train/loss_task_action_policy_V",
+                         "train/loss_task_joint_va_L", "train/domain_trajectory",
+                         "train/rows_vqa_answer", "train/rows_action_policy", "train/rows_goal_prediction",
+                         "train/rows_world_model", "train/rows_joint_va", "train/rows_source_bucket_vqav2_train",
+                         "train/rows_source_bucket_gqa_train", "train/rows_source_bucket_textvqa_train",
+                         "train/rows_source_bucket_aokvqa_train", "train/rows_source_bucket_robo2vlm_train",
+                         "train/rows_source_other",
+                         "performance/samples_per_second"}.isdisjoint(tags))
+
+    def test_partial_and_nonmixed_training_metrics_are_preserved(self):
+        writer = create_tensorboard_writer(self.cfg, self.root, 0)
+        self.addCleanup(writer.close)
+        write_training_scalars(writer, {"step": 1, "weighted_loss_V": .2, "loss_task_vqa_answer": .3,
+                                        "loss_task_action_policy_A": .4, "samples_per_second": 16.})
+        writer.flush()
+        tags = set(self.accumulator().Tags()["scalars"])
+        self.assertTrue({"train/weighted_loss_V", "train/loss_task_vqa_answer",
+                         "train/loss_task_action_policy_A", "performance/samples_per_second"}.issubset(tags))
+
     def test_writer_is_closed_when_managed_training_scope_fails(self):
         writer = create_tensorboard_writer(self.cfg, self.root, 0)
         with mock.patch.object(writer, "close", wraps=writer.close) as close:
@@ -137,7 +212,8 @@ class TensorBoardTrainerTests(MixedDataTestCase):
         cfg = replace(self.cfg, output_dir=str(self.root), run_name="tensorboard-cadence",
                       train_dataset_samples=[0], validation_every=2, validation_vqa_samples=3,
                       validation_trajectory_episodes=1, tensorboard=True, tensorboard_dir=str(self.root / "events"),
-                      num_steps=5, compile_model=False, log_every=1, save_checkpoints=False)
+                      num_steps=8, compile_model=False, log_every=1, save_checkpoints=True,
+                      ckpt_every=2, save_keep=1, ckpt_milestones=[2, 4, 6, 8])
         with cpu_training(self.image_encoder, self.text_encoder):
             train(cfg)
         directory = self.root / cfg.run_name
@@ -148,5 +224,24 @@ class TensorBoardTrainerTests(MixedDataTestCase):
             self.assertEqual([entry.step for entry in scalars], [entry["step"] for entry in records])
             for entry, record in zip(scalars, records):
                 self.assertAlmostEqual(entry.value, record["loss"], places=5)
-        self.assertEqual([entry.step for entry in events.Scalars("validation/vqa/loss")], [2, 4])
-        self.assertEqual([entry.step for entry in events.Scalars("validation/trajectory/loss")], [2, 4])
+        self.assertEqual([entry.step for entry in events.Scalars("validation/vqa/loss")], [2, 4, 6, 8])
+        self.assertEqual([entry.step for entry in events.Scalars("validation/trajectory/loss")], [2, 4, 6, 8])
+        validation_records = [json.loads(line) for line in (directory / "validation.jsonl").read_text().splitlines()]
+        for modality, domain in (("V", "trajectory"), ("L", "vqa"), ("A", "trajectory")):
+            scalars = events.Scalars(f"validation/loss_{modality}")
+            self.assertEqual([entry.step for entry in scalars], [2, 4, 6, 8])
+            for entry, record in zip(scalars, validation_records):
+                self.assertTrue(math.isclose(entry.value, record["domains"][domain][f"loss_target_{modality}"],
+                                             rel_tol=1e-6, abs_tol=1e-6))
+        self.assertNotIn("validation/trajectory/examples", events.Tags()["scalars"])
+        self.assertIn("examples", validation_records[0]["domains"]["trajectory"])
+        self.assertIn("loss_target_L", validation_records[0]["domains"]["trajectory"])
+        import torch
+
+        checkpoints = sorted((directory / "checkpoints").glob("checkpoint_*.pt"))
+        self.assertEqual([path.name for path in checkpoints],
+                         [f"checkpoint_{step:06d}.pt" for step in (2, 4, 6, 8)])
+        for path, step in zip(checkpoints, (2, 4, 6, 8)):
+            payload = torch.load(path, map_location="cpu", weights_only=True)
+            self.assertEqual(payload["step"], step)
+            self.assertTrue(all(payload[key] for key in ("model", "ema", "ema_fast", "optimizer")))

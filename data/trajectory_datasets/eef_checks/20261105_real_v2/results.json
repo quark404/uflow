@@ -1,0 +1,3704 @@
+{
+  "checked_at": "2026-11-05T07:44:50.232976+00:00",
+  "hwm_root": "/hwm",
+  "data_base": "/horizon-bucket/robot_lab2/datasets/all_data",
+  "scope": "bounded deterministic first records/first temporal shard; numeric data only, no media or training",
+  "bounds": {
+    "frames": 32,
+    "episodes_per_source": 2,
+    "packs_per_source": 2,
+    "index_records_per_pack": 128
+  },
+  "source_sha256": {
+    "starVLA/config/dataset_specs.py": "1361be10c72b5dae7e0d7c48964bdeaf92a7a4d16269cb57aa15fd841b3cba65",
+    "starVLA/dataloader/holobrain_dataset/robocasa/utils.py": "9ae356fb5a52f6f16aa29d10018d617c31c517c1bc90d0fff04c110418702d33"
+  },
+  "probe_sha256": "e7c221a7fd5e1d7c0ca28dc2aed6aa9d3f8910fd44b1dce31dcd3bd4068dd9c3",
+  "sources": {
+    "droid": {
+      "family": "droid",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/CLVR/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/GuptaLab/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/ILIAD/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/IPRL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/IRIS/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/PennPAL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/RAIL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/REAL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/RPL/success",
+        "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/TRI/success"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/droid_raw_1.0.1_lmdb_1215_filter_static_0.01/AUTOLab/success",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+          "episode_steps": 636,
+          "fields": {
+            "action/target_cartesian_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s/action/target_cartesian_position",
+              "stored_shape": [
+                636,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": 0.013175592621677445,
+              "max": 3.0975944963784303,
+              "sample_sha256": "3e4f775e6377dfef4c1ee155f315a2742bdb217d2421e278a44318dacc674f9a"
+            },
+            "action/target_gripper_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s/action/target_gripper_position",
+              "stored_shape": [
+                636
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1"
+            },
+            "observation/robot_state/cartesian_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                636,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": 0.077338955168746,
+              "max": 3.097171018644817,
+              "sample_sha256": "5f91113132d6fc21685b911ca4f69ecb46d886f82f9a360dc15248779e451cc8"
+            },
+            "observation/robot_state/gripper_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s/observation/robot_state/gripper_position",
+              "stored_shape": [
+                636
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s/observation/robot_state/joint_positions",
+              "stored_shape": [
+                636,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.297640562057495,
+              "max": 2.0706369876861572,
+              "sample_sha256": "236792e5dc2b2dc5a3eb5182ceee90310ff9753e056a0ca09cd961ceceef0214"
+            },
+            "observation/timestamp/skip_action": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s/observation/timestamp/skip_action",
+              "stored_shape": [
+                636
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0,
+              "max": 1.0,
+              "sample_sha256": "a900e9267972931830ddf9e5299363cfb0b75cf5b5f8257a489c038633466c76"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "achieved Cartesian observation; Euler xyz assumption must match pack exporter; not action command",
+          "checks": {
+            "rotation_matrix_max_abs": 6.38378239159465e-16,
+            "skip_masked_frames": 5,
+            "sampled_frames": 32,
+            "valid_pose_frames": 27,
+            "valid_gripper_frames": 27
+          },
+          "alignment": "observed_target_at_original_t",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "droid_0.npz",
+          "sidecar_sha256": "c37327d18905f7b3534ae51b3ecb14dc561ce7b43bfe3aa61f0f1b237794cc05"
+        },
+        {
+          "uuid": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/droid_filter_static_0.01/AUTOLab/success",
+          "episode_steps": 480,
+          "fields": {
+            "action/target_cartesian_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s/action/target_cartesian_position",
+              "stored_shape": [
+                480,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -3.1269644954598634,
+              "max": 3.1199123862971363,
+              "sample_sha256": "6630e79e9bc52bcef67b0e2756252b3db29ecff3ceb9a9dabd6debec0b2744b2"
+            },
+            "action/target_gripper_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s/action/target_gripper_position",
+              "stored_shape": [
+                480
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1"
+            },
+            "observation/robot_state/cartesian_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                480,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -3.1379087576924416,
+              "max": 3.129902900135907,
+              "sample_sha256": "85f08dcccfa7915e081bf5585ee009d0357fb2b221065d84e10725b3203e3217"
+            },
+            "observation/robot_state/gripper_position": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s/observation/robot_state/gripper_position",
+              "stored_shape": [
+                480
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5341e6b2646979a70e57653007a1f310169421ec9bdd9f1a5648f75ade005af1"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s/observation/robot_state/joint_positions",
+              "stored_shape": [
+                480,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.261983633041382,
+              "max": 2.2095441818237305,
+              "sample_sha256": "9f240b15380fb182cd115f1cdb84116c82bdd10a08bc1b7055a745a0a74437a4"
+            },
+            "observation/timestamp/skip_action": {
+              "key": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s/observation/timestamp/skip_action",
+              "stored_shape": [
+                480
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0,
+              "max": 1.0,
+              "sample_sha256": "a900e9267972931830ddf9e5299363cfb0b75cf5b5f8257a489c038633466c76"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "achieved Cartesian observation; Euler xyz assumption must match pack exporter; not action command",
+          "checks": {
+            "rotation_matrix_max_abs": 5.551115123125783e-16,
+            "skip_masked_frames": 5,
+            "sampled_frames": 32,
+            "valid_pose_frames": 27,
+            "valid_gripper_frames": 27
+          },
+          "alignment": "observed_target_at_original_t",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "droid_1.npz",
+          "sidecar_sha256": "f94134d81c0fbf2abbf5957e8fb4f9681d4f110eecff28fd4e8ad759cac2333f"
+        }
+      ],
+      "errors": []
+    },
+    "libero_goal": {
+      "family": "libero",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs",
+          "resolved": "/horizon-bucket/robot_lab/users/shijie.wu/LIBERO-datasets/lmdb_abs/libero_goal_abs",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "open_the_middle_drawer_of_the_cabinet_demo_demo_0",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs",
+          "episode_steps": 138,
+          "fields": {
+            "action": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_0/action",
+              "stored_shape": [
+                138,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.7120838165283203,
+              "max": 2.8352601528167725,
+              "sample_sha256": "df6fa52e2ba92510a898d03ab94cc363429a52ca1c3b88bb6a6c7f316dea93ae"
+            },
+            "observation/ee_state": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_0/observation/ee_state",
+              "stored_shape": [
+                138,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.4822568287840619,
+              "max": 3.1405815865755096,
+              "sample_sha256": "4a24ec6a51cf4ea32a5c7900a5643406e28f472730ce7eb9cea194963886400c"
+            },
+            "observation/ee_states_abs": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_0/observation/ee_states_abs",
+              "stored_shape": [
+                138,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.7120838165283203,
+              "max": 2.8260040283203125,
+              "sample_sha256": "e62b52fbf932a9b193ff402074de248c09d889572802cdeb87c1dfd65ac267bb"
+            },
+            "observation/gripper_state": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_0/observation/gripper_state",
+              "stored_shape": [
+                138,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03980117590880316,
+              "max": 0.03960610185096447,
+              "sample_sha256": "939d1e13fe3edba7f0c0a9f09bf06a275b8451cacc05cee67d502ab38e640662"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 8.604228440844963e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_goal_0.npz",
+          "sidecar_sha256": "c979d54e25e6f573c0eea004c6c0a66290277890da4626bfa9eaeb12af725cb9"
+        },
+        {
+          "uuid": "open_the_middle_drawer_of_the_cabinet_demo_demo_1",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs",
+          "episode_steps": 138,
+          "fields": {
+            "action": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_1/action",
+              "stored_shape": [
+                138,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.6209535598754883,
+              "max": 2.651120185852051,
+              "sample_sha256": "1e5bb1548f80e37111bc3ee7ce4ac3d409128064e944ffbba662442e1c5367d6"
+            },
+            "observation/ee_state": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_1/observation/ee_state",
+              "stored_shape": [
+                138,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.5286398469629567,
+              "max": 3.139613141685954,
+              "sample_sha256": "73ed5c60412de9287be355e5b2ab94932a4e12655a7b95260dd2d57e7c18d44c"
+            },
+            "observation/ee_states_abs": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_1/observation/ee_states_abs",
+              "stored_shape": [
+                138,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.6209535598754883,
+              "max": 2.6426217555999756,
+              "sample_sha256": "ad08a02e374b0d7a6ff2bbc8f70b7a884f5c2a03922e43cfc7439e8c2901a20d"
+            },
+            "observation/gripper_state": {
+              "key": "open_the_middle_drawer_of_the_cabinet_demo_demo_1/observation/gripper_state",
+              "stored_shape": [
+                138,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.039793485372749605,
+              "max": 0.039614854923000944,
+              "sample_sha256": "e4e72b43e3645cd4913c68422b76effcbc02468ae5024a3f2d27992e46c55886"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 8.881784197001252e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_goal_1.npz",
+          "sidecar_sha256": "c58923db055c410a76c9c268302abfb4507e3788221a7befb66ac5204c4279f4"
+        }
+      ],
+      "errors": []
+    },
+    "libero_object": {
+      "family": "libero",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs",
+          "resolved": "/horizon-bucket/robot_lab/users/shijie.wu/LIBERO-datasets/lmdb_abs/libero_object_abs",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs",
+          "episode_steps": 145,
+          "fields": {
+            "action": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0/action",
+              "stored_shape": [
+                145,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.2191920280456543,
+              "max": 0.2638227717143727,
+              "sample_sha256": "d370588d3cf7776628898cc49041aa55d90740f6f02e630a763dced0cdbf6f3f"
+            },
+            "observation/ee_state": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0/observation/ee_state",
+              "stored_shape": [
+                145,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.22021979381171716,
+              "max": 3.1408404986090463,
+              "sample_sha256": "fa23eac2a02ca9e2bd06c61d8bce59811898ccd8c68bf08c1d457653785ab40b"
+            },
+            "observation/ee_states_abs": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0/observation/ee_states_abs",
+              "stored_shape": [
+                145,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.218055248260498,
+              "max": 0.2638227717143727,
+              "sample_sha256": "5c07381d286987072ade24050e286757d24364389e4b82c911cc40838d3d9211"
+            },
+            "observation/gripper_state": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0/observation/gripper_state",
+              "stored_shape": [
+                145,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.0397784868413972,
+              "max": 0.03964448315586316,
+              "sample_sha256": "ada612a713a5a04372bc94b28880b1a9f21d2eea3b43369d2dd76d70ca2e7ff3"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 4.440892098500626e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_object_0.npz",
+          "sidecar_sha256": "a20dacb8e71d12e4eb1dfe7c69f5924cb80989e7994dfbe79eec62b6c5bf743f"
+        },
+        {
+          "uuid": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_1",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs",
+          "episode_steps": 179,
+          "fields": {
+            "action": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_1/action",
+              "stored_shape": [
+                179,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.219451427459717,
+              "max": 0.27023675311165274,
+              "sample_sha256": "2f75d2de8736228e1b4986fc2b427f3b5cb698e98d2415ec913c1cf7a38337db"
+            },
+            "observation/ee_state": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_1/observation/ee_state",
+              "stored_shape": [
+                179,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.21888521030192232,
+              "max": 3.14284443248096,
+              "sample_sha256": "e6fa0f3b1c3aeb42ae47f71314c09883b3b009cb4cb7eb279378d4675f8a9202"
+            },
+            "observation/ee_states_abs": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_1/observation/ee_states_abs",
+              "stored_shape": [
+                179,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.219451427459717,
+              "max": 0.27023675311165274,
+              "sample_sha256": "ece44daf8e2338cd498bcf4185341f9b0482852269add8799488fce0dbc8fcd3"
+            },
+            "observation/gripper_state": {
+              "key": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_1/observation/gripper_state",
+              "stored_shape": [
+                179,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03978124356245116,
+              "max": 0.03962222050223381,
+              "sample_sha256": "09a1376f6f6c0791ddf1d900e9153949462f1fc0338068aadacfdab5ef3c4f31"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 5.551115123125783e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_object_1.npz",
+          "sidecar_sha256": "011cbdf3ce471ae9afbbae45dafb5cf3933bd1c28095282f7f98cdb8c0093dbf"
+        }
+      ],
+      "errors": []
+    },
+    "libero_spatial": {
+      "family": "libero",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs",
+          "resolved": "/horizon-bucket/robot_lab/users/shijie.wu/LIBERO-datasets/lmdb_abs/libero_spatial_abs",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs",
+          "episode_steps": 98,
+          "fields": {
+            "action": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0/action",
+              "stored_shape": [
+                98,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.2387115955352783,
+              "max": 2.2343697547912598,
+              "sample_sha256": "a92b4d143741002aca6f17f8d3d356aaa15d483edcf776521e9c7fc768b0723d"
+            },
+            "observation/ee_state": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0/observation/ee_state",
+              "stored_shape": [
+                98,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.20990674256619216,
+              "max": 3.1455667353004064,
+              "sample_sha256": "2497dcf590bf45d87c8ea52f38f59f6232514e0c70f4fc8332bac29117ec7946"
+            },
+            "observation/ee_states_abs": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0/observation/ee_states_abs",
+              "stored_shape": [
+                98,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.2387115955352783,
+              "max": 2.2343697547912598,
+              "sample_sha256": "cba94532b3daaeed49adabff216c055daa2d4bc25b9dc78807e564cddb14937c"
+            },
+            "observation/gripper_state": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0/observation/gripper_state",
+              "stored_shape": [
+                98,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.039669727083879384,
+              "max": 0.03973640872860872,
+              "sample_sha256": "3de4c299a55e0f68a8c14398aa173138e19568f172c0fcabb16c24543ce9f65d"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 6.314393452555578e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_spatial_0.npz",
+          "sidecar_sha256": "a289496e54c35c28ac2ae955fa54bd804d6509b8286dfd4d11dd40f4a7705f8b"
+        },
+        {
+          "uuid": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_1",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs",
+          "episode_steps": 84,
+          "fields": {
+            "action": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_1/action",
+              "stored_shape": [
+                84,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.299215078353882,
+              "max": 2.293071985244751,
+              "sample_sha256": "31305cf5a648d1c9f3659f68d03a11eb366dbea6ea490088c23740f39f09a605"
+            },
+            "observation/ee_state": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_1/observation/ee_state",
+              "stored_shape": [
+                84,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.1929907578251314,
+              "max": 3.1414101532764285,
+              "sample_sha256": "d359a75285312fe8ad14329700e94328df296dc10f00a3b484ff32475253c34d"
+            },
+            "observation/ee_states_abs": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_1/observation/ee_states_abs",
+              "stored_shape": [
+                84,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.299215078353882,
+              "max": 2.293071985244751,
+              "sample_sha256": "720a6c87689b7a1407cdcf8e1c92e18423014447c461690618109c589568caa1"
+            },
+            "observation/gripper_state": {
+              "key": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_1/observation/gripper_state",
+              "stored_shape": [
+                84,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03969989148435762,
+              "max": 0.03970907724256029,
+              "sample_sha256": "35a4d184f2ad05a5af2907774757c11f49fed16968b128a05f27e2f845df267d"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 6.418476861114186e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_spatial_1.npz",
+          "sidecar_sha256": "b90d66a28754767918f1bec036f41300ddc834f3e7887dc0f3d65e3361f3b8b4"
+        }
+      ],
+      "errors": []
+    },
+    "libero_10": {
+      "family": "libero",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs",
+          "resolved": "/horizon-bucket/robot_lab/users/shijie.wu/LIBERO-datasets/lmdb_abs/libero_10_abs",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs",
+          "episode_steps": 336,
+          "fields": {
+            "action": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1/action",
+              "stored_shape": [
+                336,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.2077863216400146,
+              "max": 0.7036430795555174,
+              "sample_sha256": "cfa2d025276bb7b10de48a097fd1082d0bd460038b83583ceacea976c4360d82"
+            },
+            "observation/ee_state": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1/observation/ee_state",
+              "stored_shape": [
+                336,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.1324627466197022,
+              "max": 3.1617048473977993,
+              "sample_sha256": "806a3e94b75c5023d0b70c6c7fd07bd939e252d8a08f2beaea2ae68391ffefd4"
+            },
+            "observation/ee_states_abs": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1/observation/ee_states_abs",
+              "stored_shape": [
+                336,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.2033193111419678,
+              "max": 0.7036430795555174,
+              "sample_sha256": "df83f3a3109e6a0c9cc6a65224a42a63cdf1617317a671a6c29bbfdfcec20c13"
+            },
+            "observation/gripper_state": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1/observation/gripper_state",
+              "stored_shape": [
+                336,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.039735514527965414,
+              "max": 0.03966710590028893,
+              "sample_sha256": "9171805d6c6b436c0b86e361e5c25caa58cd9bd57100aa91c7d92c0d64c4049e"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 6.453171330633722e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_10_0.npz",
+          "sidecar_sha256": "ce5324d50caab60b12d75ff45c61558a019c928575d4de22d7ae8284672e4bf4"
+        },
+        {
+          "uuid": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_11",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs",
+          "episode_steps": 250,
+          "fields": {
+            "action": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_11/action",
+              "stored_shape": [
+                250,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -2.318345785140991,
+              "max": 2.321251392364502,
+              "sample_sha256": "cdce6aed53b1dc4ec560878ccadcdde6a77f0f2d8fafe8d17e9778ace22dc3d6"
+            },
+            "observation/ee_state": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_11/observation/ee_state",
+              "stored_shape": [
+                250,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.14577713152999175,
+              "max": 3.1528412323750907,
+              "sample_sha256": "d398b1a9e8f229160d21281fdab9349e5d44bf95fad35f38971774e578695301"
+            },
+            "observation/ee_states_abs": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_11/observation/ee_states_abs",
+              "stored_shape": [
+                250,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -2.318345785140991,
+              "max": 2.321251392364502,
+              "sample_sha256": "b1f87a04050bc50ae6ce904e77bdc4e1ce5b49f52ffe3c9f9cffec4874342938"
+            },
+            "observation/gripper_state": {
+              "key": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_11/observation/gripper_state",
+              "stored_shape": [
+                250,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.039737891500371054,
+              "max": 0.03966995674805275,
+              "sample_sha256": "b45fe5246ecdb4c307769844c218b7f64955238b3f2f9f4db133f88790117160"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "package_native_xyz_rotvec_command; absolute interpretation requires pack provenance",
+          "checks": {
+            "rotation_matrix_max_abs": 6.487865800153259e-16,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "libero_10_1.npz",
+          "sidecar_sha256": "2b7beef8c75eb3dd8a424dd5fcaecd8d8295b75a75dd26c4c516f5750ce234fa"
+        }
+      ],
+      "errors": []
+    },
+    "table30v2_ur5": {
+      "family": "table30v2",
+      "setting_type": "ur5",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/item_classification",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/shred_paper"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/table30v2/lmdb/ur5/arrange_fruits",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "arrange_fruits_episode000000",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+          "episode_steps": 1570,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "arrange_fruits_episode000000/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                1570,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.580554660616831,
+              "max": 0.7284827395114835,
+              "sample_sha256": "f0e21286ae854d29ed3b73b173c572af6fec58c1eefe3697871825f135e6e22e"
+            },
+            "observation/robot_state/ee_positions": {
+              "key": "arrange_fruits_episode000000/observation/robot_state/ee_positions",
+              "stored_shape": [
+                1570,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.580554660616831,
+              "max": 0.7284827395114835,
+              "sample_sha256": "f0e21286ae854d29ed3b73b173c572af6fec58c1eefe3697871825f135e6e22e"
+            },
+            "observation/robot_state/gripper_width": {
+              "key": "arrange_fruits_episode000000/observation/robot_state/gripper_width",
+              "stored_shape": [
+                1570
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.085,
+              "max": 0.085,
+              "sample_sha256": "d79f8e96b8f0c7196238a7b6aa7437a698e29da24be43b70418add778228cf9d"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "arrange_fruits_episode000000/observation/robot_state/joint_positions",
+              "stored_shape": [
+                1570,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -1.8813212553607386,
+              "max": 1.5709480047225952,
+              "sample_sha256": "1977dffe9007befcbf64c08055827aa7a97d3d127ce87de51201684cddbf1470"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.220446049250313e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "arrange_fruits_episode000001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/ur5/arrange_fruits",
+          "episode_steps": 1029,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "arrange_fruits_episode000001/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                1029,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.4869218074595239,
+              "max": 0.7347119448591416,
+              "sample_sha256": "4d8eee6f639a808928d1bf8446661aadc82aa6ddaccfff2b92a4f00ff8db044a"
+            },
+            "observation/robot_state/ee_positions": {
+              "key": "arrange_fruits_episode000001/observation/robot_state/ee_positions",
+              "stored_shape": [
+                1029,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.4869218074595239,
+              "max": 0.7347119448591416,
+              "sample_sha256": "4d8eee6f639a808928d1bf8446661aadc82aa6ddaccfff2b92a4f00ff8db044a"
+            },
+            "observation/robot_state/gripper_width": {
+              "key": "arrange_fruits_episode000001/observation/robot_state/gripper_width",
+              "stored_shape": [
+                1029
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.085,
+              "max": 0.085,
+              "sample_sha256": "d79f8e96b8f0c7196238a7b6aa7437a698e29da24be43b70418add778228cf9d"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "arrange_fruits_episode000001/observation/robot_state/joint_positions",
+              "stored_shape": [
+                1029,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -1.9304497877704065,
+              "max": 1.5709000825881958,
+              "sample_sha256": "060a48c340275da67e36205c70ef66a09da18422d43962492262502ddcf97c37"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.220446049250313e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "table30v2_arx5": {
+      "family": "table30v2",
+      "setting_type": "arx5",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/hang_the_cup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/pick_out_the_green_blocks",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/turn_on_the_light_switch",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/water_the_flowers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/wipe_the_table"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/table30v2/lmdb/arx5/arrange_flowers",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "arrange_flowers_episode000000",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+          "episode_steps": 2299,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "arrange_flowers_episode000000/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                2299,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.0023739018494356957,
+              "max": 0.9803317798923605,
+              "sample_sha256": "827c28cc176c8cff17cd84170b9a1f9db76238bde553673b9751ba76af94ac58"
+            },
+            "observation/robot_state/ee_positions": {
+              "key": "arrange_flowers_episode000000/observation/robot_state/ee_positions",
+              "stored_shape": [
+                2299,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.0023739018494356957,
+              "max": 0.9803317798923605,
+              "sample_sha256": "827c28cc176c8cff17cd84170b9a1f9db76238bde553673b9751ba76af94ac58"
+            },
+            "observation/robot_state/gripper_width": {
+              "key": "arrange_flowers_episode000000/observation/robot_state/gripper_width",
+              "stored_shape": [
+                2299
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0005172213787586977,
+              "max": 0.0005172213787586977,
+              "sample_sha256": "f061a904f7199a263c06a9a1bb484fbf961f818894d992fea543a01e80eb1e2a"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "arrange_flowers_episode000000/observation/robot_state/joint_positions",
+              "stored_shape": [
+                2299,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.5643930435180664,
+              "max": 1.0736627578735352,
+              "sample_sha256": "b279b6680121dd127cc270d0e4d9237f6f7abbbfec55c0c372ff73cb97b92918"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.220446049250313e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "arrange_flowers_episode000001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/arx5/arrange_flowers",
+          "episode_steps": 2542,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "arrange_flowers_episode000001/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                2542,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.004394056122642688,
+              "max": 0.9799476807133534,
+              "sample_sha256": "5336e77178f6ccc37ba96d56d8ed0461a2eb81204ad830130755bef004ddd9f4"
+            },
+            "observation/robot_state/ee_positions": {
+              "key": "arrange_flowers_episode000001/observation/robot_state/ee_positions",
+              "stored_shape": [
+                2542,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.004394056122642688,
+              "max": 0.9799476807133534,
+              "sample_sha256": "5336e77178f6ccc37ba96d56d8ed0461a2eb81204ad830130755bef004ddd9f4"
+            },
+            "observation/robot_state/gripper_width": {
+              "key": "arrange_flowers_episode000001/observation/robot_state/gripper_width",
+              "stored_shape": [
+                2542
+              ],
+              "sampled_shape": [
+                32
+              ],
+              "finite_elements": 32,
+              "min": 0.0005172213787586977,
+              "max": 0.0005238952030007455,
+              "sample_sha256": "e703657f950c47199285601b6efa037e20ba7afa419fc9dee51cd5afee348903"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "arrange_flowers_episode000001/observation/robot_state/joint_positions",
+              "stored_shape": [
+                2542,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.5632486343383789,
+              "max": 1.0755701065063477,
+              "sample_sha256": "3ba99582b95dab74481763367ac005816f4f6e9008915a10620e923b286411c0"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.220446049250313e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "table30v2_aloha": {
+      "family": "table30v2",
+      "setting_type": "aloha",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_items",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_toothbrush_holder",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/paint_jam",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/put_the_books_back",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/put_the_pencil_case_into_the_schoolbag",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/scoop_with_a_small_spoon",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/stamp_positioning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/wipe_the_blackboard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/wrap_with_a_soft_cloth"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "lint_roller_remove_dirt_episode000000",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+          "episode_steps": 725,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "lint_roller_remove_dirt_episode000000/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                725,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -0.9319108128547668,
+              "max": 0.8864201307296753,
+              "sample_sha256": "6d4dceeadc4fee0bc61128d20614f028e70fafc241f2d4a04d4efbd0698104e2"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "lint_roller_remove_dirt_episode000000/observation/robot_state/joint_positions",
+              "stored_shape": [
+                725,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -1.0196541547775269,
+              "max": 1.338809609413147,
+              "sample_sha256": "a99348c5a123fefda69913fa948eff3d5e23945c3ea9c74c5e4e4a8a5d9e13b2"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "single_arm": false
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "lint_roller_remove_dirt_episode000001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+          "episode_steps": 544,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "lint_roller_remove_dirt_episode000001/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                544,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -0.9673389792442322,
+              "max": 0.9057796001434326,
+              "sample_sha256": "5e050e0fd13ab9c9c3ea8372d446a9b56693761ce1a434341cd3ed536b6040dc"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "lint_roller_remove_dirt_episode000001/observation/robot_state/joint_positions",
+              "stored_shape": [
+                544,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -0.9955465197563171,
+              "max": 1.512412190437317,
+              "sample_sha256": "aabf1784c03727b5382c7d3db609f8b453b77df8c73d0cd88dd69f1b9910f285"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "single_arm": false
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "table30v2_dos_w1": {
+      "family": "table30v2",
+      "setting_type": "dos_w1",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/hold_the_tray_with_both_hands",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/place_objects_into_desk_drawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/put_in_pen_container",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/put_the_shoes_back",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/stack_bowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/sweep_the_trash",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/tidy_up_the_makeup_table",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/tie_a_knot",
+        "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/untie_the_shoelaces"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/table30v2/lmdb/dos_w1/fold_the_clothes",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "fold_the_clothes_episode000000",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+          "episode_steps": 2628,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "fold_the_clothes_episode000000/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                2628,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -0.43756416809688425,
+              "max": 0.9148943483667866,
+              "sample_sha256": "62246f79464d19a5e8576834e235051104af4b1c21dea21c2749b92da87fa760"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "fold_the_clothes_episode000000/observation/robot_state/joint_positions",
+              "stored_shape": [
+                2628,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -1.4253833293914795,
+              "max": 1.5291447639465332,
+              "sample_sha256": "9bfe60ee286d8facd59c0a64ccf40ef77277d224cfa193055ea10f44773c98d5"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "single_arm": false
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "fold_the_clothes_episode000001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/dos_w1/fold_the_clothes",
+          "episode_steps": 3830,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "fold_the_clothes_episode000001/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                3830,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -0.4342886049878715,
+              "max": 0.9251669679754503,
+              "sample_sha256": "3acecb3c425429621939e79c5b8d9fc0f323ba1a8c4425a42d5e9c04f316ee42"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "fold_the_clothes_episode000001/observation/robot_state/joint_positions",
+              "stored_shape": [
+                3830,
+                14
+              ],
+              "sampled_shape": [
+                32,
+                14
+              ],
+              "finite_elements": 448,
+              "min": -1.6905088424682617,
+              "max": 1.949530839920044,
+              "sample_sha256": "0f086c1af3ecdce5df6766cc90787ba3a4775270ecc98f6d2cdd40d5f5271d3f"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "single_arm": false
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_flexiv": {
+      "family": "rh20t",
+      "setting_type": "flexiv",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_002",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_004"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg1/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg1/task_0001_user_0001_scene_0001_cfg_0001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+          "episode_steps": 287,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg1/task_0001_user_0001_scene_0001_cfg_0001/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                287,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.0008111789473332464,
+              "max": 0.9999999882642174,
+              "sample_sha256": "61f6f73ec7b5b1fa301c25838d4b21dc59af803b09702a3aad94834f8bbcd471"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg1/task_0001_user_0001_scene_0001_cfg_0001/observation/robot_state/joint_positions",
+              "stored_shape": [
+                287,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -0.1321900635957718,
+              "max": 2.1695660650730133,
+              "sample_sha256": "e8486a09eded71c100004ce73729944e598aec22609057477cb93db6d2b0e8d7"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 4.796791838179715e-07,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg1/task_0001_user_0001_scene_0002_cfg_0001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg1/shard_000",
+          "episode_steps": 390,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg1/task_0001_user_0001_scene_0002_cfg_0001/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                390,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.014595724964563348,
+              "max": 0.999999938155111,
+              "sample_sha256": "d7f69b3d635657c62a0efabd855f3d20281b6e410b0a7992f91c9c0bb0098e01"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg1/task_0001_user_0001_scene_0002_cfg_0001/observation/robot_state/joint_positions",
+              "stored_shape": [
+                390,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -0.13153554499149323,
+              "max": 2.165399265289307,
+              "sample_sha256": "509665a94cd607c95a34c41fcb81b8648b116160270ac0c0a133e2269d6cac2d"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 3.3798311672716963e-06,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_flexiv_v2": {
+      "family": "rh20t",
+      "setting_type": "flexiv_v2",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_001"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg2/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg2/task_0001_user_0002_scene_0002_cfg_0002",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+          "episode_steps": 183,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg2/task_0001_user_0002_scene_0002_cfg_0002/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                183,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9988140396376548,
+              "max": 0.5246965289115906,
+              "sample_sha256": "d4fc810907b979b1cd9aa4d057b41ebe9c005d1f8418c0dc2855024847bceff9"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg2/task_0001_user_0002_scene_0002_cfg_0002/observation/robot_state/joint_positions",
+              "stored_shape": [
+                183,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -0.17945129832913798,
+              "max": 2.0719339847564697,
+              "sample_sha256": "3e2c7afbc235733c665a5465066034c0b85d5ae4b61d0827259108e0595a58a3"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.203685443902259e-06,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg2/task_0001_user_0003_scene_0001_cfg_0002",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg2/shard_000",
+          "episode_steps": 227,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg2/task_0001_user_0003_scene_0001_cfg_0002/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                227,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999999881989613,
+              "max": 0.9999502327080593,
+              "sample_sha256": "ae824fd33a538d172211f6fe04643a5510eb5b6e222ef4fd0add3aff598bb5f8"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg2/task_0001_user_0003_scene_0001_cfg_0002/observation/robot_state/joint_positions",
+              "stored_shape": [
+                227,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -0.0768411923199892,
+              "max": 2.1250458497267504,
+              "sample_sha256": "e30228183a6285ad423782b07a84d9d390aeac4f9136cec45b2fd6e97c5c5517"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 1.8385172245727333e-06,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_ur5": {
+      "family": "rh20t",
+      "setting_type": "ur5",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg3/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg3/task_0001_user_0016_scene_0001_cfg_0003",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000",
+          "episode_steps": 241,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg3/task_0001_user_0016_scene_0001_cfg_0003/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                241,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999827406820958,
+              "max": 0.5437139868736267,
+              "sample_sha256": "3bf521c1e1ff1a3e851bbb48bc3975c20f8739335a7df87e879f412962f75e08"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg3/task_0001_user_0016_scene_0001_cfg_0003/observation/robot_state/joint_positions",
+              "stored_shape": [
+                241,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -1.5498704296169858,
+              "max": 1.4053382873535156,
+              "sample_sha256": "256082fdcda04a871d31749c54cb3555a791c4dc09c5584448ebc6c2b2b56fcb"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.220446049250313e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg3/task_0012_user_0010_scene_0001_cfg_0003",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg3/shard_000",
+          "episode_steps": 179,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg3/task_0012_user_0010_scene_0001_cfg_0003/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                179,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.999982740022299,
+              "max": 0.5437139868736267,
+              "sample_sha256": "66a1bfd81c590d95297c303a124c8bada2047fa6f4f7821003d801252485ebe1"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg3/task_0012_user_0010_scene_0001_cfg_0003/observation/robot_state/joint_positions",
+              "stored_shape": [
+                179,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -1.5498269414901733,
+              "max": 1.4053857028484344,
+              "sample_sha256": "56a6932531e50333946b81a1cf6b5d9c500fa744f6e73e5881b13539648184cf"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 0.0,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_ur5_v2": {
+      "family": "rh20t",
+      "setting_type": "ur5_v2",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_001",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_002"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg4/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg4/task_0001_user_0010_scene_0001_cfg_0004",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+          "episode_steps": 139,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg4/task_0001_user_0010_scene_0001_cfg_0004/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                139,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999827406949677,
+              "max": 0.5437139868736267,
+              "sample_sha256": "943ebce805811dcddf15d40052998a74ab043c5c2da84c1f8d026a46acbe9568"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg4/task_0001_user_0010_scene_0001_cfg_0004/observation/robot_state/joint_positions",
+              "stored_shape": [
+                139,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -1.5499016904830933,
+              "max": 1.405322183642471,
+              "sample_sha256": "4caf7c9ce06c306501fe538364ba2cd91fc51e00dad6898981245f8b597b71e0"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 0.0,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg4/task_0001_user_0010_scene_0002_cfg_0004",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg4/shard_000",
+          "episode_steps": 176,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg4/task_0001_user_0010_scene_0002_cfg_0004/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                176,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999827412072658,
+              "max": 0.5437139868736267,
+              "sample_sha256": "b3752c3774001ea8d823763ed4e2f6e6cb3ee0a2b336aad438e0aff2ced2c7e3"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg4/task_0001_user_0010_scene_0002_cfg_0004/observation/robot_state/joint_positions",
+              "stored_shape": [
+                176,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -1.5499247312545776,
+              "max": 1.4052906036376953,
+              "sample_sha256": "2f4e34a72cadb04e84136052456dbcad4aaa8fbb53b7a100a0ff739e49f8376e"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.220446049250313e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_franka": {
+      "family": "rh20t",
+      "setting_type": "franka",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_001"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg5/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg5/task_0004_user_0010_scene_0003_cfg_0005",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+          "episode_steps": 469,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg5/task_0004_user_0010_scene_0003_cfg_0005/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                469,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999984534227575,
+              "max": 0.4993910491466522,
+              "sample_sha256": "2557700f4c4b0235b276248d3d91a8ae640487a3e40823a064b4362eacb1d962"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg5/task_0004_user_0010_scene_0003_cfg_0005/observation/robot_state/joint_positions",
+              "stored_shape": [
+                469,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -2.2738022804260254,
+              "max": 2.1618247032165527,
+              "sample_sha256": "9a65b140a13b3b8351b8a74b454c59c7a84f73239c7a33190a2334b64a0d837a"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 4.440892098500626e-16,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg5/task_0004_user_0010_scene_0004_cfg_0005",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg5/shard_000",
+          "episode_steps": 379,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg5/task_0004_user_0010_scene_0004_cfg_0005/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                379,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999985216112047,
+              "max": 0.4993164539337158,
+              "sample_sha256": "7b59d165d9891e83e3993f60e18732b05fb113ef3117463e59caf16483119f76"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg5/task_0004_user_0010_scene_0004_cfg_0005/observation/robot_state/joint_positions",
+              "stored_shape": [
+                379,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -2.274409055709839,
+              "max": 2.1624555587768555,
+              "sample_sha256": "0666a964eab98a401123089e4119936d39db20276b93a818a599e32138a36a74"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 1.2295995865940768e-07,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_kuka": {
+      "family": "rh20t",
+      "setting_type": "kuka",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_001"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg6/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg6/task_0001_user_0014_scene_0001_cfg_0006",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+          "episode_steps": 216,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg6/task_0001_user_0014_scene_0001_cfg_0006/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                216,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9994417140340883,
+              "max": 0.9999986992820122,
+              "sample_sha256": "ff0c863a64e26da9566c3094ae5cae660a0e6ad9e15e807a24fe24c265fabb51"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg6/task_0001_user_0014_scene_0001_cfg_0006/observation/robot_state/joint_positions",
+              "stored_shape": [
+                216,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -1.561968746726202,
+              "max": 1.5034676929010304,
+              "sample_sha256": "a58afebf9dfeae105d1a27583188e27a9054ee53bd42581342d509d282041153"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.4995501822777655e-06,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg6/task_0001_user_0014_scene_0002_cfg_0006",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg6/shard_000",
+          "episode_steps": 110,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg6/task_0001_user_0014_scene_0002_cfg_0006/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                110,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9990480441550873,
+              "max": 0.9999987105242422,
+              "sample_sha256": "b2fd4b2ab4dce34ff40069e217aaf082e19f0d7dc2acafe37887e801360ce63d"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg6/task_0001_user_0014_scene_0002_cfg_0006/observation/robot_state/joint_positions",
+              "stored_shape": [
+                110,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -1.5619865433031692,
+              "max": 1.4238384011312937,
+              "sample_sha256": "ae344f492b521e64df233b83607abc2b014a2e9cb9b80007d7ec5daec519b812"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 0.3529406740598252,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "rh20t_kuka_v2": {
+      "family": "rh20t",
+      "setting_type": "kuka_v2",
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000"
+      ],
+      "filters": {},
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000",
+          "resolved": "/horizon-bucket/robot_lab2/users/shujie.luo/data/rh20t_2/RH20T_cfg7/shard_000",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "RH20T_cfg7/task_0001_user_0014_scene_0001_cfg_0007",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000",
+          "episode_steps": 102,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg7/task_0001_user_0014_scene_0001_cfg_0007/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                102,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9999733013020241,
+              "max": 0.9999985808292251,
+              "sample_sha256": "8691947543386e5f5dca7fab36eb9317e4b9c41d0a8719c6293413fe289b5b48"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg7/task_0001_user_0014_scene_0001_cfg_0007/observation/robot_state/joint_positions",
+              "stored_shape": [
+                102,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -1.5619239856849563,
+              "max": 1.5013738091801079,
+              "sample_sha256": "cde288403d89d225ac4d749c53f35f169280a2e12dba93f63c4271a54c0b9630"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 6.40954434361074e-06,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        },
+        {
+          "uuid": "RH20T_cfg7/task_0001_user_0014_scene_0002_cfg_0007",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/rh20t/RH20T_cfg7/shard_000",
+          "episode_steps": 179,
+          "fields": {
+            "observation/robot_state/cartesian_position": {
+              "key": "RH20T_cfg7/task_0001_user_0014_scene_0002_cfg_0007/observation/robot_state/cartesian_position",
+              "stored_shape": [
+                179,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9997576805463486,
+              "max": 0.9999987173899546,
+              "sample_sha256": "4eb8f2a99ce4bae72a7db9e871ae7621220773937cfe15a8b21ff0e99980080c"
+            },
+            "observation/robot_state/joint_positions": {
+              "key": "RH20T_cfg7/task_0001_user_0014_scene_0002_cfg_0007/observation/robot_state/joint_positions",
+              "stored_shape": [
+                179,
+                8
+              ],
+              "sampled_shape": [
+                32,
+                8
+              ],
+              "finite_elements": 256,
+              "min": -1.5620221364571036,
+              "max": 1.4625467180940699,
+              "sample_sha256": "f18eb6f550fe1c1a34c7b715ce8c286ca580523ead1ca012cf7129609c8e7250"
+            }
+          },
+          "status": "fields_verified_conversion_blocked",
+          "checks": {
+            "quaternion_norm_max_abs_from_one": 2.1426502186949747e-06,
+            "quaternion_order": "unresolved: unit norm does not distinguish xyzw from wxyz"
+          },
+          "reason": "Cartesian layout/TCP/rotation and gripper contract need exporter or calibration evidence; do not guess"
+        }
+      ],
+      "errors": []
+    },
+    "robocasa_pretrain": {
+      "family": "robocasa",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustWaterTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CheesyBread",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseBlenderLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseElectricKettleLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseFridgeDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseStandMixerHead",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseToasterOvenDoor",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CoffeeServeMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CoffeeSetupMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/LowerHeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/MakeIcedCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/NavigateKitchen",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenBlenderLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenElectricKettleLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenFridgeDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenStandMixerHead",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenToasterOvenDoor",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PackDessert",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCabinetToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToBlender",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToStandMixer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToToasterOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceDrawerToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceFridgeDrawerToShelf",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceFridgeShelfToDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceMicrowaveToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceSinkToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceStoveToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceToasterOvenToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceToasterToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PreheatOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/SlideDishwasherRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/SlideOvenRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/SlideToasterOvenRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/StartCoffeeMachine",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOffMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOffSinkFaucet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOffStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnBlender",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnElectricKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnSinkFaucet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnToaster",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnToasterOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnSinkSpout",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddIceCubes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddLemonToFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddMarshmallow",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddSugarCubes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddSweetener",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AdjustHeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AfterwashSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AirDryFruit",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AlcoholServingPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AlignSilverware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeBreadBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeBuffetDessert",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeDrinkware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeTeaAccompaniments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeUtensilsByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AssembleCookingArray",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BalancedMealPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BeverageOrganization",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BeverageSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BlendIngredients",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BlendMarinade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BowlAndCup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BreadAndCheese",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BreadSetupSlicing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BuildAppetizerPlate",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ButterOnPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CandleCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CerealAndBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ChooseMeasuringCup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ChooseRipeFruit",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CleanBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CleanMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearClutter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearFoodWaste",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearFreezer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearReceptaclesForCleaning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearSinkArea",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearSinkSpace",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CollectWashingSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ColorfulSalsa",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CondimentCollection",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CookieDoughPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CoolBakedCake",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CoolKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CreateChildFriendlyFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CupcakeCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CutBuffetPizza",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DateNight",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DefrostByCategory",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DeliverBrewedCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DeliverStraw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DessertAssembly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DessertUpgrade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DisplayMeatVariety",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DistributeChicken",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DivideBasins",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DivideBuffetTrays",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DrainVeggies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DrinkwareConsolidation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DryDishes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DryDrinkware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DumpLeftovers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FillBlenderJug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FillKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FilterMicrowavableItem",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FoodCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreezeBottledWaters",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreezeCookedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreezeIceTray",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreshProduceOrganization",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FryingPanAdjustment",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GarnishCupcake",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GatherCuttingTools",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GatherMarinadeIngredients",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GatherVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GetToastedBread",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/HeatMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/HeatMultipleWater",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/HotDogSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/JuiceFruitReamer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/KettleBoiling",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LemonSeasoningFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LineUpCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadCondimentsInFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadFridgeByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadFridgeFifo",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadPreparedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MakeFruitBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MakeLoadedPotato",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MatchCupAndDrink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MaximizeFreezerSpace",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MealPrepStaging",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MeatSkewerAssembly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MeatTransfer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveCorrectMeal",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveDefrostMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveThawing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveThawingFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MixCakeFrosting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MixedFruitPlatter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveFreezerToFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveFridgeToFreezer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveToFreezerDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MultistepSteaming",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeBakingIngredients",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeCleaningSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeCoffeeCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeMetallicUtensils",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeMugsByHandle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OvenBroilFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PackFoodByTemp",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PackFruitContainer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PackIdenticalLunches",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PastryDisplay",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceBeveragesTogether",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceDishesBySink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceEqualIceCubes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceFoodInBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceIceInCup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceMeatInMarinade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceMicrowaveSafeItem",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceStraw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceVegetablesEvenly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceVeggiesInDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlateSteakMeal",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlateStoreDinner",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionFruitBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionInTupperware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionOnSize",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionYogurt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PreRinseStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PreSoakPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PreheatPot",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepForSanitizing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepForTenderizing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepFridgeForCleaning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepMarinatingMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepSinkForCleaning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareBroilingStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareCheeseStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareCocktailStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareDrinkStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareSausageCheese",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareSmoothie",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareSoupServing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareStoringLeftovers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareToast",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PressChicken",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrewashFoodAssembly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrewashFoodSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/QuickThaw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RearrangeFridgeItems",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RecycleBottlesBySize",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RecycleSodaCans",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RecycleStackedYogurt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RefillCondimentStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReheatMeal",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RemoveBroiledFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RemoveCuttingBoardItems",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReorganizeFrozenVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ResetCabinetDoors",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockCannedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockPantry",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockSinkSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RetrieveIceTray",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RetrieveMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReturnHeatedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReturnWashingSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RinseBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RinseCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RinseSinkBasin",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RotatePan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SanitizePrepCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ScalePortioning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ScrubBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ScrubCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SearingMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SeasoningSpiceSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SeasoningSteak",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ServeSteak",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ServeTea",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ServeWarmCroissant",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetBowlsForSoup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetUpCuttingStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetUpSpiceStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupButterPlate",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupFruitBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupFrying",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupSodaBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupWineGlasses",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ShakePan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SimmeringSauce",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SizeSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SnackSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SoakSponge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SortingCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SpicyMarinade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StackBowlsCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StackBowlsInSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StackCans",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StartElectricKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SteamInMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StirVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StockingBreakfastFoods",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StoreDumplings",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StoreLeftoversByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StoreLeftoversInBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StrainerSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SweetSavoryToastSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SweetenCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SweetenHotChocolate",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ThawInSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TiltPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ToastBagel",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ToastBaguette",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ToastOnCorrectRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TongBuffetSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TransportCookware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TurnOffSimmeredSauceHeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/VeggieDipPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/WarmCroissant",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/WashFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/WashLettuce",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/YogurtDelightPrep"
+      ],
+      "filters": {
+        "mobile": false,
+        "mimicgen": false
+      },
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "episode_steps": 234,
+          "fields": {
+            "action/osc_action": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000/0/action/osc_action",
+              "stored_shape": [
+                200,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.45,
+              "max": 0.8357142857142857,
+              "sample_sha256": "6ef1eb21cfb786c82f5a21adfc714b6f9073e763b7cd56de3d38de4826efde8b"
+            },
+            "action/gripper": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000/0/action/gripper",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "action/base_motion": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000/0/action/base_motion",
+              "stored_shape": [
+                200,
+                4
+              ],
+              "sampled_shape": [
+                32,
+                4
+              ],
+              "finite_elements": 128,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            },
+            "action/control_mode": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000/0/action/control_mode",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "observation/ee_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000/0/observation/ee_state",
+              "stored_shape": [
+                200,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9919113516807556,
+              "max": 0.955757200717926,
+              "sample_sha256": "537853a4737156742f4ef38cec4105a559657eba4511578ea6290aecb492d855"
+            },
+            "observation/gripper_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000/0/observation/gripper_state",
+              "stored_shape": [
+                200,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03954430319561005,
+              "max": 0.039505279647530665,
+              "sample_sha256": "59a011a2ec24966473d195da876e3c50d13ca46707cd2460268f54b384f73ae1"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "HWM stationary OSC commanded pose in source ee_state frame; not achieved pose",
+          "checks": {
+            "osc_roundtrip_max_abs": 2.067790383364354e-15,
+            "rotation_matrix_max_abs": 1.0408340855860843e-15,
+            "position_scale_max_abs": 5.551115123125783e-17,
+            "fixed_control_mode": -1,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "robocasa_pretrain_0.npz",
+          "sidecar_sha256": "4ddf76b9f149fda72f2f55426557481ca2c042b6bb54735cc6d0160a41644b19"
+        },
+        {
+          "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "episode_steps": 143,
+          "fields": {
+            "action/osc_action": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001/0/action/osc_action",
+              "stored_shape": [
+                143,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.6500000000000001,
+              "max": 1.0,
+              "sample_sha256": "ab95e3c48846caa41cbd4613fb74f90836dd8a22db8379fb0dc8f7d5569128b3"
+            },
+            "action/gripper": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001/0/action/gripper",
+              "stored_shape": [
+                143,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "action/base_motion": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001/0/action/base_motion",
+              "stored_shape": [
+                143,
+                4
+              ],
+              "sampled_shape": [
+                32,
+                4
+              ],
+              "finite_elements": 128,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            },
+            "action/control_mode": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001/0/action/control_mode",
+              "stored_shape": [
+                143,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "observation/ee_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001/0/observation/ee_state",
+              "stored_shape": [
+                143,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9916700124740601,
+              "max": 0.9917086958885193,
+              "sample_sha256": "8b4e0cd9dc0efd8c16e67cc8f7582822dedcc72d529539c607e2186a7d8b677c"
+            },
+            "observation/gripper_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001/0/observation/gripper_state",
+              "stored_shape": [
+                143,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.0398850012196628,
+              "max": 0.039320039232551986,
+              "sample_sha256": "32faf59f4fba9149ec36228c213d39fdfd68b457a130188ca090637d3d984962"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "HWM stationary OSC commanded pose in source ee_state frame; not achieved pose",
+          "checks": {
+            "osc_roundtrip_max_abs": 1.5057399771478686e-15,
+            "rotation_matrix_max_abs": 7.632783294297951e-16,
+            "position_scale_max_abs": 5.551115123125783e-17,
+            "fixed_control_mode": -1,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "robocasa_pretrain_1.npz",
+          "sidecar_sha256": "4b6b0a588fc847837cb4020d0bc4de390d53ed79ffd0ce6b522a95d1d38b45b1"
+        }
+      ],
+      "errors": []
+    },
+    "robocasa_pretrain_mg": {
+      "family": "robocasa",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustWaterTemperature",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CheesyBread",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseBlenderLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseElectricKettleLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseFridgeDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseStandMixerHead",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CloseToasterOvenDoor",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CoffeeServeMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/CoffeeSetupMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/LowerHeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/MakeIcedCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/NavigateKitchen",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenBlenderLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenElectricKettleLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenFridgeDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenStandMixerHead",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/OpenToasterOvenDoor",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PackDessert",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCabinetToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToBlender",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToStandMixer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceCounterToToasterOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceDrawerToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceFridgeDrawerToShelf",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceFridgeShelfToDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceMicrowaveToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceSinkToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceStoveToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceToasterOvenToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PickPlaceToasterToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/PreheatOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/SlideDishwasherRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/SlideOvenRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/SlideToasterOvenRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/StartCoffeeMachine",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOffMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOffSinkFaucet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOffStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnBlender",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnElectricKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnSinkFaucet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnToaster",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnOnToasterOven",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/TurnSinkSpout",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddIceCubes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddLemonToFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddMarshmallow",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddSugarCubes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AddSweetener",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AdjustHeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AfterwashSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AirDryFruit",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AlcoholServingPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AlignSilverware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeBreadBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeBuffetDessert",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeDrinkware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeTeaAccompaniments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeUtensilsByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ArrangeVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/AssembleCookingArray",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BalancedMealPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BeverageOrganization",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BeverageSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BlendIngredients",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BlendMarinade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BowlAndCup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BreadAndCheese",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BreadSetupSlicing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/BuildAppetizerPlate",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ButterOnPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CandleCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CerealAndBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ChooseMeasuringCup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ChooseRipeFruit",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CleanBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CleanMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearClutter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearFoodWaste",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearFreezer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearReceptaclesForCleaning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearSinkArea",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ClearSinkSpace",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CollectWashingSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ColorfulSalsa",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CondimentCollection",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CookieDoughPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CoolBakedCake",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CoolKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CreateChildFriendlyFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CupcakeCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/CutBuffetPizza",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DateNight",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DefrostByCategory",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DeliverBrewedCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DeliverStraw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DessertAssembly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DessertUpgrade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DisplayMeatVariety",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DistributeChicken",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DivideBasins",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DivideBuffetTrays",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DrainVeggies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DrinkwareConsolidation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DryDishes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DryDrinkware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/DumpLeftovers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FillBlenderJug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FillKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FilterMicrowavableItem",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FoodCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreezeBottledWaters",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreezeCookedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreezeIceTray",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FreshProduceOrganization",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/FryingPanAdjustment",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GarnishCupcake",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GatherCuttingTools",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GatherMarinadeIngredients",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GatherVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/GetToastedBread",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/HeatMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/HeatMultipleWater",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/HotDogSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/JuiceFruitReamer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/KettleBoiling",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LemonSeasoningFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LineUpCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadCondimentsInFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadFridgeByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadFridgeFifo",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/LoadPreparedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MakeFruitBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MakeLoadedPotato",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MatchCupAndDrink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MaximizeFreezerSpace",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MealPrepStaging",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MeatSkewerAssembly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MeatTransfer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveCorrectMeal",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveDefrostMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveThawing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MicrowaveThawingFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MixCakeFrosting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MixedFruitPlatter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveFreezerToFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveFridgeToFreezer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MoveToFreezerDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/MultistepSteaming",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeBakingIngredients",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeCleaningSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeCoffeeCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeMetallicUtensils",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeMugsByHandle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OrganizeVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/OvenBroilFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PackFoodByTemp",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PackFruitContainer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PackIdenticalLunches",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PastryDisplay",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceBeveragesTogether",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceDishesBySink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceEqualIceCubes",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceFoodInBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceIceInCup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceMeatInMarinade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceMicrowaveSafeItem",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceStraw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceVegetablesEvenly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlaceVeggiesInDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlateSteakMeal",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PlateStoreDinner",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionFruitBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionInTupperware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionOnSize",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PortionYogurt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PreRinseStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PreSoakPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PreheatPot",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepForSanitizing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepForTenderizing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepFridgeForCleaning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepMarinatingMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepSinkForCleaning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareBroilingStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareCheeseStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareCocktailStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareDrinkStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareSausageCheese",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareSmoothie",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareSoupServing",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareStoringLeftovers",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrepareToast",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PressChicken",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrewashFoodAssembly",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/PrewashFoodSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/QuickThaw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RearrangeFridgeItems",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RecycleBottlesBySize",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RecycleSodaCans",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RecycleStackedYogurt",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RefillCondimentStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReheatMeal",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RemoveBroiledFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RemoveCuttingBoardItems",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReorganizeFrozenVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ResetCabinetDoors",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockCannedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockPantry",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RestockSinkSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RetrieveIceTray",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RetrieveMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReturnHeatedFood",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ReturnWashingSupplies",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RinseBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RinseCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RinseSinkBasin",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/RotatePan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SanitizePrepCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ScalePortioning",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ScrubBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ScrubCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SearingMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SeasoningSpiceSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SeasoningSteak",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ServeSteak",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ServeTea",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ServeWarmCroissant",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetBowlsForSoup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetUpCuttingStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetUpSpiceStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupBowls",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupButterPlate",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupFruitBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupFrying",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupSodaBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SetupWineGlasses",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ShakePan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SimmeringSauce",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SizeSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SnackSorting",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SoakSponge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SortingCleanup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SpicyMarinade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StackBowlsCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StackBowlsInSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StackCans",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StartElectricKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SteamInMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StirVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StockingBreakfastFoods",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StoreDumplings",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StoreLeftoversByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StoreLeftoversInBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/StrainerSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SweetSavoryToastSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SweetenCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/SweetenHotChocolate",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ThawInSink",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TiltPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ToastBagel",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ToastBaguette",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/ToastOnCorrectRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TongBuffetSetup",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TransportCookware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/TurnOffSimmeredSauceHeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/VeggieDipPrep",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/WarmCroissant",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/WashFish",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/WashLettuce",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/composite/YogurtDelightPrep"
+      ],
+      "filters": {
+        "mobile": false,
+        "mimicgen": true
+      },
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "episode_steps": 231,
+          "fields": {
+            "action/osc_action": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893/0/action/osc_action",
+              "stored_shape": [
+                200,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -1.0,
+              "max": 1.0,
+              "sample_sha256": "adb41de1aec3c2690cb406c1b93d55cbfb568e9add4eb2efacb0ef4d7b7db4fd"
+            },
+            "action/gripper": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893/0/action/gripper",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "action/base_motion": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893/0/action/base_motion",
+              "stored_shape": [
+                200,
+                4
+              ],
+              "sampled_shape": [
+                32,
+                4
+              ],
+              "finite_elements": 128,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            },
+            "action/control_mode": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893/0/action/control_mode",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "observation/ee_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893/0/observation/ee_state",
+              "stored_shape": [
+                200,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9881414175033569,
+              "max": 0.6106069770072537,
+              "sample_sha256": "74ba0e09c07a4cfbb8773825edeaa46ac26f512bf0d6573ce026a20daf3de065"
+            },
+            "observation/gripper_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893/0/observation/gripper_state",
+              "stored_shape": [
+                200,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.0394491595884689,
+              "max": 0.03974123017150864,
+              "sample_sha256": "ead527dfbc48e85729b40d1a7c15d516c94eae2afa6ea1d89898e510b1cf58d8"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "HWM stationary OSC commanded pose in source ee_state frame; not achieved pose",
+          "checks": {
+            "osc_roundtrip_max_abs": 1.3322676295501878e-15,
+            "rotation_matrix_max_abs": 5.689893001203927e-16,
+            "position_scale_max_abs": 2.7755575615628914e-17,
+            "fixed_control_mode": -1,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "robocasa_pretrain_mg_0.npz",
+          "sidecar_sha256": "593c4ff4963c683f3b625bd7bb29312b1a6f6dfe0662f66c4abd8622d7bd573c"
+        },
+        {
+          "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/pretrain/atomic/AdjustToasterOvenTemperature",
+          "episode_steps": 168,
+          "fields": {
+            "action/osc_action": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894/0/action/osc_action",
+              "stored_shape": [
+                168,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -0.9067724443342824,
+              "max": 0.2742706610654378,
+              "sample_sha256": "68bc086ff346848d272ea0b71e168f6c604024184040311f7beb5c8ad0da8e83"
+            },
+            "action/gripper": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894/0/action/gripper",
+              "stored_shape": [
+                168,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "action/base_motion": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894/0/action/base_motion",
+              "stored_shape": [
+                168,
+                4
+              ],
+              "sampled_shape": [
+                32,
+                4
+              ],
+              "finite_elements": 128,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            },
+            "action/control_mode": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894/0/action/control_mode",
+              "stored_shape": [
+                168,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "observation/ee_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894/0/observation/ee_state",
+              "stored_shape": [
+                168,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9947565793991089,
+              "max": 0.9896383285522461,
+              "sample_sha256": "d68d21cecc0f36d37febcba6aadbed973077aaa749d60cae4a2cb905e4eabeea"
+            },
+            "observation/gripper_state": {
+              "key": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894/0/observation/gripper_state",
+              "stored_shape": [
+                168,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03947799275001857,
+              "max": 0.039568016811469126,
+              "sample_sha256": "e2fcaccbe3402963419fd7fffff5e967d58a001720e138eeb06899cd5167fba6"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "HWM stationary OSC commanded pose in source ee_state frame; not achieved pose",
+          "checks": {
+            "osc_roundtrip_max_abs": 1.4328815911568427e-15,
+            "rotation_matrix_max_abs": 7.199102425303749e-16,
+            "position_scale_max_abs": 1.3877787807814457e-17,
+            "fixed_control_mode": -1,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "robocasa_pretrain_mg_1.npz",
+          "sidecar_sha256": "d8305e3869c44a4d364c2f8b0ae262413753fc2d2013b25a5b5933dc660115ab"
+        }
+      ],
+      "errors": []
+    },
+    "robocasa_target": {
+      "family": "robocasa",
+      "setting_type": null,
+      "configured_paths": [
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseFridge",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseToasterOvenDoor",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CoffeeSetupMug",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/NavigateKitchen",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/OpenCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/OpenDrawer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/OpenStandMixerHead",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/PickPlaceCounterToCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/PickPlaceCounterToStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/PickPlaceDrawerToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/PickPlaceSinkToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/PickPlaceToasterToCounter",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/SlideDishwasherRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/TurnOffStove",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/TurnOnElectricKettle",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/TurnOnMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/TurnOnSinkFaucet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/ArrangeBreadBasket",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/ArrangeTea",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/BreadSelection",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/CategorizeCondiments",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/CuttingToolSelection",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/DeliverStraw",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/GarnishPancake",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/GatherTableware",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/GetToastedBread",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/HeatKebabSandwich",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/KettleBoiling",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/LoadDishwasher",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/MakeIceLemonade",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/PackIdenticalLunches",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/PanTransfer",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/PortionHotDogs",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/PreSoakPan",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/PrepareCoffee",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/RecycleBottlesByType",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/RinseSinkBasin",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/ScrubCuttingBoard",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/SearingMeat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/SeparateFreezerRack",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/SetUpCuttingStation",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/StackBowlsCabinet",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/SteamInMicrowave",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/StirVegetables",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/StoreLeftoversInBowl",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/WaffleReheat",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/WashFruitColander",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/WashLettuce",
+        "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/composite/WeighIngredients"
+      ],
+      "filters": {
+        "mobile": false
+      },
+      "packs": [
+        {
+          "path": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+          "resolved": "/horizon-bucket/robot_lab/users/xuewu.lin/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+          "components": {
+            "index": true,
+            "meta": true
+          }
+        }
+      ],
+      "episodes": [
+        {
+          "uuid": "target_atomic_CloseBlenderLid_20250822_episode_000000",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+          "episode_steps": 361,
+          "fields": {
+            "action/osc_action": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000000/0/action/osc_action",
+              "stored_shape": [
+                200,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -1.0,
+              "max": 0.4928571428571429,
+              "sample_sha256": "486d8ed040ef8c0af293b042de7d29b068699e52fc5c7d277023058cd09e61e8"
+            },
+            "action/gripper": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000000/0/action/gripper",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "action/base_motion": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000000/0/action/base_motion",
+              "stored_shape": [
+                200,
+                4
+              ],
+              "sampled_shape": [
+                32,
+                4
+              ],
+              "finite_elements": 128,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            },
+            "action/control_mode": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000000/0/action/control_mode",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "observation/ee_state": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000000/0/observation/ee_state",
+              "stored_shape": [
+                200,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9895817637443542,
+              "max": 0.6048430473929638,
+              "sample_sha256": "d04640d190b0345104a7b261d4eeda46adf1c670d4c73b0b1762c4ba0c53bedd"
+            },
+            "observation/gripper_state": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000000/0/observation/gripper_state",
+              "stored_shape": [
+                200,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03958157791877085,
+              "max": 0.039481980358947406,
+              "sample_sha256": "949aabf1974928403e0d8d7160edf513d1ee05d7ceb09b3c978f5799efd9334e"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "HWM stationary OSC commanded pose in source ee_state frame; not achieved pose",
+          "checks": {
+            "osc_roundtrip_max_abs": 1.7105282540404804e-15,
+            "rotation_matrix_max_abs": 8.673617379884035e-16,
+            "position_scale_max_abs": 5.551115123125783e-17,
+            "fixed_control_mode": -1,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "robocasa_target_0.npz",
+          "sidecar_sha256": "80f8e82c75e8c3947a00943b9e79e660789657b159d0a2a815065e08473e7618"
+        },
+        {
+          "uuid": "target_atomic_CloseBlenderLid_20250822_episode_000001",
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/robocasa/v1.0/lmdb/target/atomic/CloseBlenderLid",
+          "episode_steps": 412,
+          "fields": {
+            "action/osc_action": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000001/0/action/osc_action",
+              "stored_shape": [
+                200,
+                6
+              ],
+              "sampled_shape": [
+                32,
+                6
+              ],
+              "finite_elements": 192,
+              "min": -1.0,
+              "max": 0.5785714285714286,
+              "sample_sha256": "1d75bf69274a3909b0d2219e66b54f202c49f118ce0ee50fa609c372b8bd2787"
+            },
+            "action/gripper": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000001/0/action/gripper",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "action/base_motion": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000001/0/action/base_motion",
+              "stored_shape": [
+                200,
+                4
+              ],
+              "sampled_shape": [
+                32,
+                4
+              ],
+              "finite_elements": 128,
+              "min": 0.0,
+              "max": 0.0,
+              "sample_sha256": "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+            },
+            "action/control_mode": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000001/0/action/control_mode",
+              "stored_shape": [
+                200,
+                1
+              ],
+              "sampled_shape": [
+                32,
+                1
+              ],
+              "finite_elements": 32,
+              "min": -1.0,
+              "max": -1.0,
+              "sample_sha256": "995b4b3c399ed0cb011c639cd00187805708c31218c9938cadbc9c2369f737c2"
+            },
+            "observation/ee_state": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000001/0/observation/ee_state",
+              "stored_shape": [
+                200,
+                7
+              ],
+              "sampled_shape": [
+                32,
+                7
+              ],
+              "finite_elements": 224,
+              "min": -0.9919490814208984,
+              "max": 0.5847346570363051,
+              "sample_sha256": "302a0f012afd2a9ccaad70ebc48aedd03e974c225e756f1824ccf049a7510c4c"
+            },
+            "observation/gripper_state": {
+              "key": "target_atomic_CloseBlenderLid_20250822_episode_000001/0/observation/gripper_state",
+              "stored_shape": [
+                200,
+                2
+              ],
+              "sampled_shape": [
+                32,
+                2
+              ],
+              "finite_elements": 64,
+              "min": -0.03955929469436385,
+              "max": 0.03949908456484364,
+              "sample_sha256": "f60aa7af1659ef4454d77f7d09007dc9c9aa1627334af0090635f0d8969187eb"
+            }
+          },
+          "status": "bounded_conversion_passed",
+          "semantics": "HWM stationary OSC commanded pose in source ee_state frame; not achieved pose",
+          "checks": {
+            "osc_roundtrip_max_abs": 1.5222748637583238e-15,
+            "rotation_matrix_max_abs": 7.771561172376096e-16,
+            "position_scale_max_abs": 5.551115123125783e-17,
+            "fixed_control_mode": -1,
+            "sampled_frames": 32,
+            "valid_pose_frames": 32,
+            "valid_gripper_frames": 32
+          },
+          "alignment": "command_t_to_destination_t_plus_1_first_invalid",
+          "physical_validation": false,
+          "full_dataset_validation": false,
+          "sidecar": "robocasa_target_1.npz",
+          "sidecar_sha256": "7d3331eff683a71ea37c7e77f0fcba057964f9efc7570415d4f64e19ec805ca1"
+        }
+      ],
+      "errors": []
+    }
+  },
+  "summary": {
+    "source_configs": 19,
+    "sampled_episodes": 38,
+    "converted_episodes": 16,
+    "errors": 0
+  }
+}

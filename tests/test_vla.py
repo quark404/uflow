@@ -1,4 +1,5 @@
 """Small CPU regression tests, without pretrained weights or model downloads."""
+import copy
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -10,6 +11,50 @@ from tests.helpers.vla import batch, config, model
 
 
 class VLATest(unittest.TestCase):
+    def test_explicit_tasks_preserve_loss_metrics_gradients_and_rng(self):
+        for device in ("cpu", "cuda") if torch.cuda.is_available() else ("cpu",):
+            network = model().to(device)
+            cpu_encoded = batch()
+            encoded = {name: {key: value.to(device) for key, value in values.items()}
+                       if isinstance(values, dict) else values.to(device) for name, values in cpu_encoded.items()}
+            for task in TASKS:
+                with self.subTest(device=device, task=task):
+                    cfg = config(task)
+                    metadata = copy.deepcopy(cpu_encoded)
+                    metadata["task_ids"] = torch.full((2,), list(TASKS).index(task), dtype=torch.long)
+                    encoded["task_ids"] = metadata["task_ids"].to(device)
+                    snapshots = []
+                    for repeat in range(2):
+                        network.zero_grad(set_to_none=True)
+                        torch.manual_seed(57)
+                        loss, metrics = vla_flow_loss(network, encoded, cfg)
+                        loss.backward()
+                        random_state = [torch.get_rng_state()]
+                        if device == "cuda":
+                            random_state.append(torch.cuda.get_rng_state())
+                        snapshots.append((loss.detach(), metrics, random_state,
+                                          [parameter.grad.clone() for parameter in network.parameters()]))
+                    torch.testing.assert_close(snapshots[0], snapshots[1], rtol=0, atol=0)
+
+    def test_explicit_tasks_reject_ineligible_or_malformed_tasks(self):
+        encoded = batch()
+        cfg = config("action_policy")
+        for invalid in ("missing_action", "unconfigured_task", "task_dtype", "batch_size"):
+            metadata = copy.deepcopy(encoded)
+            metadata["task_ids"] = torch.full((2,), list(TASKS).index("action_policy"), dtype=torch.long)
+            if invalid == "missing_action":
+                metadata["present"]["A"].zero_()
+            elif invalid == "unconfigured_task":
+                metadata["task_ids"].fill_(list(TASKS).index("vqa_answer"))
+            elif invalid == "task_dtype":
+                metadata["task_ids"] = metadata["task_ids"].float()
+            else:
+                metadata["A"] = metadata["A"][:1]
+            network = mock.Mock()
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                vla_flow_loss(network, metadata, cfg)
+            network.assert_not_called()
+
     def test_every_task_backward_both_adapters(self):
         for mode in ("continuous", "mlp"):
             m = model(mode)

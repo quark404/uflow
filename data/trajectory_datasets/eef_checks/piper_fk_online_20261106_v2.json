@@ -1,0 +1,238 @@
+{
+  "scope": "previously selected episodes; <=64 frames each; diagnostic identities and fake gripper endpoints; no physical validation",
+  "input_sha256": {
+    "recorded": "9b74efcea958e41e03d5a1ce8259f8590297f838d251341be796cab7e40b39da",
+    "expansion": "7afbf5e1c7594344607b5bb99775abb44258196ecbd0653d082f1675ff9dbd6a"
+  },
+  "code_sha256": {
+    "probe": "de2a9cc935dc51c5b283ba3b9c70dc182cb550595fbf3d7ec9bd68f13441f7e7",
+    "codec": "ee4f963b1d1e774e703e1d624c6a553f4a1ad388aa1fc736d99800c11d7e9e66",
+    "hwm_kinematics": "40e063947f5d08df10fc2afde0163dbc4c77335626495bcc48039c779ddd6634"
+  },
+  "sources": {
+    "horizon_giga_piper": {
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2",
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/giga_agx_data_packed_shard/bj_data/blocks_20251217T005_blocks_hmr005_01/episodes_000000_000100",
+          "uuid": "giga/temp_dir/episode_000000",
+          "steps": 968,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.125006891608224e-07,
+          "gripper_arithmetic_max_abs": 2.9604645401803964e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/giga_agx_data_packed_shard/bj_data/blocks_20251217T005_blocks_hmr005_01/episodes_000000_000100",
+          "uuid": "giga/temp_dir/episode_000001",
+          "steps": 923,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1264460117762409e-07,
+          "gripper_arithmetic_max_abs": 2.8400000129380487e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/giga_agx_data_packed_shard/gigabrain/catch_object/episodes_000000_000209",
+          "uuid": "giga/put_object_into_the_basket/episode_000000",
+          "steps": 277,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.2394192892360702e-07,
+          "gripper_arithmetic_max_abs": 2.9434999437860654e-08,
+          "physical_validation": false
+        }
+      ]
+    },
+    "table30v2_aloha": {
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2",
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+          "uuid": "lint_roller_remove_dirt_episode000887",
+          "steps": 464,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1620768565118118e-07,
+          "gripper_arithmetic_max_abs": 2.834999934808735e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/lint_roller_remove_dirt",
+          "uuid": "lint_roller_remove_dirt_episode001057",
+          "steps": 431,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.188010467730052e-07,
+          "gripper_arithmetic_max_abs": 2.8504645421811858e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/stamp_positioning",
+          "uuid": "stamp_positioning_episode000028",
+          "steps": 819,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.4542486555743776e-07,
+          "gripper_arithmetic_max_abs": 2.5699999128825368e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/stamp_positioning",
+          "uuid": "stamp_positioning_episode000455",
+          "steps": 915,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.4580620029072043e-07,
+          "gripper_arithmetic_max_abs": 2.8304643961973852e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_items",
+          "uuid": "pack_the_items_episode000939",
+          "steps": 1763,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.2389068632730714e-07,
+          "gripper_arithmetic_max_abs": 2.9454644723259094e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/table30v2/lmdb/aloha/pack_the_items",
+          "uuid": "pack_the_items_episode000092",
+          "steps": 1753,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1398398388414588e-07,
+          "gripper_arithmetic_max_abs": 2.8654644212977587e-08,
+          "physical_validation": false
+        }
+      ]
+    },
+    "interna1_agile_split_aloha": {
+      "urdf_sha256": "a1b55c862a7b180f9ef03ad58b0f96a8d094a77f9b1adc95808e8c3947f365ec",
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_pull_the_storagefurniture_left_arm_bottom_ep_startid_500_ep_endid_796",
+          "uuid": "AgileX Split Aloha/Pull_the_storagefurniture_bottom_with_left_arm/pull_the_storagefurniture_left_arm_bottom_584",
+          "steps": 191,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1983923692272302e-07,
+          "gripper_arithmetic_max_abs": 5.960464477539063e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_pull_the_storagefurniture_left_arm_bottom_ep_startid_500_ep_endid_796",
+          "uuid": "AgileX Split Aloha/Pull_the_storagefurniture_bottom_with_left_arm/pull_the_storagefurniture_left_arm_bottom_790",
+          "steps": 186,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1575041097094781e-07,
+          "gripper_arithmetic_max_abs": 5.960464477539063e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_rotate_the_left_hearth_right_arm_clockwise_ep_startid_0_ep_endid_500",
+          "uuid": "AgileX Split Aloha/Rotate_the_left_button_on_the_hearth_left_clockwise_with_right_arm/rotate_the_left_hearth_right_arm_clockwise_448",
+          "steps": 158,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.214020797393538e-07,
+          "gripper_arithmetic_max_abs": 5.960464477539063e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_rotate_the_left_hearth_right_arm_clockwise_ep_startid_0_ep_endid_500",
+          "uuid": "AgileX Split Aloha/Rotate_the_left_button_on_the_hearth_left_clockwise_with_right_arm/rotate_the_left_hearth_right_arm_clockwise_185",
+          "steps": 168,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.3212212284753933e-07,
+          "gripper_arithmetic_max_abs": 0.0,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_pack_out_objects_part4_ep_startid_500_ep_endid_552",
+          "uuid": "AgileX Split Aloha/Pick_all_objects_from_the_board_and_place_them_on_the_table_to_the_right_of_the_board_with_the_right_arm/pack_out_objects_part4_542",
+          "steps": 740,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1201882107543508e-07,
+          "gripper_arithmetic_max_abs": 5.960464477539063e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/datasets/all_data/InternData_A1_lmdb/AgileX_Split_Aloha/lmdb_dataset_AgileX_Split_Aloha_pack_out_objects_part4_ep_startid_500_ep_endid_552",
+          "uuid": "AgileX Split Aloha/Pick_all_objects_from_the_board_and_place_them_on_the_table_to_the_right_of_the_board_with_the_right_arm/pack_out_objects_part4_506",
+          "steps": 853,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "master",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.2051547745328656e-07,
+          "gripper_arithmetic_max_abs": 5.960464477539063e-08,
+          "physical_validation": false
+        }
+      ]
+    },
+    "robotwin2_0_piper": {
+      "urdf_sha256": "feed1958561bb1b40b851c45962d5a590114c7c63a78727ae56a1a4c555ab65e",
+      "episodes": [
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/tianwei.lin/data/robotwin2/data/aloha_piper_27tasks_clean_200",
+          "uuid": "blocks_ranking_rgb_base_clean_piper_seed1",
+          "steps": 335,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.0390597173519838e-07,
+          "gripper_arithmetic_max_abs": 2.9306804649742446e-08,
+          "physical_validation": false
+        },
+        {
+          "pack": "/horizon-bucket/robot_lab2/users/tianwei.lin/data/robotwin2/data/aloha_piper_27tasks_clean_200",
+          "uuid": "blocks_ranking_rgb_base_clean_piper_seed4",
+          "steps": 326,
+          "status": "numeric_comparison_only",
+          "sampled_frames": 64,
+          "gripper_source": "observed",
+          "position_max_abs_m": 0.0,
+          "rotation_max_rad": 1.1755308807473476e-07,
+          "gripper_arithmetic_max_abs": 2.9306804649742446e-08,
+          "physical_validation": false
+        }
+      ]
+    }
+  }
+}

@@ -1,4 +1,4 @@
-"""Native trajectory adapters without HWM imports, FK, resampling or normalization."""
+"""Native HWM trajectory adapters with optional source-specific EEF conversion."""
 
 from collections import OrderedDict
 import io
@@ -11,6 +11,8 @@ from PIL import Image
 from juice.data.lmdb_reader import unpack
 from juice.data.trajectories.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
 from juice.data.trajectories.storage import HWMStore
+from juice.data.trajectories.piper_eef import EEF_FIELDS, HWM_TCP_FIELDS, eef_semantics, piper_cartesian_to_eef
+from juice.data.trajectories.piper_fk import PiperFK, validate_conversion
 
 
 PRIMARY_CAMERAS = {
@@ -87,19 +89,37 @@ class HWMTrajectoryAdapter:
     def __init__(self):
         self.store = HWMStore()
         self.headers = OrderedDict()
+        self.ego_frames = OrderedDict()
         self.header_lock = RLock()
         self.config = None
+        self.eef_fk = None
 
     def configure(self, source):
+        from copy import deepcopy
+
         from juice.data.trajectories.abc130k_annotations import annotation_config
 
+        source = deepcopy(source)
+        self.headers.clear()
+        self.ego_frames.clear()
+        self.eef_fk = None
         self.config = source
         self.family = source.get("options", {}).get("family")
         if self.family not in PRIMARY_CAMERAS:
             raise ValueError(f"unsupported HWM family: {self.family}")
         self.options = source.get("options", {})
+        self.action_conversion = source.get("action_conversion")
+        if self.action_conversion is not None:
+            validate_conversion(self.action_conversion, self.family, source.get("name"), self.options.get("setting_type"))
+            if self.action_conversion["type"] in ("piper_recorded_xyzw_v1", "piper_recorded_xyzw_v2") and self.options.get("setting_type") not in {
+                "horizon_piper_435_low_beijing", "horizon_piper_435_low_shanghai",
+                "horizon_piper_435_high", "horizon_agilex_piper", "challenge_self_collect", "agilex",
+            }:
+                raise ValueError("Piper EEF conversion requires an explicitly supported robot setting")
         if self.options.get("index_length_policy", "strict") not in ("strict", "actual_records"):
             raise ValueError("index_length_policy must be strict or actual_records")
+        if self.options.get("identity_policy", "uuid") not in ("uuid", "pack_uuid"):
+            raise ValueError("identity_policy must be uuid or pack_uuid")
         if source.get("annotations") is not None and self.family != "abc130k":
             raise ValueError("external WAM annotations are currently supported only for ABC130K")
         self.annotations = annotation_config(source)
@@ -137,9 +157,11 @@ class HWMTrajectoryAdapter:
                     identity, length = record.get("uuid"), record.get("num_steps")
                     if not isinstance(identity, str) or not identity or type(length) is not int or length < 2:
                         continue
-                    if identity in seen:
+                    logical_identity = ((str(path.resolve()), identity)
+                                        if self.options.get("identity_policy") == "pack_uuid" else identity)
+                    if logical_identity in seen:
                         raise ValueError(f"duplicate selected trajectory UUID: {identity}")
-                    seen.add(identity)
+                    seen.add(logical_identity)
                     if len(references) < limit:
                         references.append(EpisodeRef(source["name"], source["split"], str(path.resolve()), key.decode(),
                                                      identity, record.get("task_name", record.get("task", "")), length))
@@ -186,7 +208,15 @@ class HWMTrajectoryAdapter:
                 raise ValueError("the selected RH20T primary camera is a wrist camera")
         else:
             candidates = [camera for camera in PRIMARY_CAMERAS[self.family] if camera in cameras]
-        camera = preferred or next(iter(candidates), None)
+        if self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1":
+            from juice.data.trajectories.hwm_ego import CAMERAS
+
+            expected_camera = CAMERAS[reference.source]
+            if preferred is not None and preferred != expected_camera:
+                raise ValueError("HWM ego requires the configured HWM primary camera")
+            camera = expected_camera
+        else:
+            camera = preferred or next(iter(candidates), None)
         if camera not in cameras:
             raise ValueError("no verified primary camera; provide an explicit source camera override")
         instruction, origin = None, None
@@ -297,13 +327,22 @@ class HWMTrajectoryAdapter:
             if actions.ndim != 2:
                 raise ValueError("joint state must be [T,D]")
             fields, grippers = joint_fields(actions.shape[1], self.family)
+            ego = self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1"
+            hwm_valid = None
+            if ego and self.family != "robotwin":
+                hwm_valid = np.all(np.isfinite(actions) & (actions > -3.14) & (actions < 3.14), axis=1)
+                actions = np.clip(actions, -3.14, 3.14)
             if self.family in ("abc130k", "agilex", "interna1"):
                 master = read("observation/robot_state/master_joint_positions", optional=self.family != "abc130k")
                 if master is not None:
                     if master.shape != actions.shape:
                         raise ValueError("master and observed joint layouts differ")
-                    actions[:, grippers] = master[:, grippers]
-                    semantics = "absolute_observed_joint_target_with_master_gripper"
+                    use_master = not (self.family == "agilex" and self.action_conversion is not None
+                                      and self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1")
+                                      and self.action_conversion["gripper_source"] == "observed")
+                    if use_master:
+                        actions[:, grippers] = master[:, grippers]
+                        semantics = "absolute_observed_joint_target_with_master_gripper"
             if self.family == "behavior":
                 mobile = read("observation/robot_state/mobile_traj")
                 if mobile.shape != (reference.length, 3):
@@ -313,6 +352,8 @@ class HWMTrajectoryAdapter:
                 fields += ("mobile_x", "mobile_y", "mobile_yaw")
                 semantics = "absolute_observed_joint_and_source_mobile_target"
             valid = np.isfinite(actions)
+            if hwm_valid is not None:
+                valid &= hwm_valid[:, None]
             if self.family == "droid":
                 skip = read("observation/timestamp/skip_action").reshape(-1).astype(bool)
                 valid[skip] = False
@@ -322,6 +363,13 @@ class HWMTrajectoryAdapter:
         if command:
             actions = np.concatenate((np.zeros_like(actions[:1]), actions[:-1]))
             valid = np.concatenate((np.zeros_like(valid[:1]), valid[:-1]))
+        if self.action_conversion is not None:
+            cartesian = (read("observation/robot_state/cartesian_position")
+                         if self.action_conversion["type"] in ("piper_recorded_xyzw_v1", "piper_recorded_xyzw_v2") else None)
+            actions, valid = self._convert_eef(reference, cartesian, actions, valid, semantics)
+            fields = HWM_TCP_FIELDS if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1") else EEF_FIELDS
+            semantics = eef_semantics(self.action_conversion)
+            grippers = (0, 8) if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1") else (6, 13)
         metadata.update(action_alignment="command_t_minus_1_to_observation_t" if command else "observed_target_at_t",
                         gripper_indices=list(grippers), raw_action_width=len(fields),
                         media_validation="decode_on_access_not_all_frames_verified")
@@ -340,6 +388,10 @@ class HWMTrajectoryAdapter:
         for column in grippers:
             units[column] = "native_gripper_coordinate"
         metadata["action_units"] = units
+        if self.action_conversion is not None:
+            self._eef_metadata(metadata)
+            if self.action_conversion["type"] == "hwm_piper_ego_v1":
+                metadata["camera_anchor"] = "each_observation_step_for_episode_validation"
         frame_valid = np.ones((reference.length, 1), dtype=bool)
         if self.family == "rh20t":
             info = self.store.get(Path(reference.path) / "meta", f"{reference.uuid}/meta_data")
@@ -359,7 +411,10 @@ class HWMTrajectoryAdapter:
         episode.validate()
         return episode
 
-    def read_window(self, reference, action_steps):
+    def read_window(self, reference, action_steps, *, anchor=None):
+        ego = self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1"
+        if ego:
+            return self._read_ego_window(reference, action_steps, anchor)
         if self.family not in ("agilex", "robotwin"):
             return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
         steps = validate_action_steps(action_steps, reference.length)
@@ -369,7 +424,7 @@ class HWMTrajectoryAdapter:
         stride = shard_size or reference.length
         present = steps >= 0
         shards = sorted(set((steps[present] // stride).tolist())) or [0]
-        actions, master_present = None, None
+        actions, cartesian, master_present = None, None, None
         semantics = "absolute_observed_joint_target"
         with self.store.transaction(Path(reference.path) / "meta") as transaction:
             for shard in shards:
@@ -396,18 +451,143 @@ class HWMTrajectoryAdapter:
                     if master is not None:
                         if master.shape != observed.shape:
                             raise ValueError("master and observed joint layouts differ")
-                        for column in grippers:
-                            actions[selection, column] = master[steps[selection] - start, column]
-                        semantics = "absolute_observed_joint_target_with_master_gripper"
+                        use_master = not (self.action_conversion is not None
+                                          and self.action_conversion["type"] == "hwm_piper_tcp_v1"
+                                          and self.action_conversion["gripper_source"] == "observed")
+                        if use_master:
+                            for column in grippers:
+                                actions[selection, column] = master[steps[selection] - start, column]
+                            semantics = "absolute_observed_joint_target_with_master_gripper"
+                if self.action_conversion is not None and self.action_conversion["type"] in ("piper_recorded_xyzw_v1", "piper_recorded_xyzw_v2"):
+                    pose = self.store.get(Path(reference.path) / "meta",
+                                          prefix + "observation/robot_state/cartesian_position",
+                                          array=True, transaction=transaction)
+                    if pose.shape != (len(observed), 2, 7):
+                        raise ValueError("Piper Cartesian shard must have shape [T,2,7]")
+                    if cartesian is None:
+                        cartesian = np.zeros((len(steps), 2, 7), dtype=pose.dtype)
+                    cartesian[selection] = pose[steps[selection] - start]
         valid = np.isfinite(actions) & present[:, None]
         actions[~valid] = 0
+        if self.action_conversion is not None:
+            actions, valid = self._convert_eef(reference, cartesian, actions, valid, semantics)
+            fields = HWM_TCP_FIELDS if self.action_conversion["type"] == "hwm_piper_tcp_v1" else EEF_FIELDS
+            semantics = eef_semantics(self.action_conversion)
+            grippers = (0, 8) if self.action_conversion["type"] == "hwm_piper_tcp_v1" else (6, 13)
         metadata.update(action_alignment="observed_target_at_t", gripper_indices=list(grippers),
                         raw_action_width=len(fields), coordinate_frame="source_native",
                         media_validation="decode_on_access_not_all_frames_verified")
         metadata["action_units"] = ["native_gripper_coordinate" if column in grippers else "radian"
                                     for column in range(len(fields))]
+        if self.action_conversion is not None:
+            self._eef_metadata(metadata)
         return EpisodeWindow(reference, header["instruction"], header["cameras"], actions, valid, fields,
                              semantics, metadata)
+
+    def _eef_metadata(self, metadata):
+        if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1"):
+            metadata.update(
+                coordinate_frame=self.action_conversion["frame"],
+                action_units=(["native_gripper_coordinate"] + ["meter"] * 3 + ["unit_quaternion"] * 4) * 2,
+                gripper_source=self.action_conversion["gripper_source"],
+                action_conversion=dict(self.action_conversion),
+            )
+            return
+        metadata.update(coordinate_frame=self.action_conversion["frame"],
+                        action_units=["meter"] * 3 + ["radian"] * 3 + ["openness_0_1"],
+                        action_conversion=dict(self.action_conversion))
+        metadata["action_units"] *= 2
+
+    def _convert_eef(self, reference, cartesian, actions, valid, semantics, anchor=None):
+        if self.action_conversion["type"] in ("piper_recorded_xyzw_v1", "piper_recorded_xyzw_v2"):
+            return piper_cartesian_to_eef(cartesian, actions, valid, self.action_conversion, semantics)
+        if self.family == "robotwin" and Path(reference.path).resolve().name != "aloha_piper_27tasks_clean_200":
+            raise ValueError("Piper FK post-training only accepts the RoboTwin clean pack")
+        with self.header_lock:
+            if self.eef_fk is None:
+                self.eef_fk = PiperFK(self.action_conversion, self.family, self.config["name"],
+                                      self.options.get("setting_type"))
+            transform = None
+            if self.action_conversion["type"] == "hwm_piper_ego_v1":
+                from juice.data.trajectories.hwm_ego import camera_from_base
+
+                key = (reference.path, reference.uuid)
+                if key not in self.ego_frames:
+                    self.ego_frames[key] = camera_from_base(self.store, reference, self.family, self.action_conversion)
+                    while len(self.ego_frames) > 8:
+                        self.ego_frames.popitem(last=False)
+                self.ego_frames.move_to_end(key)
+                transform = self.ego_frames[key]
+                if anchor is not None and transform.ndim == 3:
+                    transform = transform[anchor]
+            return self.eef_fk.convert(actions, valid, semantics, transform)
+
+    def _read_ego_window(self, reference, action_steps, anchor):
+        if type(anchor) is not int or not 0 <= anchor < reference.length:
+            raise ValueError("HWM ego window requires the current image anchor")
+        steps = validate_action_steps(action_steps, reference.length)
+        expected = np.arange(anchor + 1, anchor + 1 + len(steps))
+        if not np.array_equal(steps, np.where(expected < reference.length, expected, -1)):
+            raise ValueError("HWM ego window requires consecutive future steps from the anchor")
+        header = self.read_metadata(reference)
+        metadata = dict(header["metadata"])
+        shard_size = metadata["num_steps_per_shard"]
+        if shard_size is not None:
+            # HWM reads the anchor shard and, when needed, at most its next shard.
+            if len(steps) > shard_size:
+                raise ValueError("HWM ego horizon cannot exceed a metadata shard")
+            offset = anchor % shard_size
+            end = (anchor // shard_size + 1 + (shard_size - offset < len(steps))) * shard_size
+            steps = np.where(steps < end, steps, -1)
+        present = steps >= 0
+        stride = shard_size or reference.length
+        shards = sorted(set((steps[present] // stride).tolist()))
+        actions = np.zeros((len(steps), 14), dtype=np.float32)
+        observed_valid = np.zeros(len(steps), dtype=bool)
+        master_present = None
+        with self.store.transaction(Path(reference.path) / "meta") as transaction:
+            for shard in shards:
+                start = shard * stride
+                prefix = f"{reference.uuid}/" + (f"{shard}/" if shard_size else "")
+                observed = self.store.get(Path(reference.path) / "meta",
+                                          prefix + "observation/robot_state/joint_positions",
+                                          array=True, transaction=transaction)
+                if observed.shape != (min(stride, reference.length - start), 14):
+                    raise ValueError("HWM ego joint shard must be [T,14]")
+                select = present & (steps // stride == shard)
+                raw = observed[steps[select] - start]
+                observed_valid[select] = np.isfinite(raw).all(axis=1)
+                if self.family != "robotwin":
+                    observed_valid[select] &= ((raw > -3.14) & (raw < 3.14)).all(axis=1)
+                    raw = np.clip(raw, -3.14, 3.14)
+                actions[select] = raw
+                if self.family in ("agilex", "interna1"):
+                    master = self.store.get(Path(reference.path) / "meta",
+                                            prefix + "observation/robot_state/master_joint_positions",
+                                            array=True, optional=True, transaction=transaction)
+                    if master_present is not None and master_present != (master is not None):
+                        raise ValueError("incomplete optional master joint sequence")
+                    master_present = master is not None
+                    if master is not None:
+                        if master.shape != observed.shape:
+                            raise ValueError("master and observed joint layouts differ")
+                        if self.family == "interna1" and self.action_conversion["gripper_source"] != "master":
+                            raise ValueError("HWM InternA1 uses master gripper when available")
+                        if self.action_conversion["gripper_source"] == "master":
+                            actions[np.ix_(select, [6, 13])] = master[steps[select] - start][:, [6, 13]]
+        if shards and self.action_conversion["gripper_source"] == "master" and master_present is not True:
+            raise ValueError("HWM ego master gripper is missing")
+        semantics = ("absolute_observed_joint_target_with_master_gripper"
+                     if self.action_conversion["gripper_source"] == "master" else "absolute_observed_joint_target")
+        valid = np.broadcast_to(observed_valid[:, None], actions.shape) & np.isfinite(actions)
+        values, valid = self._convert_eef(reference, None, actions, valid, semantics, anchor)
+        self._eef_metadata(metadata)
+        metadata.update(action_alignment="hwm_consecutive_future_from_image_anchor",
+                        gripper_indices=[0, 8], raw_action_width=16, anchor_step=anchor,
+                        static_threshold=0.0, camera_anchor=anchor, action_steps=steps.tolist(),
+                        media_validation="decode_on_access_not_all_frames_verified")
+        return EpisodeWindow(reference, header["instruction"], header["cameras"], values, valid,
+                             HWM_TCP_FIELDS, eef_semantics(self.action_conversion), metadata)
 
     def read_image(self, reference, step, camera):
         if camera != "top":
@@ -437,6 +617,8 @@ class HWMTrajectoryAdapter:
     def close(self):
         self.store.close()
         self.headers.clear()
+        self.ego_frames.clear()
+        self.eef_fk = None
 
 
 register_adapter("hwm_lmdb", HWMTrajectoryAdapter)

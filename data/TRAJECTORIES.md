@@ -4,6 +4,8 @@
 
 当前专项：[动作归一化审计](trajectory_datasets/ACTION_NORMALIZATION.md) · [ABC英文适配及其他来源语言调查](trajectory_datasets/LANGUAGE_ANNOTATIONS.md) · [七任务示例](../example/README.md)。本页记录只读来源调查，不代表所有来源均已加入训练；实际选择见[训练数据台账](TRAINING_DATASETS.md)。
 
+2026-11-05 的 [RoboTwin 2 机械臂统计](trajectory_datasets/ROBOTWIN2.md) 单独维护五种版本及同家族候选；新版 HWM 的八项新增线索不覆盖本页旧快照或原清单。
+
 ## 从哪里查
 
 - ABC数据入口：`data/dataset_info.json` → `datasets.abc130k`；完整来源清单见 `data/trajectory_sources.json`，扫描与验收报告见 `data/processing_info.json` → `trajectory_inventory`。
@@ -35,7 +37,7 @@ HWM 的共享配置通过 `HOLOBRAIN_DATA_BASE` 定位数据，缺省只是 `./d
 
 `agilex` reader 的九项为 `challenge`、`challenge_finetune`、`challenge_self_collect`、`horizon_grasp_anything`、`horizon_beijing`、`horizon_beijing_piper_x`、`horizon_shanghai`、`horizon_shanghai_fold_clothes`、`agilex`。其余各项名称、机器人设置与路径规则均在 JSON 明细中，无需从文档重建路径。
 
-**规模统计分来源更新**：ABC已完成全量索引/元数据统计，共107,524条、302,500,990个保留时间步；其他来源的轨迹规模仍待统计，未知项用 `null`，不是0。ABC时长和全量有效训练窗口仍未知，上述目录数不能直接估算训练步数或总时长。
+**规模统计分来源更新**：ABC索引/元数据统计共107,524条、302,500,990个保留时间步；后续12源目录和RoboTwin相关来源已有单独统计，见上述专项入口。旧JSON中的 `null` 保留原调查口径，不代表最新目录仍未统计。未知数量不是0，目录数不能直接估算训练步数或时长；ABC七任务窗口统计见项目README。
 
 ### 共享 LMDB 清单之外的线索
 

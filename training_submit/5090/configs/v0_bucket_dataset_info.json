@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "datasets": {
+    "bucket_vqav2_train": {
+      "adapter": "lmdb_vqa",
+      "source": "vqav2",
+      "root": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/vqav2",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train"
+    },
+    "bucket_gqa_train": {
+      "adapter": "lmdb_vqa",
+      "source": "gqa_balanced",
+      "root": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/gqa_balanced",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train"
+    },
+    "bucket_textvqa_train": {
+      "adapter": "lmdb_vqa",
+      "source": "textvqa",
+      "root": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/textvqa",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train"
+    },
+    "bucket_aokvqa_train": {
+      "adapter": "lmdb_vqa",
+      "source": "aokvqa",
+      "root": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/aokvqa",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train"
+    },
+    "bucket_robo2vlm_train": {
+      "adapter": "lmdb_vqa",
+      "source": "robo2vlm",
+      "root": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260915/robo2vlm",
+      "format": "single_image_vqa_v1",
+      "split": "train",
+      "usage": "train"
+    },
+    "bucket_cambrian10m_train": {
+      "adapter": "lmdb_vqa",
+      "source": "cambrian10m",
+      "root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/collections/train_v2_20261103_coco",
+      "collection": "collection.json",
+      "collection_sha256": "5f8d317893e216ea9ceb892ed4e43936e243dd278c705804a1d0d14834641636",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train",
+      "training_approved": true,
+      "media_group": "images_01",
+      "image_policy": "single"
+    },
+    "bucket_blip3o_long_caption_train": {
+      "adapter": "lmdb_caption",
+      "source": "blip3o_long_caption",
+      "root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_long_caption",
+      "collection": "collection.json",
+      "collection_sha256": "19ae7b2532ced04187c1f636bd5bfdcc5e2a8c21e0c0ce53aaf2d71e3d00808a",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train",
+      "training_approved": true,
+      "image_policy": "single",
+      "caption_overflow": "truncate"
+    },
+    "bucket_blip3o_short_caption_train": {
+      "adapter": "lmdb_caption",
+      "source": "blip3o_short_caption",
+      "root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_short_caption",
+      "collection": "collection.json",
+      "collection_sha256": "e5d349293118c4c6f118e6c7a9c8cba160931ba7e6d461efd53324610d328ef6",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train",
+      "training_approved": true,
+      "image_policy": "single",
+      "caption_overflow": "truncate"
+    },
+    "bucket_journeydb_caption_train": {
+      "adapter": "lmdb_caption",
+      "source": "journeydb",
+      "root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/journeydb",
+      "collection": "collection.json",
+      "collection_sha256": "bb84dffd95c9cd43fdb9ebc595416e439e89640025e0976f002e5b9ca05db69d",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train",
+      "training_approved": true,
+      "image_policy": "single",
+      "caption_overflow": "truncate"
+    },
+    "bucket_coco2014_caption_train": {
+      "adapter": "lmdb_caption",
+      "source": "coco2014",
+      "root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/coco2014",
+      "collection": "collection.json",
+      "collection_sha256": "02b9b93d58d1e704a3420c0b0ff9b14f97613f06b2058c3a63d458a407346ca8",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train",
+      "training_approved": true,
+      "image_policy": "single",
+      "caption_overflow": "truncate"
+    }
+  }
+}

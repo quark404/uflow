@@ -27,10 +27,12 @@ class CocoQATrainTest(unittest.TestCase):
             groups, {1, 2, 3, 4, 5, 6}, {2}, {3},
             ["coco/train2017/000000000005.jpg"],
         )
-        self.assertEqual(chosen, {1: ["asset1"], 6: ["asset6"]})
+        self.assertEqual(chosen, {1: ["asset1"], 4: ["asset4"], 6: ["asset6"]})
         self.assertEqual(counts["excluded_val2014"], 1)
         self.assertEqual(counts["excluded_val2017"], 1)
-        self.assertEqual(counts["excluded_probe"], 2)
+        self.assertEqual(counts["excluded_probe"], 1)
+        default_chosen, _ = eligible_coco_images(groups, {1, 2, 3, 4, 5, 6}, {2}, {3})
+        self.assertEqual(default_chosen, {1: ["asset1"], 4: ["asset4"], 5: ["asset5"], 6: ["asset6"]})
 
     def test_unknown_and_multiple_image_paths_fail_closed(self):
         for paths in (["coco/unknown/000000000001.jpg"],

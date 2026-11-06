@@ -14,7 +14,6 @@ from juice.tasks.planning import answer_span
 
 
 MARKER = ".juice_extraction_complete.json"
-PROBE_HASHES = Path(__file__).resolve().parents[3] / "scripts/data/cambrian7m_mmu_valprobe1024.linehash"
 IMAGE_TAG = re.compile(r"<image>\s*", flags=re.IGNORECASE)
 SHORT_CUE = re.compile(r"\s*Answer the question using a single word or phrase\.\s*$", flags=re.IGNORECASE)
 
@@ -62,7 +61,6 @@ def sample_group(requests, tokenizer, cfg):
     """Scan a shared annotation once, with independent deterministic QA reservoirs."""
     if cfg.qa_answer_window < 9:
         raise ValueError("Cambrian's 1-8 token answers need an answer window of at least 9 including EOS")
-    excluded = set(PROBE_HASHES.read_text().splitlines())
     states = {}
     locations = set()
     for name, spec, limit in requests:
@@ -75,7 +73,7 @@ def sample_group(requests, tokenizer, cfg):
             raise ValueError(f"Cambrian source selected twice: {source}")
         seed = int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") ^ cfg.seed
         stats = {"dataset": name, "source": source, "annotation": str(annotation), "rows": 0,
-                 "invalid_rows": 0, "probe_excluded_rows": 0, "pairs": 0, "filtered_pairs": 0,
+                 "invalid_rows": 0, "pairs": 0, "filtered_pairs": 0,
                  "duplicate_pairs": 0, "eligible": 0, "selected": 0}
         states[source] = {"name": name, "limit": limit, "records": [], "seen": set(),
                           "rng": random.Random(seed), "stats": stats}
@@ -98,10 +96,6 @@ def sample_group(requests, tokenizer, cfg):
         normalized = normalized_row(row)
         if normalized is None:
             stats["invalid_rows"] += 1
-            continue
-        serialized = (json.dumps(normalized, ensure_ascii=False) + "\n").encode()
-        if hashlib.sha1(serialized).hexdigest() in excluded:
-            stats["probe_excluded_rows"] += 1
             continue
         conversations = normalized["conversations"]
         for turn_index, (human, assistant) in enumerate(zip(conversations, conversations[1:])):

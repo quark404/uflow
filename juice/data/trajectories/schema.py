@@ -1,10 +1,9 @@
 """Source-independent trajectories; actions are aligned to destination observations."""
 
 from dataclasses import dataclass, field
-from typing import Protocol
-
+import hashlib
+from pathlib import Path
 import numpy as np
-from PIL import Image
 
 
 @dataclass(frozen=True)
@@ -16,6 +15,19 @@ class EpisodeRef:
     uuid: str
     task: str
     length: int
+
+
+def episode_identity(reference, source):
+    if source.get("options", {}).get("identity_policy", "uuid") == "pack_uuid":
+        return reference.source, str(Path(reference.path).resolve()), reference.uuid
+    return reference.source, reference.uuid
+
+
+def episode_public_id(reference, source):
+    identity = episode_identity(reference, source)
+    if len(identity) == 2:
+        return reference.uuid
+    return hashlib.sha256(identity[1].encode()).hexdigest() + ":" + reference.uuid
 
 
 @dataclass
@@ -110,16 +122,6 @@ class EpisodeWindow:
         actions[present] = np.where(valid[present], episode.action_targets[steps[present]], 0)
         return cls(episode.ref, episode.instruction, episode.cameras, actions, valid,
                    episode.action_fields, episode.action_semantics, episode.metadata, episode.language_segments)
-
-
-class TrajectoryAdapter(Protocol):
-    def discover(self, source: dict) -> list[EpisodeRef]: ...
-
-    def read_episode(self, reference: EpisodeRef) -> Episode: ...
-
-    def read_image(self, reference: EpisodeRef, step: int, camera: str) -> Image.Image: ...
-
-    def close(self): ...
 
 
 ADAPTERS = {}

@@ -15,6 +15,7 @@ from torch.nn import functional as functional
 from torch.utils.data import DataLoader, IterableDataset, default_collate, get_worker_info
 
 from juice.data.trajectories import build_task_dataset
+from juice.data.profiling import attach_data_timings, data_phase, sample_timings
 from juice.data.trajectories.dataset import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.data.trajectories.language import require_english_text
 from juice.data.trajectories.normalization import normalize_action, normalization_parameters, validate_normalization_contract
@@ -23,8 +24,7 @@ from juice.train.vla import TASKS
 from juice.train.vla_data import prepare_record
 
 
-def validate_training_sources(config_path, expected_mode=None):
-    """Reject unresolved normalization before opening catalogs, encoders or CUDA."""
+def load_training_sources(config_path):
     path = Path(config_path)
     config = yaml.safe_load(path.read_text())
     if "episode_config" in config:
@@ -38,7 +38,13 @@ def validate_training_sources(config_path, expected_mode=None):
             sources = [source]
     else:
         sources = config["sources"]
-    contracts = {}
+    return sources
+
+
+def validate_training_sources(config_path, expected_mode=None):
+    """Reject unresolved normalization before opening catalogs, encoders or CUDA."""
+    contracts, manifest_sets = {}, []
+    sources = load_training_sources(config_path)
     for source in sources:
         bounds = source.get("normalization")
         try:
@@ -46,10 +52,59 @@ def validate_training_sources(config_path, expected_mode=None):
             width = scale.numel()
             if expected_mode is not None:
                 validate_normalization_contract(bounds, expected_mode)
+            conversion = source.get("action_conversion")
+            if conversion is not None:
+                from juice.data.trajectories.piper_eef import EEF_FIELDS, HWM_TCP_FIELDS, eef_semantics
+                from juice.data.trajectories.piper_fk import hwm_tcp_normalization, validate_conversion
+
+                options = source.get("options", {})
+                validate_conversion(conversion, options.get("family"), source.get("name"), options.get("setting_type"))
+                is_hwm_tcp = conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1")
+                validate_normalization_contract(bounds, "hwm_affine",
+                                                HWM_TCP_FIELDS if is_hwm_tcp else EEF_FIELDS,
+                                                eef_semantics(conversion))
+                provenance = resolved.get("provenance")
+                if not isinstance(provenance, dict) or provenance.get("action_conversion") != conversion:
+                    raise ValueError("EEF normalization provenance must pin the complete action_conversion contract")
+                if is_hwm_tcp:
+                    expected = hwm_tcp_normalization(conversion, options.get("family"), source.get("name"),
+                                                     options.get("setting_type"))
+                    if (provenance.get("method") != expected["provenance"]["method"]
+                            or resolved["scale"] != expected["scale"] or resolved["shift"] != expected["shift"]):
+                        raise ValueError("HWM TCP requires the source's HWM gripper-only min-max statistics")
+                if provenance.get("method") == "eef_train_xyz_q01_q99_rotvec_pi_gripper_v1":
+                    from juice.data.trajectories.eef_statistics import parse_eef_train_manifest
+
+                    path = source.get("episode_manifest")
+                    if (source.get("adapter") != "hwm_lmdb" or not source.get("catalog")
+                            or not isinstance(path, str) or not Path(path).is_absolute()):
+                        raise ValueError("fitted EEF normalization requires a catalog-backed absolute episode_manifest")
+                    expected, manifest_hash = parse_eef_train_manifest(json.loads(Path(path).read_text()))
+                    if manifest_hash != provenance.get("manifest_sha256"):
+                        raise ValueError("EEF normalization manifest hash disagrees with training selection")
+                    manifest_sets.append({identity[0] for identity in expected})
             normalize_action(torch.empty(0, width), torch.empty(0, width, dtype=torch.bool), bounds)
             contracts[source["name"]] = resolved
         except ValueError as error:
             raise ValueError(f"{source.get('name', 'trajectory')}: {error}") from error
+    names = {source["name"] for source in sources}
+    conversion_types = {(source.get("action_conversion") or {}).get("type") for source in sources}
+    if "hwm_piper_ego_v1" in conversion_types and conversion_types != {"hwm_piper_ego_v1"}:
+        raise ValueError("HWM ego actions cannot be mixed with fixed-frame or native action sources")
+    if len(sources) > 1 and any((source.get("action_conversion") or {}).get("type") == "hwm_piper_tcp_v1"
+                                and source["action_conversion"]["frame"] == "base" for source in sources):
+        raise ValueError("multiple sources cannot share uncalibrated source-specific base coordinates")
+    if any(selected != names for selected in manifest_sets):
+        raise ValueError("EEF statistics manifest sources must match the selected training sources")
+    if manifest_sets:
+        if len(manifest_sets) != len(sources):
+            raise ValueError("all selected sources must use the shared fitted EEF normalization")
+        fitted = list(contracts.values())
+        first = fitted[0]
+        if any((item["provenance"]["manifest_sha256"], item["scale"], item["shift"], item["semantics"])
+               != (first["provenance"]["manifest_sha256"], first["scale"], first["shift"], first["semantics"])
+               for item in fitted[1:]):
+            raise ValueError("selected sources disagree on shared EEF statistics")
     return contracts
 
 
@@ -180,10 +235,19 @@ class TrajectoryStream(IterableDataset):
     def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None):
         if not 0 <= rank < world:
             raise ValueError("invalid trajectory distributed rank")
+        def validate_sources():
+            contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+            if cfg.validation_every and any(
+                isinstance(item.get("provenance"), dict)
+                and item["provenance"].get("method") == "eef_train_xyz_q01_q99_rotvec_pi_gripper_v1"
+                for item in contracts.values()
+            ):
+                raise ValueError("automatic trajectory holdout would leak fitted EEF statistics; use a separately held-out validation set")
+
         if preparation is None:
-            validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+            validate_sources()
         else:
-            preparation.checked(lambda: validate_training_sources(cfg.trajectory_config, cfg.action_normalization))
+            preparation.checked(validate_sources)
         layouts = {}
 
         @lru_cache(maxsize=65536)
@@ -215,6 +279,11 @@ class TrajectoryStream(IterableDataset):
         self.dataset = build_task_dataset(cfg.trajectory_config, dataset_factory=factory, **options)
         self.validation = None
         try:
+            if cfg.trajectory_image_read_mode != "parallel":
+                setter = getattr(self.dataset.episodes, "set_image_read_mode", None)
+                if setter is None:
+                    raise ValueError("trajectory image read experiments require catalog episodes")
+                setter(cfg.trajectory_image_read_mode)
             if cfg.validation_every:
                 from juice.train.validation import split_trajectory_holdout
 
@@ -260,14 +329,21 @@ class TrajectoryStream(IterableDataset):
             firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices)
             partitions = range(len(firsts))
         try:
+            sample_number = 0
             while True:
-                if sampler is None:
-                    partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
-                    index = int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
-                else:
-                    index = sampler.sample()
-                item = self.dataset[index]
-                item["normalization"] = self.dataset.sources[item["source"]].get("normalization")
+                enabled = self.cfg.data_profile_every > 0 and sample_number % self.cfg.data_profile_every == 0
+                with sample_timings(enabled or self.cfg.profile_image_io, image_io=self.cfg.profile_image_io) as timings:
+                    with data_phase("sample_select"):
+                        if sampler is None:
+                            partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
+                            index = int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
+                        else:
+                            index = sampler.sample()
+                    item = self.dataset[index]
+                    item["normalization"] = self.dataset.sources[item["source"]].get("normalization")
+                attach_data_timings(item, timings, sampled=enabled, image_io=self.cfg.profile_image_io,
+                                    worker=worker, sample_number=sample_number)
+                sample_number += 1
                 yield item
         finally:
             self.dataset.close()
@@ -277,10 +353,21 @@ def collate_tasks(items):
     return items
 
 
+class TokenizedTaskCollator:
+    def __init__(self, cfg, tokenizer):
+        if tokenizer is None:
+            raise ValueError("worker tokenization requires the training tokenizer")
+        self.cfg, self.tokenizer = cfg, tokenizer
+
+    def __call__(self, items):
+        return {"items": items, "tokens": prepare_task_tokens(items, self.cfg, self.tokenizer)}
+
+
 def make_trajectory_loader(cfg, rank, world, resume_key=0, tokenizer=None, preparation=None):
     stream = TrajectoryStream(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
     return DataLoader(stream, batch_size=cfg.micro_batch_size, num_workers=cfg.num_workers,
-                      collate_fn=collate_tasks, drop_last=True,
+                      collate_fn=TokenizedTaskCollator(cfg, tokenizer) if cfg.mixed_worker_tokenize else collate_tasks,
+                      drop_last=True,
                       prefetch_factor=cfg.prefetch if cfg.num_workers else None)
 
 
@@ -301,8 +388,8 @@ def tile_views(views):
 
 
 @torch.no_grad()
-def prepare_trajectory_batch(items, cfg, tokenizer):
-    texts = ["" if item["task"] in NO_INSTRUCTION_TASKS else
+def prepare_task_tokens(items, cfg, tokenizer):
+    texts = ["" if item["task"] in NO_INSTRUCTION_TASKS or item["task"].startswith("caption_") else
              require_english_text(item["condition"]["instruction"], "trajectory instruction") for item in items]
     tokenized = tokenizer(texts, max_length=cfg.text_canvas, padding="max_length",
                                        truncation=False, return_tensors="pt")
@@ -318,13 +405,26 @@ def prepare_trajectory_batch(items, cfg, tokenizer):
         plans = [require_english_text(items[row]["target"]["language_plan"], "target language_plan",
                                      allow_numeric=items[row]["task"] == "vqa_answer") for row in plan_rows]
         plan_tokens = tokenizer(plans, max_length=cfg.text_canvas, padding="max_length",
-                                             truncation=False, return_tensors="pt")
+                                truncation=any(items[row]["task"].startswith("caption_") for row in plan_rows),
+                                return_tensors="pt")
         if plan_tokens["input_ids"].shape != (len(plans), cfg.text_canvas):
             raise ValueError("trajectory language_plan exceeds text_canvas; increase it explicitly")
         unknown_id = getattr(tokenizer, "unk_token_id", None)
         if unknown_id is not None and ((plan_tokens["input_ids"] == unknown_id) & plan_tokens["attention_mask"].bool()).any():
             raise ValueError("language_plan contains unknown tokens; the current text encoder/tokenizer cannot represent this target language")
         plan_batch = TextBatch.from_ids(plan_tokens["input_ids"], plan_tokens["attention_mask"])
+    return {"text_batch": text_batch, "plan_batch": plan_batch, "plan_rows": plan_rows}
+
+
+@torch.no_grad()
+def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None):
+    tokens = prepare_task_tokens(items, cfg, tokenizer) if tokens is None else tokens
+    text_batch, plan_batch, plan_rows = tokens["text_batch"], tokens["plan_batch"], tokens["plan_rows"]
+    if (text_batch.ids.shape != (len(items), cfg.text_canvas)
+            or plan_rows != [row for row, item in enumerate(items) if "language_plan" in item["target"]]
+            or (plan_batch is None) != (not plan_rows)
+            or (plan_batch is not None and plan_batch.ids.shape != (len(plan_rows), cfg.text_canvas))):
+        raise ValueError("prepared tokens do not match the trajectory microbatch")
     plan_positions = {row: position for position, row in enumerate(plan_rows)}
     image_placeholder = torch.zeros(256, IMAGE_SPACES[cfg.image_space].latent_dim)
     text_placeholder = torch.zeros(cfg.text_canvas, 512)
@@ -358,6 +458,8 @@ def prepare_trajectory_batch(items, cfg, tokenizer):
             future_rows.append(row)
             goal_rows.append(is_goal)
         prepared = prepare_record(record, cfg, _known_finite=(image_placeholder, text_placeholder))
+        if name in ("caption_joint", "caption_t2i"):
+            prepared["current_vision_mask"].zero_()
         prepared["task_ids"] = torch.tensor(list(TASKS).index(name), dtype=torch.long)
         records.append(prepared)
     return {"encoded": default_collate(records), "text_batch": text_batch, "plan_batch": plan_batch,
@@ -367,19 +469,38 @@ def prepare_trajectory_batch(items, cfg, tokenizer):
 
 
 @torch.no_grad()
-def encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encoder):
+def encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encoder, *, non_blocking=False,
+                                     merge_vision=False, merge_text=False):
     device = torch.device(device)
     def move(value):
-        return {key: move(item) for key, item in value.items()} if isinstance(value, dict) else value.to(device)
+        return {key: move(item) for key, item in value.items()} if isinstance(value, dict) else value.to(device, non_blocking=non_blocking)
     encoded = move(prepared["encoded"])
     with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-        encoded["current_vision"] = image_encoder(prepared["current_pixels"].to(device))
-        encoded["instruction"] = text_encoder.encode(prepared["text_batch"].to(device), dtype=encoded["current_vision"].dtype)
+        current_pixels = prepared["current_pixels"].to(device, non_blocking=non_blocking)
+        future_features = None
+        if merge_vision and prepared["future_pixels"] is not None:
+            future_pixels = prepared["future_pixels"].to(device, non_blocking=non_blocking)
+            features = image_encoder(torch.cat((current_pixels, future_pixels)))
+            encoded["current_vision"], future_features = features.split((len(current_pixels), len(future_pixels)))
+        else:
+            encoded["current_vision"] = image_encoder(current_pixels)
+        text_batch = prepared["text_batch"].to(device, non_blocking=non_blocking)
+        plan_features = None
+        if merge_text and prepared["plan_batch"] is not None:
+            plan_batch = prepared["plan_batch"].to(device, non_blocking=non_blocking)
+            combined = TextBatch(*(torch.cat((current, target)) for current, target in zip(text_batch, plan_batch)))
+            features = text_encoder.encode(combined, dtype=encoded["current_vision"].dtype)
+            encoded["instruction"], plan_features = features.split((len(text_batch.ids), len(plan_batch.ids)))
+        else:
+            encoded["instruction"] = text_encoder.encode(text_batch, dtype=encoded["current_vision"].dtype)
         if prepared["plan_batch"] is not None:
-            plan_features = text_encoder.encode(prepared["plan_batch"].to(device), dtype=encoded["current_vision"].dtype)
+            if plan_features is None:
+                plan_features = text_encoder.encode(prepared["plan_batch"].to(device, non_blocking=non_blocking),
+                                                    dtype=encoded["current_vision"].dtype)
             encoded["L"][prepared["plan_rows"]] = plan_features.float()
         if prepared["future_pixels"] is not None:
-            future_features = image_encoder(prepared["future_pixels"].to(device))
+            if future_features is None:
+                future_features = image_encoder(prepared["future_pixels"].to(device, non_blocking=non_blocking))
             for position, row in enumerate(prepared["future_rows"]):
                 key = "goal_vision" if prepared["goal_rows"][position] else "V"
                 encoded[key][row] = future_features[position].float()

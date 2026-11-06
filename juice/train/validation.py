@@ -102,7 +102,10 @@ def split_trajectory_holdout(dataset, cfg):
         for index in sorted(selected):
             reference = (dataset.episodes.descriptor(index)[0] if hasattr(dataset.episodes, "descriptor")
                          else dataset.episodes[index].ref)
-            identities.append({"episode_number": index, "source": reference.source, "episode_id": reference.uuid})
+            from juice.data.trajectories.schema import episode_public_id
+
+            identities.append({"episode_number": index, "source": reference.source,
+                               "episode_id": episode_public_id(reference, dataset.sources[reference.source])})
     finally:
         dataset.close()
     for (episode, rule), groups in sorted(candidates.items()):

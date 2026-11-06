@@ -26,6 +26,7 @@ train = ["webdataset>=0.2.100,<1", "lmdb>=2.3,<3"]  # the data order was checked
 tensorboard = ["tensorboard>=2.21,<2.22"]
 eval = ["pyarrow>=14"]
 simulation = ["msgpack>=1,<2", "websockets>=15,<18"]
+piper-eef = ["pytorch-kinematics==0.7.6", "scipy>=1.10,<2"]
 
 [tool.setuptools.packages.find]
 include = ["juice*", "evaluation*", "scripts", "scripts.eval*"]

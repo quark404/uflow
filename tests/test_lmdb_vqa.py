@@ -21,7 +21,7 @@ try:
 except ImportError:
     lmdb = None
 
-from juice.data.adapters.lmdb_vqa import checked_source, episode_records, read_episode, sample_dataset, shuffled_indices
+from juice.data.adapters.lmdb_vqa import checked_source, checked_sources, episode_records, read_episode, sample_dataset, shuffled_indices
 from juice.data.catalog import load_image_captions
 from juice.data.lmdb_reader import ImageReader, LMDBImage, unpack
 from juice.data.preparation import DataPreparation
@@ -239,6 +239,35 @@ class LMDBVQATest(unittest.TestCase):
                 reader, 0, self.fixture.tokenizer, self.fixture.cfg, counts)
         self.assertEqual(len(records), 1)
         self.assertEqual(counts["mixed_question_language_filtered"], 1)
+
+    def test_collection_caption_truncation_is_explicit_and_preserves_eos(self):
+        self.fixture.spec["adapter"] = "lmdb_caption"
+        self.fixture.put("labels", "fixture:train:0/question_answer",
+                         [(0, [("Caption", "red " * 200), ("Caption", "blue")])])
+        self.fixture.write_marker(sample_kind="caption", usage="not_selected")
+        member = {"kind": "caption", "spec": self.fixture.spec, "images": 12, "pairs": 24}
+        spec = self.collection_spec([member])
+        for policy, expected in (("reject", 1), ("truncate", 2)):
+            with self.subTest(policy=policy):
+                _, _, members = checked_sources(dict(spec, caption_overflow=policy))
+                directory, child, _ = members[0]
+                counts = Counter()
+                with ImageReader() as reader:
+                    records = episode_records("fixture", child, directory, reader, 0,
+                                              self.fixture.tokenizer, self.fixture.cfg, counts)
+                self.assertEqual(len(records), expected)
+                if policy == "truncate":
+                    self.assertEqual(counts["text_canvas_truncated"], 1)
+                    sample = ImageTextProcessor(self.fixture.cfg, self.fixture.tokenizer)(
+                        {"png": Image.new("RGB", (24, 24)), "txt": records[0].caption,
+                         "json": records[0].metadata})
+                    self.assertEqual(sample["input_ids"].shape, (128,))
+                    self.assertEqual(sample["input_ids"][-1].item(), 1)
+                    self.assertEqual(sample["answer_tok_start"], -1)
+        _, _, members = checked_sources(spec)
+        self.assertEqual(members[0][1]["caption_overflow"], "reject")
+        with self.assertRaisesRegex(ValueError, "caption_overflow"):
+            checked_sources(dict(spec, caption_overflow="silent"))
 
     def test_validation_split_and_escaping_paths_are_blocked(self):
         self.fixture.directory.rename(self.fixture.dataset / "validation")

@@ -61,6 +61,9 @@ class TrainConfig(YamlConfig):
     train_datasets: list[str] = field(default_factory=list)
     train_dataset_samples: list[int] = field(default_factory=list)
     profile_steps: int = 0
+    data_profile_every: int = 0
+    profile_image_io: bool = False
+    trajectory_image_read_mode: str = "parallel"
 
     # Objective (juice/train/loss.py)
     task_mixture: list[float] = field(default_factory=lambda: [0.556, 0.222, 0.222])  # joint, t2i, i2t
@@ -88,8 +91,19 @@ class TrainConfig(YamlConfig):
     action_horizon: int = 16
     trajectory_config: str | None = None
     data_preparation_threads: int = 4
+    data_preparation_ranks: int | None = None
     data_preparation_readahead: bool = True
     mixed_training: bool = False
+    mixed_worker_tokenize: bool = False
+    mixed_non_blocking: bool = False
+    mixed_pin_memory: bool = False
+    mixed_copy_stream: bool = False
+    mixed_merge_vision: bool = False
+    mixed_merge_text: bool = False
+    mixed_defer_metrics: bool = False
+    mixed_prepare_tasks: bool = False
+    vqa_compact_index: bool = False
+    mixed_streaming_image_text: bool = False
     mixed_domain_cycle: list[str] = field(default_factory=lambda: ["vqa", "trajectory"])
     vqa_source_weights: list[float] = field(default_factory=list)
     action_adapter: str = "continuous"
@@ -125,12 +139,18 @@ class TrainConfig(YamlConfig):
     max_grad_norm: float = 1.0
     ema_decay: float = 0.99995
     ema_fast_decay: float = 0.9996       # the released weights are this EMA
+    ema_cache_parameters: bool = False
+    profile_tail: bool = False
+    profile_trace_steps: int = 0
+    gc_after_first_step: str = "off"
+    profile_gc_objects: bool = False
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
     ddp_gradient_as_bucket_view: bool = False
 
     # Logs and checkpoints
     log_every: int = 50
+    console_every: int = 1
     tensorboard: bool = False
     tensorboard_dir: str | None = None
     ckpt_every: int = 2500               # rolling checkpoints (the last save_keep are kept)
@@ -145,6 +165,33 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if type(self.profile_image_io) is not bool or (self.profile_image_io and (
+                not self.mixed_training or self.profile_steps <= 0 or self.data_profile_every <= 0)):
+            raise ValueError("profile_image_io requires mixed training and sampled step profiling")
+        if self.trajectory_image_read_mode not in ("parallel", "serial", "batched"):
+            raise ValueError("trajectory_image_read_mode must be parallel, serial or batched")
+        if self.trajectory_image_read_mode != "parallel" and not self.mixed_training:
+            raise ValueError("trajectory_image_read_mode experiments require mixed_training")
+        if type(self.mixed_worker_tokenize) is not bool or (self.mixed_worker_tokenize and not self.mixed_training):
+            raise ValueError("mixed_worker_tokenize requires boolean opt-in mixed_training")
+        if type(self.mixed_non_blocking) is not bool or (self.mixed_non_blocking and not self.mixed_training):
+            raise ValueError("mixed_non_blocking requires boolean opt-in mixed_training")
+        for name in ("mixed_pin_memory", "mixed_copy_stream", "mixed_merge_vision",
+                     "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks", "vqa_compact_index",
+                     "mixed_streaming_image_text"):
+            value = getattr(self, name)
+            if type(value) is not bool or (value and not self.mixed_training):
+                raise ValueError(f"{name} requires boolean opt-in mixed_training")
+        if self.mixed_copy_stream and not (self.mixed_pin_memory and self.mixed_non_blocking):
+            raise ValueError("mixed_copy_stream requires mixed_pin_memory and mixed_non_blocking")
+        if self.mixed_streaming_image_text:
+            if self.validation_every:
+                raise ValueError("streaming image-text validation is not yet supported")
+            if self.vqa_compact_index or any(self.train_dataset_samples):
+                raise ValueError("streaming image-text requires unlimited sources without compact indexing")
+            if any(self.vla_tasks.get(name, 0) <= 0 for name in
+                   ("caption_joint", "caption_t2i", "caption_i2t")):
+                raise ValueError("streaming image-text requires all three caption objectives")
         if type(self.tensorboard) is not bool:
             raise ValueError("tensorboard must be boolean")
         if self.tensorboard_dir is not None and (
@@ -155,6 +202,22 @@ class TrainConfig(YamlConfig):
                 raise ValueError(f"{name} must be a positive integer")
         if type(self.profile_steps) is not int or self.profile_steps < 0:
             raise ValueError("profile_steps must be a nonnegative integer")
+        if type(self.ema_cache_parameters) is not bool:
+            raise ValueError("ema_cache_parameters must be boolean")
+        if type(self.profile_tail) is not bool or (self.profile_tail and self.profile_steps == 0):
+            raise ValueError("profile_tail requires boolean opt-in and positive profile_steps")
+        if (type(self.profile_trace_steps) is not int or not 0 <= self.profile_trace_steps <= 8
+                or (self.profile_trace_steps and min(self.num_steps, self.profile_steps) < 100 + self.profile_trace_steps)):
+            raise ValueError("profile_trace_steps must be 0..8, with training/profiling covering the window after step 100")
+        if self.gc_after_first_step not in ("off", "collect", "freeze"):
+            raise ValueError("gc_after_first_step must be off, collect or freeze")
+        if type(self.profile_gc_objects) is not bool:
+            raise ValueError("profile_gc_objects must be boolean")
+        if (self.gc_after_first_step != "off" or self.profile_gc_objects) and (
+                not self.profile_tail or min(self.num_steps, self.profile_steps) <= 100):
+            raise ValueError("GC experiments require tail diagnostics and training/profiling beyond step 100")
+        if type(self.data_profile_every) is not int or self.data_profile_every < 0:
+            raise ValueError("data_profile_every must be a nonnegative integer")
         if type(self.validation_every) is not int or self.validation_every < 0:
             raise ValueError("validation_every must be a nonnegative integer")
         for name in ("validation_vqa_samples", "validation_trajectory_episodes"):
@@ -176,9 +239,12 @@ class TrainConfig(YamlConfig):
                     raise ValueError(f"invalid objective parameter {name}: {value}")
         if type(self.data_preparation_threads) is not int or not 1 <= self.data_preparation_threads <= 16:
             raise ValueError("data_preparation_threads must be between 1 and 16")
+        if self.data_preparation_ranks is not None:
+            if type(self.data_preparation_ranks) is not int or self.data_preparation_ranks <= 0:
+                raise ValueError("data_preparation_ranks must be a positive integer or null")
         if type(self.data_preparation_readahead) is not bool:
             raise ValueError("data_preparation_readahead must be boolean")
-        for name in ("log_every", "ckpt_every", "save_keep"):
+        for name in ("log_every", "console_every", "ckpt_every", "save_keep"):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")

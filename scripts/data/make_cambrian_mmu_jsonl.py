@@ -2,8 +2,8 @@
 
 Rule: keep every row of jsons/Cambrian7M.jsonl that has an "image" field, in file order, and
 remove the "<image>" tag (with its adjoining newline) from each conversation value. Write
-json.dumps(row, ensure_ascii=False). The paper file has 5,354,769 lines. The held-out probe
-exclusion uses the sha1 of each raw line, so the file must be equal byte for byte.
+json.dumps(row, ensure_ascii=False). The paper file has 5,354,769 lines. Optional
+raw-line SHA1 exclusion policies require byte-for-byte matching serialization.
 
     python -m scripts.data.make_cambrian_mmu_jsonl --root data/src/Cambrian-10M
 """

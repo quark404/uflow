@@ -1,0 +1,104 @@
+{
+  "status": "passed",
+  "scope": "saved hashes, shapes, finite outputs, gripper bounds, masks and original-step alignment; not physical pose validation",
+  "verified_files": 16,
+  "verified_frames": 512,
+  "files": [
+    {
+      "source": "droid",
+      "uuid": "AUTOLab+cf2a60c6+2023-11-20-10h-13m-05s",
+      "file": "droid_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "droid",
+      "uuid": "AUTOLab+cf2a60c6+2023-11-20-10h-51m-07s",
+      "file": "droid_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_goal",
+      "uuid": "open_the_middle_drawer_of_the_cabinet_demo_demo_0",
+      "file": "libero_goal_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_goal",
+      "uuid": "open_the_middle_drawer_of_the_cabinet_demo_demo_1",
+      "file": "libero_goal_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_object",
+      "uuid": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_0",
+      "file": "libero_object_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_object",
+      "uuid": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_demo_demo_1",
+      "file": "libero_object_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_spatial",
+      "uuid": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_0",
+      "file": "libero_spatial_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_spatial",
+      "uuid": "pick_up_the_black_bowl_between_the_plate_and_the_ramekin_and_place_it_on_the_plate_demo_demo_1",
+      "file": "libero_spatial_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_10",
+      "uuid": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_1",
+      "file": "libero_10_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "libero_10",
+      "uuid": "LIVING_ROOM_SCENE2_put_both_the_alphabet_soup_and_the_tomato_sauce_in_the_basket_demo_demo_11",
+      "file": "libero_10_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "robocasa_pretrain",
+      "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000000",
+      "file": "robocasa_pretrain_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "robocasa_pretrain",
+      "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_episode_000001",
+      "file": "robocasa_pretrain_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "robocasa_pretrain_mg",
+      "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-01688_episode_000893",
+      "file": "robocasa_pretrain_mg_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "robocasa_pretrain_mg",
+      "uuid": "pretrain_atomic_AdjustToasterOvenTemperature_20250820_mg_AdjustToasterOvenTemperature-05968_episode_000894",
+      "file": "robocasa_pretrain_mg_1.npz",
+      "frames": 32
+    },
+    {
+      "source": "robocasa_target",
+      "uuid": "target_atomic_CloseBlenderLid_20250822_episode_000000",
+      "file": "robocasa_target_0.npz",
+      "frames": 32
+    },
+    {
+      "source": "robocasa_target",
+      "uuid": "target_atomic_CloseBlenderLid_20250822_episode_000001",
+      "file": "robocasa_target_1.npz",
+      "frames": 32
+    }
+  ]
+}

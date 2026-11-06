@@ -4,6 +4,7 @@ Current vision / instruction are separate from future vision / language plan.
 Actions always use normalized physical coordinates; adapters live inside MMRiT.
 """
 import math
+from contextlib import nullcontext
 import torch
 import torch.distributed as dist
 from juice.train.loss import T_EPS, sample_time
@@ -24,6 +25,9 @@ TASKS = {
     "joint_lva": ("", "VLA", True),
     "vqa_answer": ("", "L", True),
     "world_model_no_language": ("A", "V", False),
+    "caption_joint": ("", "VL", False),
+    "caption_t2i": ("L", "V", False),
+    "caption_i2t": ("", "L", False),
 }
 
 
@@ -34,12 +38,13 @@ def validate_tasks(tasks):
         raise ValueError(f"unknown VLA tasks: {set(tasks) - TASKS.keys()}")
 
 
-def active_target_masks(enc, objective):
+def active_target_masks(enc, objective, targets=None):
     goal_rows = (objective == list(TASKS).index("goal_prediction")) | (objective == list(TASKS).index("goal_conditioned_action"))
     understanding = objective == list(TASKS).index("task_understanding")
     masks = {}
     for modality in "VLA":
-        target = torch.tensor([modality in definition[1] for definition in TASKS.values()], device=objective.device)[objective, None]
+        target = (torch.tensor([modality in definition[1] for definition in TASKS.values()], device=objective.device)
+                  if targets is None else targets[modality])[objective, None]
         valid = enc["valid"][modality].bool() & enc["present"][modality][:, None]
         if modality == "V":
             valid = torch.where(goal_rows[:, None], enc["goal_valid"], valid)
@@ -59,7 +64,52 @@ def vla_target_counts(enc, cfg):
     return torch.stack(counts).float()
 
 
-def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True):
+def task_sampling_weights(enc, cfg):
+    batch_size, device = enc["A"].shape[0], enc["A"].device
+    tasks = list(cfg.vla_tasks)
+    def available(task, modality):
+        if modality == "V" and task in ("goal_prediction", "goal_conditioned_action"):
+            return enc["goal_present"]
+        if modality == "L" and task == "task_understanding":
+            return torch.ones(batch_size, device=device, dtype=torch.bool)
+        return enc["present"][modality]
+    eligible = torch.stack([torch.stack([available(t, m) for m in set(TASKS[t][0] + TASKS[t][1])]).all(0)
+                            for t in tasks], 1)
+    if "task_ids" in enc:
+        requested = enc["task_ids"]
+        if requested.shape != (batch_size,) or requested.dtype != torch.long:
+            raise ValueError("explicit trajectory task_ids must be long [B]")
+        configured = torch.tensor([list(TASKS).index(task) for task in tasks], device=device)
+        eligible &= requested[:, None] == configured[None]
+    weights = torch.tensor(list(cfg.vla_tasks.values()), device=device, dtype=torch.float32)[None] * eligible
+    if bool((weights.sum(1) == 0).any()):
+        raise ValueError("sample has no eligible configured task; supply required target groups or change task mixture")
+    return weights
+
+
+def prepare_task_sampling(enc, cfg):
+    if not getattr(cfg, "mixed_training", False) or "task_ids" not in enc:
+        raise ValueError("prepared tasks require mixed training and explicit task_ids")
+    tensors = [enc["A"], enc["task_ids"], enc["goal_present"], *enc["present"].values()]
+    if any(tensor.device.type != "cpu" for tensor in tensors):
+        raise ValueError("task sampling must be prepared on CPU")
+    tasks = list(cfg.vla_tasks)
+    return {
+        "weights": task_sampling_weights(enc, cfg),
+        "objective": torch.tensor([list(TASKS).index(task) for task in tasks]),
+        "flags": torch.tensor([
+            [task in ("goal_prediction", "goal_conditioned_action") for task in tasks],
+            [task == "task_understanding" for task in tasks],
+            [TASKS[task][2] for task in tasks],
+            *[[modality in TASKS[task][1] for task in tasks] for modality in "VLA"],
+            *[[modality in TASKS[task][0] for task in tasks] for modality in "VLA"],
+        ]),
+        "all_targets": torch.tensor([[modality in definition[1] for definition in TASKS.values()]
+                                     for modality in "VLA"]),
+    }
+
+
+def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True, profiler=None):
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     action_kwargs = {}
@@ -71,27 +121,19 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         action_kwargs.update(action_codec_mask=enc["action_codec_mask"], action_codec_ids=enc["action_codec_ids"])
     b, device = states["A"].shape[0], states["A"].device
     tasks = list(cfg.vla_tasks)
-    def available(task, modality):
-        if modality == "V" and task in ("goal_prediction", "goal_conditioned_action"):
-            return enc["goal_present"]
-        if modality == "L" and task == "task_understanding":
-            return torch.ones(b, device=device, dtype=torch.bool)
-        return enc["present"][modality]
-    eligible = torch.stack([torch.stack([available(t, m) for m in set(TASKS[t][0] + TASKS[t][1])]).all(0)
-                            for t in tasks], 1)
-    if "task_ids" in enc:
-        requested = enc["task_ids"]
-        if requested.shape != (b,) or requested.dtype != torch.long:
-            raise ValueError("explicit trajectory task_ids must be long [B]")
-        configured = torch.tensor([list(TASKS).index(task) for task in tasks], device=device)
-        eligible &= requested[:, None] == configured[None]
-    weights = torch.tensor(list(cfg.vla_tasks.values()), device=device, dtype=torch.float32)[None] * eligible
-    if bool((weights.sum(1) == 0).any()):
-        raise ValueError("sample has no eligible configured task; supply required target groups or change task mixture")
+    sampling = None
+    if getattr(cfg, "mixed_prepare_tasks", False) and loss_normalization is not None:
+        if not getattr(cfg, "mixed_training", False) or loss_normalization is None or "task_sampling" not in enc:
+            raise ValueError("mixed_prepare_tasks requires a prepared mixed window")
+        sampling = enc["task_sampling"]
+    weights = task_sampling_weights(enc, cfg) if sampling is None else sampling["weights"]
     choices = torch.multinomial(weights, 1).squeeze(1)
-    objective = torch.tensor([list(TASKS).index(t) for t in tasks], device=device)[choices]
-    goal_rows = torch.tensor([t in ("goal_prediction", "goal_conditioned_action") for t in tasks], device=device)[choices]
-    understanding = torch.tensor([t == "task_understanding" for t in tasks], device=device)[choices]
+    objective = (torch.tensor([list(TASKS).index(t) for t in tasks], device=device)
+                 if sampling is None else sampling["objective"])[choices]
+    goal_rows = (torch.tensor([t in ("goal_prediction", "goal_conditioned_action") for t in tasks], device=device)
+                 if sampling is None else sampling["flags"][0])[choices]
+    understanding = (torch.tensor([t == "task_understanding" for t in tasks], device=device)
+                     if sampling is None else sampling["flags"][1])[choices]
     states["V"] = torch.where(goal_rows[:, None, None], enc["goal_vision"].float(), states["V"])
     states["L"] = torch.where(understanding[:, None, None], enc["instruction"].float(), states["L"])
     time_parameters = {
@@ -100,10 +142,12 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         "A": (cfg.action_t_mu, cfg.action_t_sigma, cfg.action_t_shift),
     }
     times, noisy, visible = {}, {}, {}
-    active = active_target_masks(enc, objective)
+    active = active_target_masks(enc, objective, None if sampling is None else dict(zip("VLA", sampling["all_targets"])))
     for m, x in states.items():
-        target = torch.tensor([m in TASKS[t][1] for t in tasks], device=device)[choices, None]
-        condition = torch.tensor([m in TASKS[t][0] for t in tasks], device=device)[choices, None]
+        target = (torch.tensor([m in TASKS[t][1] for t in tasks], device=device)
+                  if sampling is None else sampling["flags"][3 + "VLA".index(m)])[choices, None]
+        condition = (torch.tensor([m in TASKS[t][0] for t in tasks], device=device)
+                     if sampling is None else sampling["flags"][6 + "VLA".index(m)])[choices, None]
         valid = enc["valid"][m].bool() & enc["present"][m][:, None]
         if m == "V":
             valid = torch.where(goal_rows[:, None], enc["goal_valid"], valid)
@@ -119,12 +163,14 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         if m == "A" and heterogeneous:
             noisy[m] = torch.where(dim_mask, noisy[m], torch.zeros_like(noisy[m]))
             visible[m] &= dim_mask.any(-1)
-    use_instruction = torch.tensor([TASKS[t][2] for t in tasks], device=device)[choices, None]
+    use_instruction = (torch.tensor([TASKS[t][2] for t in tasks], device=device)
+                       if sampling is None else sampling["flags"][2])[choices, None]
     instruction_mask = enc["instruction_mask"] & use_instruction
-    prediction = model(noisy["V"], times["V"], noisy["L"], times["L"], txt_key_mask=visible["L"],
-        action=noisy["A"], t_action=times["A"], image_key_mask=visible["V"], action_key_mask=visible["A"],
-        image_condition=enc["current_vision"], language_condition=enc["instruction"],
-        image_condition_mask=enc["current_vision_mask"], language_condition_mask=instruction_mask, objective=objective, **action_kwargs)
+    with profiler.phase("model_forward") if profiler is not None else nullcontext():
+        prediction = model(noisy["V"], times["V"], noisy["L"], times["L"], txt_key_mask=visible["L"],
+            action=noisy["A"], t_action=times["A"], image_key_mask=visible["V"], action_key_mask=visible["A"],
+            image_condition=enc["current_vision"], language_condition=enc["instruction"],
+            image_condition_mask=enc["current_vision_mask"], language_condition_mask=instruction_mask, objective=objective, **action_kwargs)
     metrics, numerators, denominators, diagnostics = {}, [], [], {}
     for m, pred in zip("VLA", prediction):
         delta = (pred - states[m]) / (1 - times[m][..., None]).clamp_min(T_EPS)
@@ -161,7 +207,8 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     world = 1
     if reduce_metrics and getattr(cfg, "mixed_training", False) and dist.is_initialized():
         world = dist.get_world_size()
-        dist.all_reduce(totals)
+        with profiler.phase("metrics_reduce") if profiler is not None else nullcontext():
+            dist.all_reduce(totals)
     scales = local_sums.new_tensor([cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action])
     if loss_normalization is None:
         loss = (scales * local_sums * world / totals[1, :3].clamp_min(1)).sum()

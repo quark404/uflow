@@ -102,14 +102,6 @@ def debug_config(cfg, *, small_data=False):
     return cfg
 
 
-def local_24h_config(cfg):
-    validate_recipe(cfg)
-    cfg = replace(cfg, batch_size=64, data_preparation_ranks=4,
-                  num_steps=1000000, max_runtime_seconds=86400)
-    cfg.validate_batch_size(4)
-    return cfg
-
-
 def verify_small_data(run_dir, cfg):
     summaries = {}
     with (run_dir / "node_0.console.log").open() as stream:
@@ -325,12 +317,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--debug-4gpu", action="store_true")
     mode.add_argument("--full-48gpu", action="store_true")
-    mode.add_argument("--local-4gpu-24h", action="store_true")
     mode.add_argument("--tensorboard-4gpu", action="store_true")
     parser.add_argument("--small-data", action="store_true")
     parser.add_argument("--gpu-preflight", action="store_true")
     args = parser.parse_args()
-    if not any((args.debug_4gpu, args.full_48gpu, args.local_4gpu_24h, args.tensorboard_4gpu)):
+    if not any((args.debug_4gpu, args.full_48gpu, args.tensorboard_4gpu)):
         raise RuntimeError("Training is blocked without an explicit training mode")
     if args.small_data and not args.debug_4gpu:
         raise ValueError("Small data is only allowed in four-GPU debug mode")
@@ -348,8 +339,6 @@ def main():
     cfg = TrainConfig.from_yaml(config, run_name=args.run_name)
     if args.debug_4gpu:
         cfg = debug_config(cfg, small_data=args.small_data)
-    elif args.local_4gpu_24h:
-        cfg = local_24h_config(cfg)
     else:
         validate_recipe(cfg, tensorboard_4gpu=args.tensorboard_4gpu)
     if args.tensorboard_4gpu and not args.gpu_preflight:

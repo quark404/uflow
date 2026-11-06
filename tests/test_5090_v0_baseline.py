@@ -187,6 +187,90 @@ class V0BaselineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.training_config("full-test", full_nodes=4, validation_2gpu=True)
 
+    def test_ablation_matrix_changes_only_registered_options(self):
+        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
+            spec.loader.exec_module(module)
+        expected = {
+            "baseline": {},
+            "w8": {"num_workers": 8},
+            "p8": {"prefetch": 8},
+            "w8p8": {"num_workers": 8, "prefetch": 8},
+            "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
+            "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
+            "ema": {"ema_cache_parameters": True},
+            "metrics": {"mixed_defer_metrics": True},
+            "tasks": {"mixed_prepare_tasks": True},
+            "batched": {"trajectory_image_read_mode": "batched"},
+            "vision": {"mixed_merge_vision": True},
+            "combined": {"mixed_defer_metrics": True, "trajectory_image_read_mode": "batched"},
+            "diagnostic": {"profile_steps": 200, "data_profile_every": 8,
+                           "profile_image_io": True, "profile_tail": True},
+        }
+        self.assertEqual(module.ABLATIONS, expected)
+        baseline, _, _ = module.training_config("ablation-test")
+        for name, changes in expected.items():
+            with self.subTest(ablation=name):
+                cfg, world, overrides = module.training_config("ablation-test", ablation=name)
+                self.assertEqual(world, 4)
+                self.assertEqual(cfg.to_dict(), baseline.to_dict() | changes)
+                self.assertEqual((cfg.num_steps, cfg.batch_size, cfg.validation_every, cfg.ckpt_every),
+                                 (500, 64, 250, 250))
+                self.assertEqual(cfg.ckpt_milestones, [250, 500])
+                command = module.training_command(overrides, world)
+                serialized = dict(item.split("=", 1) for item in command[command.index("--set") + 1:])
+                self.assertEqual({key: json.loads(value) for key, value in serialized.items()}, overrides)
+                for kwargs in ({"full_nodes": 1}, {"full_nodes": 4}, {"validation_2gpu": True}):
+                    with self.assertRaisesRegex(ValueError, "four-GPU"):
+                        module.training_config("invalid", ablation=name, **kwargs)
+        with self.assertRaisesRegex(ValueError, "registered"):
+            module.training_config("invalid", ablation="unknown")
+
+    def test_optimized_recipe_preserves_data_batch_and_original_baseline(self):
+        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
+            spec.loader.exec_module(module)
+        expected = {
+            "micro_batch_size": 4,
+            "grad_accum_steps": 4,
+            "mixed_defer_metrics": True,
+            "trajectory_image_read_mode": "batched",
+        }
+        self.assertEqual(module.OPTIMIZED, expected)
+        for nodes in (None, 1, 4):
+            with self.subTest(nodes=nodes):
+                baseline, world, _ = module.training_config("recipe-test", full_nodes=nodes)
+                cfg, optimized_world, overrides = module.training_config(
+                    "recipe-test", full_nodes=nodes, optimized=True)
+                expected_changes = expected | ({"grad_accum_steps": 8} if nodes else {})
+                self.assertEqual(optimized_world, world)
+                self.assertEqual(cfg.to_dict(), baseline.to_dict() | expected_changes | {
+                    "batch_size": world * 4 * (8 if nodes else 4),
+                })
+                self.assertEqual(cfg.batch_size, world * (32 if nodes else 16))
+                self.assertEqual((cfg.num_workers, cfg.prefetch), (4, 4))
+                self.assertFalse(cfg.mixed_merge_vision or cfg.mixed_pin_memory or cfg.mixed_copy_stream)
+                self.assertFalse(cfg.mixed_prepare_tasks or cfg.ema_cache_parameters)
+                command = module.training_command(
+                    overrides, world, full_nodes=nodes,
+                    master_addr="10.0.0.1" if nodes == 4 else None)
+                serialized = dict(item.split("=", 1) for item in command[command.index("--set") + 1:])
+                self.assertEqual({key: json.loads(value) for key, value in serialized.items()}, overrides)
+                for key, value in expected_changes.items():
+                    self.assertEqual(overrides[key], value)
+                unchanged, _, _ = module.training_config("recipe-test", full_nodes=nodes)
+                self.assertEqual(unchanged.to_dict(), baseline.to_dict())
+        combined, _, _ = module.training_config("recipe-test", ablation="combined")
+        micro4, _, _ = module.training_config("recipe-test", optimized=True)
+        self.assertEqual(micro4.to_dict(), combined.to_dict() | {
+            "micro_batch_size": 4, "grad_accum_steps": 4,
+        })
+        for kwargs in ({"ablation": "baseline"}, {"ablation": "metrics"}, {"validation_2gpu": True}):
+            with self.assertRaisesRegex(ValueError, "optimized recipe"):
+                module.training_config("invalid", optimized=True, **kwargs)
+
     def test_full_submissions_select_queue_and_network_without_submitting(self):
         try:
             from robo_orchard_jobs.job_submit.aidi.aidi_submit_job import AIDISDKSubmitConfig
@@ -202,8 +286,24 @@ class V0BaselineTests(unittest.TestCase):
         fake_plan = Mock()
         fake_plan.sdk_submit_config.to_str.return_value = "{}"
         image = [{"RepoDigests": ["image@" + module.TENSORBOARD_IMAGE_DIGEST]}]
-        for nodes in (1, 4):
-            with self.subTest(nodes=nodes), tempfile.TemporaryDirectory() as temporary:
+        cases = [{"full_nodes": nodes} for nodes in (1, 4)]
+        cases += [{"ablation": name} for name in module.ABLATIONS]
+        cases += [{"optimized": True}, *({"optimized": True, "full_nodes": nodes} for nodes in (1, 4))]
+        cases += [{"optimized": True, "full_nodes": 1, "full_queue": "project-5090-horizon-labs-aidc"}]
+        for nodes, queue in (
+                (None, "project-5090-horizon-labs-aidc"),
+                (4, "project-5090-horizon-labs-aidc"),
+                (1, "project-5090-robot-lab-bcloud-bj"),
+                (1, "unknown")):
+            with self.subTest(invalid_queue=queue, nodes=nodes), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                wheel = root / module.APSW_WHEEL
+                wheel.write_bytes(b"test-wheel")
+                with patch.object(module.hashlib, "sha256", return_value=Mock(hexdigest=lambda: module.APSW_SHA256)), \
+                        self.assertRaisesRegex(ValueError, "full queue"):
+                    module.submit(root / "submission", apsw_wheel=wheel, full_nodes=nodes, full_queue=queue)
+        for mode in cases:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 wheel = root / module.APSW_WHEEL
                 wheel.write_bytes(b"test-wheel")
@@ -218,16 +318,54 @@ class V0BaselineTests(unittest.TestCase):
                               wraps=JobSubmitParamForAIDI) as config, \
                         patch.object(AIDIJobSubmitter, "prepare_submission", return_value=fake_plan), \
                         patch.object(AIDISDKSubmitConfig, "from_str") as sdk:
-                    manager.return_value.list_jobs.return_value = []
+                    manager.return_value.list_jobs.return_value = [
+                        SimpleNamespace(job_name="juice_v0_ablation_unrelated_20261106")]
                     sdk.return_value.command_impl.return_value = SimpleNamespace(job_id="fake", job_name="fake")
-                    module.submit(directory, apsw_wheel=wheel, full_nodes=nodes)
+                    module.submit(directory, apsw_wheel=wheel, **mode)
                 params = config.call_args.kwargs
+                nodes = mode.get("full_nodes")
+                receipt = json.loads((directory / "accepted_job.json").read_text())
+                optimized = mode.get("optimized", False)
+                self.assertEqual(receipt["optimized"], optimized)
+                expected_recipe = module.OPTIMIZED | ({"grad_accum_steps": 8} if nodes else {})
+                self.assertEqual(receipt["recipe_overrides"], expected_recipe if optimized else {})
+                self.assertEqual("--optimized" in params["python_executable"], optimized)
+                if optimized:
+                    self.assertTrue(params["job_name"].startswith("juice_v0_optimized_"))
+                    self.assertEqual((receipt["micro_batch_size"], receipt["grad_accum_steps"]),
+                                     (4, 8 if nodes else 4))
+                    frozen = json.loads((directory / "training_config.json").read_text())
+                    self.assertTrue(frozen["mixed_defer_metrics"])
+                    self.assertEqual(frozen["trajectory_image_read_mode"], "batched")
+                if nodes is None:
+                    name = mode.get("ablation")
+                    manager.return_value.list_jobs.assert_called_once_with(
+                        cluster=module.CLUSTER, queue=module.QUEUE, history=False, limit=200)
+                    receipt = json.loads((directory / "accepted_job.json").read_text())
+                    self.assertEqual((receipt["queue"], receipt["gpu"], receipt["nodes"]),
+                                     (module.QUEUE, 4, 1))
+                    self.assertEqual((params["num_workers"], params["gpu_per_worker"]), (1, 4))
+                    self.assertEqual(params["wall_time"], 240)
+                    self.assertEqual((receipt["steps"], receipt["global_batch_size"]), (500, 64))
+                    self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (250, 250))
+                    self.assertEqual(receipt["checkpoint_milestones"], [250, 500])
+                    self.assertEqual(receipt["ablation_overrides"], module.ABLATIONS[name] if name else {})
+                    if name:
+                        self.assertIn(f"--ablation {name}", params["python_executable"])
+                        self.assertTrue(params["job_name"].startswith(f"juice_v0_ablation_{name}_"))
+                    self.assertEqual(params["env"]["NCCL_SOCKET_IFNAME"], "lo")
+                    continue
                 queue, cluster = module.FULL_QUEUES[nodes]
+                if mode.get("full_queue"):
+                    queue = mode["full_queue"]
+                    self.assertEqual(module.FULL_QUEUE_TARGETS[queue], (nodes, "hcloud"))
+                    cluster = "hcloud"
                 manager.return_value.list_jobs.assert_called_once_with(
                     cluster=cluster, queue=queue, history=False, limit=200)
                 receipt = json.loads((directory / "accepted_job.json").read_text())
                 self.assertEqual((receipt["queue"], receipt["gpu"], receipt["nodes"]), (queue, nodes * 8, nodes))
-                self.assertEqual((receipt["steps"], receipt["global_batch_size"]), (40000, nodes * 128))
+                self.assertEqual((receipt["steps"], receipt["global_batch_size"]),
+                                 (40000, nodes * (256 if optimized else 128)))
                 self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (5000, 5000))
                 self.assertEqual(receipt["checkpoint_milestones"], list(range(5000, 40001, 5000)))
                 self.assertEqual((params["num_workers"], params["gpu_per_worker"]), (nodes, 8))

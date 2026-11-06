@@ -87,50 +87,6 @@ class Cluster5090Test(unittest.TestCase):
         report = write.call_args.args[1]
         self.assertEqual((report["learning_rate"], report["warmup_steps"]), (4e-4, 5000))
 
-    def test_local_recipe_uses_full_data_and_24_hour_budget(self):
-        full = TrainConfig.from_yaml(ROOT / "training_submit/5090/configs/mixed_1b_48gpu_40k.yaml")
-        local = CLUSTER.local_24h_config(full)
-        changed = {key for key, value in full.to_dict().items() if value != local.to_dict()[key]}
-        self.assertEqual(changed, {"batch_size", "data_preparation_ranks", "num_steps", "max_runtime_seconds"})
-        self.assertEqual((local.batch_size, local.data_preparation_ranks, local.data_preparation_threads), (64, 4, 16))
-        self.assertEqual((local.num_steps, local.max_runtime_seconds, local.checkpoint_reserve_seconds),
-                         (1000000, 86400, 600))
-        self.assertEqual(local.train_dataset_samples, [0] * 5)
-        self.assertEqual((local.log_every, local.ckpt_every, local.save_keep), (100, 500, 1))
-        local.validate_batch_size(4)
-        with self.assertRaises(ValueError):
-            CLUSTER.local_24h_config(replace(full, train_dataset_samples=[64] * 5))
-
-    def test_local_main_uses_four_ranks_without_debug_step_limit(self):
-        for rank in (0, 3):
-            environment = {"RANK": str(rank), "LOCAL_RANK": str(rank), "WORLD_SIZE": "4",
-                           "LOCAL_WORLD_SIZE": "4", "WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
-            with self.subTest(rank=rank), patch.dict(os.environ, environment), \
-                    patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--local-4gpu-24h", "--run-name", "local-test"]), \
-                    patch.object(CLUSTER, "preflight") as preflight, patch.object(CLUSTER, "train") as train, \
-                    patch.object(CLUSTER, "verify_debug_result") as debug_result, \
-                    patch.object(CLUSTER.torch.cuda, "set_device"), \
-                    patch.object(CLUSTER.dist, "init_process_group") as initialize, \
-                    patch.object(CLUSTER.dist, "destroy_process_group") as destroy:
-                CLUSTER.main()
-                cfg = train.call_args.args[0]
-                self.assertEqual((cfg.num_steps, cfg.max_runtime_seconds), (1000000, 86400))
-                preflight.assert_called_once_with(cfg, rank, rank, world_size=4, gpus_per_worker=4)
-                initialize.assert_called_once()
-                destroy.assert_called_once_with()
-                debug_result.assert_not_called()
-
-    def test_local_main_rejects_small_data_and_wrong_world_size(self):
-        arguments = ["cluster_train.py", "--local-4gpu-24h", "--run-name", "bad"]
-        with patch.object(CLUSTER.sys, "argv", arguments + ["--small-data"]):
-            with self.assertRaisesRegex(ValueError, "Small data"):
-                CLUSTER.main()
-        with patch.dict(os.environ, {"WORLD_SIZE": "48", "LOCAL_WORLD_SIZE": "8", "RANK": "0",
-                                     "LOCAL_RANK": "0", "JUICE_CLUSTER_IO_CONFIRMED": "1"}), \
-                patch.object(CLUSTER.sys, "argv", arguments):
-            with self.assertRaisesRegex(ValueError, "1x4 submission"):
-                CLUSTER.main()
-
     def test_large_runs_are_blocked_before_launch_or_submission(self):
         with patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--run-name", "blocked"]):
             with self.assertRaisesRegex(RuntimeError, "blocked"):

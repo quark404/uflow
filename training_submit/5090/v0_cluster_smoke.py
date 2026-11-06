@@ -19,10 +19,34 @@ QUEUE = "project-5090-robot-lab-debug-bcloud-bj"
 CLUSTER = "bcloud-bj-zone1"
 CONFIG = "training_submit/5090/configs/v0_local_4gpu_smoke.yaml"
 STEPS = 500
+ABLATIONS = {
+    "baseline": {},
+    "w8": {"num_workers": 8},
+    "p8": {"prefetch": 8},
+    "w8p8": {"num_workers": 8, "prefetch": 8},
+    "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
+    "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
+    "ema": {"ema_cache_parameters": True},
+    "metrics": {"mixed_defer_metrics": True},
+    "tasks": {"mixed_prepare_tasks": True},
+    "batched": {"trajectory_image_read_mode": "batched"},
+    "vision": {"mixed_merge_vision": True},
+    "combined": {"mixed_defer_metrics": True, "trajectory_image_read_mode": "batched"},
+    "diagnostic": {"profile_steps": 200, "data_profile_every": 8,
+                   "profile_image_io": True, "profile_tail": True},
+}
+OPTIMIZED = {
+    **ABLATIONS["combined"],
+    "micro_batch_size": 4,
+    "grad_accum_steps": 4,
+}
 FULL_QUEUES = {
     4: ("project-5090-robot-lab-bcloud-bj", "bcloud-bj-zone1"),
     1: ("project-5090-robot-lab-acloud-langfang", "acloud-langfang"),
 }
+FULL_QUEUE_TARGETS = {
+    queue: (nodes, cluster) for nodes, (queue, cluster) in FULL_QUEUES.items()
+} | {"project-5090-horizon-labs-aidc": (1, "hcloud")}
 APSW_WHEEL = "apsw-3.46.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
 APSW_SHA256 = "110dae383750f75fc57d63ea14a759e4309886e1dd5243993db7eaa8f9d06d90"
 
@@ -71,13 +95,18 @@ def verify_bucket_inputs(cfg):
                       "trajectory_train_packs": pack_count}), flush=True)
 
 
-def training_config(run_name, *, validation_2gpu=False, full_nodes=None):
+def training_config(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None, optimized=False):
     from juice.train.config import TrainConfig
 
     if not run_name or Path(run_name).name != run_name or run_name in (".", ".."):
         raise ValueError("invalid run name")
     if full_nodes is not None and (full_nodes not in FULL_QUEUES or validation_2gpu):
         raise ValueError("full training requires either 1x8 or 4x8, without the smoke mode")
+    if ablation is not None and (
+            ablation not in ABLATIONS or validation_2gpu or full_nodes is not None):
+        raise ValueError("ablations require a registered four-GPU 500-step debug recipe")
+    if optimized and (validation_2gpu or ablation is not None):
+        raise ValueError("optimized recipe cannot be combined with an ablation or two-GPU validation")
     world = 2 if validation_2gpu else 4
     overrides = dict(run_name=run_name, output_dir="/job_data/juice_train",
                      tensorboard_dir="/job_tboard", num_steps=STEPS,
@@ -88,15 +117,22 @@ def training_config(run_name, *, validation_2gpu=False, full_nodes=None):
                          save_checkpoints=True, save_keep=8, ckpt_milestones=[100, 200])
     if full_nodes is not None:
         world = full_nodes * 8
-        overrides.update(batch_size=world * 2 * 8, num_steps=40000,
+        overrides.update(num_steps=40000,
                          validation_every=5000, ckpt_every=5000, save_keep=8,
                          ckpt_milestones=list(range(5000, 40001, 5000)))
+    changes = dict(OPTIMIZED) if optimized else ABLATIONS[ablation] if ablation is not None else {}
+    if optimized and full_nodes is not None:
+        changes["grad_accum_steps"] = 8
+    overrides.update(changes)
+    if full_nodes is not None:
+        overrides["batch_size"] = world * changes.get("micro_batch_size", 2) * changes.get("grad_accum_steps", 8)
     cfg = TrainConfig.from_yaml(CONFIG, **overrides)
     cfg.validate_batch_size(world)
     expected_steps = 40000 if full_nodes is not None else 200 if validation_2gpu else STEPS
     if (cfg.micro_batch_size, cfg.grad_accum_steps, cfg.num_steps, cfg.data_preparation_ranks,
             cfg.data_preparation_threads, cfg.num_workers, cfg.prefetch) != (
-            2, 8, expected_steps, 32, 16, 4, 4):
+            changes.get("micro_batch_size", 2), changes.get("grad_accum_steps", 8),
+            expected_steps, 32, 16, changes.get("num_workers", 4), changes.get("prefetch", 4)):
         raise ValueError("unexpected V0 training configuration")
     if (not cfg.mixed_streaming_image_text or not cfg.validation_every or not cfg.save_checkpoints
             or cfg.ckpt_milestones != overrides["ckpt_milestones"]):
@@ -122,10 +158,13 @@ def training_command(overrides, world, *, full_nodes=None, node_rank=0, master_a
                       *(f"{key}={json.dumps(value)}" for key, value in overrides.items())]
 
 
-def run(run_name, *, validation_2gpu=False, full_nodes=None, node_rank=0, master_addr=None, master_port=1227):
+def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
+        optimized=False, node_rank=0, master_addr=None, master_port=1227):
     from cluster_train import storage_preflight
 
-    cfg, world, overrides = training_config(run_name, validation_2gpu=validation_2gpu, full_nodes=full_nodes)
+    cfg, world, overrides = training_config(
+        run_name, validation_2gpu=validation_2gpu, full_nodes=full_nodes, ablation=ablation,
+        optimized=optimized)
     command = training_command(overrides, world, full_nodes=full_nodes, node_rank=node_rank,
                                master_addr=master_addr, master_port=master_port)
     storage_preflight(cfg)
@@ -146,7 +185,8 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, node_rank=0, master
             monitor.wait()
 
 
-def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None):
+def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, ablation=None,
+           optimized=False, full_queue=None):
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
     from robo_orchard_jobs.job_submit.aidi.aidi_submit_job import AIDISDKSubmitConfig
@@ -157,8 +197,13 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None):
         raise ValueError(f"provide the previously verified offline wheel: {APSW_WHEEL}")
     if hashlib.sha256(apsw_wheel.read_bytes()).hexdigest() != APSW_SHA256:
         raise ValueError("APSW wheel differs from the verified cluster dependency")
-    training_config("submission-check", validation_2gpu=validation_2gpu, full_nodes=full_nodes)
+    training_config("submission-check", validation_2gpu=validation_2gpu, full_nodes=full_nodes,
+                    ablation=ablation, optimized=optimized)
     queue, cluster = FULL_QUEUES[full_nodes] if full_nodes is not None else (QUEUE, CLUSTER)
+    if full_queue is not None:
+        if full_queue not in FULL_QUEUE_TARGETS or FULL_QUEUE_TARGETS[full_queue][0] != full_nodes:
+            raise ValueError("full queue must match the requested full training node count")
+        queue, cluster = full_queue, FULL_QUEUE_TARGETS[full_queue][1]
     image = "docker.hobot.cc/imagesys/juice:m-n_1.1"
     image_info = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))[0]
     if not any(digest.endswith("@" + TENSORBOARD_IMAGE_DIGEST) for digest in image_info["RepoDigests"]):
@@ -166,8 +211,14 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None):
     prefix = "juice_v0_2gpu_validation_" if validation_2gpu else "juice_v0_4gpu_validation_"
     if full_nodes is not None:
         prefix = f"juice_v0_{full_nodes}x8_40k_"
+    if ablation is not None:
+        prefix = f"juice_v0_ablation_{ablation}_"
+    if optimized:
+        prefix = prefix.replace("juice_v0_", "juice_v0_optimized_", 1)
     run_name = prefix + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    cfg, world, overrides = training_config(run_name, validation_2gpu=validation_2gpu, full_nodes=full_nodes)
+    cfg, world, overrides = training_config(
+        run_name, validation_2gpu=validation_2gpu, full_nodes=full_nodes, ablation=ablation,
+        optimized=optimized)
     active = manager().list_jobs(cluster=cluster, queue=queue, history=False, limit=200)
     if any((job.job_name or "").startswith(prefix) for job in active):
         raise RuntimeError("an active V0 job of this test type already exists")
@@ -194,6 +245,10 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None):
     ])
     executable = (f"training_submit/5090/v0_cluster_smoke.py run --run-name {run_name}"
                   + (" --validation-2gpu" if validation_2gpu else ""))
+    if ablation is not None:
+        executable += f" --ablation {ablation}"
+    if optimized:
+        executable += " --optimized"
     if full_nodes is not None:
         executable += f" --full-nodes {full_nodes}"
         if full_nodes > 1:
@@ -228,6 +283,10 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None):
                "validation_every": cfg.validation_every, "save_checkpoints": cfg.save_checkpoints,
                "checkpoint_every": cfg.ckpt_every, "save_keep": cfg.save_keep,
                "checkpoint_milestones": cfg.ckpt_milestones,
+               "ablation": ablation, "ablation_overrides": ABLATIONS[ablation] if ablation is not None else {},
+               "optimized": optimized,
+               "recipe_overrides": {key: getattr(cfg, key) for key in OPTIMIZED} if optimized else {},
+               "num_workers": cfg.num_workers, "prefetch": cfg.prefetch,
                "apsw_wheel": APSW_WHEEL,
                "apsw_wheel_sha256": hashlib.sha256(apsw_wheel.read_bytes()).hexdigest(),
                "source": str(source), "tensorboard_directory": f"/job_tboard/{run_name}"}
@@ -245,15 +304,24 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validation-2gpu", action="store_true")
     mode.add_argument("--full-nodes", type=int, choices=tuple(FULL_QUEUES))
+    mode.add_argument("--ablation", choices=tuple(ABLATIONS))
+    parser.add_argument("--optimized", action="store_true",
+                        help="use micro4, deferred metrics and batched reads; accum4 smoke / accum8 full training")
+    parser.add_argument("--full-queue", choices=tuple(FULL_QUEUE_TARGETS),
+                        help="select a full-training queue matching --full-nodes")
     parser.add_argument("--node-rank", type=int, default=0)
     parser.add_argument("--master-addr")
     parser.add_argument("--apsw-wheel", type=Path)
     args = parser.parse_args()
+    if args.action == "run" and args.full_queue is not None:
+        parser.error("--full-queue is only for submission")
     if args.action == "run":
         run(args.run_name, validation_2gpu=args.validation_2gpu, full_nodes=args.full_nodes,
+            ablation=args.ablation, optimized=args.optimized,
             node_rank=args.node_rank, master_addr=args.master_addr)
     elif args.directory and args.apsw_wheel:
         submit(args.directory.resolve(), apsw_wheel=args.apsw_wheel,
-               validation_2gpu=args.validation_2gpu, full_nodes=args.full_nodes)
+               validation_2gpu=args.validation_2gpu, full_nodes=args.full_nodes,
+               ablation=args.ablation, optimized=args.optimized, full_queue=args.full_queue)
     else:
         parser.error("submit requires --directory and --apsw-wheel")

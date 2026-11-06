@@ -9,6 +9,8 @@ import torch
 import torch.distributed as dist
 from juice.train.loss import T_EPS, sample_time
 
+CAPTION_TASKS = ("caption_joint", "caption_t2i", "caption_i2t")
+
 # (extra clean target groups, generated groups, use instruction)
 TASKS = {
     "action_policy": ("", "A", True),

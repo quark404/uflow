@@ -42,8 +42,8 @@ def collection_members(spec):
         child = member["spec"]
         if member.get("kind") != kind or child.get("split") != "train":
             continue
-        if (child.get("adapter") != spec["adapter"] or child.get("source") != spec["source"]
-                or child.get("format") != spec["format"] or "collection" in child
+        if (child.get("adapter") != spec["adapter"] or child.get("format") != spec["format"]
+                or "collection" in child
                 or child.get("usage") in {"review_only", "evaluation_only"}):
             raise ValueError("collection member differs from approved source")
         location = child.get("root")

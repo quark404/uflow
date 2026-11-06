@@ -2,7 +2,7 @@
 
 ## 最终选择
 
-采用 O05CL：compile、worker tokenize、T5 文本合批，workers=4、prefetch=4。训练仍使用原随机索引、来源权重、留出和轨迹读取，不改数据或损失。GF 冻结、VQA 紧凑索引、轨迹 LMDB 批量读取、pin/copy stream、EMA 缓存及其他候选均不默认启用。
+采用 O05CL：compile、worker tokenize、T5 文本合批，workers=4、prefetch=4。训练仍使用原随机索引、来源权重、留出和轨迹读取，不改数据或损失。GF 冻结、VQA 紧凑索引、轨迹 LMDB 批量读取、pin/copy stream、EMA 缓存及其他候选均不默认启用。V0 图文流式读取的设计与实验限制见 [图文流式说明](IMAGE_TEXT_STREAM.md)。
 
 以下均为**两卡**、micro=2、accum=8、global=32、五源 VQA + ABC 轨迹；平均耗时为 `(elapsed[末步] - elapsed[100]) / (末步 - 100)`，样本/s 为 `32 / 平均耗时`。不同任务使用不同节点，结果是单次观测，不足以将全部差异归因于某个开关，也不证明模型质量。
 

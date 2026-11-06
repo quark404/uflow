@@ -20,7 +20,7 @@ from juice.data.trajectories.dataset import NO_INSTRUCTION_TASKS, TrajectoryTask
 from juice.data.trajectories.language import require_english_text
 from juice.data.trajectories.normalization import normalize_action, normalization_parameters, validate_normalization_contract
 from juice.representations import IMAGE_SPACES, TextBatch
-from juice.train.vla import TASKS
+from juice.train.vla import CAPTION_TASKS, TASKS
 from juice.train.vla_data import prepare_record
 
 
@@ -129,7 +129,10 @@ def validate_dataset(dataset, cfg, *, check_episodes=True):
         raise ValueError("raw trajectory training requires fixed or padded continuous actions")
     if dataset.image_size != cfg.image_size:
         raise ValueError("trajectory and training image_size must agree")
-    enabled = {name for name, weight in cfg.vla_tasks.items() if weight > 0 and name != "vqa_answer"}
+    image_text_tasks = {"vqa_answer"}
+    if cfg.mixed_streaming_image_text:
+        image_text_tasks.update(CAPTION_TASKS)
+    enabled = {name for name, weight in cfg.vla_tasks.items() if weight > 0 and name not in image_text_tasks}
     if enabled != set(dataset.counts):
         raise ValueError("vla_tasks must match generated trajectory tasks with positive weights")
     if check_episodes:

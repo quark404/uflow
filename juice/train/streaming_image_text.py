@@ -15,9 +15,7 @@ from juice.data.lmdb_reader import ImageReader
 from juice.data.shard_catalog import collection_members, verify_member
 from juice.train.data import balanced_slot_assignment
 from juice.train.mixed_data import read_vqa_task
-
-
-CAPTION_TASKS = ("caption_joint", "caption_t2i", "caption_i2t")
+from juice.train.vla import CAPTION_TASKS
 
 
 def slot_members(members, slot, slots, seed):

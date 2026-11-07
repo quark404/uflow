@@ -14,7 +14,7 @@
 | 框架、技术路线 | [README](README.md)、[技术路线](TECHNICAL_ROADMAP.md) |
 | 数据接入与迁移规则 | [data/README.md](data/README.md) |
 | 数据路径与处理运行记录 | [按数据集登记](data/dataset_info.json)、[处理记录入口](data/processing_info.json) |
-| 处理状态、待办与实际训练选择 | [状态页](data/DATA_PROCESSING_STATUS.md)、[训练台账](data/TRAINING_DATASETS.md) |
+| 处理状态、待办与实际训练选择 | [V0数据](data/TRAINING_DATASETS.md)、[轨迹处理](data/trajectory_datasets/HWM_DATASETS.md) |
 | 训练与损失 | [训练手册](docs/TRAIN.md)、[损失约定](docs/MIXED_TRAINING_LOSS.md) |
 | 独立评测 | [evaluation/README.md](evaluation/README.md)：仿真与VQA分目录，不把回归测试当benchmark成绩 |
 | 集群与镜像 | [H20提交](training_submit/H20/README.md)、[环境说明](docs/INSTALL.md) |

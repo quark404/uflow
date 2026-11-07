@@ -8,3 +8,4 @@ tasks:
   - {name: goal_prediction, anchor_stride: 1, require_success: false}
   - {name: world_model, horizon: 16, anchor_stride: 1, tail: drop}
   - {name: joint_va, horizon: 16, anchor_stride: 1, tail: drop}
+  - {name: world_model_no_language, horizon: 16, anchor_stride: 1, tail: drop}

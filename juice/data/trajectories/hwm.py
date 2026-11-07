@@ -93,6 +93,8 @@ class HWMTrajectoryAdapter:
         self.header_lock = RLock()
         self.config = None
         self.eef_fk = None
+        self.source_conversion = None
+        self.source_fk = None
 
     def configure(self, source):
         from copy import deepcopy
@@ -103,12 +105,21 @@ class HWMTrajectoryAdapter:
         self.headers.clear()
         self.ego_frames.clear()
         self.eef_fk = None
+        self.source_conversion = None
+        self.source_fk = None
         self.config = source
         self.family = source.get("options", {}).get("family")
         if self.family not in PRIMARY_CAMERAS:
             raise ValueError(f"unsupported HWM family: {self.family}")
         self.options = source.get("options", {})
         self.action_conversion = source.get("action_conversion")
+        if (self.action_conversion or {}).get("type") == "hwm_source_tcp_v1":
+            from juice.data.trajectories.hwm_conversion import validate_source_conversion
+
+            validate_source_conversion(self.action_conversion, self.family, source.get("name"),
+                                       self.options.get("setting_type"))
+            self.source_conversion = self.action_conversion
+            self.action_conversion = None
         if self.action_conversion is not None:
             validate_conversion(self.action_conversion, self.family, source.get("name"), self.options.get("setting_type"))
             if self.action_conversion["type"] in ("piper_recorded_xyzw_v1", "piper_recorded_xyzw_v2") and self.options.get("setting_type") not in {
@@ -312,6 +323,9 @@ class HWMTrajectoryAdapter:
                 actions = np.concatenate((control, grip), axis=1)
                 read("observation/ee_state")
                 read("observation/gripper_state", optional=True)
+                if self.source_conversion is not None:
+                    read("action/base_motion")
+                    read("action/control_mode")
                 fields = ("osc_x", "osc_y", "osc_z", "osc_rx", "osc_ry", "osc_rz", "gripper")
                 semantics = "native_robocasa_osc_control_from_previous_observation"
             if actions.shape != (reference.length, 7):
@@ -408,10 +422,41 @@ class HWMTrajectoryAdapter:
 
             attach_annotations(episode, self.annotations,
                                lambda: self.store.sequence(reference, "timestamp", metadata["num_steps_per_shard"]))
+        if self.source_conversion is not None:
+            from juice.data.trajectories.hwm_conversion import (
+                HWMJointConverter, convert_episode_targets, source_contract, tcp_fields,
+            )
+
+            conversion = self.source_conversion
+            if source_contract(reference.source)["kind"] == "joint_fk":
+                with self.header_lock:
+                    if self.source_fk is None:
+                        self.source_fk = HWMJointConverter(reference.source, conversion["common_from_base"])
+                converted = self.source_fk.convert(actions, valid)
+            else:
+                converted = convert_episode_targets(episode, conversion["common_from_base"],
+                                                     controller_contract=conversion["controller_contract"])
+            episode.action_targets, episode.action_valid = converted.tcp()
+            episode.action_fields = tcp_fields(len(converted.tcp_slots))
+            episode.action_semantics = f"hwm_source_tcp_v1:{reference.source}:{semantics}"
+            episode.observations["hwm/target_robot_state"] = converted.robot_state
+            episode.observations["hwm/target_robot_state_valid"] = converted.valid
+            episode.metadata.update(
+                action_conversion=dict(conversion), coordinate_frame=conversion["frame"],
+                native_action_semantics=semantics, gripper_indices=list(range(0, len(episode.action_fields), 8)),
+                raw_action_width=len(episode.action_fields),
+                action_units=(["openness_0_1" if self.family in ("libero", "robocasa")
+                               else "native_gripper_coordinate"] + ["meter"] * 3 + ["unit_quaternion"] * 4)
+                * len(converted.tcp_slots), auxiliary_target_fields=list(converted.auxiliary),
+            )
+            for key, values in converted.auxiliary.items():
+                episode.observations[f"hwm/target/{key}"] = values
         episode.validate()
         return episode
 
     def read_window(self, reference, action_steps, *, anchor=None):
+        if self.source_conversion is not None:
+            return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
         ego = self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1"
         if ego:
             return self._read_ego_window(reference, action_steps, anchor)

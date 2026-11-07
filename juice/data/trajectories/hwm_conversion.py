@@ -1,0 +1,268 @@
+"""Pinned HWM source conversion, independent of training and temporal sampling."""
+
+from dataclasses import dataclass
+import hashlib
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+from juice.data.trajectories.piper_eef import rigid_transform
+
+
+@lru_cache(maxsize=49)
+def _source_contract(name):
+    contracts = json.loads(Path(__file__).with_name("hwm_contracts.json").read_text())
+    if name not in contracts["sources"]:
+        raise ValueError(f"Unknown HWM source: {name}")
+    return contracts["sources"][name]
+
+
+def source_contract(name):
+    from copy import deepcopy
+
+    return deepcopy(_source_contract(name))
+
+
+@dataclass
+class ConvertedState:
+    robot_state: np.ndarray
+    valid: np.ndarray
+    tcp_slots: tuple[int, ...]
+    auxiliary: dict[str, np.ndarray]
+
+    def tcp(self, representation="qwxyz"):
+        from scipy.spatial.transform import Rotation
+
+        values = self.robot_state[:, self.tcp_slots]
+        mask = self.valid[:, self.tcp_slots]
+        if not self.tcp_slots:
+            raise ValueError("This source has no robot TCP/gripper slots")
+        if representation == "qwxyz":
+            return values.reshape(len(values), -1), mask.reshape(len(values), -1)
+        if representation != "rotvec":
+            raise ValueError("TCP representation must be qwxyz or rotvec")
+        output = np.zeros((*values.shape[:2], 7), dtype=np.float32)
+        rows = mask.all(axis=-1)
+        if rows.any():
+            quat = values[rows, 4:8][:, [1, 2, 3, 0]]
+            output[rows] = np.concatenate(
+                (values[rows, 1:4], Rotation.from_quat(quat).as_rotvec(), values[rows, :1]), axis=-1)
+        return output.reshape(len(values), -1), np.repeat(rows[..., None], 7, axis=-1).reshape(len(values), -1)
+
+
+class HWMJointConverter:
+    def __init__(self, source, common_from_base):
+        import pytorch_kinematics as pk
+        import torch
+
+        self.contract = source_contract(source)
+        if self.contract["kind"] != "joint_fk":
+            raise ValueError("Joint FK requires a joint-space source")
+        self.source = source
+        self.frame = rigid_transform(common_from_base, (4, 4))
+        recipe = self.contract["kinematics"]
+        payload = Path(recipe["urdf_path"]).read_bytes()
+        if hashlib.sha256(payload).hexdigest() != recipe["urdf_sha256"]:
+            raise ValueError("HWM source URDF SHA256 mismatch")
+        self.chain = pk.build_chain_from_urdf(payload)
+        self.chain.to(dtype=torch.float32)
+        self.names = self.chain.get_joint_parameter_names()
+        self.ids = recipe.get("arm_joint_id")
+        if self.ids is None:
+            self.ids = [[self.names.index(name) for name in arm] for arm in recipe["arm_joint_names"]]
+        self.links = recipe["arm_link_keys"]
+        self.fingers = recipe.get("finger_keys", [[] for _ in self.links])
+        self.offsets = recipe.get("ee_to_gripper", [None for _ in self.links])
+        if (len(self.ids) != len(self.links) or len(self.fingers) != len(self.links)
+                or len(self.offsets) != len(self.links)
+                or any(len(ids) != len(links) for ids, links in zip(self.ids, self.links))
+                or any(index < 0 or index >= len(self.names) for ids in self.ids for index in ids)):
+            raise ValueError("HWM source chain layout mismatch")
+        self.packed_indices = []
+        self.tcp_slots = []
+        cursor = 0
+        for links, fingers, offset in zip(self.links, self.fingers, self.offsets):
+            if fingers and offset is not None:
+                raise ValueError("Finger links and synthetic TCP are mutually exclusive")
+            self.packed_indices.extend(range(cursor, cursor + len(links)))
+            cursor += len(links)
+            if fingers or offset is not None:
+                self.tcp_slots.append(cursor)
+                self.packed_indices.append(cursor)
+                cursor += 1
+        if self.contract["family"] == "agibot":
+            self.packed_indices = list(range(16)) + [18, 19]
+        self.width = cursor
+
+    def convert(self, joints, valid):
+        import torch
+        from scipy.spatial.transform import Rotation
+
+        joints, valid = np.asarray(joints), np.asarray(valid, dtype=bool)
+        family = self.contract["family"]
+        expected = 23 if family == "behavior" else 20 if family == "agibot" else self.width
+        if joints.ndim != 2 or joints.shape[1] != expected or valid.shape != joints.shape:
+            raise ValueError(f"{self.source} requires joint/valid [T,{expected}]")
+        packed = joints[:, self.packed_indices]
+        rows = (valid[:, self.packed_indices] & np.isfinite(packed)).all(axis=1)
+        output = np.zeros((len(joints), self.width, 8), dtype=np.float32)
+        if rows.any():
+            values = torch.zeros((int(rows.sum()), len(self.names)), dtype=torch.float32)
+            cursor = 0
+            for ids, fingers, offset in zip(self.ids, self.fingers, self.offsets):
+                values[:, ids] = torch.as_tensor(packed[rows, cursor:cursor + len(ids)], dtype=torch.float32)
+                cursor += len(ids) + bool(fingers or offset is not None)
+            with torch.no_grad():
+                poses = self.chain.forward_kinematics(values)
+            states = []
+            for links, fingers, offset in zip(self.links, self.fingers, self.offsets):
+                matrices = [poses[key].get_matrix().cpu().numpy() for key in links + fingers]
+                if offset is not None:
+                    matrices.append(matrices[len(links) - 1] @ rigid_transform(offset, (4, 4)))
+                matrices = self.frame @ np.stack(matrices, axis=1)
+                quat = Rotation.from_matrix(matrices[..., :3, :3].reshape(-1, 3, 3)).as_quat()
+                quat = quat[:, [3, 0, 1, 2]].reshape(*matrices.shape[:2], 4)
+                quat = np.where(quat[..., :1] < 0, -quat, quat)
+                state = np.concatenate((matrices[..., :3, 3], quat), axis=-1)
+                if fingers or offset is not None:
+                    state = np.concatenate((state[:, :len(links)], state[:, len(links):].mean(axis=1, keepdims=True)), axis=1)
+                states.append(state)
+            output[rows] = np.concatenate((packed[rows, :, None], np.concatenate(states, axis=1)), axis=-1)
+        auxiliary = {}
+        if family == "agibot":
+            auxiliary["head_joint_state"] = joints[:, 16:18].copy()
+            auxiliary["head_valid"] = valid[:, 16:18] & np.isfinite(joints[:, 16:18])
+        elif family == "behavior":
+            auxiliary["mobile_state"] = joints[:, 20:].copy()
+            auxiliary["mobile_valid"] = valid[:, 20:] & np.isfinite(joints[:, 20:])
+        return ConvertedState(output, np.broadcast_to(rows[:, None, None], output.shape).copy(),
+                              tuple(self.tcp_slots), auxiliary)
+
+
+def convert_control(source, control, ee_state=None, *, controller_contract):
+    from scipy.spatial.transform import Rotation
+
+    contract = source_contract(source)
+    control = np.asarray(control, dtype=np.float64)
+    if control.ndim != 2 or control.shape[1] != 7:
+        raise ValueError("Single-arm control requires [T,7]")
+    rows = np.isfinite(control).all(axis=1)
+    output = np.zeros((len(control), 1, 8), dtype=np.float32)
+    if contract["kind"] == "native_xyz_rotvec":
+        if controller_contract != "verified_absolute_xyz_rotvec":
+            raise ValueError("LIBERO pack absolute controller provenance must be verified")
+        if not rows.any():
+            return ConvertedState(output, np.zeros_like(output, dtype=bool), (0,), {})
+        position = control[rows, :3]
+        rotation = Rotation.from_rotvec(control[rows, 3:6])
+    elif contract["kind"] == "osc_local_delta":
+        if controller_contract != "verified_stationary_osc_local_005_05":
+            raise ValueError("RoboCasa requires verified stationary/base mode and local OSC scales")
+        state = np.asarray(ee_state, dtype=np.float64)
+        if state.shape != control.shape:
+            raise ValueError("RoboCasa needs matching [T,7] xyz/qwxyz observations")
+        rows &= np.isfinite(state).all(axis=1)
+        if not np.allclose(np.linalg.norm(state[rows, 3:7], axis=1), 1, atol=1e-5):
+            raise ValueError("RoboCasa observation quaternion must be unit qwxyz")
+        if not rows.any():
+            return ConvertedState(output, np.zeros_like(output, dtype=bool), (0,), {})
+        position = state[rows, :3] + 0.05 * control[rows, :3]
+        rotation = (Rotation.from_quat(state[rows, 3:7][:, [1, 2, 3, 0]])
+                    * Rotation.from_rotvec(0.5 * control[rows, 3:6]))
+    else:
+        raise ValueError("This source is not a single-arm control source")
+    if rows.any():
+        quat = rotation.as_quat()[:, [3, 0, 1, 2]]
+        quat = np.where(quat[:, :1] < 0, -quat, quat)
+        output[rows, 0] = np.concatenate(((1 - control[rows, 6:7]) / 2, position, quat), axis=1)
+    return ConvertedState(output, np.broadcast_to(rows[:, None, None], output.shape).copy(), (0,), {})
+
+
+def align_control_destination(converted):
+    values = np.zeros_like(converted.robot_state)
+    valid = np.zeros_like(converted.valid)
+    values[1:], valid[1:] = converted.robot_state[:-1], converted.valid[:-1]
+    return ConvertedState(values, valid, converted.tcp_slots, converted.auxiliary)
+
+
+def convert_human_transforms(transforms, confidence, common_from_world):
+    from scipy.spatial.transform import Rotation
+
+    transforms, confidence = np.asarray(transforms), np.asarray(confidence)
+    if transforms.ndim != 4 or transforms.shape[-2:] != (4, 4) or confidence.shape != transforms.shape[:2]:
+        raise ValueError("Human transforms/confidence require [T,K,4,4] and [T,K]")
+    rows = np.isfinite(transforms).all(axis=(-1, -2)) & np.isfinite(confidence) & (confidence > 0)
+    output = np.zeros((*confidence.shape, 8), dtype=np.float32)
+    if rows.any():
+        poses = rigid_transform(common_from_world, (4, 4)) @ transforms[rows]
+        if (not np.allclose(poses[:, 3], [0, 0, 0, 1], atol=1e-5)
+                or not np.allclose(poses[:, :3, :3].transpose(0, 2, 1) @ poses[:, :3, :3], np.eye(3), atol=1e-5)
+                or not np.allclose(np.linalg.det(poses[:, :3, :3]), 1, atol=1e-5)):
+            raise ValueError("Human poses must be rigid transforms")
+        quat = Rotation.from_matrix(poses[:, :3, :3]).as_quat()[:, [3, 0, 1, 2]]
+        quat = np.where(quat[:, :1] < 0, -quat, quat)
+        output[rows] = np.concatenate((confidence[rows, None], poses[:, :3, 3], quat), axis=-1)
+    return ConvertedState(output, np.broadcast_to(rows[..., None], output.shape).copy(), (), {})
+
+
+def convert_episode_targets(episode, common_from_base, *, controller_contract=None):
+    contract = source_contract(episode.ref.source)
+    if contract["kind"] == "joint_fk":
+        return HWMJointConverter(episode.ref.source, common_from_base).convert(
+            episode.action_targets, episode.action_valid)
+    arrays = episode.observations
+    if contract["kind"] == "human_keypoints":
+        return convert_human_transforms(arrays["joint_state/transforms"],
+                                        arrays["joint_state/confidences"], common_from_base)
+    if contract["kind"] == "native_xyz_rotvec":
+        result = convert_control(episode.ref.source, arrays["action"], controller_contract=controller_contract)
+    else:
+        base = arrays.get("action/base_motion")
+        mode = arrays.get("action/control_mode")
+        if (base is None or mode is None or not np.isfinite(base).all() or not np.isfinite(mode).all()
+                or not np.allclose(base, 0) or not np.allclose(mode, -1)):
+            raise ValueError("RoboCasa conversion requires recorded zero base motion and control_mode=-1")
+        result = convert_control(
+            episode.ref.source,
+            np.concatenate((arrays["action/osc_action"], arrays["action/gripper"].reshape(-1, 1)), axis=1),
+            arrays["observation/ee_state"], controller_contract=controller_contract)
+    result = align_control_destination(result)
+    rows = episode.action_valid.all(axis=1)
+    result.valid &= rows[:, None, None]
+    result.robot_state[~result.valid] = 0
+    transform = rigid_transform(common_from_base, (4, 4))
+    selected = result.valid.all(axis=-1)
+    if selected.any():
+        from scipy.spatial.transform import Rotation
+
+        values = result.robot_state[selected]
+        result.robot_state[selected, 1:4] = values[:, 1:4] @ transform[:3, :3].T + transform[:3, 3]
+        rotation = Rotation.from_matrix(transform[:3, :3]) * Rotation.from_quat(values[:, 4:8][:, [1, 2, 3, 0]])
+        quat = rotation.as_quat()[:, [3, 0, 1, 2]]
+        result.robot_state[selected, 4:8] = np.where(quat[:, :1] < 0, -quat, quat)
+    return result
+
+
+def validate_source_conversion(config, family, source, setting):
+    contract = source_contract(source)
+    required = {"type", "frame", "common_from_base", "calibration_provenance"}
+    if contract["kind"] in ("native_xyz_rotvec", "osc_local_delta"):
+        required.add("controller_contract")
+    if (set(config) != required or config["type"] != "hwm_source_tcp_v1"
+            or (family, setting) != (contract["family"], contract["setting"])
+            or contract["kind"] == "human_keypoints"):
+        raise ValueError("Source TCP conversion requires an exact supported source/family/setting contract")
+    if not isinstance(config["frame"], str) or not config["frame"].strip():
+        raise ValueError("Source TCP frame must be explicit")
+    if not isinstance(config["calibration_provenance"], str) or not config["calibration_provenance"].strip():
+        raise ValueError("Source TCP calibration provenance must be explicit")
+    transform = rigid_transform(config["common_from_base"], (4, 4))
+    if config["frame"] == "base" and not np.allclose(transform, np.eye(4), atol=1e-8):
+        raise ValueError("base frame requires identity common_from_base")
+
+
+def tcp_fields(arms):
+    return tuple(f"arm_{arm}_{field}" for arm in range(arms)
+                 for field in ("gripper", "x", "y", "z", "qw", "qx", "qy", "qz"))

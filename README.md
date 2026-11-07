@@ -10,7 +10,7 @@
 - **混合训练**：一个模型、一套 AdamW 优化器；按任务启用对应的生成目标和损失，支持多机多卡 DDP。
 - **轨迹任务**：来源读取与任务构造解耦。当前采用主视角和英文，ABC 按 HWM 参数归一化后将动作补零至 32 维；预测窗口长度可配置。
 
-任务定义见 [任务构造](data/trajectory_tasks/README.md)，损失见 [混训损失](docs/MIXED_TRAINING_LOSS.md)，真实数据示例见 [example/](example/README.md)。
+任务与轨迹处理见 [轨迹总表](data/trajectory_datasets/HWM_DATASETS.md)，损失见 [混训损失](docs/MIXED_TRAINING_LOSS.md)，真实数据示例见 [example/](example/README.md)。当前V0已使用全量VQA+Caption+ABC，具体来源见 [当前数据](data/TRAINING_DATASETS.md)。
 
 ## 使用入口
 
@@ -33,7 +33,7 @@ python -m scripts.train.train --config configs/vla/mixed_vqa_abc130k_debug.yaml 
 
 ## 数据概况（汇报口径）
 
-库存核对：**2026-11-03**；ABC 七任务统计沿用 **2026-10-29** 的全量报告。数据路径见 [登记表](data/dataset_info.json)，处理与迁移进度见 [状态页](data/DATA_PROCESSING_STATUS.md)，实际选源和配比见 [训练台账](data/TRAINING_DATASETS.md)。本页统计库存，不维护后台进度或逐次验收日志。
+库存核对：**2026-11-03**；ABC七任务数字是历史全量报告，当前选择五任务。路径见 [登记表](data/dataset_info.json)，处理、实际选源和配比见 [V0数据](data/TRAINING_DATASETS.md)。本页统计库存，不维护后台进度或逐次验收日志。
 
 **库存不等于可训练数量或训练配方。** QA 是问答对，caption 是图文记录；train/review、多图和视频分开统计。源标注、LMDB 落盘、运行时过滤是不同口径，跨来源未完成去重，不相加为唯一总量。
 
@@ -87,7 +87,7 @@ RoboVQA 视频/多帧不加入当前 D04 单图混训；评估集合不计入训
 
 新增 12 源包括 Challenge 三源、Horizon 五源、AgileX，以及 RoboTwin 1.0/2.0/Piper。全量 catalog 已发布至 bucket，复用 ABC 的来源/任务接口；默认四个非语言目标任务，未接入英文分帧标注。**目录发布不等于训练就绪**：AgileX源内夹爪语义混用仍需明确契约，当前12源全量训练未通过。
 
-ABC 英文 WAM 匹配全部 train 轨迹、199 类任务，不新增轨迹数量。规模基于元数据，不代表全量媒体验收；逐源说明见 [轨迹清单](data/TRAJECTORIES.md) 与 [轨迹数据层](data/trajectory_datasets/README.md)。
+ABC英文WAM匹配全部train轨迹、199类任务，不新增轨迹数量。规模基于元数据，不代表全量媒体验收；逐源说明与转换状态见 [轨迹总表](data/trajectory_datasets/HWM_DATASETS.md)。
 
 #### 轨迹任务数量
 
@@ -136,6 +136,7 @@ ABC 英文 WAM 匹配全部 train 轨迹、199 类任务，不新增轨迹数量
 
 ## 开发与文档
 
+测试分工、依赖和本次精简边界见 [tests/README.md](tests/README.md)。
 在仓库根目录、已激活的环境中运行离线 CPU 回归：
 
 ```bash

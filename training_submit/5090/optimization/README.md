@@ -3,7 +3,8 @@
 ## 当前选择
 
 正式训练使用 `--optimized --full-nodes 1/4`：**micro4 / accum8、workers4 / prefetch4**，
-开启 `mixed_defer_metrics` 和 `trajectory_image_read_mode=batched`。
+仅开启 `trajectory_image_read_mode=batched`，`mixed_defer_metrics=false`。
+40k正式训练每1000步验证、每5000步保存，保留全部八个里程碑。
 继承 compile、worker tokenize、文本合批、32 ranks ×16 I/O 准备。
 数据、固定留出及学习率见[训练入口说明](../README.md)。
 四卡等 batch 短测使用 micro4/accum4；正式版不限制总 batch64。
@@ -16,7 +17,7 @@
 | 版本 | 平均秒/步 | 中位数 | P95 | GPU利用率约 | 判断 |
 |---|---:|---:|---:|---:|---|
 | 本批 baseline | 1.4474 | 1.3991 | 1.5129 | 61.6% | 同批对照 |
-| 延后指标归约 | 1.3942 | 1.3530 | 1.5123 | 61.9% | 选入，步时 -3.67% |
+| 延后指标归约 | 1.3942 | 1.3530 | 1.5123 | 61.9% | 单项曾快3.67%，组合无额外收益，当前关闭 |
 | 轨迹批量读取 | 1.3990 | 1.3582 | 1.4666 | 61.6% | 选入，步时 -3.35% |
 | 视觉合批 | 1.4382 | 1.3847 | 1.4886 | 61.3% | 收益不足，不选 |
 | prefetch8 | 1.4476 | 1.4082 | 1.5196 | 61.0% | 不选 |
@@ -29,7 +30,7 @@
 
 12 项（含诊断）均完成 500 步、250/500 两轮固定留出验证和 checkpoint 保存，
 指标有限，留出指纹一致。改变 worker 会改变随机流，不保证逐步样本相同。
-节点、存储和并发负载未严格隔离，单次收益不能相加；组合收益仍需实测。
+节点、存储和并发负载未严格隔离，单次收益不能相加；组合实测见下方。
 原始日志、精确统计、完整配置及任务 ID 在
 `.output/training_reports/v0_ablations_20261106/analysis.json`；
 冻结提交在 `.output/cluster_submit/v0_ablations_20261106T143538Z/`。
@@ -58,12 +59,25 @@
 
 ## 组合复验与回退
 
-两项收益开关组合的四卡500步任务：
-`bcloud-bj-zone1-0cdbcbc47b42`（micro2/accum8）、
-`bcloud-bj-zone1-982cf4863f49`（micro4/accum4）。
-回执在 `.output/cluster_submit/v0_combined_20261106T163514Z/`；
-提交不代表已完成，需按同一101–500步窗口比较。
+2026-11-07 已确认两项开关组合的四卡任务均成功完成500步、250/500验证及保存。
+仍以101–500步跨rank最大步时比较，全部batch64：
 
-去掉 `--optimized` 回到micro2/accum8、普通指标归约和parallel轨迹读取。
-`--ablation`保留单项复现入口，不额外复制测试配置。
+| 组合版本 | 平均秒/步 | 中位数 | P95 | 样本/秒 | GPU利用率估计 |
+|---|---:|---:|---:|---:|---:|
+| micro2 / accum8 | 1.4258 | 1.3480 | 1.6641 | 44.89 | 约62% |
+| micro4 / accum4 | 0.8479 | 0.8130 | 0.8277 | 75.48 | 约77% |
+
+micro2组合相对baseline平均步时仅下降1.49%，比两个单项的平均结果更慢，
+虽然中位数下降3.65%；P95及最大慢步变差，不能认定收益相加或两个开关相互冲突。
+micro4组合相对micro2组合步时下降40.53%，吞吐约1.68倍；
+主要变化是micro增大、accum减半，没有micro4无开关对照，不能将收益归因于开关叠加。
+GPU利用率按日志elapsed对齐监控时间并排除验证/保存估计，非严格时钟同步。
+这是batch64短测，不能直接外推正式micro4/accum8的batch128速度。
+
+任务分别为 `bcloud-bj-zone1-0cdbcbc47b42`、`bcloud-bj-zone1-982cf4863f49`；
+原始指标及数值输入哈希在 `.output/training_reports/v0_combined_20261107/analysis.json`，
+回执在 `.output/cluster_submit/v0_combined_20261106T163514Z/`。
+
+去掉 `--optimized` 使用micro2/accum8、普通指标归约和batched轨迹读取。
+当前测试入口移除metrics/combined实验选项；旧结果与冻结源码保持不变。
 轨迹WebDataset留作独立后续版本，不混入当前基线。

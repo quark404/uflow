@@ -27,16 +27,15 @@ ABLATIONS = {
     "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
     "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
     "ema": {"ema_cache_parameters": True},
-    "metrics": {"mixed_defer_metrics": True},
     "tasks": {"mixed_prepare_tasks": True},
     "batched": {"trajectory_image_read_mode": "batched"},
     "vision": {"mixed_merge_vision": True},
-    "combined": {"mixed_defer_metrics": True, "trajectory_image_read_mode": "batched"},
     "diagnostic": {"profile_steps": 200, "data_profile_every": 8,
                    "profile_image_io": True, "profile_tail": True},
 }
 OPTIMIZED = {
-    **ABLATIONS["combined"],
+    "mixed_defer_metrics": False,
+    "trajectory_image_read_mode": "batched",
     "micro_batch_size": 4,
     "grad_accum_steps": 4,
 }
@@ -118,7 +117,7 @@ def training_config(run_name, *, validation_2gpu=False, full_nodes=None, ablatio
     if full_nodes is not None:
         world = full_nodes * 8
         overrides.update(num_steps=40000,
-                         validation_every=5000, ckpt_every=5000, save_keep=8,
+                         validation_every=1000, ckpt_every=5000, save_keep=8,
                          ckpt_milestones=list(range(5000, 40001, 5000)))
     changes = dict(OPTIMIZED) if optimized else ABLATIONS[ablation] if ablation is not None else {}
     if optimized and full_nodes is not None:
@@ -306,7 +305,7 @@ if __name__ == "__main__":
     mode.add_argument("--full-nodes", type=int, choices=tuple(FULL_QUEUES))
     mode.add_argument("--ablation", choices=tuple(ABLATIONS))
     parser.add_argument("--optimized", action="store_true",
-                        help="use micro4, deferred metrics and batched reads; accum4 smoke / accum8 full training")
+                        help="use micro4 and batched reads only; accum4 smoke / accum8 full training")
     parser.add_argument("--full-queue", choices=tuple(FULL_QUEUE_TARGETS),
                         help="select a full-training queue matching --full-nodes")
     parser.add_argument("--node-rank", type=int, default=0)

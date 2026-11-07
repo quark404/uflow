@@ -1,7 +1,6 @@
 """Four-GPU cluster acceptance and the full-data training recipe."""
 
 from dataclasses import replace
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,15 +15,7 @@ from unittest.mock import Mock, patch
 
 from juice.train.config import TrainConfig
 from juice.train.trainer import training_summary
-
-
-ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("cluster_5090", ROOT / "training_submit/5090/cluster_train.py")
-CLUSTER = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(CLUSTER)
-SUBMIT_SPEC = importlib.util.spec_from_file_location("submit_5090_job", ROOT / "training_submit/5090/submit_job.py")
-SUBMIT = importlib.util.module_from_spec(SUBMIT_SPEC)
-SUBMIT_SPEC.loader.exec_module(SUBMIT)
+from tests.helpers.submission_5090 import CLUSTER, ROOT, SUBMIT
 
 
 class Cluster5090Test(unittest.TestCase):
@@ -41,7 +32,7 @@ class Cluster5090Test(unittest.TestCase):
         cfg = TrainConfig.from_yaml(ROOT / "training_submit/5090/configs/mixed_1b_48gpu_40k.yaml")
         single = TrainConfig.from_yaml(ROOT / "training_submit/5090/configs/mixed_1b_full.yaml")
         CLUSTER.validate_recipe(cfg)
-        self.assertEqual(training_summary(cfg, 48)["parameter_count"], 998724256)
+        self.assertEqual(training_summary(cfg, 48)["parameter_count"], 998725536)
         self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (2, 8, 768))
         changed = {key for key, value in cfg.to_dict().items() if value != single.to_dict()[key]}
         self.assertEqual(changed, {"run_name", "batch_size", "micro_batch_size", "num_steps", "log_every",
@@ -108,7 +99,7 @@ class Cluster5090Test(unittest.TestCase):
         changed = {key for key, value in debug.to_dict().items() if value != small.to_dict()[key]}
         self.assertEqual(changed, {"train_dataset_samples", "trajectory_config"})
         self.assertEqual(small.train_dataset_samples, [64] * 5)
-        self.assertEqual(training_summary(small, 4)["parameter_count"], 998724256)
+        self.assertEqual(training_summary(small, 4)["parameter_count"], 998725536)
         task = CLUSTER.yaml.safe_load((ROOT / small.trajectory_config).read_text())
         full_task = CLUSTER.yaml.safe_load((ROOT / full.trajectory_config).read_text())
         self.assertEqual(task, full_task | {"max_episodes": 10})
@@ -431,7 +422,7 @@ class Cluster5090Test(unittest.TestCase):
                 import torch
                 import torch.distributed as dist
                 from juice.data.preparation import collective_preparation
-                from tests.test_cluster_5090 import CLUSTER
+                from tests.helpers.submission_5090 import CLUSTER
 
                 rank = int(os.environ["RANK"])
                 cfg = SimpleNamespace(output_dir=os.environ["TEST_OUTPUT"], run_name="debug",

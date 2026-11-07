@@ -1,6 +1,6 @@
 # 动作与可选接口
 
-当前主线是**无 State 输入、原生连续动作归一化后补零到 32D**。本页合并原先分散的 VLA 使用、异构动作和 tokenizer 说明；任务生成见 [任务层](../data/trajectory_tasks/README.md)，完整架构见 [技术路线](../TECHNICAL_ROADMAP.md)。
+当前主线是**无State输入、原生连续动作归一化后补零到32D**。任务与数据层可选HWM state转换见 [轨迹处理](../data/trajectory_datasets/HWM_DATASETS.md)，完整架构见 [技术路线](../TECHNICAL_ROADMAP.md)。
 
 ## 当前动作链路
 
@@ -18,7 +18,7 @@
 - padding 不统一单位、坐标系、absolute/delta、夹爪极性或控制周期；必须在来源 adapter 明确。不要假设 `state[t]=action[t-1]`，也不要将标签 State 额外喂进模型。
 - 条件视觉/语言与目标视觉/语言独立编码；联合生成的所有目标都加噪，不能把真实目标 Plan 作为干净条件泄漏给动作分支。
 
-具体归一化依据见 [动作审计](../data/trajectory_datasets/ACTION_NORMALIZATION.md)。当前 padded 接口不使用逐字段 mask 或 layout embedding，不能因维度可拼接就宣称跨机器人语义已对齐。
+归一化和转换边界见 [轨迹处理](../data/trajectory_datasets/HWM_DATASETS.md)。当前padded接口不使用逐字段mask/layout embedding，不能因维度可拼接就称跨机器人语义已对齐。
 
 ## 可选分支，不属于当前32卡基线
 

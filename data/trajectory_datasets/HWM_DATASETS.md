@@ -1,6 +1,6 @@
 # HWM 轨迹数据选源总表
 
-整理日期：2026-11-05。**预训练按机械臂类型选，不要求任务相同；RoboTwin1/2全部留后训练，LIBERO示范留给LIBERO后训练。** 表中RoboTwin预训练建议默认指 **Piper路线**，不是默认ALOHA榜单；其他本体变体单独注明。
+更新：2026-11-07；库存沿用既有快照，未重新全扫。**当前训练为V0全量图文+ABC，不是下表所有轨迹已开训。** 本页统一维护来源、处理、HWM转换、action/state类型和剩余验收。RoboTwin1/2、LIBERO示范在相应路线留给SFT，Piper计划不冒充默认ALOHA榜单。
 
 - 数量是既有catalog的合格train轨迹数，不是训练窗口数。“部分”表示有包失败、完整总量未知；“未统计”不等于0。别名、版本和转换副本不能直接相加。
 - 动作列优先写**本机原生reader读取的物理目标**，不是数据集所有格式都只有该表示。`joint position`为绝对关节位置，`EEF pose`为绝对末端位姿，`delta EEF`为增量末端命令。HWM可通过FK把部分关节数据转成EEF，但原始字段仍是关节。
@@ -52,10 +52,10 @@
 | `robotwin2_0_ur5_wsg` | 仿真clean任务 | 双臂UR5＋WSG | 2,032；完整目录 | joint position＋夹爪 | RoboTwin-UR5后训练，不进预训练 | 训练适配deferred |
 | `robotwin2_0_arx_x5a` | 仿真clean任务 | 双臂ARX X5A | 2,306；完整目录 | joint position＋夹爪 | RoboTwin-ARX后训练，不进预训练 | 训练适配deferred |
 | `robotwin2_0_franka_panda` | 仿真clean任务 | **双臂**Franka Panda | 2,269；完整目录 | joint position＋夹爪；16维 | RoboTwin双Panda后训练，不进预训练 | 非LIBERO单Panda；训练适配deferred |
-| **`libero_spatial`** | 仿真空间关系suite | 单臂Panda | **439；完整** | **EEF pose＋夹爪；7维（本地abs版本）** | **LIBERO Spatial后训练** | 非所有官方版本都abs；核控制契约/示范身份 |
-| **`libero_object`** | 仿真物体suite | 单臂Panda | **464；完整** | **EEF pose＋夹爪；7维（本地abs版本）** | **LIBERO Object后训练** | 独立suite训练/评测，不冒充官方完整500条 |
-| **`libero_goal`** | 仿真目标suite | 单臂Panda | **432；完整** | **EEF pose＋夹爪；7维（本地abs版本）** | **LIBERO Goal后训练** | 不放本路线预训练 |
-| **`libero_10`** | 仿真Long/10长程suite | 单臂Panda | **382；完整** | **EEF pose＋夹爪；7维（本地abs版本）** | **LIBERO Long后训练** | 四suite合计1,717，不是每模型1,717 |
+| **`libero_spatial`** | 仿真空间关系suite | 单臂Panda | **439；完整** | **原生xyz/rotvec控制＋夹爪；7维** | **LIBERO Spatial后训练** | 本地abs包仍需固定控制契约，不泛化到所有版本 |
+| **`libero_object`** | 仿真物体suite | 单臂Panda | **464；完整** | **原生xyz/rotvec控制＋夹爪；7维** | **LIBERO Object后训练** | 固定包控制契约，独立suite，不冒充官方完整500条 |
+| **`libero_goal`** | 仿真目标suite | 单臂Panda | **432；完整** | **原生xyz/rotvec控制＋夹爪；7维** | **LIBERO Goal后训练** | 核abs/delta；不放本路线预训练 |
+| **`libero_10`** | 仿真Long/10长程suite | 单臂Panda | **382；完整** | **原生xyz/rotvec控制＋夹爪；7维** | **LIBERO Long后训练** | 核abs/delta；四suite合计1,717，不是每模型1,717 |
 | `egodex` | 人类操作；手/人体关键点、世界变换 | 人体/人手 | 314,445；完整train | 非机器人动作；关键点XYZ/变换，HWM构造手位姿 | 两套均可补视觉/人类动作支路 | 不直接监督机器人joint/EEF；test原始3,243条不进train |
 | **InternData-A1 LeRobot / Franka** | 仿真basic、articulation、long、pick-and-place及updated | Franka标签，精确Panda配置待核 | 未统计；6路径项，挂载未验收 | **待核转换字段**；不照搬LMDB joint语义 | **LIBERO预训练候选** | 核单Panda；新旧版本/LMDB副本去重 |
 | **InternData-A1 LeRobot / Split ALOHA** | 仿真四任务族＋updated articulation | Split ALOHA with Piper候选 | 未统计；5路径项 | 待核LeRobot动作字段 | **RoboTwin-Piper预训练候选** | 与原生LMDB可能重复；安装/控制需适配 |
@@ -92,8 +92,90 @@
 ## 数量与证据入口
 
 - **覆盖范围**：原生49来源逐项列出；LeRobot `all_dataset` 的78路径项按本体/数据族合并；示例不算新增独立数据。共享默认只选39源，定义存在不证明某次训练使用。
-- **动作依据**：`juice/data/trajectories/hwm.py`、HWM `starVLA/config/holobrain_data_configs/config_*_dataset.py`及对应reader。[动作/夹爪审计](ACTION_NORMALIZATION.md)、[语言标注](LANGUAGE_ANNOTATIONS.md)、[RoboTwin本体库存](ROBOTWIN2.md)。
+- **动作依据**：`juice/data/trajectories/hwm.py`、HWM `starVLA/config/holobrain_data_configs/config_*_dataset.py`及reader。转换和语言结论统一见本页；[RoboTwin计划](ROBOTWIN2.md)维护阶段选源。
 - **媒体路径**：旧41源在 `data/trajectory_sources.json`；新增8源及命中数在 `robotwin2_inventory.json`。HWM源码在 `/home/users/yaoting.huang-labs/hwm-main/`；LeRobot清单为其 `starVLA/dataloader/gr00t_lerobot/mixtures.py`。LeRobot挂载未验收，不能自动当成原生LMDB地址。
 - **我们自己的catalog**：12源为 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba/<source>/`；ABC为 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/`；其他旧源为 `/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1/<source>/`。登记见 `data/processing_info.json`。**catalog在我们目录不表示媒体已复制到我们JFS。**
-- 数量来自2026-10-28至2026-11-03扫描快照；未新扫全集、未生成去重/train/val manifest、未启动训练。预训练按episode/session划分，禁止同轨迹窗口跨集；最终benchmark评测另行隔离。
-- HWM来源文件SHA256：`1361be10c72b5dae7e0d7c48964bdeaf92a7a4d16269cb57aa15fd841b3cba65`；ZIP注释标识：`459c913e56b9725385f090752d388dc295925a01`（非独立Git核验）。本次只整理此文档，不改冻结登记和训练选源。
+- 数量来自2026-10-28至2026-11-03快照；未新扫全集。当前ABC固定开发留出已经执行，其他计划源的去重/session manifest未生成，最终benchmark评测另行隔离。
+- 旧调查HWM来源SHA256：`1361be10c72b5dae7e0d7c48964bdeaf92a7a4d16269cb57aa15fd841b3cba65`；ZIP注释标识不是独立Git核验。本次转换的逐配置文件SHA256另存 `juice/data/trajectories/hwm_contracts.json`，不覆写历史登记。
+
+## 本次HWM转换适配
+
+**49个原生来源全部登记：41个joint→FK，4个LIBERO控制，3个RoboCasa OSC，1个EgoDex人手。** LeRobot/OXE/示例不是这49源的已核实原生布局，不能因同名直接套转换。
+
+固定契约在 `juice/data/trajectories/hwm_contracts.json`，逐来源记录family、setting、URDF路径/SHA256、关节顺序、输出link/TCP和HWM min-max。新实现 `juice/data/trajectories/hwm_conversion.py` 不运行时import外部HWM；FK依赖已有可选`juice[piper-eef]`。源名/URDF哈希不匹配直接拒绝，不从维度猜本体。
+
+| 来源（与上表逐项对应） | HWM转换 | 可输出 / 特别处理 |
+|---|---|---|
+| robotwin1_0、robotwin2_0 | 各自ALOHA preset FK | 双臂TCP14/16；v1/v2夹爪表不同 |
+| robotwin2_0_piper | RoboTwin Piper URDF | 双臂TCP14/16；不是普通Piper安装资产 |
+| robotwin2_0_ur5_wsg、robotwin2_0_arx_x5a | 各自双臂URDF及TCP | 双臂TCP14/16，保留14维逐关节state |
+| robotwin2_0_franka_panda | 双Panda7关节/臂 | TCP14/16，逐关节state16×8 |
+| **abc130k** | YAM URDF，left/right_link_6_tcp | TCP14/16；保留master夹爪目标；当前训练仍joint14 |
+| challenge | Piper-old URDF | 双臂TCP14/16，不用新Piper替代 |
+| challenge_finetune、challenge_self_collect、horizon_grasp_anything、horizon_beijing、horizon_shanghai、horizon_shanghai_fold_clothes、agilex | 各setting标准Piper FK | 双臂TCP14/16；源内master/observed混合仍需分组，不改变reader原选择 |
+| horizon_shanghai_lowcam、horizon_shanghai_highcam、horizon_giga_piper、horizon_agilex_piper | 各setting标准Piper FK | 新名称数值契约已补，全集catalog/媒体仍待验收 |
+| horizon_beijing_piper_x、horizon_pnp、horizon_shanghai_piper_x、horizon_giga_piper_x、horizon_wuwen_piper_x | 各setting Piper-X URDF | TCP14/16；不能共用标准Piper物理契约 |
+| agibot | 原20维→左右臂+body18维FK | TCP14/16；head2另存，pitch/lift参与FK，不先丢身体 |
+| droid | Panda7关节+观测夹爪FK | 单臂TCP7/8、逐关节8×8；skip_action保留原步mask |
+| interna1_arx_lift2、interna1_agile_split_aloha | 各本体URDF，URDF索引1…6/9…14 | TCP14/16；未记录升降保持HWM零值策略，需要真实安装高度验收 |
+| table30v2_ur5、table30v2_arx5 | 各单臂URDF+TCP link | TCP7/8，不猜原记录Cartesian四元数顺序 |
+| table30v2_aloha、table30v2_dos_w1 | 各双臂URDF | TCP14/16；Table30 ALOHA preset为Piper，不按名字判断 |
+| behavior_manipulation、behavior_navigation | torso4+左右7关节/夹爪FK | 逐关节20×8、TCP14/16；mobile3+mask另存，base-relative不冒充world；原库读取失败未因此修好 |
+| rh20t_flexiv、rh20t_flexiv_v2、rh20t_ur5、rh20t_ur5_v2、rh20t_franka、rh20t_kuka、rh20t_kuka_v2 | 七个setting的固定FK/TCP | 单臂TCP7/8；不利用未知/异常Cartesian四元数猜编码 |
+| libero_spatial、libero_object、libero_goal、libero_10 | xyz+rotvec→qwxyz；grip=(1-command)/2 | TCP7/8；需明确核实包的absolute控制契约，不把delta命令贴绝对位姿标签 |
+| robocasa_pretrain、robocasa_pretrain_mg、robocasa_target | p_target=p_obs+0.05*u_xyz；R_target=R_obs·Exp(0.5*u_rot) | TCP7/8；要求实际base_motion=0、control_mode=-1及验证的本地OSC契约；不是下一步实际到达位姿 |
+| egodex | 命名人手world变换/置信度→显式参考系姿态 | 人体K×8姿态，第一列confidence不是夹爪；不产生机器人TCP标签。HWM palm_anatomy_v2指尖几何尚未移植 |
+
+### Action / State的含义
+
+- 原生action仍支持来源特定joint/control/keypoint字段，原语义不改。FK先生成 `[T,K,8]`，每槽 `[joint_value,x,y,z,qw,qx,qy,qz]`；可包含torso/body，不是每槽都代表独立机械臂。
+- TCP8每臂 `[gripper,x,y,z,qw,qx,qy,qz]`；TCP7每臂 `[x,y,z,rotvec_x,rotvec_y,rotvec_z,gripper]`。双臂保留两臂，不无损缩成单臂7维；**rotvec不是RPY**。
+- joint源TCP保留原夹爪坐标，不凭min-max自动宣称openness。控制源按HWM公式输出openness；当前转换不clip、不私自拟合新归一化。
+- 新adapter可选 `action_conversion.type=hwm_source_tcp_v1`，要求显式frame、common_from_base、calibration_provenance；控制源另需controller_contract。输出完整target robot state/valid及head/mobile辅助字段保留在`Episode.observations`。
+- **State目前是数据层输出，不是模型新增proprio输入。** FK的target可含master夹爪，不称纯观测state；完整native observations仍保留。只拿TCP会损失冗余关节/额外自由度，执行端需IK/控制器。
+- 新通用模式为adapter独立验收入口，训练bridge主动拒绝，直到逐源归一化、坐标/本体和控制契约批准。当前40k冻结源码/数据配方未改变；旧Piper专门转换接口仍保留兼容。
+- joint观测目标保持t；LIBERO/RoboCasa命令t转换后放目标观测t+1，首行无效、末命令不制造后继。有效mask不压缩时间轴。未知控制、标定、包布局拒绝猜测。
+
+### 使用和复现
+
+反复读取窗口时先创建并复用 `HWMJointConverter(source, common_from_base)`，调用`convert(joints, valid)`；`ConvertedState.tcp("rotvec")`或`tcp("qwxyz")`取动作。离线整Episode使用`convert_episode_targets`；它不是为每batch重新建FK链的性能建议。新通用adapter的window暂复用整episode读取，未纳入正式性能基线。
+
+```bash
+python -m data.trajectory_datasets.build_hwm_contracts \
+  --hwm /home/users/yaoting.huang-labs/hwm-main \
+  --urdf-root /horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814 \
+  --output /tmp/new_hwm_contracts.json
+python -m unittest tests.test_hwm_source_conversion
+python -m data.trajectory_datasets.audit_hwm_contracts \
+  --hwm-root /home/users/yaoting.huang-labs/hwm-main \
+  --output /tmp/new_hwm_audit.json
+```
+
+audit对照真实HWM `MultiArmKinematics`，每源4个合成数值帧，固定真实URDF，检查坐标/四元数（符号等价）和mask。运行用独立CPU容器、bucket只读、宿主uid/gid，不占GPU、不扫描媒体；数值对齐不证明实体机器人标定正确。
+
+2026-11-07本次41源全部通过：joint/xyz最大差`2.98e-8`，四元数符号等价最大差`2.38e-7`，无效帧mask通过。另有LIBERO、RoboCasa局部旋转/scale、EgoDex非机器人标签和adapter默认不变/窗口对齐回归。
+
+相关回归共85项：82通过、3项环境条件跳过；旧Piper TCP/ego、任务缓存、五任务baseline和TensorBoard回归通过。ABC task-cache纳入的20个代码指纹与当前训练冻结版一致，不要求因这次可选转换重建已有缓存。
+
+## 已有真实验证和未完成事项
+
+| 证据 | 范围 / 结论 |
+|---|---|
+| `eef_checks/20261105_real_v2/results.json`、`sidecar_verification.json` | 19源/38条真实轨迹，16条单臂sidecar、512行；LIBERO/RoboCasa/DROID条件转换，不是全集 |
+| `eef_checks/20261105_real_v2/*.npz` | 首部有界样本；原时间轴及输入/输出hash保留，不直接用作正式新数据 |
+| 既有11源Piper FK/ego审计（`processing_info.json`及eef检查输出） | 每源1条真实轨迹、3锚点、每窗≤4步；没有全量控制器/物理回放验收 |
+| `eef_checks/hwm_contracts_20261107.json` | 本次41个joint来源对照HWM真实URDF数值FK，非41源全媒体/实体校准 |
+
+RH20T Kuka cfg6历史样本若按四元数解释，范数偏差约0.35294；不静默归一化猜顺序。本次FK路线避开该未知Cartesian字段，但没有修原始数据。旧HWM RPY奇异分支的合成异常不影响本次矩阵/四元数路径，旧诊断输出保留。
+
+剩余：source/pack真实本体与TCP确认、跨源坐标/夹爪、正式EEF统计、fixed train/session manifest、控制器/IK和rollout、action-head跨阶段迁移。Genie1/OXE/LeRobot、人手palm物理表示等额外布局仍需新适配，不能说“所有外部轨迹全部转好”。
+
+## 目录、语言、任务与缓存
+
+- Catalog已使用NumPy ids/lengths、SQLite和有界episode/reference缓存，按窗口读取；不是每step扫描所有轨迹。当前ABC P0缓存离线预生成并从bucket只读复用，详见 [V0数据](../TRAINING_DATASETS.md)。
+- ABC task cache只支持`abc130k_lmdb`，不依赖本次默认关闭的通用HWM转换模块；指纹排除该新模块，并仅对白名单内已核对默认行为未变的代码哈希保持兼容。修改任务、数据、tokenizer或未审核实现仍使旧缓存失效，不能随意放宽指纹。
+- 新源：先实现`Episode` adapter和明确动作字段/单位/语义，再建独立catalog；任务规则放`juice/data/trajectories/dataset.py`，训练bridge在`juice/train/trajectory_data.py`，不为每来源复制任务代码。
+- 当前五任务为action_policy、goal_prediction、world_model、joint_va、world_model_no_language；H按保留步，不假定去静态帧后等间隔。图像仍按需取top主视角224×224，不把所有相机/图片加载内存。
+- ABC外部WAM英文段仅用于显式启用的语言任务：段边界是保留帧半开区间，L目标窗口不可跨段，不将缺失/中文自动回退为有效目标。当前五V/A任务不等于旧七语言任务；goal_prediction末帧不自动代表成功。
+- 已有`audit_language.py`、`audit_abc_wam.py`、`audit_hwm_actions.py`、`eef_single_arm.py`、`verify_eef_sidecars.py`工具保留；新报告用新路径，不覆盖历史证据。benchmark YAML是计划不是可提交TrainConfig。
+- **TODO P0之后**：评估轨迹WebDataset/顺序读；保持源权重、稳定样本ID、窗口/验证隔离，不直接切换采样分布。本轮不实现，也不打断当前训练。

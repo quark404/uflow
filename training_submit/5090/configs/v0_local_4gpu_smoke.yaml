@@ -11,6 +11,8 @@ text_canvas: 128
 mixed_training: true
 mixed_worker_tokenize: true
 mixed_merge_text: true
+mixed_defer_metrics: false
+trajectory_image_read_mode: batched
 mixed_streaming_image_text: true
 mixed_domain_cycle: [vqa, trajectory]
 dataset_info_path: training_submit/5090/configs/v0_bucket_dataset_info.json
@@ -33,7 +35,7 @@ qa_window_tail_weight: 0.0
 token_t_span_prob: 0.0
 token_t_indep_prob: 0.0
 trajectory_config: training_submit/5090/trajectory_tasks/abc130k_va_full.yaml
-trajectory_task_cache_dir: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/trajectory_task_cache/abc130k_full_v0_20261106
+trajectory_task_cache_dir: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/trajectory_task_cache/abc130k_full_five_tasks_20261107
 data_preparation_ranks: 32
 data_preparation_threads: 16
 data_preparation_readahead: true
@@ -51,6 +53,7 @@ vla_tasks:
   goal_prediction: 1.0
   world_model: 1.0
   joint_va: 1.0
+  world_model_no_language: 1.0
 lambda_img: 1.0
 lambda_txt: 0.25
 lambda_action: 1.0
@@ -76,7 +79,7 @@ checkpoint_reserve_seconds: 0
 seed: 4242
 tensorboard: true
 tensorboard_dir: /juice-output/tensorboard
-validation_every: 500
+validation_every: 1000
 validation_vqa_samples: 1000
 validation_trajectory_episodes: 100
 validation_seed: 4242

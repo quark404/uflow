@@ -6,7 +6,6 @@ from datetime import timedelta
 import json
 import random
 from pathlib import Path
-import unittest
 from unittest import mock
 
 import numpy as np

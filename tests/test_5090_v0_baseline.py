@@ -1,6 +1,5 @@
 """Checks for the current 5090 full-data smoke baseline."""
 
-import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -12,9 +11,7 @@ from unittest.mock import MagicMock, Mock, patch
 import yaml
 
 from juice.train.config import TrainConfig
-
-
-ROOT = Path(__file__).resolve().parents[1]
+from tests.helpers.submission_5090 import ROOT, load_5090
 SUBMIT_DIR = ROOT / "training_submit/5090"
 CONFIG = SUBMIT_DIR / "configs/v0_local_4gpu_smoke.yaml"
 
@@ -46,7 +43,9 @@ class V0BaselineTests(unittest.TestCase):
         self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 10, [1.] * 10))
         self.assertEqual(config.shuffle_buffer, 8)
         self.assertTrue(config.save_checkpoints)
-        self.assertEqual((config.validation_every, config.ckpt_every, config.save_keep), (500, 5000, 8))
+        self.assertEqual((config.validation_every, config.ckpt_every, config.save_keep), (1000, 5000, 8))
+        self.assertFalse(config.mixed_defer_metrics)
+        self.assertEqual(config.trajectory_image_read_mode, "batched")
         self.assertEqual(config.ckpt_milestones, list(range(5000, 40001, 5000)))
         self.assertTrue(config.tensorboard)
         catalog = json.loads((ROOT / config.dataset_info_path).read_text())["datasets"]
@@ -60,16 +59,16 @@ class V0BaselineTests(unittest.TestCase):
             self.assertTrue(path.startswith("/horizon-bucket/"), path)
         self.assertNotIn("max_episodes", tasks)
         self.assertEqual({rule["name"] for rule in tasks["tasks"]},
-                         {"action_policy", "goal_prediction", "world_model", "joint_va"})
+                         {"action_policy", "goal_prediction", "world_model", "joint_va",
+                          "world_model_no_language"})
         self.assertEqual(set(config.vla_tasks),
                          {"vqa_answer", "caption_joint", "caption_t2i", "caption_i2t",
-                          "action_policy", "goal_prediction", "world_model", "joint_va"})
+                          "action_policy", "goal_prediction", "world_model", "joint_va",
+                          "world_model_no_language"})
+        self.assertEqual(config.vla_tasks["world_model_no_language"], 1.0)
 
     def test_cluster_run_uses_full_config_and_records_gpu(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(CONFIG, output_dir=temporary, num_steps=500,
                                            validation_every=250, ckpt_every=250,
@@ -98,10 +97,7 @@ class V0BaselineTests(unittest.TestCase):
             monitor.wait.assert_called_once()
 
     def test_cluster_two_gpu_validation_and_checkpoint_settings(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(
                 CONFIG, output_dir=temporary, batch_size=32, num_steps=200, validation_every=10,
@@ -132,16 +128,13 @@ class V0BaselineTests(unittest.TestCase):
     def test_full_training_preserves_baseline_and_all_5k_checkpoints(self):
         from juice.train.checkpoint import prune_checkpoints
 
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         baseline = TrainConfig.from_yaml(CONFIG)
         for nodes, batch in ((4, 512), (1, 128)):
             with self.subTest(nodes=nodes):
                 cfg, world, overrides = module.training_config("full-test", full_nodes=nodes)
                 self.assertEqual((world, cfg.batch_size), (nodes * 8, batch))
-                self.assertEqual((cfg.num_steps, cfg.validation_every, cfg.ckpt_every), (40000, 5000, 5000))
+                self.assertEqual((cfg.num_steps, cfg.validation_every, cfg.ckpt_every), (40000, 1000, 5000))
                 self.assertEqual(cfg.ckpt_milestones, list(range(5000, 40001, 5000)))
                 self.assertEqual(cfg.save_keep, 8)
                 self.assertTrue(cfg.save_checkpoints and cfg.tensorboard)
@@ -158,10 +151,7 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual(len(list(directory.glob("checkpoint_*.pt"))), 8)
 
     def test_full_training_commands_use_correct_global_and_local_ranks(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         for nodes in (1, 4):
             cfg, world, overrides = module.training_config("full-test", full_nodes=nodes)
             for rank in range(nodes):
@@ -170,7 +160,7 @@ class V0BaselineTests(unittest.TestCase):
                 self.assertIn(f"--nnodes={nodes}", command)
                 self.assertIn(f"--nproc_per_node={32 // nodes}", command)
                 self.assertEqual(command[command.index("--training-world-size") + 1], str(world))
-                self.assertIn("validation_every=5000", command)
+                self.assertIn("validation_every=1000", command)
                 self.assertIn("ckpt_every=5000", command)
                 self.assertIn(f"batch_size={cfg.batch_size}", command)
                 if nodes == 1:
@@ -188,10 +178,7 @@ class V0BaselineTests(unittest.TestCase):
             module.training_config("full-test", full_nodes=4, validation_2gpu=True)
 
     def test_ablation_matrix_changes_only_registered_options(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         expected = {
             "baseline": {},
             "w8": {"num_workers": 8},
@@ -200,11 +187,9 @@ class V0BaselineTests(unittest.TestCase):
             "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
             "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
             "ema": {"ema_cache_parameters": True},
-            "metrics": {"mixed_defer_metrics": True},
             "tasks": {"mixed_prepare_tasks": True},
             "batched": {"trajectory_image_read_mode": "batched"},
             "vision": {"mixed_merge_vision": True},
-            "combined": {"mixed_defer_metrics": True, "trajectory_image_read_mode": "batched"},
             "diagnostic": {"profile_steps": 200, "data_profile_every": 8,
                            "profile_image_io": True, "profile_tail": True},
         }
@@ -228,14 +213,11 @@ class V0BaselineTests(unittest.TestCase):
             module.training_config("invalid", ablation="unknown")
 
     def test_optimized_recipe_preserves_data_batch_and_original_baseline(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         expected = {
             "micro_batch_size": 4,
             "grad_accum_steps": 4,
-            "mixed_defer_metrics": True,
+            "mixed_defer_metrics": False,
             "trajectory_image_read_mode": "batched",
         }
         self.assertEqual(module.OPTIMIZED, expected)
@@ -262,12 +244,12 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual(overrides[key], value)
                 unchanged, _, _ = module.training_config("recipe-test", full_nodes=nodes)
                 self.assertEqual(unchanged.to_dict(), baseline.to_dict())
-        combined, _, _ = module.training_config("recipe-test", ablation="combined")
+        batched, _, _ = module.training_config("recipe-test", ablation="batched")
         micro4, _, _ = module.training_config("recipe-test", optimized=True)
-        self.assertEqual(micro4.to_dict(), combined.to_dict() | {
+        self.assertEqual(micro4.to_dict(), batched.to_dict() | {
             "micro_batch_size": 4, "grad_accum_steps": 4,
         })
-        for kwargs in ({"ablation": "baseline"}, {"ablation": "metrics"}, {"validation_2gpu": True}):
+        for kwargs in ({"ablation": "baseline"}, {"ablation": "batched"}, {"validation_2gpu": True}):
             with self.assertRaisesRegex(ValueError, "optimized recipe"):
                 module.training_config("invalid", optimized=True, **kwargs)
 
@@ -279,10 +261,7 @@ class V0BaselineTests(unittest.TestCase):
         except ModuleNotFoundError:
             self.skipTest("cluster submission SDK is not installed")
 
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         fake_plan = Mock()
         fake_plan.sdk_submit_config.to_str.return_value = "{}"
         image = [{"RepoDigests": ["image@" + module.TENSORBOARD_IMAGE_DIGEST]}]
@@ -335,7 +314,7 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual((receipt["micro_batch_size"], receipt["grad_accum_steps"]),
                                      (4, 8 if nodes else 4))
                     frozen = json.loads((directory / "training_config.json").read_text())
-                    self.assertTrue(frozen["mixed_defer_metrics"])
+                    self.assertFalse(frozen["mixed_defer_metrics"])
                     self.assertEqual(frozen["trajectory_image_read_mode"], "batched")
                 if nodes is None:
                     name = mode.get("ablation")
@@ -366,7 +345,7 @@ class V0BaselineTests(unittest.TestCase):
                 self.assertEqual((receipt["queue"], receipt["gpu"], receipt["nodes"]), (queue, nodes * 8, nodes))
                 self.assertEqual((receipt["steps"], receipt["global_batch_size"]),
                                  (40000, nodes * (256 if optimized else 128)))
-                self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (5000, 5000))
+                self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (1000, 5000))
                 self.assertEqual(receipt["checkpoint_milestones"], list(range(5000, 40001, 5000)))
                 self.assertEqual((params["num_workers"], params["gpu_per_worker"]), (nodes, 8))
                 self.assertEqual(params["wall_time"], 10080)
@@ -381,10 +360,7 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual(params["env"]["NCCL_SOCKET_IFNAME"], "lo")
 
     def test_bucket_path_rejects_non_bucket_and_symlink_escape(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         with self.assertRaisesRegex(ValueError, "absolute bucket"):
             module.bucket_input("relative/path")
         with tempfile.TemporaryDirectory() as temporary:
@@ -395,10 +371,7 @@ class V0BaselineTests(unittest.TestCase):
                     module.bucket_input("/horizon-bucket/robot_lab/escaped")
 
     def test_bucket_preflight_checks_nested_members_and_catalog_packs(self):
-        spec = importlib.util.spec_from_file_location("v0_cluster_smoke", SUBMIT_DIR / "v0_cluster_smoke.py")
-        module = importlib.util.module_from_spec(spec)
-        with patch.object(sys, "path", [str(SUBMIT_DIR), *sys.path]):
-            spec.loader.exec_module(module)
+        module = load_5090("v0_cluster_smoke")
         cfg = TrainConfig.from_yaml(CONFIG)
         root = "/horizon-bucket/robot_lab"
         image_catalog = {name: {"root": f"{root}/images"} for name in cfg.train_datasets}

@@ -56,6 +56,9 @@ def validate_training_sources(config_path, expected_mode=None):
                 validate_normalization_contract(bounds, expected_mode)
             conversion = source.get("action_conversion")
             if conversion is not None:
+                if conversion.get("type") == "hwm_source_tcp_v1":
+                    raise ValueError("HWM source TCP is available for adapter audits only; "
+                                     "approve source-specific normalization and frame/embodiment contracts before training")
                 from juice.data.trajectories.piper_eef import EEF_FIELDS, HWM_TCP_FIELDS, eef_semantics
                 from juice.data.trajectories.piper_fk import hwm_tcp_normalization, validate_conversion
 

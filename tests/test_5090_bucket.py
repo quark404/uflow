@@ -21,10 +21,12 @@ class Bucket5090Tests(unittest.TestCase):
     def test_same_model_and_domains_as_cluster_with_bounded_training(self):
         cluster = TrainConfig.from_yaml(ROOT / "training_submit/5090/configs/mixed_1b_48gpu_40k.yaml")
         for name in ("hidden_size", "depth", "num_heads", "head_dim", "train_datasets", "vla_tasks",
-                     "mixed_domain_cycle", "grad_accum_steps", "learning_rate"):
+                     "mixed_domain_cycle", "grad_accum_steps"):
             self.assertEqual(getattr(self.config, name), getattr(cluster, name))
+        self.assertEqual((self.config.learning_rate, self.config.warmup_steps), (1e-5, 4))
+        self.assertEqual((cluster.learning_rate, cluster.warmup_steps), (4e-4, 5000))
         self.assertEqual((self.config.micro_batch_size, cluster.micro_batch_size), (1, 2))
-        self.assertEqual(training_summary(self.config, 1)["parameter_count"], 998724256)
+        self.assertEqual(training_summary(self.config, 1)["parameter_count"], 998725536)
         self.assertEqual(self.config.batch_size, 8)
         self.assertEqual(self.config.train_dataset_samples, [64] * 5)
         self.assertEqual((self.config.data_preparation_ranks, self.config.data_preparation_threads), (1, 16))

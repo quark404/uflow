@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -89,12 +90,13 @@ class TensorBoardEventsTests(unittest.TestCase):
                                              "loss_A_native": 1.1, "loss_A_padding": .2,
                                              "loss_task_action_policy": .7, "loss_task_goal_prediction": 1.4,
                                              "loss_task_world_model": 1.3, "loss_task_joint_va": 1.6,
+                                             "loss_task_world_model_no_language": 1.1,
                                              "loss_task_joint_va_L": 0., "rows_joint_va": 100}}}
         original = json.dumps(record, sort_keys=True)
         with mock.patch.object(writer.file_writer, "add_summary", wraps=writer.file_writer.add_summary) as append:
             write_validation_scalars(writer, record)
             append.assert_called_once()
-            self.assertEqual(len(append.call_args.args[0].value), 12)
+            self.assertEqual(len(append.call_args.args[0].value), 13)
         self.assertEqual(json.dumps(record, sort_keys=True), original)
         events = self.accumulator()
         self.assertAlmostEqual(events.Scalars("train/loss")[0].value, 1.5)
@@ -109,6 +111,7 @@ class TensorBoardEventsTests(unittest.TestCase):
             "validation/trajectory/loss_task_goal_prediction": 1.4,
             "validation/trajectory/loss_task_world_model": 1.3,
             "validation/trajectory/loss_task_joint_va": 1.6,
+            "validation/trajectory/loss_task_world_model_no_language": 1.1,
         }
         self.assertEqual({tag for tag in events.Tags()["scalars"] if tag.startswith("validation/")}, set(expected))
         for tag, value in expected.items():
@@ -146,6 +149,35 @@ class TensorBoardEventsTests(unittest.TestCase):
         write_training_scalars(writer, {"step": 11, "loss": .9})
         writer.close()
         self.assertEqual([event.step for event in self.accumulator().Scalars("train/loss")], [10, 11])
+
+    def test_resume_purges_future_at_event_filename_counter_boundary(self):
+        from tensorboard.summary.writer import event_file_writer
+        from juice.train import tensorboard
+
+        current_time = [1700000000.0]
+        clock = SimpleNamespace(
+            time=lambda: current_time[0],
+            sleep=lambda seconds: current_time.__setitem__(0, current_time[0] + seconds),
+        )
+        with mock.patch.object(event_file_writer, "time", clock), \
+                mock.patch.object(tensorboard, "time", clock), \
+                mock.patch.object(event_file_writer._global_uid, "get", side_effect=[9, 10]):
+            self.test_resume_keeps_checkpoint_step_and_purges_abandoned_future()
+
+    def test_future_event_timestamp_fails_without_waiting_or_rewriting(self):
+        from juice.train import tensorboard
+
+        directory = self.root / self.cfg.run_name
+        directory.mkdir()
+        previous = directory / "events.out.tfevents.1700000010.test.1.0"
+        previous.write_bytes(b"existing-events")
+        with mock.patch.object(tensorboard.time, "time", return_value=1700000000.0), \
+                mock.patch.object(tensorboard.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "system clock"):
+                create_tensorboard_writer(self.cfg, self.root, 0, start_step=10)
+        sleep.assert_not_called()
+        self.assertEqual(previous.read_bytes(), b"existing-events")
+        self.assertEqual(list(directory.iterdir()), [previous])
 
     def test_many_metrics_use_one_event_per_record(self):
         writer = create_tensorboard_writer(self.cfg, self.root, 0)

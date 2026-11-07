@@ -8,13 +8,13 @@ V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validati
 
 - 当前配置为 4 卡、micro batch 2、梯度累积 8、global batch 64；混合 VQA 和轨迹，训练日志首步、每 100 step 和最后一步写一次。记录的是**该 optimizer step** 的数据，不是前 100 步的平均值。
 - 验证在 5000、10000、15000、20000 step 进行。固定留出 1000 条 VQA、100 个轨迹 episode；此前实际运行每个 episode 对应 4 类任务窗口，共 400 条轨迹验证样本。曲线上的连线不代表中间 step 实测。
-- 下表共 **33 个训练相关标量、12 个验证标量、1 个启动标量**，共 46 个标量标签；另有 `run/config` 文本。前提是本配置启用 TensorBoard 并已跑到验证，未到验证时不会出现验证标签。其他任务配置的标签可能不同。
+- 另有 `run/config` 文本。标签数量由任务配置及实际记录决定；未到验证时不会出现验证标签，V0增加caption后不能沿用旧版固定标签总数。
 - 标量写在 `/job_tboard/<run_name>/`；此前集群任务文件浏览页面的 `output/` 旁可找到 `tboardlog/<run_name>/`。平台 TensorBoard 标签页的浏览器显示尚未亲自验证。
 - 标签精简只影响新运行，历史 TensorBoard 事件保留原标签，不会自动更新。
-- 本地回归发现，同一秒内快速关闭并重新创建 writer 时，TensorBoard 按文件名排序可能先读恢复后的事件，导致旧的未来 step 未被正确隐藏；这影响曲线显示，不影响 checkpoint。该用例单独重跑通过，但完整集群恢复仍需验收。
+- 已修复同一秒内重建writer的事件文件排序问题：新writer启动时等待至已有事件文件时间戳的下一秒，通常不超过1秒，不增加训练单步开销、不重写历史日志。恢复保留checkpoint步并隐藏之后的废弃步骤；事件时间戳明显超前则报系统时钟错误，避免无限等待。CPU回归覆盖计数9→10边界，完整集群恢复仍需验收。
 - loss 是 flow-matching 的误差或其加权结果，通常越低越好，但不等同于 VQA 答案准确率、机器人执行成功率或官方测试集成绩。训练和验证的归一化口径不同，绝对值不要直接当作一一对应。
 
-## 验证指标：12 个
+## 验证指标
 
 这些用于查看固定留出样本上的表现。`V`、`L`、`A` 分别表示视觉、语言、动作，模态曲线名没有 VQA 或 trajectory 前缀。
 
@@ -31,11 +31,12 @@ V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validati
 | `validation/trajectory/loss_task_goal_prediction` | `goal_prediction` 任务的加权目标 loss；目标为视觉 V。 | 看目标视觉预测。 |
 | `validation/trajectory/loss_task_world_model` | `world_model` 任务的加权目标 loss；以动作等为条件，预测视觉 V。 | 看世界模型视觉预测。 |
 | `validation/trajectory/loss_task_joint_va` | `joint_va` 任务视觉 V 与动作 A 的加权目标 loss 之和。 | 看联合预测。 |
+| `validation/trajectory/loss_task_world_model_no_language` | `VA→V`任务的视觉目标 loss；当前视觉和动作作条件，不输入语言。 | 与带语言的世界模型任务分别观察。 |
 | `validation/seconds` | 本次完整验证耗时，单位秒。 | 看验证开销。 |
 
 验证的 `loss_V` 从轨迹 `loss_target_V` 取值，`loss_L` 从 VQA `loss_target_L` 取值，`loss_A` 从轨迹 `loss_target_A` 取值；它们不把另一域没有对应目标的零值混进来。完整验证明细仍保存在运行目录 `validation.jsonl`，包括任务×模态、目标数量、采样时间和动作 padding 等诊断。
 
-## 训练 loss：17 个
+## 训练 loss
 
 训练 loss 用于看优化过程；每点只反映当前记录步的所有累积 microbatch 和分布式汇总，并非全训练集评价。当前模态权重为 V=1、L=0.25、A=1。
 
@@ -62,7 +63,7 @@ V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validati
 | `train/loss_target_L` | 当前步语言目标的平均误差。 |
 | `train/loss_target_A` | 当前步动作目标的平均误差；包含 padded 动作维度。 |
 
-### 按任务汇总：4 个
+### 按任务汇总：5 个
 
 各任务 loss 为该任务的 V、L、A 平均目标误差按模态权重加总；某任务当步未出现时可能为 0，不能理解为任务已经学会。
 
@@ -72,6 +73,8 @@ V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validati
 | `train/loss_task_goal_prediction` | 目标视觉预测任务，目标 V。 |
 | `train/loss_task_world_model` | 世界模型任务，目标 V。 |
 | `train/loss_task_joint_va` | 视觉和动作联合预测任务，目标 V、A。 |
+| `train/loss_task_world_model_no_language` | 不输入语言的VA→V任务，目标V。 |
+| `train/loss_task_world_model_no_language` | 无语言世界模型任务，当前视觉和动作预测未来视觉，目标 V。 |
 
 ### 联合任务模态细分：2 个
 

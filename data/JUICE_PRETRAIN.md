@@ -1,38 +1,51 @@
-# JUICE Stage 1 数据结论
+# JUICE 参考集合：Pretrain + SFT
 
-核查日期：2026-11-05。这里只统计 Stage 1；Stage 2 SFT 和扩展候选不计入基础池。
+更新：2026-11-07。依据本机 `JUICE-Code-pre/configs/train/pretrain_siglip2.yaml`、`sft_siglip2.yaml`、`docs/DATA.md` 和 `data/manifests/`。**当前 V0 全量图文已经训练接入**，见 [当前数据](TRAINING_DATASETS.md)；这里记录参考集合与缺口，不把数量接近当成逐样本一致。
 
-## 结论与规模
+## Pretrain（Stage 1）
 
-**对应来源已经具备，主要剩余工作是过滤、来源配比与全量训练接入，不是再下载另一套大型图像库。**
-
-| 来源 | 当前落盘记录数 | 口径 |
+| 参考集合 | 参考配置行数 | 当前覆盖 / 差异 |
 |---|---:|---|
-| BLIP3o Long | 29,202,153 | caption 对 |
-| BLIP3o Short | 4,766,690 | caption 对 |
-| BLIP3o JourneyDB | 4,107,734 | caption 对 |
-| COCO train2014 | 413,986 | caption 对 |
-| Caption 合计 | 38,490,563 | 不是唯一图片数 |
-| Cambrian10M train | 9,198,997 | 原 64 片＋COCO 增量 1 片的候选 QA，未按本轮规则全量过滤 |
+| BLIP3o Long | 29,187,000 | 已发布并加入V0；我们29,202,153对 |
+| BLIP3o Short | 4,728,000 | 已发布并加入V0；我们4,766,690对 |
+| JourneyDB | 4,197,986 | 已发布并加入V0；我们4,107,734对，仍需核版本/选行 |
+| COCO train2014 caption | 414,113 | 已发布并加入V0；我们413,986对 |
+| Cambrian 17类QA及独立COCO valrows manifest | 配置剩余行数合计4,665,399 | 我们新版65片、9,198,997 QA已入V0；版本/筛选不同，排除COCO val图像 |
 
-四组 caption 的记录量约为官方固定下载范围实际源记录数的 99.9929%，仅表示数量接近，不证明逐图逐文本相同。官方 QA 为 Cambrian7M 的 4,633,389 条短答记录；我们的新版候选更多，不等于有效训练量翻倍。
+参考22个manifest的配置计数合计 **43,192,498**，部分文件展开重复，不是唯一样本数。17类QA为GQA、COCO、LNQA、VizWiz、OODVQA、Visual Genome、DVQA、OCR-VQA、CLEVR、TallyQA、hfdata、Q-Instruct、DocVQA、PathVQA、ChartQA、AI2D、ScienceQA。
 
-Cambrian 对应的 17 个来源为 GQA、COCO、LNQA、VizWiz、OODVQA、Visual Genome、DVQA、OCR-VQA、CLEVR、TallyQA、hfdata、Q-Instruct、DocVQA、PathVQA、ChartQA、AI2D、ScienceQA。它们在我们这里合为一个逻辑来源，不按物理分片增加权重。
+参考60k、batch4096、lr4e-4、warmup5000；caption三任务比例`[0.556,0.222,0.222]`，QA强制i2t、window12/tail0.1。V0加入轨迹和五个基础VQA、来源等权、window32/tail0，**不是严格复现该采样配方**。目前lr/warmup沿用4e-4/5000，但40k步和总batch不同。
 
-## 保存与使用
+论文约38M recaptioned图文涉及CC12M、SA-1B、JourneyDB；参考训练入口是BLIP3o包：
 
-- 路径登记：[dataset_info.json](dataset_info.json)；自有 JFS 根目录为 `/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/`，bucket 用户根目录为 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/`。
-- 独立 Stage 1 清单：[stage1/dataset_info.json](stage1/dataset_info.json)，引用已有 JFS collection，不复制媒体；JFS 发布入口为 `uflow-data/stage1_v1/`。
-- 验收配方：[stage1/README.md](stage1/README.md)。1k 候选／20 步配置不等于实际 GPU 短训已执行，更不是全量训练配方。
-- 下载、转换、迁移和历史单源短训证据：[processing_info.json](processing_info.json)。已处理或短训通过不代表已经加入正式训练。
+- 不需要为了当前V0再下载SA-1B tar/mask，原始mask不替代recaptioned文本。
+- BLIP3o包含一些原图来源，不证明完整独立CC12M/SA-1B覆盖。CC12M URL元数据不证明图片全集可用；原版SA-1B媒体没有独立下载完成。
+- 四个caption集合已有；剩余是版本、选行、配比、去重、评测排除，不是还缺另一套大图片库。
 
-## 与论文的关系及剩余差距
+## SFT（Stage 2）
 
-论文 Appendix A.7 说明使用 38M recaptioned 图文对，图像来源包括 CC12M、SA-1B、JourneyDB；官方固定版本 `1bc0e5f34a2b47d9a4cbb5bc76821091b5994984` 的配置和数据说明对应 BLIP3o Long/Short/JourneyDB 包。**BLIP3o 包不等于完整原版 CC12M 或 SA-1B，也不能反推出各原始来源的覆盖量。**
+参考18个manifest计数 **20,589,708**，含重复，不是新增二千万唯一图片。参考15k、batch1024、lr1e-4、warmup250，从Stage1 step60k初始化；caption t2i、QA i2t。**V0没有执行这套SFT。**
 
-- 全量图文入口仍需有界内存读取和来源调度；不能去掉样本上限直接长训。
-- Caption 使用显式长文本截断；QA 答案窗口、英文过滤和 Cambrian 版本仍与官方选行不同。
-- 未完成跨来源去重和全局评测隔离；不为对齐官方而加入 COCO val-image QA。
-- PixelProse 等扩展不自动加入基础池；BLIP3o-60k、DALL-E 3 属于 SFT 范围，原版 CC12M 元数据和 SA-1B mask 不能代替 recaptioned 目标。
+| 参考SFT集合 | 配置计数 / 重复策略 | 我们的状态和缺口 |
+|---|---|---|
+| BLIP3o finetune60k | `ft60k_r64_x75`：3,776,625 | 已转换子集35,664对；bucket `blip3o_60k`、review_only；非完整目标范围 |
+| DALL-E3 | t2i×52：989,248；caption×4：59,584 | 已转换19,004对；bucket `dalle3`、review_only；核版本/选行并批准SFT入口 |
+| ShareGPT4o Image | t2i×52：2,377,284 | registry未登记批准集合；需媒体、转换、split及SFT清单 |
+| VQAv2 rewritten v2 | `s13_x7`：3,010,000 | 普通VQAv2可读，但未复现参考重写答案和SFT文件 |
+| Cambrian v2 GQA / COCO / OCR | ×2：1,887,666 / 1,269,778 / 635,350 | 相关来源已有，v2选行和SFT manifest未匹配 |
+| Cambrian VG / VizWiz | ×2：672,448 / 40,256 | 来源覆盖不等于SFT模板、重复及权重一致 |
+| COCO val-image QA | 32,010 | 当前主动排除，不为补数量破坏评测隔离 |
+| Cambrian MCQ | ×10：433,570 | 基础QA不等于专门MCQ模板，需选项/答案契约及manifest |
+| ScienceQA train MCQ | ×10：53,130 | 当前Cambrian ScienceQA不等于完整专门任务；补媒体/选项/解释和模板验收 |
+| SFT caption辅助桶 | COCO×2：827,606；BLIP Short：1,250,000；Long：1,500,000；60k×4：56,932；long_all：1,718,221 | 原caption已有；短/长筛选、60k/DALL子集和组合清单未按参考构建，不算新独立语料 |
 
-详细数字差异、论文依据与验收范围统一见 [Stage 1 对比报告](../paper/STAGE1_GAP.md)；本地论文见 [paper/README.md](../paper/README.md)。Stage 2 暂不补充。
+Bucket用户根目录为 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/`。来源/准入以 `dataset_info.json` 为准，原包/转换收据见 `processing_info.json`。raw JFS存在不能当成集群可用；集群只能读取bucket。
+
+## 还需要补什么
+
+1. 固定V0版本、跨来源去重和评测排除，不重下已批准四组caption。
+2. 做JUICE SFT时补ShareGPT4o Image、BLIP3o60k缺失范围，核DALL-E3、rewritten VQAv2、Cambrian v2/MCQ及ScienceQA专门模板。已有review_only先验收再批准。
+3. 显式生成Stage2选行/重复采样清单，接初始化和caption t2i/QA i2t；只放大source weight不会恢复重写/筛选语义。
+4. 新缓存写自己的新版本目录，不改原bucket；区分raw、候选、合格、配置重复行、实际曝光和唯一图片。
+
+JMaze/VSP等Stage3合成任务不属于这两阶段图文池。RoboTwin2机器人pretrain/SFT计划见 [轨迹计划](trajectory_datasets/ROBOTWIN2.md)，不与图文SFT混称同一集合。

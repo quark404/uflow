@@ -37,6 +37,7 @@ vla_tasks:
   goal_prediction: 1.0
   world_model: 1.0
   joint_va: 1.0
+  world_model_no_language: 1.0
 lambda_img: 1.0
 lambda_txt: 0.25
 lambda_action: 1.0

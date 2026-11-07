@@ -5,9 +5,9 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from tests.test_cluster_5090 import CLUSTER, ROOT, SUBMIT
+from tests.helpers.submission_5090 import CLUSTER, ROOT, SUBMIT
 from juice.train.config import TrainConfig
 
 
@@ -134,7 +134,14 @@ class TensorBoard5090Tests(unittest.TestCase):
             regression.write_text("OK\n")
             directory = root / "submission"
             plan = SimpleNamespace(sdk_submit_config=SimpleNamespace(to_str=lambda **kwargs: "{}"))
-            with patch("robo_orchard_jobs.job_submit.aidi.submitter.AIDIJobSubmitter", autospec=True) as submitter, \
+            submitter = Mock()
+            sdk_modules = {
+                "robo_orchard_jobs.job_submit.aidi.job_config":
+                    SimpleNamespace(JobSubmitParamForAIDI=SimpleNamespace),
+                "robo_orchard_jobs.job_submit.aidi.submitter":
+                    SimpleNamespace(AIDIJobSubmitter=submitter),
+            }
+            with patch.dict("sys.modules", sdk_modules), \
                     patch.object(SUBMIT, "protect_launcher"):
                 submitter.return_value.prepare_submission.return_value = plan
                 SUBMIT.prepare(directory, evidence, regression, tensorboard_4gpu=True, queue=SUBMIT.QUEUE)

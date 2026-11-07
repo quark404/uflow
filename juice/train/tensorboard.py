@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import time
 
 
 def check_tensorboard_available(cfg):
@@ -32,8 +33,20 @@ def create_tensorboard_writer(cfg, run_directory, rank, start_step=0):
     check_tensorboard_available(cfg)
     from torch.utils.tensorboard import SummaryWriter
 
+    directory = tensorboard_directory(cfg, run_directory)
+    timestamps = []
+    for path in directory.glob("events.out.tfevents.*"):
+        timestamp = path.name.split(".")[3]
+        if timestamp.isdigit():
+            timestamps.append(int(timestamp))
+    if timestamps:
+        delay = max(timestamps) + 1 - time.time()
+        if delay > 2:
+            raise RuntimeError("TensorBoard event timestamps are in the future; check the system clock")
+        if delay > 0:
+            time.sleep(delay)
     writer = SummaryWriter(
-        log_dir=str(tensorboard_directory(cfg, run_directory)),
+        log_dir=str(directory),
         max_queue=512, flush_secs=30, purge_step=start_step + 1 if start_step else None,
     )
     try:
@@ -96,7 +109,8 @@ def write_validation_scalars(writer, record):
             "loss_target_A": "validation/loss_A",
             "loss_A_native": "validation/trajectory/loss_A_native",
             **{f"loss_task_{task}": f"validation/trajectory/loss_task_{task}"
-               for task in ("action_policy", "goal_prediction", "world_model", "joint_va")},
+               for task in ("action_policy", "goal_prediction", "world_model", "joint_va",
+                            "world_model_no_language")},
         },
     }
     for domain, metrics in record["domains"].items():

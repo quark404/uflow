@@ -1,0 +1,749 @@
+{
+  "scope": "49 source contracts; 41 FK sources, 4 synthetic frames/source; no real episode or media scan",
+  "physical_calibration_verified": false,
+  "hwm_files": {
+    "starVLA/config/holobrain_data_configs/config_robotwin_dataset.py": "5147bd94eb695ef6bdbf1626db14950df7cbe2ef79a9f705c9c6763e4ade974d",
+    "starVLA/config/holobrain_data_configs/config_abc130k_dataset.py": "5ce656e1a77fdbf6ca2e954b3448bd25f706c8fe630bd0079d7808dd8a7e934e",
+    "starVLA/config/holobrain_data_configs/config_agilex_dataset.py": "7b276b6c6696b2d2d36fc5c8095e964b0b41320452fae7a8245e010eda26b2a0",
+    "starVLA/config/holobrain_data_configs/config_agibot_dataset.py": "895ae12116c4920d2765ba945f30b237d0f8236a41f364e5a9c23c69aefc96c7",
+    "starVLA/config/holobrain_data_configs/config_droid_dataset.py": "9ab51584288308b8b79331bf2b8889d0f4ba7d7824a339a9465e995cd652f8f0",
+    "starVLA/config/holobrain_data_configs/config_egodex_dataset.py": "0d9f79e2a39f2c5e12e0b0e34e9f9d9f21963d4716849ae782e8d4695d8a1b71",
+    "starVLA/config/holobrain_data_configs/config_interna1_dataset.py": "1fc39cfa65c920dc4af5678c88c0b3f2745bab4fce45d61886f1bec024240e71",
+    "starVLA/config/holobrain_data_configs/config_libero_dataset.py": "62d4ae0eccf341dba9d1b839f923fc7aaa29f0ddc58e7e1400dd8a88f9e633d3",
+    "starVLA/config/holobrain_data_configs/config_table30v2_dataset.py": "b9d05e2765a12bebbda9851d653aa70ac73befcec4cbbfed1d921355d18012bf",
+    "starVLA/config/holobrain_data_configs/config_behavior_dataset.py": "f410c329642b9918fc0ceb069ad28ab501bacba5e609f169c14f813f92ecaf39",
+    "starVLA/config/holobrain_data_configs/config_rh20t_dataset.py": "9c6cfd4e265e9b0a677009c6e58c4a8361e683a3b9236386e725490937168e26",
+    "starVLA/config/holobrain_data_configs/config_robocasa_dataset.py": "b3c64fa40c85474d9bebc0a9602e046f3bac8caf229007fae41fa1aabf96ba95",
+    "starVLA/config/dataset_specs.py": "1361be10c72b5dae7e0d7c48964bdeaf92a7a4d16269cb57aa15fd841b3cba65"
+  },
+  "fk_sources": {
+    "robotwin1_0": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 0.0,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "8259dd23b5997c15807add48ea54fb88ac2debb3654683ce84c141bf1e71c58d"
+    },
+    "robotwin2_0": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 0.0,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "8259dd23b5997c15807add48ea54fb88ac2debb3654683ce84c141bf1e71c58d"
+    },
+    "robotwin2_0_ur5_wsg": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 8.940696716308594e-08,
+      "mask_passed": true,
+      "urdf_sha256": "e3fde0c1cf229520c519b515c873d9c356917fcaa856fef3cb048fe1c56786f3"
+    },
+    "robotwin2_0_arx_x5a": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "2d6f317e231127b3a695ad4d583c49b4a324c8e1bffb02d09dbe1b8b5871d56e"
+    },
+    "robotwin2_0_franka_panda": {
+      "frames": 4,
+      "input_width": 16,
+      "robot_state_shape": [
+        4,
+        16,
+        8
+      ],
+      "tcp_slots": [
+        7,
+        15
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "9f57a89c15b6366e226e29eb06f320ce070a1c37303dca5ee1a56fd2fb6b2dc6"
+    },
+    "robotwin2_0_piper": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 2.384185791015625e-07,
+      "mask_passed": true,
+      "urdf_sha256": "feed1958561bb1b40b851c45962d5a590114c7c63a78727ae56a1a4c555ab65e"
+    },
+    "abc130k": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 0.0,
+      "quaternion_sign_invariant_max_error": 1.4901161193847656e-07,
+      "mask_passed": true,
+      "urdf_sha256": "e764703c46f4b88c8c2b389362045a48eba073b433b322f28b810dc73595f2cf"
+    },
+    "challenge": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "6f53db97519214f19e1212b1ec20ad1e6038bee9315556cc0a9d96dcfd7a7e1a"
+    },
+    "challenge_finetune": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "challenge_self_collect": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_grasp_anything": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_beijing": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_beijing_piper_x": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "95162c91eff613e1bb237cd5c5fe4459c6eb3b3d5d93b4a2cc4fbdc999f7c08e"
+    },
+    "horizon_shanghai": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_shanghai_fold_clothes": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "agilex": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "agibot": {
+      "frames": 4,
+      "input_width": 20,
+      "robot_state_shape": [
+        4,
+        18,
+        8
+      ],
+      "tcp_slots": [
+        7,
+        15
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "e78a723f194dd821152424846f5b9187604ccaf9587a23eaae1c7219b989eb6f"
+    },
+    "droid": {
+      "frames": 4,
+      "input_width": 8,
+      "robot_state_shape": [
+        4,
+        8,
+        8
+      ],
+      "tcp_slots": [
+        7
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "d3ed6a4db269725437c49733a34ef589db068e9937cdcd04dd635285ecc03dc2"
+    },
+    "interna1_arx_lift2": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "a2bc3d924980f2c5fe5552b54be85ff3a0f5b7b25af901ca0b512d3f91b04a67"
+    },
+    "interna1_agile_split_aloha": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 0.0,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a1b55c862a7b180f9ef03ad58b0f96a8d094a77f9b1adc95808e8c3947f365ec"
+    },
+    "table30v2_ur5": {
+      "frames": 4,
+      "input_width": 7,
+      "robot_state_shape": [
+        4,
+        7,
+        8
+      ],
+      "tcp_slots": [
+        6
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 8.940696716308594e-08,
+      "mask_passed": true,
+      "urdf_sha256": "b21e7d3ae149a09c99761259335a8b797c53f902c4471aa18d08a4f783ca7c74"
+    },
+    "table30v2_arx5": {
+      "frames": 4,
+      "input_width": 7,
+      "robot_state_shape": [
+        4,
+        7,
+        8
+      ],
+      "tcp_slots": [
+        6
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "149b36c0f5b7db3b09b1f677b9cedbe14943bdfb047d1497f98c05c07bc0f923"
+    },
+    "table30v2_aloha": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "table30v2_dos_w1": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "52e7182551794bdb5189d24f1a5bc24fe605117a50beb182fe182c68226e5864"
+    },
+    "behavior_manipulation": {
+      "frames": 4,
+      "input_width": 23,
+      "robot_state_shape": [
+        4,
+        20,
+        8
+      ],
+      "tcp_slots": [
+        11,
+        19
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "36875b8e597639871f67415162d445f35b72325a4c5909fbffef555432eba517"
+    },
+    "behavior_navigation": {
+      "frames": 4,
+      "input_width": 23,
+      "robot_state_shape": [
+        4,
+        20,
+        8
+      ],
+      "tcp_slots": [
+        11,
+        19
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 1.1920928955078125e-07,
+      "mask_passed": true,
+      "urdf_sha256": "36875b8e597639871f67415162d445f35b72325a4c5909fbffef555432eba517"
+    },
+    "rh20t_flexiv": {
+      "frames": 4,
+      "input_width": 8,
+      "robot_state_shape": [
+        4,
+        8,
+        8
+      ],
+      "tcp_slots": [
+        7
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 8.940696716308594e-08,
+      "mask_passed": true,
+      "urdf_sha256": "b85f2895d1a5dc80d0597dd8b2240f3a0b5f3d11b9da7de01036b01a8c851a4f"
+    },
+    "rh20t_flexiv_v2": {
+      "frames": 4,
+      "input_width": 8,
+      "robot_state_shape": [
+        4,
+        8,
+        8
+      ],
+      "tcp_slots": [
+        7
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 8.940696716308594e-08,
+      "mask_passed": true,
+      "urdf_sha256": "b85f2895d1a5dc80d0597dd8b2240f3a0b5f3d11b9da7de01036b01a8c851a4f"
+    },
+    "rh20t_ur5": {
+      "frames": 4,
+      "input_width": 7,
+      "robot_state_shape": [
+        4,
+        7,
+        8
+      ],
+      "tcp_slots": [
+        6
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 8.940696716308594e-08,
+      "mask_passed": true,
+      "urdf_sha256": "a1d28368497d1189291aa658702e34eb18abb2e89178635a74deb77f9da2f2f5"
+    },
+    "rh20t_ur5_v2": {
+      "frames": 4,
+      "input_width": 7,
+      "robot_state_shape": [
+        4,
+        7,
+        8
+      ],
+      "tcp_slots": [
+        6
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 8.940696716308594e-08,
+      "mask_passed": true,
+      "urdf_sha256": "a1d28368497d1189291aa658702e34eb18abb2e89178635a74deb77f9da2f2f5"
+    },
+    "rh20t_franka": {
+      "frames": 4,
+      "input_width": 8,
+      "robot_state_shape": [
+        4,
+        8,
+        8
+      ],
+      "tcp_slots": [
+        7
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 1.4901161193847656e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "13b4a9edd2372624652b2fbbfc4191965bd73150006d41cb090225b4ae206906"
+    },
+    "rh20t_kuka": {
+      "frames": 4,
+      "input_width": 8,
+      "robot_state_shape": [
+        4,
+        8,
+        8
+      ],
+      "tcp_slots": [
+        7
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "fa41155ab3aa1c3bce9611b97ee905cc128ac8848cd4b5722276681090a04888"
+    },
+    "rh20t_kuka_v2": {
+      "frames": 4,
+      "input_width": 8,
+      "robot_state_shape": [
+        4,
+        8,
+        8
+      ],
+      "tcp_slots": [
+        7
+      ],
+      "tcp7_width": 7,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 5.960464477539063e-08,
+      "mask_passed": true,
+      "urdf_sha256": "fa41155ab3aa1c3bce9611b97ee905cc128ac8848cd4b5722276681090a04888"
+    },
+    "horizon_pnp": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "95162c91eff613e1bb237cd5c5fe4459c6eb3b3d5d93b4a2cc4fbdc999f7c08e"
+    },
+    "horizon_shanghai_lowcam": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_shanghai_highcam": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_shanghai_piper_x": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "95162c91eff613e1bb237cd5c5fe4459c6eb3b3d5d93b4a2cc4fbdc999f7c08e"
+    },
+    "horizon_giga_piper": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_giga_piper_x": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "95162c91eff613e1bb237cd5c5fe4459c6eb3b3d5d93b4a2cc4fbdc999f7c08e"
+    },
+    "horizon_agilex_piper": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "a51af052dc34de4b0630207f2df6d67444e2e9f2a75719bff1b40b7b3fc4c7a2"
+    },
+    "horizon_wuwen_piper_x": {
+      "frames": 4,
+      "input_width": 14,
+      "robot_state_shape": [
+        4,
+        14,
+        8
+      ],
+      "tcp_slots": [
+        6,
+        13
+      ],
+      "tcp7_width": 14,
+      "joint_xyz_max_error": 2.9802322387695312e-08,
+      "quaternion_sign_invariant_max_error": 1.7881393432617188e-07,
+      "mask_passed": true,
+      "urdf_sha256": "95162c91eff613e1bb237cd5c5fe4459c6eb3b3d5d93b4a2cc4fbdc999f7c08e"
+    }
+  }
+}

@@ -28,7 +28,7 @@
 - `joint_la/lv/lva` 要求 `segment.start <= t` 且 `t+H < segment.end_exclusive`。在 `[179,597)` 段内，t=580 保留，t=581 因未来帧进入下一段而跳过；不带子任务语言的 `joint_va` 不受这个分段约束。
 - ABC reader 的 `action_targets[s]` 对齐观测步 s，因此 t=300 的目标动作切片为 `[301:317]`，不是 `[300:316]`；这是 ABC 的约定，不推广为所有来源的 `state[t]=action[t-1]`。
 
-模型对目标 V/L/A 独立采样噪声时间、在同次前向中联合预测，不是自回归地先输出语言再输入动作。预处理与损失规则统一见[任务层](../data/trajectory_tasks/README.md)和[混训损失](../docs/MIXED_TRAINING_LOSS.md)。
+模型对目标V/L/A独立采样噪声时间、同次前向联合预测，不是先生成语言再输入动作。预处理和规则见[轨迹处理](../data/trajectory_datasets/HWM_DATASETS.md)和[混训损失](../docs/MIXED_TRAINING_LOSS.md)；本目录七任务例子不是当前五任务配方。
 
 ## 图像与动作
 

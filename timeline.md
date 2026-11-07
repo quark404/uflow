@@ -10,7 +10,7 @@
 | 训练效率 | 修复梯度重复分配OOM，接通动作窗口与双域预取；完成当前四卡3B全量混训100步基线，数字只在[性能报告](TRAINING_PERFORMANCE.md)维护 |
 | 启动准备 | 协作rank＋有界I/O、批量读取与紧凑任务窗口；技术边界见[加载优化](DATA_LOADING_OPTIMIZATION.md) |
 | 新VQA | SAT/InfoVQA实体分库与旧VQA真实联合加载通过；多图独立保留 |
-| Cambrian | 新10M分片转换及COCO补充分区验收已完成；bucket统一版本进度查[状态页](data/DATA_PROCESSING_STATUS.md) |
+| Cambrian | 新10M分片及COCO补充分区已发布；当前V0使用全量，见[当前数据](data/TRAINING_DATASETS.md) |
 | 固定验证集 | 每次启动留出1,000 QA＋100条完整轨迹，训练池排除；本机完整模型100步、10次验证通过 |
 | TensorBoard代码 | 训练/验证指标接入事件日志，本地面板通过；新镜像发布及集群网页验收尚未完成 |
 

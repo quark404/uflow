@@ -32,6 +32,7 @@ piper-eef = ["pytorch-kinematics==0.7.6", "scipy>=1.10,<2"]
 include = ["juice*", "evaluation*", "scripts", "scripts.eval*"]
 
 [tool.setuptools.package-data]
+"juice.data.trajectories" = ["hwm_contracts.json"]
 "evaluation.simulation" = ["*.yaml"]
 "evaluation.vqa" = ["*.yaml"]
 "evaluation.vqa.run" = ["*.yaml"]

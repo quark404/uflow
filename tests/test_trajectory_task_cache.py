@@ -110,6 +110,8 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
                 "c81c7e7e509b657b7c7434b981d11ed63790c454e303fb5c81b0e59ed101a380",
             "juice/train/trajectory_data.py":
                 "20a2e2f11fddc830135797747f0b4e4bdfad691143b7a0455d97f5553f821761",
+            "juice/data/trajectories/hwm.py":
+                "fddb048fcb77221cc2077395f99d5d983d354f45ab7622b2943d37e5da6599ee",
         }.items():
             content = (root / filename).read_bytes()
             self.assertEqual(compatible_code_hash(hashlib.sha256(content).hexdigest()), expected)
@@ -152,6 +154,40 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
                 self.assert_value_equal(left, right)
         else:
             self.assertEqual(actual, expected)
+
+    def test_five_tasks_require_new_cache_and_keep_holdout_disjoint(self):
+        old = TrajectoryStream(training(self.task, self.cache), 0, 1, 0, tokenizer(), build_task_cache=True)
+        old.dataset.close()
+        names = ("action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language")
+        task = yaml.safe_load(self.task.read_text())
+        task["tasks"] = [{"name": name, "horizon": 2} for name in names]
+        self.task.write_text(yaml.safe_dump(task))
+        cfg = replace(training(self.task, self.cache), vla_tasks=dict.fromkeys(names, 1.))
+        with self.assertRaisesRegex(RuntimeError, "prepare it offline"):
+            TrajectoryStream(cfg, 0, 1, 0, tokenizer())
+        baseline = TrajectoryStream(replace(cfg, trajectory_task_cache_dir=None), 0, 1, 0, tokenizer())
+        self.addCleanup(baseline.dataset.close)
+        built = TrajectoryStream(cfg, 0, 1, 0, tokenizer(), build_task_cache=True)
+        built.dataset.close()
+        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")):
+            loaded = TrajectoryStream(cfg, 0, 1, 0, tokenizer())
+        self.addCleanup(loaded.dataset.close)
+        self.assertEqual(set(loaded.dataset.counts), set(names))
+        self.assertEqual(loaded.dataset.counts, baseline.dataset.counts)
+        for index in range(len(loaded.dataset)):
+            self.assertEqual(loaded.dataset.task_reference(index), baseline.dataset.task_reference(index))
+            self.assert_value_equal(loaded.dataset[index], baseline.dataset[index])
+        holdout = SimpleNamespace(seed=19, validation_seed=None, validation_trajectory_episodes=1)
+        held = split_trajectory_holdout(loaded.dataset, holdout)
+        self.addCleanup(held.close)
+        self.assertEqual(set(held.dataset.counts), set(names))
+        self.assertEqual(set(loaded.dataset.counts), set(names))
+        self.assertFalse({block[0] for block in held.dataset.blocks}
+                         & {block[0] for block in loaded.dataset.blocks})
+        for index in range(len(held)):
+            item = held[index]
+            if item["task"] == "world_model_no_language":
+                self.assertNotIn("instruction", item["condition"])
 
     def test_build_reuse_sampling_holdout_and_corruption(self):
         cfg = training(self.task)

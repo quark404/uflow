@@ -79,7 +79,8 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
                 "legacy": getattr(tokenizer, "legacy", None),
             }
         root = Path(__file__).resolve().parents[2]
-        code = sorted((root / "data/trajectories").glob("*.py")) + [
+        code = sorted(path for path in (root / "data/trajectories").glob("*.py")
+                      if path.name != "hwm_conversion.py") + [
             root / "data/preparation.py", root / "data/lmdb_reader.py",
             root / "train/trajectory_data.py", root / "representations.py"]
         return {

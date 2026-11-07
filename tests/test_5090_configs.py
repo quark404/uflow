@@ -11,8 +11,8 @@ from juice.train.vla import TASKS
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ABC_TASKS = {"action_policy", "goal_prediction", "world_model", "joint_va"}
-RECIPES = {"mixed_338m_smoke.yaml": 338012064, "mixed_1b_smoke.yaml": 998724256}
+ABC_TASKS = {"action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language"}
+RECIPES = {"mixed_338m_smoke.yaml": 338013088, "mixed_1b_smoke.yaml": 998725536}
 
 
 class RTX5090ConfigTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class RTX5090ConfigTests(unittest.TestCase):
             self.assertGreater(config.lambda_txt, 0)
             for name in ABC_TASKS:
                 self.assertNotIn("L", TASKS[name][1])
-                self.assertTrue(TASKS[name][2])
+                self.assertEqual(TASKS[name][2], name != "world_model_no_language")
 
     def test_debug_and_full_task_sets_match(self):
         for filename in ("abc130k_va_debug.yaml", "abc130k_va_full.yaml"):

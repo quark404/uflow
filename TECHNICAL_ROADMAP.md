@@ -35,7 +35,7 @@
 - **当前配方边界明确**：D04为基础四源VQA＋单图Robo2VLM＋ABC英文七任务，主视角、H16、来源HWM仿射后补零至32D。
 - **新增源先验收**：不假设所有来源的动作与state对齐相同；有英文分帧标注才生成语言joint，不截断长答案凑可用量。
 
-存储与接入见 [data/README.md](data/README.md)，任务见 [任务层](data/trajectory_tasks/README.md)，动作契约见 [动作接口](docs/ACTION_INTERFACES.md)。
+存储与接入见 [data/README.md](data/README.md)，任务见 [轨迹处理](data/trajectory_datasets/HWM_DATASETS.md)，动作契约见 [动作接口](docs/ACTION_INTERFACES.md)。
 
 ## 性能路线
 

@@ -1,42 +1,61 @@
-# 训练数据选择
+# 当前训练数据：V0 全量 VQA + Caption
 
-整理日期：2026-11-05。本页保留配方与验收结论，不查询或推断当前集群任务状态。历史提交、失败原因和运行路径完整保留在 [历史台账](TRAINING_HISTORY.md)。
+更新：2026-11-07。本文描述当前 V0，不再使用历史 D04 五源 QA 或有界 smoke 的范围。**全量指十个批准来源的全部 train 候选参与读取、过滤与采样，没有每源样本上限；不是每个 epoch 必须遍历一次，也不包含登记表中的所有扩展数据。**
 
-## 数据配方
+## 实际选择
 
-基础四源为 VQAv2、GQA Balanced、TextVQA、A-OKVQA；五源在此基础上加入 Robo2VLM，不是 RoboVQA。
+数据权威入口：`training_submit/5090/configs/v0_bucket_dataset_info.json`；训练入口：`training_submit/5090/configs/v0_local_4gpu_smoke.yaml`。文件名 smoke 不表示正式运行有数据上限；正式提交覆盖训练步数。
 
-| 配方 | 图文选择 | 轨迹选择 | 用途 |
-|---|---|---|---|
-| D00 | ALLaVA caption 有界采样 | 无 | 早期小主干流程检查 |
-| D01 | 基础四源，有界 QA | 无 | VQA debug |
-| D02 | 基础四源，每源 1,024 QA | ABC 一条固定英文轨迹、七任务 | 有界混训性能检查 |
-| D03 | 基础四源全 train 候选 | ABC 全 train、英文 WAM、七任务 | 历史全量混训 |
-| D04 | 五源全 train 候选，源标注 2,116,448 QA | ABC 106,165 条 train、七任务 | 历史全量混训基线 |
-| 独立 Stage 1 | 四组 caption＋Cambrian QA | 无 | 纯图文预训练；未完成全量训练接入 |
+| 逻辑来源 | 监督 | 已登记规模 | Bucket 根目录 |
+|---|---|---:|---|
+| VQAv2 train | VQA | 与以下四源合计 2,116,448 个原始 QA | `/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/vqav2` |
+| GQA Balanced train | VQA | 同上 | `/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/gqa_balanced` |
+| TextVQA train | VQA | 同上 | `/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/textvqa` |
+| A-OKVQA train | VQA | 同上 | `/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/aokvqa` |
+| Robo2VLM train | VQA | 同上；不是 RoboVQA | `/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260915/robo2vlm` |
+| Cambrian10M train | VQA | 9,198,997 个候选 QA，65 个物理分片 | `/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/collections/train_v2_20261103_coco` |
+| BLIP3o Long | Caption | 29,202,153 对 | `/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_long_caption` |
+| BLIP3o Short | Caption | 4,766,690 对 | `/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_short_caption` |
+| JourneyDB caption | Caption | 4,107,734 对 | `/horizon-bucket/robot_lab/users/yaoting.huang-labs/journeydb` |
+| COCO train2014 caption | Caption | 413,986 对 | `/horizon-bucket/robot_lab/users/yaoting.huang-labs/coco2014` |
 
-新增登记不等于选入训练；D04 不包含新增 Cambrian、扩展 VQA 或 caption。Stage 1 独立入口见 [stage1/README.md](stage1/README.md)，不是 D04 的扩展别名。
+四组 caption 合计 **38,490,563 对**；六组 QA 原始候选合计 **11,315,445 条**。不是唯一图片数，也不是过滤后的本次接受量；当前接受数量以运行加载统计为准。Cambrian 64 片主集合与 COCO 增量 1 片是一个逻辑来源，不按分片数提高权重。增量排除 COCO val2014/val2017 图像；旧 Cambrian7M、review、多图/视频分组不重复加入 V0。
 
-## 混训比例与任务规则
+## 读取与采样
 
-- D02–D04 的 VQA:trajectory 目标比例为 1:1，同大小 microbatch 交替。
-- VQA 域内按来源等权；D04 在全部样本中的目标比例为通用 VQA 40%、Robo2VLM 10%、ABC 50%。
-- ABC 的 `action_policy`、`goal_prediction`、`world_model`、`joint_va`、`joint_la`、`joint_lv`、`joint_lva` 各权重 1，不按窗口库存比例抽样。
-- 使用有放回抽样；step×global batch 是累计曝光，不是唯一样本数或完整 epoch。
-- ABC 使用主视角 `top`、224×224、H16、stride 1；语言联合窗口受英文段约束，动作使用 HWM affine 后补零到 32 维。其他来源不照搬 ABC 时间对齐。
-- 全候选仍在启动时过滤；`train_dataset_samples=0` 不代表已看完全集，不保存筛选后的样本列表。
+- 图文使用 `mixed_streaming_image_text=true` 的只读 LMDB 流式入口：按来源调度、有界缓冲，只为消费样本构造元信息和解码图片，不常驻几千万个 Python 样本对象。不需要复制媒体到本地或转 tar。
+- 十来源等权；图文域与轨迹域按 microbatch 交替，目标各 50%。不是 JUICE-Pre 原论文配比，也不是按记录数等概率抽整个池。
+- QA 条件为问题、目标为答案，answer window32、tail0，继续英文/未知 token/长度过滤。Caption 使用 `caption_joint`、`caption_t2i`、`caption_i2t` 和显式截断，不改标为 VQA。
+- 图像224×224，text canvas128；worker tokenize、合并文本编码、主模型 compile、DDP gradient-as-bucket-view 保留。每训练 rank worker=4、prefetch=4；仅轨迹批量图片读取，不开启无收益的指标延迟归约组合。
+- 模型、数据、已发布 catalog/cache 都从 bucket 读取。bucket 原库只读，新集合有 collection 哈希，不原位修改/改名。提交前执行：
 
-## 2026-11-03数据接入验收
+```bash
+unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+```
 
-| 验收 | 结论 | 范围限制 |
-|---|---|---|
-| 九套独立图文数据短训 | SAT、InfoVQA、Docmatix、COCO caption、BLIP3o Short/Long/JourneyDB、PixelProse、Cambrian QA 各完成 20 步 | 每套候选池 1k；SAT 曝光 20 条，其余曝光 80 条；不是遍历全集 |
-| bucket VQA＋caption 混训 | 五源 VQA＋SAT、InfoVQA、单图 Docmatix、COCO caption、BLIP3o Short，micro4 完成 100 步 | 每源 256 候选、累计曝光 400 条；无轨迹、无 checkpoint，非分布式验收 |
-| Cambrian COCO 增量 | 1k/20 步和旧四源联合加载通过 | 不是统一 65 片全量训练或 VQA＋轨迹 GPU 验收 |
-| VisualWebInstruct / RoboPoint | 未通过 1k 短训要求 | 前者现行过滤只保留 175 条，后者准备超时 |
+## 联合轨迹和固定验证集
 
-配置、分片与运行证据查 [processing_info.json](processing_info.json) 的 `dataset_1k_training_v1`、`bucket_vqa_caption_smoke_20261103`、`coco_qa_train_v1`。历史吞吐和提交状态只查 [历史台账](TRAINING_HISTORY.md)，不使用今天的 YAML 反推历史运行。
+当前仅使用 **ABC-130K 全 train：106,165 条轨迹**，不是全部 HWM。动作仍是 YAM 双臂14维观测关节目标 + master夹爪，`hwm_affine` 后补32维；当前训练没有切 EEF。
 
-## 维护约定
+五个等权任务：`action_policy`、`goal_prediction`、`world_model`、`joint_va`、`world_model_no_language`（V+A→V，无语言）。H=16保留步，动作行 t+1…t+H，未来视觉 t+H一张主图。旧七任务配置仍可作为独立实验，不代表当前选择。
 
-改变来源、split、预算、比例或任务规则时新增配方；每次提交保存实际配置、代码版本、镜像及证据路径。历史快照不改写，未核实的任务不标为完成。5090 专属配方与运行说明放 `../submit_config/5090/`，不在本页维护硬件实验流水账。
+- P0 task cache **已提前离线生成并发布**，正式入口只读复用，不在每次启动重扫全部 episode：
+  `/horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/trajectory_task_cache/abc130k_full_five_tasks_20261107/abc-tasks-4bd2079020494ae80266bdae83d446b20d990f36aa680a4225266c00d3492f95.sqlite`。
+- ABC catalog：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/`；媒体继续从 catalog 指向的 bucket 包读取。cache/catalog不是图片副本。
+- seed4242固定留出1,000个图文样本和100条完整轨迹，每条轨迹每个任务一个固定窗口，共500条轨迹验证样本。训练排除留出轨迹的**全部窗口**；图文按配置 LMDB 中物理图像身份排除同图 QA/caption。
+- 相同数据/配方以固定规则重建同一留出，保存 `validation_split.json`，不是每次随机换集。不同库之间尚未全局内容去重，不能声称跨所有来源完全无泄漏。
+- 正式40k：micro4、accum8，validation每1k，checkpoint每5k，八个milestone保留。4卡本地batch128；8卡batch256；4×8卡batch1024，不强制batch64。
+
+## 工具与剩余事项
+
+| 入口 | 职责 |
+|---|---|
+| `data/image_text_lmdb/convert.py`、`cambrian10m.py`、`coco_qa_train.py` | 原包到新版本LMDB；保持单图/train/review及官方图像隔离 |
+| `data/image_text_lmdb/media_groups.py`、`transfer.py` | 分组、校验及发布；原bucket不覆盖、不改名 |
+| `data/juice_pretrain_vqa/download_pretrain.py`、`download_expansion.py` | 固定清单下载；不因文档整理重下原包 |
+| `data/bucket_vqa_lmdb/inspect_sources.py`、`check_loading.py` | 有界CPU检查；不代表全集媒体或GPU吞吐验收 |
+| `juice/data/adapters/lmdb_vqa.py`、`juice/train/mixed_data.py` | 只读适配、流式调度、固定验证隔离 |
+
+V0已接通全量候选和联合实训；还需跨来源内容去重、全局评测排除和新版本固定。SAT、InfoVQA、Docmatix、PixelProse、RoboPoint、VisualWebInstruct、ALLaVA等扩展不在当前十源范围；RoboVQA多帧不当单图加入。
+
+JUICE pretrain/SFT缺口见 [参考集合](JUICE_PRETRAIN.md)。历史计数、下载/发布收据在 `dataset_info.json`、`processing_info.json` 及其冻结输出路径，不再多份MD复制流水账。

@@ -14,7 +14,7 @@ import torch
 import yaml
 
 from juice.data.lmdb_reader import unpack
-from juice.data.trajectories.catalog import CatalogEpisodes, scan_catalog
+from juice.data.trajectories.catalog import scan_catalog
 from juice.data.trajectories.collection import scan_collection
 from juice.data.trajectories.dataset import build_task_dataset
 from juice.data.trajectories.hwm import HWMTrajectoryAdapter

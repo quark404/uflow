@@ -82,7 +82,7 @@ class CheckpointTests(unittest.TestCase):
 
     def test_loss_reduction_guard_preserves_legacy_and_mixed_contracts(self):
         for mixed in (False, True):
-            cfg = SimpleNamespace(mixed_training=mixed)
+            cfg = SimpleNamespace(mixed_training=mixed, language_protocol="separate_v1")
             expected = "domain_window_v1" if mixed else "micro_v1"
             check_loss_reduction(cfg, {"loss_reduction": expected})
             for marker in (None, "micro_v1", "domain_window_v1", "unknown"):

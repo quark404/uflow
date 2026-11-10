@@ -39,6 +39,8 @@ def main():
 
     policy = CheckpointPolicy.from_checkpoint(args.checkpoint, device=args.device, weights=args.weights,
                                               steps=args.steps, seed=args.seed, unnorm_key=args.unnorm_key)
+    if policy.model.cfg.state_dim:
+        raise ValueError("simulation serving currently supports image/language policies without state conditioning")
     asyncio.run(serve_policy(policy, args.host, args.port))
 
 

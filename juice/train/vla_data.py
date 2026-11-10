@@ -1,4 +1,4 @@
-"""Frozen-feature training records for the no-State Action baseline.
+"""Frozen-feature training records with optional clean observed-state conditioning.
 
 Manifests contain paths to torch.save dictionaries, one window per file. Only
 weights_only=True deserialization is used. Encoders run independently per variable
@@ -16,6 +16,19 @@ def prepare_record(record, cfg, *, _known_finite=()):
     dims = {"V": (256, IMAGE_SPACES[cfg.image_space].latent_dim),
             "L": (cfg.text_canvas, 512), "A": (cfg.action_horizon, cfg.action_dim)}
     out = {}
+    state_dim = getattr(cfg, "state_dim", 0)
+    if state_dim:
+        state = torch.as_tensor(record.get("state", torch.empty(0)), dtype=torch.float32)
+        mask = torch.as_tensor(record.get("state_mask", torch.ones_like(state, dtype=torch.bool)), dtype=torch.bool)
+        if (state.ndim != 1 or state.numel() > state_dim or mask.shape != state.shape
+                or not torch.isfinite(state[mask]).all()):
+            raise ValueError("state must be finite observed [D] with a matching field mask and D <= state_dim")
+        out["state"] = torch.zeros(state_dim)
+        out["state_mask"] = torch.zeros(state_dim, dtype=torch.bool)
+        out["state"][:state.numel()] = torch.where(mask, state, 0)
+        out["state_mask"][:state.numel()] = mask
+    elif "state" in record or "state_mask" in record:
+        raise ValueError("state records require state_dim > 0")
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     padded = getattr(cfg, "action_mode", "fixed") == "padded"
     padded_action = None
@@ -27,10 +40,9 @@ def prepare_record(record, cfg, *, _known_finite=()):
             raise ValueError("padded action must have native shape [H,d_i]")
         native = record.get("action_native_dim", raw_action.shape[-1] if raw_action is not None
                             else getattr(cfg, "action_native_dim", None))
-        if type(native) is not int or not 0 <= native <= cfg.action_dim or (native == 0 and raw_action is not None):
-            raise ValueError("padded records need a native width within model action_dim")
-        if raw_action is not None and raw_action.shape[-1] != native:
-            raise ValueError("action_native_dim does not match native action tensor")
+        if (type(native) is not int or not 0 <= native <= cfg.action_dim
+                or (raw_action is not None and (native == 0 or raw_action.shape[-1] != native))):
+            raise ValueError("padded records need a native width within model action_dim matching the action tensor")
         padded_action = torch.zeros(dims["A"]) if raw_action is None else pad_actions(raw_action, cfg.action_dim)
         out["action_native_dims"] = torch.tensor(native, dtype=torch.long)
     packed_action = element_mask = None
@@ -69,10 +81,8 @@ def prepare_record(record, cfg, *, _known_finite=()):
             mask = element_mask.any(-1) & present
         if (tuple(x.shape) != dims[m]
                 or (present and not any(x is known for known in _known_finite) and not torch.isfinite(x).all())
-                or mask.shape != dims[m][:1]):
+                or mask.shape != dims[m][:1] or (present and not mask.any())):
             raise ValueError(f"{key}: invalid shape, mask, or nonfinite values")
-        if present and not mask.any():
-            raise ValueError(f"{key}: present group has no valid tokens")
         out[m] = x
         out["valid"][m] = mask
         out["present"][m] = torch.tensor(present)
@@ -126,9 +136,6 @@ class FeatureStream(IterableDataset):
             self.weights.extend([count / len(entries)] * len(entries))
         if len(set(self.paths)) != len(self.paths):
             raise ValueError("duplicate feature records in manifests")
-        for p in self.paths:
-            if not Path(p).is_file():
-                raise FileNotFoundError(p)
 
     def __iter__(self):
         info = torch.utils.data.get_worker_info()

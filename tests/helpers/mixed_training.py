@@ -50,6 +50,7 @@ class MixedDataTestCase(unittest.TestCase):
         self.path = self.root / "tasks.yaml"
         trajectory_fixtures.write_config(self.path, self.source)
         self.cfg = replace(fixture.cfg, run_name="mixed-test", trajectory_config=str(self.path),
+                           language_protocol="separate_v1",
                            action_mode="padded", action_dim=32, action_horizon=2, mixed_training=True,
                            vla_tasks={name: 1. for name in ("vqa_answer", "action_policy", "goal_prediction", "world_model")},
                            image_size=8, text_canvas=16, hidden_size=16, depth=1, num_heads=2, head_dim=8,

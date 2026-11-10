@@ -222,6 +222,8 @@ class TrainRuntimeTests(unittest.TestCase):
         self.assertFalse(summary["hardware_validated"])
         self.assertEqual(summary["world_size"], 32)
         self.assertEqual(summary["global_batch_size"], 512)
+        self.assertEqual(summary["num_steps"], config.num_steps)
+        self.assertEqual(summary["planned_samples"], 512 * config.num_steps)
         self.assertIsNone(config.init_from)
         self.assertEqual(config.save_keep, 1)
         self.assertEqual(config.ckpt_milestones, [])

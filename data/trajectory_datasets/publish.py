@@ -58,8 +58,14 @@ def publish(config_path, destination):
     config_path = Path(config_path).resolve()
     config = yaml.safe_load(config_path.read_text())
     collection = config.get("kind") == "collection"
+    inventory = None
     if collection:
-        _, sources, _ = collection_sources(config_path)
+        _, sources, inventory_hash = collection_sources(config_path)
+        inventory = Path(config["inventory"])
+        if not inventory.is_absolute():
+            inventory = config_path.parent / inventory
+        if digest(inventory) != inventory_hash:
+            raise ValueError("source inventory changed during publication checks")
     else:
         sources = [load_source_config(config_path)]
     prepared = []
@@ -86,6 +92,12 @@ def publish(config_path, destination):
         "copy_policy": "exclusive_create_no_overwrite_no_rename",
         "sources": {},
     }
+    if inventory is not None:
+        copied_inventory = target / "inventory.json"
+        copy_file(inventory, copied_inventory)
+        if digest(inventory) != inventory_hash or digest(copied_inventory) != inventory_hash:
+            raise ValueError("source or copied inventory SHA256 changed during publication")
+        manifest["inventory"] = {"path": str(copied_inventory), "sha256": inventory_hash}
     for source, report, original, relative, files in prepared:
         member_root = target / relative
         if collection:
@@ -113,6 +125,8 @@ def publish(config_path, destination):
         for filename, expected in files.items():
             if digest(original.parent / filename) != expected["sha256"]:
                 raise ValueError(f"catalog source changed before completion: {original.parent / filename}")
+    if inventory is not None and digest(inventory) != inventory_hash:
+        raise ValueError("source inventory changed before completion")
     with (target / "PUBLISHED.json").open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     return manifest

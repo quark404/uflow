@@ -1,4 +1,4 @@
-"""Euler sampling for normalized V/L/A states; no robot State input."""
+"""Euler sampling for normalized V/L/A with optional clean observed State."""
 import torch
 from juice.train.vla import TASKS
 
@@ -22,9 +22,11 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
         states["L"] = enc["instruction"]
         validity["L"] = enc["instruction_mask"]
     action_kwargs = {}
+    if "state" in enc:
+        action_kwargs.update(state_condition=enc["state"], state_condition_mask=enc["state_mask"])
     dim_mask = enc.get("action_dim_mask")
     if dim_mask is not None:
-        action_kwargs = {"action_dim_mask": dim_mask, "action_layout_ids": enc["action_layout_ids"]}
+        action_kwargs.update(action_dim_mask=dim_mask, action_layout_ids=enc["action_layout_ids"])
     if "action_codec_mask" in enc:
         action_kwargs.update(action_codec_mask=enc["action_codec_mask"], action_codec_ids=enc["action_codec_ids"])
     x, masks = {}, {}
@@ -60,10 +62,11 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
 
 @torch.no_grad()
 def sample_vla(model, enc, task="action_policy", steps=25, generator=None, noise_scales=None, action_codec=None):
-    """Sample physical normalized actions, or frozen-codec latents followed by decoding.
+    """Sample trajectory states or legacy separate-QA states, optionally using an action codec.
 
     Codec mode additionally returns A_latent. No ground-truth target action is encoded.
     Returned codec actions are normalized delta controls, not absolute robot commands.
+    Joint-QA checkpoints use JuicePipeline.answer_states, not this trajectory sampler.
     """
     representation = getattr(model.cfg, "action_representation", "continuous")
     if action_codec is None:

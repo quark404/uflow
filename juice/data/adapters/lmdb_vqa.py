@@ -273,6 +273,7 @@ def mixed_text_rejection_reason(tokenizer, question, answer, text_canvas):
 
 def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats, *,
                     loaded_episode=None, loaded_annotations=None, allow_mixed_caption=False):
+    separate_qa = getattr(cfg, "language_protocol", "separate_v1") == "separate_v1"
     entry, pairs, image, frame_indices = (read_episode(reader, directory, index, spec)
                                          if loaded_episode is None else loaded_episode)
     uuid = entry["uuid"]
@@ -300,13 +301,14 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
                 raise ValueError("caption sources require an explicit caption training recipe, not a VQA alias")
             from juice.data.trajectories.language import require_english_text
 
-            try:
-                require_english_text(answer, "caption")
-            except ValueError:
-                stats["caption_language_filtered"] += 1
-                continue
+            if separate_qa:
+                try:
+                    require_english_text(answer, "caption")
+                except ValueError:
+                    stats["caption_language_filtered"] += 1
+                    continue
             tokens = tokenizer(answer, add_special_tokens=False)["input_ids"]
-            if getattr(tokenizer, "unk_token_id", None) in tokens:
+            if separate_qa and getattr(tokenizer, "unk_token_id", None) in tokens:
                 stats["caption_unknown_filtered"] += 1
                 continue
             if len(tokens) + 1 > cfg.text_canvas:
@@ -317,12 +319,12 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
             sample_id = f"{uuid}:caption{question_index}"
             metadata = {"source": spec["source"], "split": spec["split"], "storage": "lmdb",
                         "sample_kind": "caption", "sample_id": sample_id, "uuid": uuid,
-                        "index": index, "image_resize": "stretch"}
+                        "index": index, "image_resize": "stretch" if separate_qa else "short_side_center_crop"}
             records.append(ImageCaption(name, sample_id, image, answer, metadata))
             stats["eligible_seen"] += 1
             continue
         prompt = FRAME_PROMPT + question if frame_indices is not None else question
-        if getattr(cfg, "mixed_training", False) or spec.get("english_only") is True:
+        if (getattr(cfg, "mixed_training", False) and separate_qa) or spec.get("english_only") is True:
             reason = mixed_text_rejection_reason(tokenizer, prompt, answer, cfg.text_canvas)
             if reason is not None:
                 stats[reason] += 1
@@ -342,7 +344,8 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
                     "uuid": uuid, "index": index, "question_index": question_index,
                     "source_image_id": entry.get("source_image_id"), "sample_id": sample_id,
                     "question": question, "model_question": prompt, "answer": answer,
-                    "qa_window": cfg.qa_answer_window, "image_resize": "stretch",
+                    "qa_window": cfg.qa_answer_window,
+                    "image_resize": "stretch" if separate_qa else "short_side_center_crop",
                     "image_keys": list(image.keys), "frame_indices": frame_indices,
                     **{key: value for key, value in span.items() if key != "caption"}}
         if annotations is not None:
@@ -466,5 +469,8 @@ def sample_dataset(name, spec, limit, tokenizer, cfg, preparation=None):
     if spec.get("storage_layout") == "sharded_v1" or "collection" in spec:
         summary["physical_shards"] = len(members)
     if getattr(cfg, "mixed_training", False):
-        summary["mixed_text_policy"] = "English question, English/numeric answer, no unknown tokens, separate text canvases; reject and count before sampling"
+        summary["mixed_text_policy"] = (
+            "joint QA canvas, strict prefix boundary, content + EOS within answer window; source language policy"
+            if cfg.language_protocol == "pre" else
+            "English question, English/numeric answer, no unknown tokens, separate text canvases; reject and count before sampling")
     return records, summary

@@ -372,14 +372,14 @@ class DirectDataTest(unittest.TestCase):
     def test_missing_image_reports_original_path(self):
         self.annotation.write_text(json.dumps([{"image": "missing.png", "caption": "missing image"}]))
         cfg = replace(self.cfg, train_dataset_samples=[1])
-        with self.assertRaisesRegex(RuntimeError, "missing.png"):
+        with self.assertRaisesRegex(FileNotFoundError, "missing.png"):
             next(iter(make_loader(cfg, 0, 1, TinyTokenizer())))
 
     def test_corrupt_image_reports_original_path(self):
         (self.source / "broken.png").write_bytes(b"invalid image bytes")
         self.annotation.write_text(json.dumps([{"image": "broken.png", "caption": "broken image"}]))
         cfg = replace(self.cfg, train_dataset_samples=[1])
-        with self.assertRaisesRegex(RuntimeError, "broken.png"):
+        with self.assertRaisesRegex(OSError, "broken.png"):
             next(iter(make_loader(cfg, 0, 1, TinyTokenizer())))
 
     def test_direct_and_webdataset_batches_match(self):

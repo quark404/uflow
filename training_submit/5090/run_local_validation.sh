@@ -28,8 +28,9 @@ finish() {
   status=$?
   trap - EXIT
   if [[ -n "${monitor_pid:-}" ]]; then
-    kill "$monitor_pid" 2>/dev/null || true
+    kill "$monitor_pid" "$process_monitor_pid" 2>/dev/null || true
     wait "$monitor_pid" 2>/dev/null || true
+    wait "$process_monitor_pid" 2>/dev/null || true
   fi
   printf '{"exit_code": %s}\n' "$status" > "$run_dir/process_exit.json"
   exit "$status"
@@ -51,11 +52,15 @@ PY
 nvidia-smi --query-gpu=timestamp,index,uuid,utilization.gpu,memory.used,power.draw \
   --format=csv -lms 1000 > "$run_dir/gpu.csv" &
 monitor_pid=$!
+nvidia-smi --query-compute-apps=timestamp,gpu_uuid,pid,process_name,used_memory \
+  --format=csv -lms 1000 > "$run_dir/gpu_processes.csv" &
+process_monitor_pid=$!
 timeout --signal=TERM --kill-after=60s 14400s \
   /opt/juice-5090/bin/python -m torch.distributed.run \
   --standalone --nnodes=1 --nproc-per-node=32 -m scripts.train.train \
   --config training_submit/5090/configs/v0_local_4gpu_smoke.yaml \
   --training-world-size 2 --set "run_name=$JUICE_RUN_NAME" \
   output_dir=/job_data/juice_train tensorboard_dir=/job_data/tensorboard \
-  batch_size=32 num_steps=200 validation_every=10 ckpt_every=100 \
-  save_checkpoints=true save_keep=8 'ckpt_milestones=[100,200]'
+  micro_batch_size=4 grad_accum_steps=8 batch_size=64 num_steps=500 \
+  validation_every=250 ckpt_every=250 save_checkpoints=true save_keep=8 \
+  'ckpt_milestones=[250,500]' "$@"

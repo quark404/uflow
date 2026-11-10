@@ -84,11 +84,13 @@ class TrainConfig(YamlConfig):
     qa_window_tail_weight: float = 0.1
     qa_span_regimes: list[str] = field(default_factory=lambda: ["i2t"])
     qa_rows_force_i2t: bool = True
+    language_protocol: str = "pre"
     img_known_inpaint: bool = False
     img_known_regimes: list[str] = field(default_factory=lambda: ["product", "t2i"])
 
     # Opt-in robotic VLA workflow. Legacy configs remain unchanged.
     action_dim: int = 0
+    state_dim: int = 0
     action_horizon: int = 16
     trajectory_config: str | None = None
     data_preparation_threads: int = 4
@@ -166,6 +168,8 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if self.language_protocol not in ("pre", "separate_v1"):
+            raise ValueError("language_protocol must be pre or separate_v1")
         if type(self.profile_image_io) is not bool or (self.profile_image_io and (
                 not self.mixed_training or self.profile_steps <= 0 or self.data_profile_every <= 0)):
             raise ValueError("profile_image_io requires mixed training and sampled step profiling")
@@ -178,11 +182,8 @@ class TrainConfig(YamlConfig):
                     or not Path(self.trajectory_task_cache_dir).is_absolute()
                     or not self.trajectory_config):
                 raise ValueError("trajectory_task_cache_dir requires an absolute path and trajectory_config")
-        if type(self.mixed_worker_tokenize) is not bool or (self.mixed_worker_tokenize and not self.mixed_training):
-            raise ValueError("mixed_worker_tokenize requires boolean opt-in mixed_training")
-        if type(self.mixed_non_blocking) is not bool or (self.mixed_non_blocking and not self.mixed_training):
-            raise ValueError("mixed_non_blocking requires boolean opt-in mixed_training")
-        for name in ("mixed_pin_memory", "mixed_copy_stream", "mixed_merge_vision",
+        for name in ("mixed_worker_tokenize", "mixed_non_blocking", "mixed_pin_memory",
+                     "mixed_copy_stream", "mixed_merge_vision",
                      "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks", "vqa_compact_index",
                      "mixed_streaming_image_text"):
             value = getattr(self, name)
@@ -196,18 +197,24 @@ class TrainConfig(YamlConfig):
             if any(self.vla_tasks.get(name, 0) <= 0 for name in
                    ("caption_joint", "caption_t2i", "caption_i2t")):
                 raise ValueError("streaming image-text requires all three caption objectives")
-        if type(self.tensorboard) is not bool:
-            raise ValueError("tensorboard must be boolean")
+        for name in ("tensorboard", "ema_cache_parameters", "profile_gc_objects", "data_preparation_readahead"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be boolean")
         if self.tensorboard_dir is not None and (
                 not isinstance(self.tensorboard_dir, str) or not self.tensorboard_dir.strip()):
             raise ValueError("tensorboard_dir must be a nonempty directory or null")
-        for name in ("batch_size", "micro_batch_size", "grad_accum_steps", "num_steps"):
+        for name in ("batch_size", "micro_batch_size", "grad_accum_steps", "num_steps",
+                     "validation_vqa_samples", "validation_trajectory_episodes"):
             if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be a positive integer")
-        if type(self.profile_steps) is not int or self.profile_steps < 0:
-            raise ValueError("profile_steps must be a nonnegative integer")
-        if type(self.ema_cache_parameters) is not bool:
-            raise ValueError("ema_cache_parameters must be boolean")
+        for name in ("log_every", "console_every", "ckpt_every", "save_keep",
+                     "hidden_size", "depth", "num_heads", "head_dim"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        for name in ("profile_steps", "data_profile_every", "validation_every"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
         if type(self.profile_tail) is not bool or (self.profile_tail and self.profile_steps == 0):
             raise ValueError("profile_tail requires boolean opt-in and positive profile_steps")
         if (type(self.profile_trace_steps) is not int or not 0 <= self.profile_trace_steps <= 8
@@ -215,18 +222,9 @@ class TrainConfig(YamlConfig):
             raise ValueError("profile_trace_steps must be 0..8, with training/profiling covering the window after step 100")
         if self.gc_after_first_step not in ("off", "collect", "freeze"):
             raise ValueError("gc_after_first_step must be off, collect or freeze")
-        if type(self.profile_gc_objects) is not bool:
-            raise ValueError("profile_gc_objects must be boolean")
         if (self.gc_after_first_step != "off" or self.profile_gc_objects) and (
                 not self.profile_tail or min(self.num_steps, self.profile_steps) <= 100):
             raise ValueError("GC experiments require tail diagnostics and training/profiling beyond step 100")
-        if type(self.data_profile_every) is not int or self.data_profile_every < 0:
-            raise ValueError("data_profile_every must be a nonnegative integer")
-        if type(self.validation_every) is not int or self.validation_every < 0:
-            raise ValueError("validation_every must be a nonnegative integer")
-        for name in ("validation_vqa_samples", "validation_trajectory_episodes"):
-            if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
-                raise ValueError(f"{name} must be a positive integer")
         if self.validation_seed is not None and (type(self.validation_seed) is not int or self.validation_seed < 0):
             raise ValueError("validation_seed must be a nonnegative integer or null")
         if self.validation_every and not self.mixed_training:
@@ -246,25 +244,17 @@ class TrainConfig(YamlConfig):
         if self.data_preparation_ranks is not None:
             if type(self.data_preparation_ranks) is not int or self.data_preparation_ranks <= 0:
                 raise ValueError("data_preparation_ranks must be a positive integer or null")
-        if type(self.data_preparation_readahead) is not bool:
-            raise ValueError("data_preparation_readahead must be boolean")
-        for name in ("log_every", "console_every", "ckpt_every", "save_keep"):
-            value = getattr(self, name)
-            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
         if not math.isfinite(self.checkpoint_reserve_seconds) or self.checkpoint_reserve_seconds < 0:
             raise ValueError("checkpoint_reserve_seconds must be finite and nonnegative")
         if self.max_runtime_seconds is not None:
             if not math.isfinite(self.max_runtime_seconds) or self.max_runtime_seconds <= self.checkpoint_reserve_seconds:
                 raise ValueError("max_runtime_seconds must be finite and exceed checkpoint_reserve_seconds")
-        for name in ("hidden_size", "depth", "num_heads", "head_dim"):
-            value = getattr(self, name)
-            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
         if self.hidden_size % 4:
             raise ValueError("hidden_size must be divisible by 4 for image position embeddings")
         from juice.action_schema import validate_action_mode
         validate_action_mode(self)
+        if type(self.state_dim) is not int or self.state_dim < 0 or (self.state_dim and not self.action_dim):
+            raise ValueError("state_dim must be nonnegative and requires an action-enabled model")
         if self.action_representation not in ("continuous", "x_tokenizer"):
             raise ValueError("unknown action_representation")
         if self.action_representation == "x_tokenizer":

@@ -26,14 +26,14 @@ from juice.data.trajectories.schema import EpisodeRef, EpisodeWindow, make_adapt
 
 def load_source_config(path):
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
-    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options", "annotations", "action_conversion", "episode_manifest"}
+    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options", "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
-    if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb"):
+    if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb"):
         raise ValueError("this catalog scanner requires an ABC or HWM LMDB adapter")
     if config.get("options", {}).get("identity_policy", "uuid") not in ("uuid", "pack_uuid"):
         raise ValueError("identity_policy must be uuid or pack_uuid")
-    if config.get("adapter") != "hwm_lmdb" and config.get("options", {}).get("identity_policy", "uuid") != "uuid":
+    if config.get("adapter") == "abc130k_lmdb" and config.get("options", {}).get("identity_policy", "uuid") != "uuid":
         raise ValueError("pack_uuid identity is only supported for HWM")
     for key in ("name", "primary_camera", "catalog"):
         if not isinstance(config.get(key), str) or not config[key]:
@@ -42,7 +42,7 @@ def load_source_config(path):
         raise ValueError("explicit split roots required")
     roots = []
     for split, root in config["splits"].items():
-        if isinstance(root, dict) and config["adapter"] == "hwm_lmdb":
+        if isinstance(root, dict) and config["adapter"] != "abc130k_lmdb":
             if split not in ("train", "val", "test") or set(root) - {"patterns", "exclude_patterns"}:
                 raise ValueError("invalid split pack selection")
             if not isinstance(root.get("patterns"), list) or not root["patterns"]:
@@ -68,6 +68,8 @@ def load_source_config(path):
 def signature(config):
     # Catalogs index native metadata; task signatures/checkpoints separately pin conversion.
     identity = {key: config[key] for key in ("version", "name", "adapter", "splits", "primary_camera")}
+    if identity["adapter"] == "hwm_representation_lmdb":
+        identity["adapter"] = "hwm_lmdb"
     if "options" in config:
         identity["options"] = config["options"]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -151,7 +153,7 @@ def initialize(connection, config):
 def scan_pack(connection, config, split, path, stamp):
     adapter = make_adapter(config["adapter"], config)
     total, declared = 0, None
-    actual_records = config["adapter"] == "hwm_lmdb" and config.get("options", {}).get("index_length_policy") == "actual_records"
+    actual_records = config["adapter"] != "abc130k_lmdb" and config.get("options", {}).get("index_length_policy") == "actual_records"
     try:
         with adapter.store.environment(path / "index").begin() as transaction:
             payload = transaction.get(b"__len__")
@@ -474,6 +476,13 @@ class CatalogEpisodes(Sequence):
                 return self.adapter.read_window(reference, action_steps, context=self.contexts[index])
             return self.adapter.read_window(reference, action_steps)
         return EpisodeWindow.from_episode(self[index], action_steps)
+
+    def read_state(self, index, anchor):
+        reference, _ = self.reference_data(index)
+        self.check_pack(reference)
+        if not hasattr(self.adapter, "read_state"):
+            raise ValueError("state conditioning requires a representation-aware adapter")
+        return self.adapter.read_state(reference, anchor)
 
     def read_many(self, indices, *, workers=1, readahead=True):
         if type(workers) is not int or not 1 <= workers <= 16:

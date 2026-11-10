@@ -33,6 +33,7 @@ import torch
 from juice.representations import PAD_ID, TEXT_CANVAS, TextBatch
 
 NOISE_SEED_STRIDE = 1_000_003
+QA_TEMPLATE = "Question: {question} Answer:"
 
 
 def noise_generator(seed: int, start: int) -> torch.Generator:
@@ -41,7 +42,7 @@ def noise_generator(seed: int, start: int) -> torch.Generator:
 
 
 def caption(question: str, answer: str) -> str:
-    return f"Question: {question} Answer: {answer}"
+    return f"{QA_TEMPLATE.format(question=question)} {answer}"
 
 
 def answer_span(tokenizer, question: str, answer: str) -> dict | None:
@@ -54,7 +55,7 @@ def answer_span(tokenizer, question: str, answer: str) -> dict | None:
         return list(tokenizer(text, add_special_tokens=False)["input_ids"])
 
     full = ids(caption(question, answer))
-    prefix = ids(f"Question: {question} Answer:")
+    prefix = ids(QA_TEMPLATE.format(question=question))
     if full[: len(prefix)] != prefix or len(full) <= len(prefix):
         return None
     return {"caption": caption(question, answer), "answer_tok_start": len(prefix),

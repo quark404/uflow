@@ -16,6 +16,18 @@ RECIPES = {"mixed_338m_smoke.yaml": 338013088, "mixed_1b_smoke.yaml": 998725536}
 
 
 class RTX5090ConfigTests(unittest.TestCase):
+    def test_active_recipes_preserve_pre_language_contract(self):
+        directory = ROOT / "training_submit/5090/configs"
+        for path in directory.glob("*.yaml"):
+            with self.subTest(recipe=path.name):
+                config = TrainConfig.from_yaml(path)
+                self.assertEqual(config.language_protocol, "pre")
+                self.assertEqual((config.qa_answer_window, config.qa_window_tail_weight), (12, .1))
+                self.assertEqual((config.token_t_span_prob, config.token_t_indep_prob), (.15, .1))
+                self.assertEqual(config.task_mixture, [.556, .222, .222])
+                self.assertTrue(config.qa_rows_force_i2t)
+                self.assertEqual(config.lambda_txt, .25)
+
     def test_legacy_cluster_recipes_share_optimization_settings(self):
         directory = ROOT / "training_submit/5090/configs"
         baseline = TrainConfig.from_yaml(directory / "mixed_1b_4gpu_20k.yaml")

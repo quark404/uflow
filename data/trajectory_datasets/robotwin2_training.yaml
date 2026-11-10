@@ -1,0 +1,71 @@
+version: 1
+kind: collection
+inventory: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/inventory.json
+catalog_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba
+sources:
+  - challenge
+  - challenge_finetune
+  - challenge_self_collect
+  - horizon_beijing
+  - horizon_beijing_piper_x
+  - horizon_grasp_anything
+  - horizon_shanghai
+  - horizon_shanghai_fold_clothes
+  - agilex
+  - robotwin1_0
+  - table30v2_aloha
+  - interna1_agile_split_aloha
+  - horizon_pnp
+  - horizon_shanghai_lowcam
+  - horizon_shanghai_highcam
+  - horizon_shanghai_piper_x
+  - horizon_giga_piper
+  - horizon_giga_piper_x
+  - horizon_agilex_piper
+  - horizon_wuwen_piper_x
+  - robotwin2_0
+  - robotwin2_0_piper
+  - robotwin2_0_ur5_wsg
+  - robotwin2_0_arx_x5a
+  - robotwin2_0_franka_panda
+overrides:
+  horizon_grasp_anything:
+    index_length_policy: actual_records
+  horizon_beijing:
+    index_length_policy: actual_records
+  horizon_beijing_piper_x:
+    index_length_policy: actual_records
+  horizon_shanghai_fold_clothes:
+    index_length_policy: actual_records
+  robotwin2_0:
+    index_length_policy: actual_records
+  table30v2_aloha:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_extra/v1_20261107/table30v2_aloha/catalog.sqlite
+  robotwin2_0_ur5_wsg:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_extra/v1_20261107/robotwin2_0_ur5_wsg/catalog.sqlite
+  robotwin2_0_arx_x5a:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_extra/v1_20261107/robotwin2_0_arx_x5a/catalog.sqlite
+  robotwin2_0_franka_panda:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_extra/v1_20261107/robotwin2_0_franka_panda/catalog.sqlite
+  horizon_pnp:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_pnp/catalog.sqlite
+  horizon_shanghai_lowcam:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_shanghai_lowcam/catalog.sqlite
+  horizon_giga_piper:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_giga_piper/catalog.sqlite
+  interna1_agile_split_aloha:
+    index_length_policy: actual_records
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/interna1_agile_split_aloha/catalog.sqlite
+  horizon_shanghai_highcam:
+    index_length_policy: actual_records
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_shanghai_highcam/catalog.sqlite
+  horizon_shanghai_piper_x:
+    index_length_policy: actual_records
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_shanghai_piper_x/catalog.sqlite
+  horizon_giga_piper_x:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_giga_piper_x/catalog.sqlite
+  horizon_agilex_piper:
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_agilex_piper/catalog.sqlite
+  horizon_wuwen_piper_x:
+    index_length_policy: actual_records
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/horizon_wuwen_piper_x/catalog.sqlite

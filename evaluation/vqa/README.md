@@ -54,10 +54,24 @@ python -m evaluation.vqa.run \
 
 - 集群的 checkpoint 必须是容器可见、已经保存完成的文件；不要把开发机 JFS 模型路径直接带入集群。
 - 换挂载位置时显式传 `--probe-root "$BUNDLE/probes" --image-root "$BUNDLE"`；编码器/head 路径在私有环境配置中修改。
-- 原生 uflow 默认 EMA、batch 4、16 步、seed 0、CFG 1。问题与答案独立编码，从目标槽 0 解码，保留 checkpoint 自身的文本画布和答案窗口。
+- 默认 `ema_fast`、batch 4、16 步、seed 0。`language_protocol=pre` 用原联合 QA、
+  question-only 前缀、time-swap CFG 3，从 prefix 偏移读出；未记录协议的旧 action
+  checkpoint 仍用 `separate_v1`、CFG 1、目标槽 0，保留其画布及窗口，不套用新协议。
+- 完整对齐说明见 `training_submit/5090/optimization/LANGUAGE_ALIGNMENT.md`；
+  复现历史结果必须显式指定当时的权重版本，不能拿新默认值直接比较。
 - 评分检查全题覆盖、重复 ID、模型/协议和 probe 哈希。更改图片路径会改变 probe 哈希，旧 JFS 答案仍用原 probe 评分，不能混用新 bucket 收据。
 
 `--dry-run` 只打印配置和命令，不检查实际输入、创建输出或占 GPU。实际运行会拒绝未发布完成的 bucket 输入。
+
+同一训练的多个**已保存完成**的 checkpoint 可串行评测，编码器和文本 head 只加载一次：
+
+```bash
+CUDA_VISIBLE_DEVICES=<空闲单卡> python -m evaluation.vqa.checkpoints \
+  --checkpoints /models/checkpoint_005000.pt /models/checkpoint_010000.pt \
+  --result-root /results/new_checkpoint_trend --weights ema_fast --batch 32
+```
+
+保留逐题答案、连续状态是否有限、原始 token、EOS/PAD 概率及空答案原因；不删除空答案。`head_controls.json` 将真实答案编码后再解码，仅检查文本 head 是否兼容，**不是模型问答成绩**。单 checkpoint 原入口也支持 `--diagnostics-out /results/new_diagnostics.json`。对比权重时明确区分 `model`、`ema`、`ema_fast`；训练中的 validation loss 不等于 EMA 问答准确率。
 
 ## 3. 输出
 
@@ -76,6 +90,8 @@ python -m evaluation.vqa.run \
 `accuracy × 100` 为百分数；过滤后的准确率和将过滤题计错的 `full_set_accuracy` 分开报告。MME 分数不与准确率直接平均。正式汇报前仍须检查评测图像与训练来源的重叠、近重复。
 
 ## 4. 已有真实结果
+
+2026-11-08，本地 V0 训练的 5 个 checkpoint 均已统一 `model` 和慢 `ema` 完成单卡 n1000 评测，另补测 25k 快 EMA。成绩变化、EOS 监督、尾部干扰和文本 head 对照见 [本地 checkpoint 报告](../LOCAL_VQAV2_CHECKPOINTS_20261108.md)；真实答案/长度仅用于诊断，不计为正式问答成绩。
 
 2026-11-04，同一固定 VQAv2 n1000：
 

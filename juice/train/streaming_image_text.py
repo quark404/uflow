@@ -6,9 +6,6 @@ from itertools import accumulate
 import json
 import random
 
-import numpy as np
-from PIL import Image
-import torch
 from torch.utils.data import IterableDataset, get_worker_info
 
 from juice.data.adapters.lmdb_vqa import episode_records
@@ -52,12 +49,12 @@ def shuffled_records(records, capacity, rng):
 
 
 def image_text_task(record, image_size, reader, task):
+    from juice.representations import load_image
+
     if task == "vqa_answer":
         return read_vqa_task(record, image_size, reader)
     with reader.read(record.image) as image:
-        pixels = torch.from_numpy(np.array(
-            image.convert("RGB").resize((image_size, image_size), Image.Resampling.BICUBIC),
-            copy=True)).permute(2, 0, 1)[None]
+        pixels = load_image(image, image_size)[None]
     target = {"language_plan": record.caption}
     if task != "caption_i2t":
         target["future_vision"] = pixels
@@ -110,8 +107,6 @@ class StreamingImageText(IterableDataset):
             catalog = load_catalog(cfg.dataset_info_path)
             result = {}
             for name in cfg.train_datasets:
-                if name not in catalog:
-                    raise ValueError(f"unknown dataset {name!r}")
                 result[name] = collection_members(catalog[name])
             return result
 

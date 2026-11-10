@@ -13,21 +13,17 @@ class ActionSchema:
         if (not isinstance(fields, list) or not fields or any(not isinstance(f, str) or not f.strip() for f in fields)
                 or len(set(fields)) != len(fields)):
             raise ValueError("action_fields must contain unique nonempty scalar field names")
-        if not isinstance(layouts, dict) or not layouts:
-            raise ValueError("action_layouts must be a nonempty mapping")
-        for name, names in layouts.items():
-            if (not isinstance(name, str) or not name.strip() or not isinstance(names, list) or not names
-                    or any(not isinstance(f, str) for f in names) or len(set(names)) != len(names)
-                    or set(names) - set(fields)):
-                raise ValueError(f"invalid action layout {name!r}")
+        if (not isinstance(layouts, dict) or not layouts
+                or any(not isinstance(name, str) or not name.strip() or not isinstance(names, list) or not names
+                       or any(not isinstance(field, str) for field in names) or len(set(names)) != len(names)
+                       or set(names) - set(fields) for name, names in layouts.items())):
+            raise ValueError("action_layouts must map nonempty names to unique registered scalar fields")
         self.fields = list(fields)
         self.layouts = {k: list(v) for k, v in layouts.items()}
         self.names = sorted(layouts)  # IDs are stable across YAML mapping order.
         self.indices = {k: [self.fields.index(f) for f in layouts[k]] for k in self.names}
 
     def layout_id(self, name):
-        if name not in self.layouts:
-            raise ValueError(f"unregistered action_layout {name!r}")
         return self.names.index(name)
 
     def pack(self, action, layout, horizon, dim_mask=None, time_mask=None):
@@ -53,10 +49,9 @@ class ActionSchema:
             if tuple(tm.shape) != (horizon,) or not bool(((tm == 0) | (tm == 1)).all()):
                 raise ValueError("action_mask must be binary [H]")
             valid &= tm.bool()[:, None]
-        if not bool(valid.any()):
-            raise ValueError("action layout has no valid elements")
-        if not bool(torch.isfinite(x[valid]).all()) or bool((x[valid].abs() > 1.00001).any()):
-            raise ValueError("valid native actions must be finite and normalized to [-1,1]")
+        if (not bool(valid.any()) or not bool(torch.isfinite(x[valid]).all())
+                or bool((x[valid].abs() > 1.00001).any())):
+            raise ValueError("native actions need valid elements that are finite and normalized to [-1,1]")
         out = x.new_zeros(horizon, len(self.fields))
         mask = torch.zeros_like(out, dtype=torch.bool)
         out[:, indices] = torch.where(valid, x, torch.zeros_like(x))
@@ -97,23 +92,18 @@ def validate_action_mode(cfg):
 
 def check_action_checkpoint(cfg, architecture):
     """Prevent silent semantic corruption even if tensor shapes are identical."""
-    representation = getattr(cfg, "action_representation", "continuous")
-    if getattr(cfg, "action_normalization", "bounded") != architecture.get("action_normalization", "bounded"):
-        raise ValueError("checkpoint action_normalization mismatch; explicit backbone-only migration is required")
-    if representation != architecture.get("action_representation", "continuous"):
-        raise ValueError("checkpoint action_representation mismatch")
-    if representation == "x_tokenizer" and cfg.action_codec != architecture.get("action_codec"):
-        raise ValueError("checkpoint action_codec mismatch (weights, normalization scale or anchor settings changed)")
-    mode = getattr(cfg, "action_mode", "fixed")
-    previous_mode = architecture.get("action_mode", "fixed")
-    if mode != previous_mode:
-        raise ValueError("checkpoint action_mode mismatch; explicit migration is required")
-    if mode == "heterogeneous":
+    defaults = {"action_normalization": "bounded", "action_representation": "continuous",
+                "action_mode": "fixed", "num_objectives": 12}
+    expected = {key: getattr(cfg, key, default) for key, default in defaults.items()}
+    previous = {key: architecture.get(key, default) for key, default in defaults.items()}
+    if expected["action_representation"] == "x_tokenizer":
+        expected["action_codec"], previous["action_codec"] = cfg.action_codec, architecture.get("action_codec")
+    if expected["action_mode"] == "heterogeneous":
         for key in ("action_dim", "action_fields", "action_layouts"):
-            if getattr(cfg, key) != architecture.get(key):
-                raise ValueError(f"checkpoint {key} mismatch; explicit migration is required")
-    if getattr(cfg, "num_objectives", 12) != architecture.get("num_objectives", 12):
-        raise ValueError("checkpoint num_objectives mismatch; use explicit backbone-only initialization, not resume")
+            expected[key], previous[key] = getattr(cfg, key), architecture.get(key)
+    mismatches = [key for key, value in expected.items() if value != previous[key]]
+    if mismatches:
+        raise ValueError(f"checkpoint {', '.join(mismatches)} mismatch; explicit backbone-only migration is required")
 
 
 class HeterogeneousActionAdapter(ActionAdapter):

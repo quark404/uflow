@@ -57,8 +57,6 @@ def active_target_masks(enc, objective, targets=None):
 
 
 def vla_target_counts(enc, cfg):
-    if "task_ids" not in enc:
-        raise ValueError("window normalization requires explicit task_ids before forward")
     active = active_target_masks(enc, enc["task_ids"])
     counts = [active[modality].sum() for modality in "VLA"]
     if cfg.action_mode == "heterogeneous":
@@ -112,12 +110,18 @@ def prepare_task_sampling(enc, cfg):
 
 
 def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True, profiler=None):
+    if enc.get("image_text", False):
+        from juice.train.pre_vl import image_text_loss
+
+        return image_text_loss(model, enc, cfg)
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     action_kwargs = {}
+    if "state" in enc:
+        action_kwargs.update(state_condition=enc["state"], state_condition_mask=enc["state_mask"])
     if heterogeneous:
         dim_mask = enc["action_dim_mask"]
-        action_kwargs = {"action_dim_mask": dim_mask, "action_layout_ids": enc["action_layout_ids"]}
+        action_kwargs.update(action_dim_mask=dim_mask, action_layout_ids=enc["action_layout_ids"])
         states["A"] = torch.where(dim_mask, states["A"], torch.zeros_like(states["A"]))
     if "action_codec_mask" in enc:
         action_kwargs.update(action_codec_mask=enc["action_codec_mask"], action_codec_ids=enc["action_codec_ids"])
@@ -125,7 +129,7 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     tasks = list(cfg.vla_tasks)
     sampling = None
     if getattr(cfg, "mixed_prepare_tasks", False) and loss_normalization is not None:
-        if not getattr(cfg, "mixed_training", False) or loss_normalization is None or "task_sampling" not in enc:
+        if not getattr(cfg, "mixed_training", False) or "task_sampling" not in enc:
             raise ValueError("mixed_prepare_tasks requires a prepared mixed window")
         sampling = enc["task_sampling"]
     weights = task_sampling_weights(enc, cfg) if sampling is None else sampling["weights"]
@@ -228,6 +232,8 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     for i, task in enumerate(tasks):
         metrics[f"rows_{task}"] = (choices == i).sum().detach()
     metrics["loss"] = (scales * reported).sum()
+    metrics["diag_sum_loss_txt_qa_tail"] = local_sums.new_zeros(())
+    metrics["diag_count_loss_txt_qa_tail"] = local_sums.new_zeros(())
     return loss, metrics
 
 
@@ -239,6 +245,11 @@ def summarize_vla_metrics(values, cfg):
             label = name.removeprefix("diag_sum_")
             denominator = values[f"diag_count_{label}"]
             result[label] = numerator / denominator if denominator else 0.
+    tail = getattr(cfg, "qa_window_tail_weight", 0.) * result.get("loss_txt_qa_tail", 0.)
+    if "loss_target_L" in result:
+        result["loss_target_L"] += tail
+    if "loss_task_vqa_answer_L" in result:
+        result["loss_task_vqa_answer_L"] += tail
     scales = {"V": cfg.lambda_img, "L": cfg.lambda_txt, "A": cfg.lambda_action}
     for task_name in cfg.vla_tasks:
         labels = {modality: f"loss_task_{task_name}_{modality}" for modality in "VLA"}

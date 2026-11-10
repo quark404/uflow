@@ -14,7 +14,8 @@ import torch.distributed as dist
 from torch.utils.data import DataLoader, Dataset, Subset
 
 from juice.data.lmdb_reader import ImageReader
-from juice.train.trajectory_data import collate_tasks, encode_trajectory_batch
+from juice.train.trajectory_data import collate_tasks
+from juice.train.pre_vl import prepare_batch, encode_batch
 from juice.train.vla import summarize_vla_metrics, vla_flow_loss
 
 
@@ -163,6 +164,7 @@ def validation_metric_keys(cfg):
                *(f"loss_task_{task}_{modality}" for task in cfg.vla_tasks))]
     if cfg.action_mode == "padded":
         labels.extend(("loss_A_native", "loss_A_padding"))
+    labels.append("loss_txt_qa_tail")
     return tuple(sorted(["examples", *(f"rows_{task}" for task in cfg.vla_tasks),
                          *(f"diag_{kind}_{label}" for label in labels for kind in ("sum", "count"))]))
 
@@ -237,7 +239,8 @@ class HeldOutValidation:
                     if iterator is None:
                         iterator = iter(self.loaders[domain])
                     for items in iterator:
-                        encoded = encode_trajectory_batch(items, self.cfg, device, image_encoder, text_encoder)
+                        encoded = encode_batch(prepare_batch(items, self.cfg, text_encoder.tokenizer),
+                                               device, image_encoder, text_encoder)
                         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
                             _, metrics = vla_flow_loss(model, encoded, self.cfg, reduce_metrics=False)
                         metrics["examples"] = totals.new_tensor(len(items))

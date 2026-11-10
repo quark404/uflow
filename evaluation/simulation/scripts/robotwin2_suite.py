@@ -1,0 +1,209 @@
+"""Run the HWM RoboTwin client against a separately deployed JUICE policy."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from evaluation.outputs import writable_output_path
+
+
+DONE = re.compile(
+    r"^\[EPISODE_DONE\] episode=(\d+)/(\d+) seed=(\d+) "
+    r"source=(\w+) cache_index=(\d+) attempt=(\d+)/(\d+) success=([01])$"
+)
+STEP = re.compile(r"^step: (\d+) / \d+$")
+HERE = Path(__file__).resolve().parent
+HWM_CLIENT = Path("examples/simBenchmarks/Robotwin/eval_horizon/common")
+
+
+def build_plan(cache, tasks, modes, episodes, offset):
+    available = {mode: {key.split("/", 1)[1] for key in cache["tasks"] if key.startswith(f"{mode}/")}
+                 for mode in modes}
+    selected = sorted(available[modes[0]]) if tasks == ["all"] else tasks
+    valid = (selected and len(selected) == len(set(selected)) and episodes > 0 and offset >= 0
+             and all(set(selected) <= available[mode] for mode in modes)
+             and (tasks != ["all"] or all(available[mode] == set(selected) for mode in modes)))
+    if not valid:
+        raise ValueError("select distinct cached tasks, positive episodes and a nonnegative seed offset")
+    plan = []
+    for mode in modes:
+        for task in selected:
+            seeds = cache["tasks"][f"{mode}/{task}"]
+            if isinstance(seeds, dict):
+                seeds = seeds["seeds"]
+            seeds = seeds[offset:offset + episodes]
+            if (len(seeds) != episodes or len(set(seeds)) != episodes
+                    or any(type(seed) is not int or seed < 0 for seed in seeds)):
+                raise ValueError(f"{mode}/{task}: insufficient or invalid fixed evaluation seeds")
+            plan.append({"mode": mode, "task": task, "seeds": seeds})
+    return plan
+
+
+def parse_episodes(text, job, offset):
+    rows, steps = [], None
+    if any(marker in text for marker in ("[SEED_FALLBACK]", "[CACHED_SEED_SKIP]", "[EPISODE_SKIP]")):
+        raise ValueError("RoboTwin skipped/replaced a planned seed; this run is not comparable")
+    for line in text.splitlines():
+        if line.startswith("[EPISODE_START]"):
+            steps = None
+        step = STEP.fullmatch(line)
+        if step:
+            steps = int(step[1])
+        done = DONE.fullmatch(line)
+        if done:
+            episode, count, seed, source, cache_index, attempt, max_attempts, success = done.groups()
+            index = len(rows)
+            if (int(episode) != index + 1 or int(count) != len(job["seeds"]) or source != "cached"
+                    or index >= len(job["seeds"]) or int(seed) != job["seeds"][index]
+                    or int(cache_index) != offset + index or steps is None):
+                raise ValueError("RoboTwin episode receipts do not match the fixed seed plan")
+            rows.append({"category": "simulation", "benchmark": "robotwin",
+                         "mode": job["mode"], "task": job["task"], "episode": index,
+                         "seed": int(seed), "success": success == "1", "steps": steps,
+                         "attempt": int(attempt), "max_attempts": int(max_attempts)})
+    if len(rows) != len(job["seeds"]):
+        raise ValueError("missing RoboTwin episode receipts; do not score a partial run")
+    return rows
+
+
+def summarize(rows, plan):
+    def counts(items):
+        successes = sum(row["success"] for row in items)
+        return {"episodes": len(items), "successes": successes, "success_rate": successes / len(items)}
+
+    modes = {}
+    for mode in sorted({job["mode"] for job in plan}):
+        tasks = {job["task"]: counts([row for row in rows
+                                     if row["mode"] == mode and row["task"] == job["task"]])
+                 for job in plan if job["mode"] == mode}
+        modes[mode] = {**counts([row for row in rows if row["mode"] == mode]), "tasks": tasks,
+                       "task_macro_success_rate": sum(item["success_rate"] for item in tasks.values()) / len(tasks)}
+    return {"category": "simulation", "benchmark": "robotwin", "modes": modes,
+            "overall": counts(rows)}
+
+
+def write_json(path, payload):
+    with path.open("x", encoding="utf-8") as output:
+        json.dump(payload, output, ensure_ascii=False, indent=2, allow_nan=False)
+
+
+def run_benchmark(args, plan, seed_cache, driver):
+    from evaluation.simulation.benchmark.robotwin2 import ModelClient
+
+    runtime = Path(args.runtime).resolve()
+    runtime_driver = runtime / "script/eval_policy.py"
+    required = [runtime_driver, runtime / "assets/objects/objaverse/list.json", driver]
+    required += [runtime / f"task_config/{mode}.yml" for mode in args.modes]
+    if not all(path.is_file() for path in required):
+        raise FileNotFoundError("use the HWM starvla-robotwin:20260806 runtime with installed assets")
+    result_root = writable_output_path(args.result_root)
+    result_root.mkdir(parents=True, exist_ok=False)
+    manifest = {**vars(args), "status": "running", "plan": plan,
+                "seed_cache_sha256": hashlib.sha256(seed_cache.read_bytes()).hexdigest(),
+                "driver_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
+                "runtime_driver_sha256": hashlib.sha256(runtime_driver.read_bytes()).hexdigest(),
+                "task_config_sha256": {
+                    mode: hashlib.sha256((runtime / f"task_config/{mode}.yml").read_bytes()).hexdigest()
+                    for mode in args.modes},
+                "client_image_id": os.environ.get("ROBOTWIN_CLIENT_IMAGE_ID")}
+    write_json(result_root / "manifest.json", manifest)
+    rows = []
+    started = time.monotonic()
+    try:
+        client = ModelClient(args.host, args.port, unnorm_key="robotwin2_0",
+                             execute_horizon=args.execute_horizon)
+        try:
+            write_json(result_root / "policy_metadata.json", client.client.metadata)
+            if client.client.metadata.get("proprio_enabled"):
+                raise ValueError("this benchmark is head-camera-only and does not provide proprio/state")
+        finally:
+            client.close()
+        if not args.skip_render_check:
+            import sapien
+
+            renderer = sapien.SapienRenderer()
+            del renderer
+        for number, job in enumerate(plan, 1):
+            job_root = result_root / job["mode"] / job["task"]
+            job_root.mkdir(parents=True)
+            command = [sys.executable, "-u", "-B", "-m", "evaluation.simulation.scripts.run_robotwin",
+                       "--runtime", str(runtime), "--driver", str(driver),
+                       "--result-root", str(job_root / "native"), "--",
+                       "--config", str(HERE.parent / "configs/robotwin2.yaml"),
+                       "--policy_ckpt_path", "served-remotely", "--overrides",
+                       "--task_name", job["task"], "--task_config", job["mode"],
+                       "--ckpt_setting", "juice", "--seed", str(args.seed),
+                       "--policy_name", "uflow", "--host", args.host, "--port", str(args.port),
+                       "--execute_horizon", str(args.execute_horizon)]
+            environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
+                           "ROBOTWIN_TEST_NUM": str(args.episodes),
+                           "ROBOTWIN_DISABLE_EVAL_VIDEO": "0" if args.save_video else "1",
+                           "ROBOTWIN_EXPERT_CHECK": "1", "ROBOTWIN_SKIP_SAPIEN_TEST": "1",
+                           "ROBOTWIN_SEED_CACHE_PATH": str(seed_cache),
+                           "ROBOTWIN_SEED_CACHE_KEY": f"{job['mode']}/{job['task']}",
+                           "ROBOTWIN_SEED_CACHE_OFFSET": str(args.seed_offset),
+                           "ROBOTWIN_SEED_CACHE_COUNT": str(args.episodes)}
+            print(f"[{number}/{len(plan)}] {job['mode']}/{job['task']} → {job_root}", flush=True)
+            job_start = time.monotonic()
+            with (job_root / "client.log").open("x", encoding="utf-8") as output:
+                subprocess.run(command, env=environment, stdout=output, stderr=subprocess.STDOUT,
+                               timeout=args.task_timeout, check=True)
+            episode_rows = parse_episodes((job_root / "client.log").read_text(), job, args.seed_offset)
+            with (job_root / "episodes.jsonl").open("x", encoding="utf-8") as output:
+                for row in episode_rows:
+                    output.write(json.dumps(row) + "\n")
+            rows.extend(episode_rows)
+            write_json(job_root / "summary.json", {"elapsed_seconds": time.monotonic() - job_start,
+                                                  **summarize(episode_rows, [job])})
+        report = summarize(rows, plan)
+        report["elapsed_seconds"] = time.monotonic() - started
+        write_json(result_root / "metrics.json", report)
+        write_json(result_root / "status.json", {"status": "complete", "episodes": len(rows)})
+        print(json.dumps(report, indent=2))
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        write_json(result_root / "status.json", {"status": "failed", "error": str(error),
+                                                "completed_episodes": len(rows)})
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hwm-root", required=True, help="read-only HWM checkout; no installation into JUICE")
+    parser.add_argument("--runtime", default="/opt/RoboTwin")
+    parser.add_argument("--result-root", required=True)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=5694)
+    parser.add_argument("--tasks", nargs="+", default=["all"])
+    parser.add_argument("--modes", nargs="+", choices=("demo_clean", "demo_randomized"),
+                        default=["demo_clean", "demo_randomized"])
+    parser.add_argument("--episodes", type=int, default=100, help="episodes per task per mode")
+    parser.add_argument("--seed-offset", type=int, default=0, help="fixed HWM seed-cache slice")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--execute-horizon", type=int, default=16)
+    parser.add_argument("--task-timeout", type=int, default=14400, help="seconds per task/mode subprocess")
+    parser.add_argument("--save-video", action="store_true")
+    parser.add_argument("--skip-render-check", action="store_true", help="only after separately proving rendering")
+    parser.add_argument("--dry-run", action="store_true", help="no service connection, GPU or output writes")
+    args = parser.parse_args()
+    if (len(set(args.modes)) != len(args.modes) or args.execute_horizon <= 0
+            or args.task_timeout <= 0 or not 0 < args.port < 65536):
+        parser.error("use distinct modes, a positive horizon/timeout and a valid server port")
+    common = Path(args.hwm_root).resolve() / HWM_CLIENT
+    seed_cache = common / "valid_seed_cache.json"
+    plan = build_plan(json.loads(seed_cache.read_text()), args.tasks, args.modes, args.episodes, args.seed_offset)
+    if args.dry_run:
+        print(json.dumps({"simulation_started": False, "result_root": args.result_root,
+                          "server": f"{args.host}:{args.port}", "tasks_per_mode": len(plan) // len(args.modes),
+                          "planned_episodes": len(plan) * args.episodes, "plan": plan}, indent=2))
+        return
+    run_benchmark(args, plan, seed_cache, common / "eval_policy_cached.py")
+
+
+if __name__ == "__main__":
+    main()

@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from juice.data.trajectories.piper_eef import rigid_transform
+from juice.data.trajectories.hwm import HWMTrajectoryAdapter
+from juice.data.trajectories.schema import register_adapter
 
 
 @lru_cache(maxsize=49)
@@ -31,6 +33,22 @@ class ConvertedState:
     valid: np.ndarray
     tcp_slots: tuple[int, ...]
     auxiliary: dict[str, np.ndarray]
+    has_joint_coordinates: bool = False
+
+    def representation(self, name):
+        if name == "joint":
+            if not self.has_joint_coordinates:
+                raise ValueError("This source has no converted joint coordinates; inverse FK is not inferred")
+            return self.robot_state[..., 0].copy(), self.valid[..., 0].copy()
+        if name == "eef7":
+            return self.tcp("rotvec")
+        if name == "eef8":
+            values, mask = self.tcp("qwxyz")
+            order = np.arange(values.shape[1]).reshape(-1, 8)[:, [1, 2, 3, 4, 5, 6, 7, 0]].reshape(-1)
+            return values[:, order], mask[:, order]
+        if name == "hwm_tcp8":
+            return self.tcp("qwxyz")
+        raise ValueError("Representation must be joint, eef7, eef8 or hwm_tcp8")
 
     def tcp(self, representation="qwxyz"):
         from scipy.spatial.transform import Rotation
@@ -40,7 +58,8 @@ class ConvertedState:
         if not self.tcp_slots:
             raise ValueError("This source has no robot TCP/gripper slots")
         if representation == "qwxyz":
-            return values.reshape(len(values), -1), mask.reshape(len(values), -1)
+            flat_shape = (len(values), len(self.tcp_slots) * 8)
+            return values.reshape(flat_shape), mask.reshape(flat_shape)
         if representation != "rotvec":
             raise ValueError("TCP representation must be qwxyz or rotvec")
         output = np.zeros((*values.shape[:2], 7), dtype=np.float32)
@@ -49,7 +68,8 @@ class ConvertedState:
             quat = values[rows, 4:8][:, [1, 2, 3, 0]]
             output[rows] = np.concatenate(
                 (values[rows, 1:4], Rotation.from_quat(quat).as_rotvec(), values[rows, :1]), axis=-1)
-        return output.reshape(len(values), -1), np.repeat(rows[..., None], 7, axis=-1).reshape(len(values), -1)
+        flat_shape = (len(values), len(self.tcp_slots) * 7)
+        return output.reshape(flat_shape), np.repeat(rows[..., None], 7, axis=-1).reshape(flat_shape)
 
 
 class HWMJointConverter:
@@ -138,7 +158,7 @@ class HWMJointConverter:
             auxiliary["mobile_state"] = joints[:, 20:].copy()
             auxiliary["mobile_valid"] = valid[:, 20:] & np.isfinite(joints[:, 20:])
         return ConvertedState(output, np.broadcast_to(rows[:, None, None], output.shape).copy(),
-                              tuple(self.tcp_slots), auxiliary)
+                              tuple(self.tcp_slots), auxiliary, has_joint_coordinates=True)
 
 
 def convert_control(source, control, ee_state=None, *, controller_contract):
@@ -232,6 +252,10 @@ def convert_episode_targets(episode, common_from_base, *, controller_contract=No
     rows = episode.action_valid.all(axis=1)
     result.valid &= rows[:, None, None]
     result.robot_state[~result.valid] = 0
+    return _transform_tcp(result, common_from_base)
+
+
+def _transform_tcp(result, common_from_base):
     transform = rigid_transform(common_from_base, (4, 4))
     selected = result.valid.all(axis=-1)
     if selected.any():
@@ -243,6 +267,59 @@ def convert_episode_targets(episode, common_from_base, *, controller_contract=No
         quat = rotation.as_quat()[:, [3, 0, 1, 2]]
         result.robot_state[selected, 4:8] = np.where(quat[:, :1] < 0, -quat, quat)
     return result
+
+
+def convert_observations(source, observations, common_from_base, *, state_contract=None, joint_converter=None):
+    contract = source_contract(source)
+    family = contract["family"]
+    if contract["kind"] == "human_keypoints":
+        raise ValueError("Human observations are excluded from robot action/state conversion")
+    if contract["kind"] == "joint_fk":
+        suffix = ("observation/robot_state/joint_position" if family == "behavior"
+                  else "observation/robot_state/joint_positions")
+        if suffix not in observations:
+            raise ValueError("Native observed joints are required; action targets cannot substitute for state")
+        joints = np.asarray(observations[suffix])
+        extra = ("observation/robot_state/gripper_position" if family == "droid"
+                 else "observation/robot_state/mobile_traj" if family == "behavior" else None)
+        if extra is not None:
+            if extra not in observations:
+                raise ValueError(f"Missing observed state: {extra}")
+            values = np.asarray(observations[extra])
+            joints = np.concatenate((joints, values.reshape(len(joints), -1)), axis=1)
+        converter = joint_converter or HWMJointConverter(source, common_from_base)
+        if converter.source != source or not np.allclose(converter.frame, rigid_transform(common_from_base, (4, 4))):
+            raise ValueError("Observed state converter must match source and frame")
+        return converter.convert(joints, np.isfinite(joints))
+    expected = ("verified_hwm_libero_rotvec_tcp_width008" if family == "libero"
+                else "verified_hwm_robocasa_qwxyz_width008")
+    if state_contract != expected:
+        raise ValueError(f"Observed EEF state requires explicit provenance: {expected}")
+    if any(key not in observations for key in ("observation/ee_state", "observation/gripper_state")):
+        raise ValueError("Observed EEF pose and two finger positions are required; command gripper is not state")
+    from scipy.spatial.transform import Rotation
+
+    pose = np.asarray(observations["observation/ee_state"], dtype=np.float64)
+    fingers = np.asarray(observations["observation/gripper_state"], dtype=np.float64)
+    width = 6 if family == "libero" else 7
+    if pose.ndim != 2 or pose.shape[1] != width or fingers.shape != (len(pose), 2):
+        raise ValueError(f"{source} observed pose/fingers require [T,{width}] and [T,2]")
+    rows = np.isfinite(pose).all(axis=1) & np.isfinite(fingers).all(axis=1)
+    output = np.zeros((len(pose), 1, 8), dtype=np.float32)
+    if rows.any():
+        if family == "libero":
+            rotation = (Rotation.from_rotvec(pose[rows, 3:6])
+                        * Rotation.from_matrix([[0, 1, 0], [-1, 0, 0], [0, 0, 1]]))
+        else:
+            if not np.allclose(np.linalg.norm(pose[rows, 3:7], axis=1), 1, atol=1e-5):
+                raise ValueError("Observed RoboCasa quaternion must be unit qwxyz")
+            rotation = Rotation.from_quat(pose[rows, 3:7][:, [1, 2, 3, 0]])
+        quat = rotation.as_quat()[:, [3, 0, 1, 2]]
+        quat = np.where(quat[:, :1] < 0, -quat, quat)
+        gripper = (fingers[rows, :1] - fingers[rows, 1:2]) / 0.08
+        output[rows, 0] = np.concatenate((gripper, pose[rows, :3], quat), axis=1)
+    result = ConvertedState(output, np.broadcast_to(rows[:, None, None], output.shape).copy(), (0,), {})
+    return _transform_tcp(result, common_from_base)
 
 
 def validate_source_conversion(config, family, source, setting):
@@ -263,6 +340,177 @@ def validate_source_conversion(config, family, source, setting):
         raise ValueError("base frame requires identity common_from_base")
 
 
-def tcp_fields(arms):
+def tcp_fields(arms, representation="hwm_tcp8"):
+    fields = {
+        "hwm_tcp8": ("gripper", "x", "y", "z", "qw", "qx", "qy", "qz"),
+        "eef8": ("x", "y", "z", "qw", "qx", "qy", "qz", "gripper"),
+        "eef7": ("x", "y", "z", "rotvec_x", "rotvec_y", "rotvec_z", "gripper"),
+    }
+    if representation not in fields:
+        raise ValueError("TCP fields require eef7, eef8 or hwm_tcp8")
     return tuple(f"arm_{arm}_{field}" for arm in range(arms)
-                 for field in ("gripper", "x", "y", "z", "qw", "qx", "qy", "qz"))
+                 for field in fields[representation])
+
+
+def target_joint_semantics(source, native_semantics="absolute_observed_joint_target"):
+    if _source_contract(source)["family"] in ("agilex", "interna1"):
+        if native_semantics not in (
+                "absolute_observed_joint_target", "absolute_observed_joint_target_with_master_gripper",
+                "absolute_observed_joint_target_with_optional_master_gripper"):
+            raise ValueError("Unsupported native joint semantics for the optional-master target policy")
+        return "absolute_observed_joint_target_with_optional_master_gripper"
+    return native_semantics
+
+
+def representation_normalization(source, representation, native_semantics, *, observed=False):
+    from juice.data.trajectories.hwm import joint_fields
+
+    contract = source_contract(source)
+    if contract["kind"] != "joint_fk" or len(contract["kinematics"]["arm_link_keys"]) != 2:
+        raise ValueError("Training representations currently require an arm-only dual robot")
+    statistics = np.asarray(contract["joint_min_max"], dtype=np.float64)
+    native_fields, grippers = joint_fields(len(statistics), contract["family"])
+    if len(grippers) != 2 or len(native_fields) != sum(
+            len(links) + 1 for links in contract["kinematics"]["arm_link_keys"]):
+        raise ValueError("Body/auxiliary joints require an explicit separate training schema")
+    if representation == "joint":
+        fields = native_fields
+        scale, shift = statistics.T.tolist()
+    elif representation in ("eef7", "eef8"):
+        fields = tcp_fields(2, representation)
+        width = 7 if representation == "eef7" else 8
+        scale, shift = np.ones(len(fields)), np.zeros(len(fields))
+        if representation == "eef7":
+            scale.reshape(2, width)[:, 3:6] = np.pi
+        scale.reshape(2, width)[:, -1] = statistics[list(grippers), 0]
+        shift.reshape(2, width)[:, -1] = statistics[list(grippers), 1]
+        scale, shift = scale.tolist(), shift.tolist()
+    else:
+        raise ValueError("Representation must be joint, eef7 or eef8")
+    return {"mode": "hwm_affine", "fields": list(fields), "scale": scale, "shift": shift,
+            "semantics": ("actual_observed_state_at_t_not_master_or_command" if observed else
+                          f"hwm_joint_target:{representation}:{target_joint_semantics(source, native_semantics)}"),
+            "provenance": {"method": "hwm_joint_or_tcp_gripper_affine_rotvec_pi_v1",
+                           "source": source, "representation": representation,
+                           "observed": observed, "hwm_config": contract["config"],
+                           "contract_sha256": hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest(),
+                           "xyz": "meters_unscaled", "rotation": "rotvec_div_pi_or_unit_qwxyz",
+                           "clipping": False}}
+
+
+def training_representation_source(source, action, state=None, *, calibration_provenance):
+    from copy import deepcopy
+    from juice.data.trajectories.normalization import resolve_normalization
+
+    source = deepcopy(source)
+    if source.get("adapter") != "hwm_lmdb" or source.get("action_conversion") is not None:
+        raise ValueError("Select representations on an unconverted native HWM source")
+    native = resolve_normalization(source["normalization"])
+    if native["mode"] != "hwm_affine":
+        raise ValueError("Native source must declare its HWM action semantics")
+    source["adapter"] = "hwm_representation_lmdb"
+    source["representations"] = {
+        "action": action, "state": state or "joint", "frame": "base",
+        "common_from_base": np.eye(4).tolist(),
+        "calibration_provenance": calibration_provenance}
+    source["normalization"] = representation_normalization(source["name"], action, native["semantics"])
+    if state is not None:
+        source["state_normalization"] = representation_normalization(
+            source["name"], state, native["semantics"], observed=True)
+    else:
+        source.pop("state_normalization", None)
+    return source
+
+
+class HWMRepresentationAdapter(HWMTrajectoryAdapter):
+    def configure(self, source):
+        from copy import deepcopy
+
+        source = deepcopy(source)
+        self.representation_config = source.pop("representations", None)
+        config = self.representation_config
+        required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
+        if (not isinstance(config, dict) or set(config) != required
+                or any(config[key] not in ("joint", "eef7", "eef8") for key in ("action", "state"))
+                or source.get("action_conversion") is not None):
+            raise ValueError("Representations require explicit joint/eef7/eef8 action/state and no prior conversion")
+        validate_source_conversion(
+            {key: config[key] for key in required - {"action", "state"}} | {"type": "hwm_source_tcp_v1"},
+            source["options"]["family"], source["name"], source["options"].get("setting_type"))
+        super().configure(source)
+        self.representation_fk = HWMJointConverter(source["name"], config["common_from_base"])
+        if len(self.representation_fk.tcp_slots) != len(self.representation_fk.links):
+            raise ValueError("This representation loader requires arm-only joints; body sources need their own schema")
+
+    def _represent_joints(self, values, valid, representation):
+        if representation == "joint":
+            if values.ndim != 2 or values.shape[1] != self.representation_fk.width or valid.shape != values.shape:
+                raise ValueError("Native joint layout disagrees with the pinned robot")
+            rows = (valid & np.isfinite(values)).all(axis=1)
+            mask = np.broadcast_to(rows[:, None], values.shape).copy()
+            return np.where(mask, values, 0).astype(np.float32), mask
+        return self.representation_fk.convert(values, valid).representation(representation)
+
+    def _convert_action(self, episode):
+        fields, semantics = episode.action_fields, episode.action_semantics
+        native_units = episode.metadata["action_units"]
+        config = self.representation_config
+        episode.action_targets, episode.action_valid = self._represent_joints(
+            episode.action_targets, episode.action_valid, config["action"])
+        arms = len(self.representation_fk.tcp_slots)
+        if config["action"] != "joint":
+            episode.action_fields = tcp_fields(arms, config["action"])
+            width = 7 if config["action"] == "eef7" else 8
+            episode.metadata.update(
+                gripper_indices=list(range(width - 1, arms * width, width)),
+                action_units=(["meter"] * 3 + (["rotation_vector_radian"] * 3 if width == 7 else ["unit_quaternion"] * 4)
+                              + ["native_gripper_coordinate"]) * arms)
+        target_semantics = target_joint_semantics(self.config["name"], semantics)
+        episode.action_semantics = f"hwm_joint_target:{config['action']}:{target_semantics}"
+        episode.metadata.update(
+            representations=dict(config), native_action_semantics=semantics,
+            state_fields=list(fields if config["state"] == "joint" else tcp_fields(arms, config["state"])),
+            state_units=(list(native_units) if config["state"] == "joint" else
+                         (["meter"] * 3 + (["rotation_vector_radian"] * 3 if config["state"] == "eef7"
+                                          else ["unit_quaternion"] * 4) + ["native_gripper_coordinate"]) * arms),
+            state_semantics="actual_observed_state_at_t_not_master_or_command",
+            coordinate_frame=config["frame"], raw_action_width=len(episode.action_fields),
+            urdf_sha256=self.representation_fk.contract["kinematics"]["urdf_sha256"])
+        return episode
+
+    def read_episode(self, reference):
+        episode = self._convert_action(super().read_episode(reference))
+        observed = episode.observations["observation/robot_state/joint_positions"]
+        episode.observations["robot/state"], episode.observations["robot/state_valid"] = self._represent_joints(
+            observed, np.isfinite(observed), self.representation_config["state"])
+        episode.validate()
+        return episode
+
+    def read_window(self, reference, action_steps, *, anchor=None):
+        from juice.data.trajectories.schema import EpisodeWindow
+
+        if self.family in ("agilex", "robotwin"):
+            return self._convert_action(super().read_window(reference, action_steps, anchor=anchor))
+        return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
+
+    def read_state(self, reference, anchor):
+        if type(anchor) is not int or not 0 <= anchor < reference.length:
+            raise ValueError("State must be read at a valid current-frame anchor")
+        metadata = self.read_metadata(reference)["metadata"]
+        shard_size = metadata["num_steps_per_shard"]
+        stride = shard_size or reference.length
+        prefix = f"{reference.uuid}/" + (f"{anchor // stride}/" if shard_size else "")
+        suffix = "observation/robot_state/joint_positions"
+        observed = self.store.get(Path(reference.path) / "meta", prefix + suffix, array=True)
+        if observed.ndim != 2 or len(observed) != min(stride, reference.length - anchor // stride * stride):
+            raise ValueError("Observed state shard length disagrees with index")
+        observed = observed[anchor % stride:anchor % stride + 1]
+        values, valid = self._represent_joints(observed, np.isfinite(observed), self.representation_config["state"])
+        return values[0], valid[0]
+
+    def close(self):
+        super().close()
+        self.representation_fk = None
+
+
+register_adapter("hwm_representation_lmdb", HWMRepresentationAdapter)

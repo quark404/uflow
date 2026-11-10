@@ -160,7 +160,8 @@ class MixedTrainingTest(MixedDataTestCase):
             self.assertTrue(cfg.mixed_training)
             self.assertEqual(cfg.action_dim, 32)
             self.assertEqual((cfg.t_shift, cfg.text_t_mu, cfg.action_t_shift), (8.485, -1.5, 1.))
-            self.assertEqual((cfg.qa_window_tail_weight, cfg.token_t_span_prob, cfg.token_t_indep_prob), (0., 0., 0.))
+            self.assertEqual(cfg.language_protocol, "pre")
+            self.assertEqual((cfg.qa_window_tail_weight, cfg.token_t_span_prob, cfg.token_t_indep_prob), (.1, .15, .1))
             world = 32 if name == "h20_32gpu" else 1
             self.assertEqual(cfg.batch_size, cfg.micro_batch_size * cfg.grad_accum_steps * world)
             self.assertEqual(cfg.save_keep, 1)

@@ -3,6 +3,7 @@
 import argparse
 import importlib.metadata
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -36,8 +37,11 @@ def load_config(path=DEFAULT_CONFIG):
         raise ValueError("checkpoint must be a path string or null")
     if not isinstance(config["device"], str) or not config["device"]:
         raise ValueError("device must be an explicit device string")
-    if config["weights"] not in ("model", "ema", "ema_fast") or config["cfg_scale"] != 1:
-        raise ValueError("select checkpoint weights and cfg_scale=1; current mixed VQA has no trained CFG branch")
+    if config["weights"] not in ("model", "ema", "ema_fast") or (
+            config["cfg_scale"] is not None and
+            (not isinstance(config["cfg_scale"], (int, float)) or not math.isfinite(config["cfg_scale"])
+             or config["cfg_scale"] <= 0)):
+        raise ValueError("select checkpoint weights and a positive cfg_scale or null for checkpoint defaults")
     if type(config["seed"]) is not int or config["seed"] < 0:
         raise ValueError("seed must be a nonnegative integer")
     writable_output_path(config["output_root"])
@@ -119,7 +123,9 @@ def commands(config, phase, names, *, probe_root=None, image_root=None):
                            "--out", str(root / "answers" / name / f"shard{shard}.json"),
                            "--weights", config["weights"], "--device", config["device"],
                            "--batch", str(config["batch"]), "--steps", str(config["steps"]),
-                           "--seed", str(config["seed"]), "--cfg-scale", str(config["cfg_scale"])]
+                           "--seed", str(config["seed"])]
+                if config["cfg_scale"] is not None:
+                    command += ["--cfg-scale", str(config["cfg_scale"])]
                 if image_root is not None:
                     command += ["--image-root", str(image_root)]
                 jobs.append(command)

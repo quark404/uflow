@@ -134,6 +134,9 @@ def joint_flow_loss(
     qa_window_row: torch.Tensor | None = None,
     img_known: torch.Tensor | None = None,
     img_x0_in: torch.Tensor | None = None,
+    *,
+    model_kwargs: dict | None = None,
+    diagnostics: bool = False,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     """Loss of one micro-batch.
 
@@ -199,13 +202,15 @@ def joint_flow_loss(
     txt_key_mask = torch.where((regime == T2I).view(-1, 1), text.valid, torch.ones_like(text.valid))
     if qa_post is not None:
         txt_key_mask = txt_key_mask & ~qa_post
-    img_pred, txt_pred = model(img_xt, t_img_tok, txt_zt, t_txt_tok, txt_key_mask=txt_key_mask)
+    img_pred, txt_pred = model(img_xt, t_img_tok, txt_zt, t_txt_tok, txt_key_mask=txt_key_mask,
+                               **(model_kwargs or {}))
 
     # Image: x0 prediction, velocity-space MSE over noised tokens of image-target rows.
     img_v = (img_pred - img_xt) / (1.0 - tb_i).clamp_min(T_EPS)
     img_v_tgt = (img_latents - img_xt) / (1.0 - tb_i).clamp_min(T_EPS)
     img_tok_active = (t_img_tok < 1.0 - 1e-6).float() * img_target.view(-1, 1)
-    loss_img = ((img_v - img_v_tgt).pow(2).mean(dim=-1) * img_tok_active).sum() / img_tok_active.sum().clamp_min(1.0)
+    img_l2 = (img_v - img_v_tgt).pow(2).mean(dim=-1)
+    loss_img = (img_l2 * img_tok_active).sum() / img_tok_active.sum().clamp_min(1.0)
 
     # Text: the same on noised content + EOS slots of text-target rows.
     v_pred = (txt_pred - txt_zt) / (1.0 - tb_t).clamp_min(T_EPS)
@@ -216,6 +221,7 @@ def joint_flow_loss(
     loss_txt_flow = (l2 * txt_mask).sum() / txt_mask.sum().clamp_min(1.0)
     loss_txt = loss_txt_flow
     loss_tail = torch.zeros((), device=device)
+    tail_mask = torch.zeros_like(txt_mask)
     if cfg.qa_window_tail_weight > 0.0 and qa_post is not None:
         # PAD slots inside the generated window learn the question-only PAD state.
         in_window = qa_row[:, None] & (idx >= spans[:, None]) & ~qa_post
@@ -240,4 +246,32 @@ def joint_flow_loss(
         "img_known_rows": (img_known_tok.any(dim=1).sum() if img_known_tok is not None
                            else torch.zeros((), device=device)).detach(),
     }
+    if diagnostics:
+        from juice.train.vla import CAPTION_TASKS, TASKS
+
+        objectives = torch.tensor([list(TASKS).index(task) for task in CAPTION_TASKS], device=device)[regime]
+        objectives = torch.where(spans >= 1, list(TASKS).index("vqa_answer"), objectives)
+        masks = (img_tok_active, txt_mask, torch.zeros(b, 1, device=device))
+        errors = (img_l2, l2, torch.zeros(b, 1, device=device))
+        times = (t_img_tok, t_txt_tok, torch.ones(b, 1, device=device))
+        for modality, error, mask, token_times in zip("VLA", errors, masks, times):
+            sums, counts = (error * mask).sum(-1), mask.sum(-1)
+            metrics[f"active_{modality}"] = counts.sum().detach()
+            pairs = {f"loss_target_{modality}": (sums.sum(), counts.sum()),
+                     f"time_{modality}": ((token_times * mask).sum(), counts.sum())}
+            for task in cfg.vla_tasks:
+                selected = objectives == list(TASKS).index(task)
+                pairs[f"loss_task_{task}_{modality}"] = (
+                    (sums * selected).sum(), (counts * selected).sum())
+            for label, (numerator, denominator) in pairs.items():
+                metrics[f"diag_sum_{label}"] = numerator.detach()
+                metrics[f"diag_count_{label}"] = denominator.detach()
+        metrics["diag_sum_loss_txt_qa_tail"] = (l2 * tail_mask).sum().detach()
+        metrics["diag_count_loss_txt_qa_tail"] = tail_mask.sum().detach()
+        if cfg.action_mode == "padded":
+            for label in ("loss_A_native", "loss_A_padding"):
+                metrics[f"diag_sum_{label}"] = loss_tail.new_zeros(())
+                metrics[f"diag_count_{label}"] = loss_tail.new_zeros(())
+        for task in cfg.vla_tasks:
+            metrics[f"rows_{task}"] = (objectives == list(TASKS).index(task)).sum().detach()
     return loss, metrics

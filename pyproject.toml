@@ -33,6 +33,7 @@ include = ["juice*", "evaluation*", "scripts", "scripts.eval*"]
 
 [tool.setuptools.package-data]
 "juice.data.trajectories" = ["hwm_contracts.json"]
-"evaluation.simulation" = ["*.yaml"]
+"evaluation.simulation" = ["configs/*.yaml"]
+"evaluation.simulation.scripts" = ["*.sh"]
 "evaluation.vqa" = ["*.yaml"]
 "evaluation.vqa.run" = ["*.yaml"]

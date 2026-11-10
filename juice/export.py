@@ -50,11 +50,6 @@ UNUSED_KEYS = ("txt_embed.weight", "mask_token", "pooled_embed.weight", "txt_dec
                "txt_decode_proj.bias", "txt_unembed.weight", "txt_unembed.bias")
 
 
-def _require(cfg: dict, key: str, expected) -> None:
-    if cfg.get(key) != expected:
-        raise ValueError(f"checkpoint config {key}={cfg.get(key)!r}; this release supports {expected!r}")
-
-
 def release_config(train_cfg: dict, preset: str) -> dict:
     """Map a training config onto the release config (fails on unsupported variants)."""
     for key, value in {
@@ -63,7 +58,8 @@ def release_config(train_cfg: dict, preset: str) -> dict:
         "pad_tail_mode": "encoder", "compat_checkpoint_arch": False, "attn_isolate_txt": False,
         "t5_name": "google/flan-t5-small", "txt_len": 128, "text_encoder_layer": None,
     }.items():
-        _require(train_cfg, key, value)
+        if train_cfg.get(key) != value:
+            raise ValueError(f"checkpoint config {key}={train_cfg.get(key)!r}; this release supports {value!r}")
     if train_cfg["text_hidden_size"] != train_cfg["hidden_size"]:
         raise ValueError("text_hidden_size must equal hidden_size")
     space = {"rae": "siglip2", "webssl_dino": "webssl_dino"}[train_cfg["image_codec"]]
@@ -109,6 +105,7 @@ def trainer_release_config(train_cfg: dict, architecture: dict, preset: str) -> 
         "architecture": MMRiTConfig(**architecture).to_dict(),
         "image_space": space,
         "text_latent_std": TEXT_LATENT_STD,
+        "language_protocol": train_cfg.get("language_protocol", "separate_v1") if architecture.get("action_dim") else "pre",
         "flow": {key: float(train_cfg[key]) for key in ("t_shift", "text_t_shift", "noise_scale", "text_noise_scale")},
         "defaults": defaults,
     }

@@ -198,6 +198,12 @@ class TrajectoryTaskDataset(Dataset):
                                 if a in selected]
                     rejected = {a for a in affected if rule.name in WORLD_MODEL_TASKS
                                 or not episode.action_valid[a + 1:a + rule.horizon].any()}
+                if sources[episode.ref.source].get("state_normalization") is not None:
+                    state = episode.observations["robot/state"]
+                    state_mask = episode.observations["robot/state_valid"]
+                    if state.ndim != 2 or state.shape[0] != length or state_mask.shape != state.shape:
+                        raise ValueError("Observed states and masks must align with episode frames")
+                    rejected.update(np.flatnonzero(~(state_mask & np.isfinite(state)).all(axis=1)).tolist())
                 groups = segment_anchors(anchors, episode.language_segments, rule.horizon) if rule.name in LANGUAGE_TASKS else [anchors]
                 groups = (part for group in groups for part in exclude_anchors(group, rejected))
                 for group in groups:
@@ -352,6 +358,15 @@ class TrajectoryTaskDataset(Dataset):
         else:
             current_vision = self.vision(reference.episode, reference.anchor)
         condition = {"vision": current_vision}
+        source = self.sources[episode.ref.source]
+        if source.get("state_normalization") is not None:
+            if hasattr(self.episodes, "read_state"):
+                state, state_mask = self.episodes.read_state(reference.episode, reference.anchor)
+            else:
+                observed = self.episodes[reference.episode].observations
+                state = observed["robot/state"][reference.anchor]
+                state_mask = observed["robot/state_valid"][reference.anchor]
+            condition.update(state=torch.from_numpy(state), state_mask=torch.from_numpy(state_mask))
         if rule.name not in NO_INSTRUCTION_TASKS:
             condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
         if reference.action_steps:
@@ -368,6 +383,7 @@ class TrajectoryTaskDataset(Dataset):
                 "condition": condition, "target": target, "action_fields": episode.action_fields,
                 "action_semantics": episode.action_semantics, "temporal_unit": episode.metadata.get("temporal_unit"),
                 "action_metadata": episode.metadata,
+                "state_normalization": source.get("state_normalization"),
                 "goal_kind": episode.metadata.get("goal_kind") if rule.name == "goal_prediction" else None}
 
     def summary(self):

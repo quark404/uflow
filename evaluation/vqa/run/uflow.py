@@ -12,7 +12,8 @@ from PIL import Image
 from evaluation.outputs import new_output, writable_output_path
 
 
-def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0, progress=None):
+def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0,
+                  progress=None, diagnostics=None):
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
     identities = [item["question_id"] for item in items]
@@ -35,7 +36,15 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
                     images.append(source.convert("RGB"))
             if seed is not None and hasattr(policy, "generator"):
                 policy.generator.manual_seed(seed + start)
-            answers = policy.answer(images, [item["question"] for item in batch])
+            if diagnostics is None:
+                answers = policy.answer(images, [item["question"] for item in batch])
+            else:
+                details = []
+                answers = policy.answer(images, [item["question"] for item in batch], diagnostics=details)
+                if len(details) != len(batch):
+                    raise ValueError("VQA diagnostics must cover every question")
+                diagnostics.extend({"question_id": item["question_id"], **detail}
+                                   for item, detail in zip(batch, details))
             if len(answers) != len(batch):
                 raise ValueError("VQA policy did not answer every question")
             rows.extend({"question_id": item["question_id"], "answer": answer}
@@ -55,20 +64,23 @@ def main(argv=None):
     parser.add_argument("--probe", required=True)
     parser.add_argument("--image-root", default="")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="ema")
+    parser.add_argument("--diagnostics-out", help="optional generated-state/token/empty-answer evidence")
+    parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="ema_fast")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--steps", type=int, default=16)
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--cfg-scale", type=float, default=1.)
+    parser.add_argument("--cfg-scale", type=float, default=None)
     parser.add_argument("--skip-batches", type=int, default=0)
     parser.add_argument("--max-batches", type=int, default=0)
     args = parser.parse_args(argv)
-    if args.cfg_scale != 1:
-        parser.error("current uflow mixed VQA uses cfg_scale=1; the original model's CFG=3 is not interchangeable")
     destination = writable_output_path(args.out)
     if destination.exists():
         raise FileExistsError("choose a new result path; completed prediction JSON is not overwritten")
+    if args.diagnostics_out:
+        diagnostic_destination = writable_output_path(args.diagnostics_out)
+        if diagnostic_destination == destination or diagnostic_destination.exists():
+            raise FileExistsError("choose a separate new diagnostics path")
     from evaluation.vqa.suite import load_config, runtime_environment
 
     config = load_config()
@@ -87,7 +99,7 @@ def main(argv=None):
     started = time.monotonic()
     policy = CheckpointPolicy.from_checkpoint(
         args.checkpoint, device=args.device, weights=args.weights,
-        steps=args.steps, seed=args.seed, text_head=args.text_head,
+        steps=args.steps, seed=args.seed, text_head=args.text_head, cfg_scale=args.cfg_scale,
     )
     inference_started = time.monotonic()
 
@@ -96,23 +108,26 @@ def main(argv=None):
             print(json.dumps({"event": "vqa_progress", "answered": answered, "total": total,
                               "elapsed_seconds": round(time.monotonic() - inference_started, 3)}), flush=True)
 
+    diagnostics = [] if args.diagnostics_out else None
     rows = predict_probe(policy, probe["items"], args.image_root, args.batch, seed=args.seed,
-                         skip_batches=args.skip_batches, max_batches=args.max_batches, progress=report_progress)
+                         skip_batches=args.skip_batches, max_batches=args.max_batches, progress=report_progress,
+                         diagnostics=diagnostics)
     metadata = {"category": "vqa", "checkpoint": args.checkpoint, "weight_variant": args.weights,
                 "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
                 "text_head": args.text_head, "probe": args.probe, **probe.get("meta", {}),
-                "model_adapter": "uflow", "protocol": "uflow_separate_question_answer_v1",
-                "answer_start": 0, "text_policy": "reference_inputs_no_extra_oov_filter",
-                "answer_window": policy.config.qa_answer_window, "text_canvas": policy.config.text_canvas,
+                "model_adapter": "uflow", **policy.vqa_metadata,
+                "text_policy": "reference_inputs_no_extra_oov_filter",
                 "probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
-                "steps": args.steps, "seed": args.seed, "batch": args.batch, "cfg_scale": args.cfg_scale,
-                "precision": "bf16" if args.device.startswith("cuda") else "fp32",
+                "steps": args.steps, "seed": args.seed, "batch": args.batch,
                 "skip_batches": args.skip_batches, "max_batches": args.max_batches,
                 "n_items": len(probe["items"]), "n_answered": len(rows),
                 "model_load_seconds": round(inference_started - started, 3),
                 "inference_seconds": round(time.monotonic() - inference_started, 3)}
     with new_output(args.out) as output:
         json.dump({"meta": metadata, "rows": rows}, output, indent=2)
+    if args.diagnostics_out:
+        with new_output(args.diagnostics_out) as output:
+            json.dump({"meta": metadata, "rows": diagnostics}, output, indent=2)
 
 
 if __name__ == "__main__":

@@ -55,6 +55,39 @@ def validate_training_sources(config_path, expected_mode=None):
             if expected_mode is not None:
                 validate_normalization_contract(bounds, expected_mode)
             conversion = source.get("action_conversion")
+            if source.get("adapter") == "hwm_representation_lmdb" and source.get("representations") is None:
+                raise ValueError("Representation adapter requires explicit action/state coordinates")
+            if source.get("representations") is not None:
+                from juice.data.trajectories.hwm_conversion import (
+                    representation_normalization, validate_source_conversion,
+                )
+
+                representations = source["representations"]
+                required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
+                if (source.get("adapter") != "hwm_representation_lmdb" or conversion is not None
+                        or not isinstance(representations, dict) or set(representations) != required
+                        or any(representations[key] not in ("joint", "eef7", "eef8") for key in ("action", "state"))):
+                    raise ValueError("Training representations require a dedicated native HWM overlay")
+                options = source.get("options", {})
+                validate_source_conversion(
+                    {key: representations[key] for key in required - {"action", "state"}}
+                    | {"type": "hwm_source_tcp_v1"}, options.get("family"),
+                    source["name"], options.get("setting_type"))
+                prefix = f"hwm_joint_target:{representations['action']}:"
+                if not resolved["semantics"].startswith(prefix):
+                    raise ValueError("Action representation and normalization semantics disagree")
+                expected = representation_normalization(
+                    source["name"], representations["action"], resolved["semantics"][len(prefix):])
+                for key in ("mode", "fields", "scale", "shift", "semantics", "provenance"):
+                    if resolved[key] != expected[key]:
+                        raise ValueError("Representation normalization must match the pinned source policy")
+                state_bounds = source.get("state_normalization")
+                if state_bounds is not None:
+                    expected_state = representation_normalization(
+                        source["name"], representations["state"], "", observed=True)
+                    if state_bounds != expected_state:
+                        raise ValueError("State normalization must use the independent observed-state contract")
+                resolved = {**resolved, "representations": representations, "state_normalization": state_bounds}
             if conversion is not None:
                 if conversion.get("type") == "hwm_source_tcp_v1":
                     raise ValueError("HWM source TCP is available for adapter audits only; "
@@ -127,6 +160,16 @@ def validate_episode(episode, cfg, sources, layouts):
     validate_normalization_contract(bounds, getattr(cfg, "action_normalization", "bounded"),
                                     episode.action_fields, episode.action_semantics)
     normalize_action(torch.from_numpy(episode.action_targets.copy()), torch.from_numpy(episode.action_valid.copy()), bounds)
+    if getattr(cfg, "state_dim", 0):
+        state = episode.observations.get("robot/state")
+        state_mask = episode.observations.get("robot/state_valid")
+        if (state is None or state_mask is None or state.ndim != 2
+                or state.shape[0] != episode.ref.length or not 0 < state.shape[1] <= cfg.state_dim):
+            raise ValueError("State-enabled training requires actual observed states within state_dim")
+        state_bounds = sources[episode.ref.source].get("state_normalization")
+        validate_normalization_contract(state_bounds, "hwm_affine", episode.metadata["state_fields"],
+                                        "actual_observed_state_at_t_not_master_or_command")
+        normalize_action(torch.from_numpy(state), torch.from_numpy(state_mask), state_bounds)
 
 
 def validate_dataset(dataset, cfg, *, check_episodes=True):
@@ -498,6 +541,18 @@ def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None):
         current_pixels.append(tile_views(item["condition"]["vision"]))
         record = {"current_vision": image_placeholder, "instruction": text_placeholder,
                   "instruction_mask": text_batch.valid[row], "action_native_dim": len(item["action_fields"])}
+        if getattr(cfg, "state_dim", 0) and "state" in item["condition"]:
+            state = item["condition"]["state"]
+            state_mask = item["condition"]["state_mask"]
+            state_bounds = item.get("state_normalization")
+            validate_normalization_contract(state_bounds, "hwm_affine",
+                                            semantics="actual_observed_state_at_t_not_master_or_command")
+            if not state_mask.any():
+                raise ValueError("Trajectory anchor has no valid observed state")
+            record.update(state=normalize_action(state[None], state_mask[None], state_bounds)[0],
+                          state_mask=state_mask)
+        elif getattr(cfg, "state_dim", 0) and item["task"] not in {"vqa_answer", *CAPTION_TASKS}:
+            raise ValueError("State-enabled trajectory training requires actual anchor observations")
         if item.get("normalization") is not None:
             record["action_normalization"] = item["normalization"]
         if row in plan_positions:

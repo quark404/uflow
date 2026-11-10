@@ -62,8 +62,6 @@ def resolve_shards(manifests: list[str], counts: list[int]) -> tuple[list[str], 
         if key in seen:
             raise ValueError(f"shard listed twice: {shard} (use hard links for replicas)")
         seen.add(key)
-        if not Path(shard).is_file():
-            raise FileNotFoundError(shard)
     return shards, weights
 
 

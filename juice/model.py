@@ -57,6 +57,7 @@ class MMRiTConfig:
     attention_impl: str = "sdpa"      # "sdpa" | "einsum" (same math)
 
     action_dim: int = 0              # 0 preserves the original two-stream architecture
+    state_dim: int = 0
     action_adapter: str = "continuous"  # continuous (linear) | mlp
     action_hidden_dim: int = 256
     action_representation: str = "continuous"
@@ -225,9 +226,9 @@ class JointBlock(nn.Module):
             self.act_proj = nn.Linear(inner, h)
             self.act_mlp = SwiGLU(h, int(h * cfg.mlp_ratio))
 
-    def _rope_text(self, x: torch.Tensor) -> torch.Tensor:
+    def _rope_text(self, x: torch.Tensor, n_time_tokens: int) -> torch.Tensor:
         """1D RoPE over [text slots, time tokens]; see TIME_TOKEN_ROPE_ANCHOR."""
-        n_slots = x.shape[2] - self.n_time_tokens
+        n_slots = x.shape[2] - n_time_tokens
         if n_slots <= TIME_TOKEN_ROPE_ANCHOR:
             return apply_1d_rope(x)
         return torch.cat(
@@ -247,8 +248,9 @@ class JointBlock(nn.Module):
         v = torch.cat([vt, vi], dim=1).transpose(1, 2)
         q_txt, q_img = self.q_norm(q[:, :, :lt]), self.q_norm(q[:, :, lt:])
         k_txt, k_img = self.k_norm(k[:, :, :lt]), self.k_norm(k[:, :, lt:])
-        q = torch.cat([self._rope_text(q_txt), apply_2d_rope(q_img, self.image_grid)], dim=2)
-        k = torch.cat([self._rope_text(k_txt), apply_2d_rope(k_img, self.image_grid)], dim=2)
+        n_time = self.n_time_tokens + (self.n_time_tokens // 2 if act is not None else 0)
+        q = torch.cat([self._rope_text(q_txt, n_time), apply_2d_rope(q_img, self.image_grid)], dim=2)
+        k = torch.cat([self._rope_text(k_txt, n_time), apply_2d_rope(k_img, self.image_grid)], dim=2)
         bias = None
         if txt_key_mask is not None:
             keep = torch.cat([txt_key_mask.to(torch.bool), txt_key_mask.new_ones((b, li), dtype=torch.bool)], dim=1)
@@ -259,8 +261,6 @@ class JointBlock(nn.Module):
             q = torch.cat([q, apply_1d_rope(self.q_norm(qa).transpose(1, 2))], dim=2)
             k = torch.cat([k, apply_1d_rope(self.k_norm(ka).transpose(1, 2))], dim=2)
             v = torch.cat([v, va.transpose(1, 2)], dim=2)
-            if joint_key_mask is None:
-                raise ValueError("action attention requires a joint key mask")
             bias = key_padding_bias(joint_key_mask, q.dtype)
         out = attention(q, k, v, self.head_dim, self.attention_impl, bias).transpose(1, 2)
         txt = txt + self.txt_proj(out[:, :lt].reshape(b, lt, -1))
@@ -281,6 +281,8 @@ class MMRiT(nn.Module):
         super().__init__()
         if cfg.action_dim < 0 or (cfg.action_dim and not cfg.token_time):
             raise ValueError("Action models require action_dim > 0 and token_time=True")
+        if type(cfg.state_dim) is not int or cfg.state_dim < 0 or (cfg.state_dim and not cfg.action_dim):
+            raise ValueError("state_dim requires an action-enabled model")
         from juice.action_schema import validate_action_mode
         validate_action_mode(cfg)
         self.cfg = cfg
@@ -319,8 +321,8 @@ class MMRiT(nn.Module):
             self.act_t_embed = TimestepEmbedder(h)
             self.act_tok_t_proj = nn.Linear(h, h)
             self.act_t_tokens = nn.Parameter(torch.zeros(1, cfg.time_tokens, h))
-            for block in self.blocks:
-                block.n_time_tokens = 3 * cfg.time_tokens
+            if cfg.state_dim:
+                self.state_projection = nn.Linear(2 * cfg.state_dim, h)
 
     @torch.no_grad()
     def init_weights(self) -> None:
@@ -370,13 +372,16 @@ class MMRiT(nn.Module):
         image_condition: torch.Tensor | None = None, language_condition: torch.Tensor | None = None,
         image_condition_mask: torch.Tensor | None = None, language_condition_mask: torch.Tensor | None = None,
         objective: torch.Tensor | None = None,
+        state_condition: torch.Tensor | None = None, state_condition_mask: torch.Tensor | None = None,
         action_dim_mask: torch.Tensor | None = None, action_layout_ids: torch.Tensor | None = None,
         action_codec_mask: torch.Tensor | None = None, action_codec_ids: torch.Tensor | None = None,
+        image_text: bool = False,
     ) -> tuple[torch.Tensor, ...]:
         """Predict clean states; Action-enabled models return (vision, language, action).
 
         image_condition and language_condition are separately encoded clean groups,
-        distinct from target future vision / plan states. No proprioceptive State input.
+        distinct from target future vision / plan states. Optional observed State is
+        a clean, masked context token; it is never a prediction target.
 
         img:          [B, 256, D_img] noisy (or clean) normalized image state
         t_img:        [B] or [B, 256] image time(s)
@@ -388,10 +393,12 @@ class MMRiT(nn.Module):
                       see the true length).
         Returns (image x0 [B, 256, D_img], text x0 [B, L, D_txt]), both float32.
         """
-        if bool(self.cfg.action_dim) != (action is not None):
+        if (image_text and action is not None) or (
+                not image_text and bool(self.cfg.action_dim) != (action is not None)
+                ) or (action is not None and t_action is None):
             raise ValueError("action-enabled models require action and t_action; legacy models reject action")
-        if action is not None and t_action is None:
-            raise ValueError("t_action is required")
+        if not self.cfg.state_dim and (state_condition is not None or state_condition_mask is not None):
+            raise ValueError("state conditioning requires state_dim > 0")
         n_img_cond = n_txt_cond = 0
         def prepend(x, t, mask, condition, condition_mask):
             b, n = x.shape[:2]
@@ -462,10 +469,9 @@ class MMRiT(nn.Module):
                 if (action_codec_mask is None or action_codec_mask.dtype != torch.bool
                         or action_codec_mask.shape != (b, self.cfg.action_codec["raw_dim"])
                         or action_codec_ids is None or action_codec_ids.dtype != torch.long
-                        or action_codec_ids.shape != (b,)):
-                    raise ValueError("codec latents require native field mask and robot IDs")
-                if bool(((action_codec_ids < 0) | (action_codec_ids >= self.cfg.action_codec["max_robot_types"])).any()):
-                    raise ValueError("codec robot ID out of range")
+                        or action_codec_ids.shape != (b,)
+                        or bool(((action_codec_ids < 0) | (action_codec_ids >= self.cfg.action_codec["max_robot_types"])).any())):
+                    raise ValueError("codec latents require native field mask and valid robot IDs")
                 act_tokens = act_tokens + (self.codec_mask_projection(action_codec_mask.to(act_tokens.dtype))
                     + self.codec_robot_embedding(action_codec_ids))[:, None]
             elif action_codec_mask is not None or action_codec_ids is not None:
@@ -476,6 +482,20 @@ class MMRiT(nn.Module):
             act_time = self.act_t_tokens.to(dtype) + self.act_t_embed(ta.mean(1)).to(dtype)[:, None]
             act_time = act_time + objective_embedding.to(dtype)
             txt_tokens = torch.cat([txt_tokens, act_time.expand(b, -1, -1)], dim=1)
+            if self.cfg.state_dim:
+                if state_condition is None:
+                    if state_condition_mask is not None:
+                        raise ValueError("state mask requires observed state values")
+                    state_condition = action.new_zeros(b, self.cfg.state_dim)
+                    state_condition_mask = torch.zeros_like(state_condition, dtype=torch.bool)
+                if (state_condition.shape != (b, self.cfg.state_dim)
+                        or state_condition_mask is None or state_condition_mask.dtype != torch.bool
+                        or state_condition_mask.shape != state_condition.shape):
+                    raise ValueError("State and bool field mask must have shape [B,state_dim]")
+                state_values = torch.where(state_condition_mask, state_condition, 0)
+                state_tokens = self.state_projection(torch.cat(
+                    (state_values.to(act_tokens.dtype), state_condition_mask.to(act_tokens.dtype)), -1))[:, None]
+                act_tokens = torch.cat((act_tokens, state_tokens), 1)
         side_mask = None
         if txt_key_mask is not None:
             n_time = txt_tokens.shape[1] - n_txt
@@ -489,6 +509,8 @@ class MMRiT(nn.Module):
             joint_mask = torch.cat([
                 keep(txt_key_mask, n_txt), keep(None, 3 * self.cfg.time_tokens),
                 keep(image_key_mask, img.shape[1]), keep(action_key_mask, action.shape[1])], dim=1)
+            if self.cfg.state_dim:
+                joint_mask = torch.cat((joint_mask, state_condition_mask.any(-1, keepdim=True)), 1)
         for block in self.blocks:
             if action is None:
                 img_tokens, txt_tokens = block(img_tokens, txt_tokens, txt_key_mask=side_mask)
@@ -498,6 +520,8 @@ class MMRiT(nn.Module):
         img_x0 = self.final(self.final_norm(img_tokens[:, n_img_cond:])).float()
         txt_x0 = self.txt_final(self.txt_final_norm(txt_tokens[:, n_txt_cond:n_txt])).float()
         if action is not None:
+            if self.cfg.state_dim:
+                act_tokens = act_tokens[:, :action.shape[1]]
             act_x0 = (self.action.decode(act_tokens, action_dim_mask) if self.cfg.action_mode == "heterogeneous"
                       else self.action.decode(act_tokens))
             return img_x0, txt_x0, act_x0.float()

@@ -121,6 +121,30 @@ class PolicyTest(unittest.TestCase):
             self.assertEqual(policy.answer([image], ["What color?"]), ["yes"])
         self.assertEqual(sampler.call_args.kwargs["task"], "vqa_answer")
 
+    def test_vqa_empty_diagnostics_distinguish_eos_pad_cleanup_and_nonfinite(self):
+        from evaluation.policy import decode_text_states
+
+        states = torch.ones(5, 6, 8)
+        states[4, 0, 0] = float("nan")
+        logits = torch.zeros(5, 6, 5)
+        logits[:, :, 1] = 1.
+        logits[1, 0, 0], logits[1, 0, 1] = 2., 0.
+        logits[2:4, 0, 2], logits[2:4, 0, 1] = 2., 0.
+        logits[3, 0, 3], logits[3, 0, 2] = 2., 0.
+        encoder = mock.Mock()
+        encoder.decode.side_effect = lambda ids: "." if ids == [2] else "yes" if ids in ([3], [2, 1, 1]) else ""
+        diagnostics = []
+        answers = decode_text_states(states, logits, encoder, 3, diagnostics)
+        self.assertEqual(answers, ["", "", "", "yes", ""])
+        self.assertEqual([row["empty_reason"] for row in diagnostics],
+                         ["first_eos", "special_tokens_or_whitespace", "answer_cleanup",
+                          None, "nonfinite"])
+        self.assertTrue(diagnostics[0]["state_finite"])
+        self.assertEqual(diagnostics[0]["token_ids"], [1] * 6)
+        self.assertEqual(diagnostics[2]["decoded_window_without_eos_stop"], "yes")
+        self.assertEqual(decode_text_states(states, logits, encoder, 3), answers)
+        json.dumps(diagnostics, allow_nan=False)
+
     def test_padded_model_only_returns_native_physical_actions(self):
         from juice.model import MMRiT, MMRiTConfig
 

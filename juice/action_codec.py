@@ -28,14 +28,9 @@ class FrozenXTokenizer:
     @classmethod
     def from_config(cls, cfg, device):
         path = Path(cfg.x_tokenizer_checkpoint)
-        if not path.is_file():
-            raise FileNotFoundError(f"X-Tokenizer checkpoint not found: {path}")
         # Keep restricted deserialization; never fall back to weights_only=False.
         payload = torch.load(path, map_location="cpu", weights_only=True)
-        try:
-            from xtokenizer.model.tokenizer import InferenceTokenizerModel
-        except ImportError as exc:
-            raise ImportError("Frozen X-Tokenizer requires its optional official package; continuous Action modes do not") from exc
+        from xtokenizer.model.tokenizer import InferenceTokenizerModel
         architecture = payload["architecture"]
         backend = InferenceTokenizerModel(architecture)
         backend.load_state_dict(payload["model_state_dict"], strict=True)

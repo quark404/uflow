@@ -55,6 +55,7 @@ def sample_text_to_image(
     null_mask: torch.Tensor | None = None,
     noise_scale: float = 1.0,
     text_noise_scale: float = 2.0,
+    model_kwargs: dict | None = None,
 ) -> torch.Tensor:
     """Generate image states [B, 256, D] for clean text states txt [B, L, 512].
 
@@ -67,6 +68,7 @@ def sample_text_to_image(
     if (null_txt is None) != (null_mask is None):
         raise ValueError("pass null_txt and null_mask together")
     model.eval()
+    model_kwargs = model_kwargs or {}
     b, device = txt.shape[0], txt.device
     n_img, d_img = model.num_image_tokens, model.cfg.image_latent_dim
     x = _noise((b, n_img, d_img), noise_scale, generator, device)
@@ -81,12 +83,12 @@ def sample_text_to_image(
     for i in range(steps):
         t0, t1 = ts[i], ts[i + 1]
         t = torch.full((b,), float(t0), device=device)
-        v = velocity(model(x, t, txt, ones, txt_key_mask=txt_mask)[0], x, t[:, None, None])
+        v = velocity(model(x, t, txt, ones, txt_key_mask=txt_mask, **model_kwargs)[0], x, t[:, None, None])
         if cfg_scale != 1.0:
             if txt_noise is not None:
-                x0_unc = model(x, t, txt_noise, zeros)[0]
+                x0_unc = model(x, t, txt_noise, zeros, **model_kwargs)[0]
             else:
-                x0_unc = model(x, t, null_txt, ones, txt_key_mask=null_mask)[0]
+                x0_unc = model(x, t, null_txt, ones, txt_key_mask=null_mask, **model_kwargs)[0]
             v_unc = velocity(x0_unc, x, t[:, None, None])
             v = v_unc + (v - v_unc) * cfg_scale
         x = x + v * (t1 - t0)
@@ -114,6 +116,7 @@ def sample_joint(
     noise_scale: float = 1.0,
     text_noise_scale: float = 2.0,
     text_t_shift: float = 1.0,
+    model_kwargs: dict | None = None,
 ) -> JointSample:
     """Fill the unknown tokens of both modalities.
 
@@ -126,6 +129,7 @@ def sample_joint(
     "image = noise at t = 0".
     """
     model.eval()
+    model_kwargs = model_kwargs or {}
     b, device = img.shape[0], img.device
     img, txt = img.float(), txt.float()
     img_known, txt_known = img_known.to(device=device, dtype=torch.bool), txt_known.to(device=device, dtype=torch.bool)
@@ -148,12 +152,12 @@ def sample_joint(
     for i in range(steps):
         t_img = torch.where(img_known, img_ones, torch.full_like(img_ones, float(img_ts[i])))
         t_txt = torch.where(txt_known, txt_ones, torch.full_like(txt_ones, float(txt_ts[i])))
-        img_x0, txt_x0 = model(x, t_img, z, t_txt, txt_key_mask=txt_key_mask)
+        img_x0, txt_x0 = model(x, t_img, z, t_txt, txt_key_mask=txt_key_mask, **model_kwargs)
         v_img = velocity(img_x0, x, t_img[:, :, None])
         v_txt = velocity(txt_x0, z, t_txt[:, :, None])
         if cfg_scale != 1.0:
-            v_img_unc = velocity(model(x, t_img, txt_null, zeros, txt_key_mask=txt_key_mask)[0], x, t_img[:, :, None])
-            v_txt_unc = velocity(model(img_null, zeros, z, t_txt, txt_key_mask=txt_key_mask)[1], z, t_txt[:, :, None])
+            v_img_unc = velocity(model(x, t_img, txt_null, zeros, txt_key_mask=txt_key_mask, **model_kwargs)[0], x, t_img[:, :, None])
+            v_txt_unc = velocity(model(img_null, zeros, z, t_txt, txt_key_mask=txt_key_mask, **model_kwargs)[1], z, t_txt[:, :, None])
             v_img = v_img_unc + (v_img - v_img_unc) * cfg_scale
             v_txt = v_txt_unc + (v_txt - v_txt_unc) * cfg_scale
         x = x + v_img * (img_ts[i + 1] - img_ts[i]) * img_move

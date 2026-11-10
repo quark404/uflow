@@ -48,6 +48,9 @@ class TrajectoryPublicationTest(unittest.TestCase):
         self.assertEqual(manifest["format"], "uflow_trajectory_catalog_publication_v1")
         self.assertEqual(set(manifest["sources"]), {"robotwin", "robotwin_alias"})
         self.assertEqual(json.loads((self.target / "PUBLISHED.json").read_text()), manifest)
+        inventory = self.root / "inventory.json"
+        self.assertEqual(inventory.read_bytes(), (self.target / "inventory.json").read_bytes())
+        self.assertEqual(manifest["inventory"]["sha256"], publication.digest(inventory))
         for name, member in manifest["sources"].items():
             for filename in ("catalog.sqlite", "catalog.json"):
                 source = self.root / "catalogs" / name / filename
@@ -56,6 +59,7 @@ class TrajectoryPublicationTest(unittest.TestCase):
                 self.assertEqual(member["files"][filename]["bytes"], copied.stat().st_size)
             self.assertEqual(member["splits"]["train"]["eligible_episodes"], 1)
         self.config["catalog_root"] = str(self.target)
+        self.config["inventory"] = manifest["inventory"]["path"]
         self.path.write_text(yaml.safe_dump(self.config))
         dataset = build_episode_dataset(self.path)
         try:
@@ -150,6 +154,19 @@ class TrajectoryPublicationTest(unittest.TestCase):
 
         with patch.object(publication, "copy_file", side_effect=corrupt_copy):
             with self.assertRaisesRegex(ValueError, "SHA256"):
+                publication.publish(self.path, self.target)
+        self.assertFalse((self.target / "PUBLISHED.json").exists())
+
+    def test_inventory_mutation_prevents_publication_marker(self):
+        copy = publication.copy_file
+
+        def change_inventory(source, destination):
+            copy(source, destination)
+            if destination.name == "inventory.json":
+                source.write_text(source.read_text() + "\n")
+
+        with patch.object(publication, "copy_file", side_effect=change_inventory):
+            with self.assertRaisesRegex(ValueError, "inventory SHA256"):
                 publication.publish(self.path, self.target)
         self.assertFalse((self.target / "PUBLISHED.json").exists())
 

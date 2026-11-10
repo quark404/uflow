@@ -19,10 +19,11 @@ train_datasets:
   - bucket_robo2vlm_train
 train_dataset_samples: [64, 64, 64, 64, 64]
 vqa_source_weights: [1.0, 1.0, 1.0, 1.0, 1.0]
-qa_answer_window: 32
-qa_window_tail_weight: 0.0
-token_t_span_prob: 0.0
-token_t_indep_prob: 0.0
+language_protocol: pre
+qa_answer_window: 12
+qa_window_tail_weight: 0.1
+token_t_span_prob: 0.15
+token_t_indep_prob: 0.10
 trajectory_config: training_submit/5090/trajectory_tasks/abc130k_va_bucket_smoke.yaml
 data_preparation_ranks: 1
 data_preparation_threads: 16

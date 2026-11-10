@@ -18,10 +18,11 @@ train_datasets:
   - bucket_aokvqa_train
 train_dataset_samples: [64, 64, 64, 64]
 vqa_source_weights: [1.0, 1.0, 1.0, 1.0]
-qa_answer_window: 32
-qa_window_tail_weight: 0.0
-token_t_span_prob: 0.0
-token_t_indep_prob: 0.0
+language_protocol: pre
+qa_answer_window: 12
+qa_window_tail_weight: 0.1
+token_t_span_prob: 0.15
+token_t_indep_prob: 0.10
 trajectory_config: data/trajectory_tasks/abc130k_wam_debug.yaml
 action_mode: padded
 action_normalization: hwm_affine

@@ -20,6 +20,53 @@ from evaluation.vqa.suite import commands, load_config, runtime_environment, sum
 
 
 class SuiteTest(unittest.TestCase):
+    def test_checkpoint_trend_shares_encoders_and_records_full_coverage(self):
+        from evaluation.vqa.checkpoints import run
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
+            root = Path(directory)
+            probe = root / "probes/vqav2_n1000"
+            probe.mkdir(parents=True)
+            (probe / "probe_shard0.json").write_text(json.dumps({
+                "meta": {}, "items": [{"question_id": index} for index in range(1000)]}))
+            checkpoints = [root / f"{step}.pt" for step in (5000, 10000)]
+            for checkpoint in checkpoints:
+                checkpoint.touch()
+            config = SimpleNamespace(text_canvas=128, qa_answer_window=32)
+            policy = mock.Mock(config=config, vqa_metadata={
+                "protocol": "uflow_separate_question_answer_v1", "answer_start": 0,
+                "answer_window": 32, "text_canvas": 128, "cfg_scale": 1., "precision": "bf16"})
+            payloads = [{"step": step, "architecture": {}, "objective_names": [],
+                         "validation_split_sha256": "fixed", "config": vars(config), "ema_fast": {}}
+                        for step in (5000, 10000)]
+            profile = {"config": {"text_head": "head", "t5_dir": "text", "vision_dir": "vision"},
+                       "probe_root": str(root / "probes"), "image_root": directory}
+
+            def predictions(policy, items, image_root, batch, **kwargs):
+                kwargs["diagnostics"].extend(
+                    {"empty_reason": "first_eos", "state_finite": True, "logits_finite": True}
+                    for item in items)
+                return [{"question_id": item["question_id"], "answer": ""} for item in items]
+
+            with mock.patch("evaluation.vqa.checkpoints.load_profile", return_value=profile), \
+                    mock.patch("evaluation.vqa.checkpoints.check_inputs"), \
+                    mock.patch("evaluation.vqa.checkpoints.runtime_environment",
+                               return_value={key: str(root / "cache") for key in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME", "TMPDIR")}), \
+                    mock.patch("evaluation.vqa.checkpoints.torch.load", side_effect=payloads), \
+                    mock.patch("evaluation.vqa.checkpoints.CheckpointPolicy.from_checkpoint", return_value=policy) as loading, \
+                    mock.patch("evaluation.vqa.checkpoints.predict_probe", side_effect=predictions), \
+                    mock.patch("evaluation.vqa.checkpoints.head_controls", return_value={"control": True}), \
+                    mock.patch("evaluation.vqa.checkpoints.score_files",
+                               return_value={"n": 1000, "accuracy": 0., "per_answer_type": {}}):
+                run([str(path) for path in checkpoints], root / "results")
+            loading.assert_called_once()
+            policy.model.load_state_dict.assert_called_once_with({}, strict=True)
+            results = json.loads((root / "results/summary.json").read_text())
+            self.assertEqual([row["step"] for row in results], [5000, 10000])
+            self.assertEqual([row["empty"] for row in results], [1000, 1000])
+            self.assertTrue((root / "results/COMPLETED.json").is_file())
+
     def test_reference_benchmarks_use_only_vqav2_n1000(self):
         from juice.eval.vqa_probes import MCQ_BENCHES, SHORT_ANSWER_BENCHES
 
@@ -124,7 +171,7 @@ class RunProfileTest(unittest.TestCase):
         self.assertEqual(profile["probe_root"], profile["image_root"] + "/probes")
         self.assertEqual(profile["image_root"],
                          "/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1")
-        self.assertEqual(profile["config"]["weights"], "ema")
+        self.assertEqual(profile["config"]["weights"], "ema_fast")
         jobs = run_commands(profile)
         self.assertEqual(len(jobs), 2)
         self.assertEqual(jobs[0][2], "evaluation.vqa.run")
@@ -269,6 +316,9 @@ class InferenceTest(unittest.TestCase):
         from evaluation.vqa.run.uflow import main as run_shard
 
         policy = SimpleNamespace(config=SimpleNamespace(qa_answer_window=32, text_canvas=128),
+                                 vqa_metadata={"protocol": "uflow_separate_question_answer_v1",
+                                               "answer_start": 0, "answer_window": 32,
+                                               "text_canvas": 128, "cfg_scale": 1., "precision": "fp32"},
                                  answer=mock.Mock(return_value=["blue"]))
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -283,8 +333,8 @@ class InferenceTest(unittest.TestCase):
                         run_shard(["--checkpoint", "/models/native.pt", "--text-head", "/models/text_head",
                                    "--probe", str(probe), "--image-root", folder, "--out", str(destination),
                                    "--device", "cpu", "--batch", "1", "--steps", "4", "--seed", "3"])
-            loader.assert_called_once_with("/models/native.pt", device="cpu", weights="ema",
-                                           steps=4, seed=3, text_head="/models/text_head")
+            loader.assert_called_once_with("/models/native.pt", device="cpu", weights="ema_fast",
+                                           steps=4, seed=3, text_head="/models/text_head", cfg_scale=None)
             result = json.loads(destination.read_text())
             self.assertEqual(result["meta"]["probe_sha256"], hashlib.sha256(probe.read_bytes()).hexdigest())
         self.assertEqual(result["rows"], [{"question_id": 7, "answer": "blue"}])

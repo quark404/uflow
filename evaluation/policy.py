@@ -15,9 +15,51 @@ from juice.train.vla import TASKS
 from juice.vla_sampling import sample_vla
 
 
+def decode_text_states(states, logits, text_encoder, answer_window, diagnostics=None, spans=None):
+    tokens = logits.argmax(-1).cpu()
+    answers = []
+    if diagnostics is not None:
+        starts = torch.tensor(spans if spans is not None else [0] * len(states), device=logits.device)
+        first_probabilities = logits[torch.arange(len(states), device=logits.device), starts].float().softmax(-1).cpu()
+        latent_finite = torch.isfinite(states).flatten(1).all(1).cpu()
+        logits_finite = torch.isfinite(logits).flatten(1).all(1).cpu()
+        latent_rms = states.float().square().flatten(1).mean(1).sqrt().cpu()
+    for index, row in enumerate(tokens):
+        start = spans[index] if spans is not None else 0
+        answer_ids = first_eos_answer(row, start, answer_window)
+        decoded = text_encoder.decode(answer_ids)
+        answer = clean_answer(decoded)
+        answers.append(answer)
+        if diagnostics is not None:
+            diagnostics.append({
+                "state_shape": list(states[index].shape),
+                "state_finite": bool(latent_finite[index]),
+                "logits_finite": bool(logits_finite[index]),
+                "state_rms": float(latent_rms[index]) if latent_finite[index] else None,
+                "answer_state_rms": float(states[index, start:start + answer_window].float().square().mean().sqrt()) if latent_finite[index] else None,
+                "answer_start": start,
+                "token_ids": row.tolist(),
+                "answer_token_ids": answer_ids,
+                "first_token": int(row[start]),
+                "first_eos_probability": float(first_probabilities[index, 1]) if logits_finite[index] else None,
+                "first_pad_probability": float(first_probabilities[index, 0]) if logits_finite[index] else None,
+                "decoded_answer": decoded,
+                "decoded_window_without_eos_stop": text_encoder.decode(row[start:start + answer_window].tolist()),
+                "answer": answer,
+                "empty_reason": (
+                    "nonfinite" if not latent_finite[index] or not logits_finite[index]
+                    else "first_eos" if not answer_ids
+                    else "special_tokens_or_whitespace" if not decoded.strip()
+                    else "answer_cleanup" if not answer
+                    else None
+                ),
+            })
+    return answers
+
+
 class CheckpointPolicy:
     def __init__(self, model, config, normalizations, image_encoder, text_encoder,
-                 *, steps=20, seed=0, text_head=None, checkpoint=None, weight_variant="ema"):
+                 *, steps=20, seed=0, text_head=None, checkpoint=None, weight_variant="ema", cfg_scale=None):
         if type(steps) is not int or steps <= 0:
             raise ValueError("inference steps must be a positive integer")
         if (model.cfg.action_dim <= 0 or model.cfg.action_representation != "continuous"
@@ -26,6 +68,10 @@ class CheckpointPolicy:
         self.model = model.eval().requires_grad_(False)
         self.device = next(model.parameters()).device
         self.config, self.steps = config, steps
+        self.language_protocol = getattr(config, "language_protocol", "separate_v1")
+        self.cfg_scale = (3. if self.language_protocol == "pre" else 1.) if cfg_scale is None else cfg_scale
+        if self.language_protocol == "separate_v1" and self.cfg_scale != 1.:
+            raise ValueError("the historical separate-QA sampler has no pre time-swap guidance")
         self.image_encoder, self.text_encoder, self.text_head = image_encoder, text_encoder, text_head
         self.normalizations = {}
         for source, normalization in normalizations.items():
@@ -53,7 +99,7 @@ class CheckpointPolicy:
 
     @classmethod
     def from_checkpoint(cls, checkpoint, *, device="cuda", weights="ema", steps=20, seed=0,
-                        text_head=None, unnorm_key=None):
+                        text_head=None, unnorm_key=None, cfg_scale=None):
         if weights not in ("model", "ema", "ema_fast"):
             raise ValueError("weights must select model, ema or ema_fast explicitly")
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
@@ -77,7 +123,7 @@ class CheckpointPolicy:
         return cls(model, config, normalizations,
                    build_image_encoder(config.image_space).to(device).eval().requires_grad_(False),
                    T5TextEncoder(canvas=config.text_canvas).to(device).eval().requires_grad_(False),
-                   steps=steps, seed=seed, checkpoint=checkpoint, weight_variant=weights,
+                   steps=steps, seed=seed, checkpoint=checkpoint, weight_variant=weights, cfg_scale=cfg_scale,
                    text_head=ParallelTextHead.from_folder(text_head).to(device).eval().requires_grad_(False)
                    if text_head is not None else None)
 
@@ -92,6 +138,19 @@ class CheckpointPolicy:
         return {"action_native_dim": native,
                 "action_format": "holobrain_joint_qpos" if qpos else "source_native",
                 "action_fields": contract.get("fields"), "action_semantics": contract.get("semantics")}
+
+    @property
+    def vqa_metadata(self):
+        from juice.export import QA_PRECISION
+
+        aligned = self.language_protocol == "pre"
+        precision = QA_PRECISION[self.config.image_space] if aligned else "bf16"
+        return {
+            "protocol": "juice_pre_joint_qa_v1" if aligned else "uflow_separate_question_answer_v1",
+            "answer_start": "question_prefix" if aligned else 0,
+            "answer_window": self.config.qa_answer_window, "text_canvas": self.config.text_canvas,
+            "cfg_scale": self.cfg_scale, "precision": precision if self.device.type == "cuda" else "fp32",
+        }
 
     def _encode(self, images, texts, *, domain, native_dim=0):
         if not images or len(images) != len(texts):
@@ -121,7 +180,8 @@ class CheckpointPolicy:
                 size = (self.config.image_size, self.config.image_size)
                 with (ImageOps.pad(rgb, size) if domain == "trajectory"
                       else rgb.resize(size, Image.Resampling.BICUBIC)) as processed:
-                    pixels.append(torch.from_numpy(np.array(processed, copy=True)).permute(2, 0, 1).float() / 255)
+                    pixel = torch.from_numpy(np.array(processed, copy=True)).permute(2, 0, 1).float() / 255
+                    pixels.append(pixel * 2 - 1 if self.language_protocol == "pre" else pixel)
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
             vision = self.image_encoder(torch.stack(pixels).to(self.device))
             instruction = self.text_encoder.encode(text_batch, dtype=vision.dtype)
@@ -164,16 +224,43 @@ class CheckpointPolicy:
         return {"actions": denormalize_action(normalized, self.normalizations[source]).cpu().numpy()}
 
     @torch.inference_mode()
-    def answer(self, images, questions):
+    def answer(self, images, questions, *, diagnostics=None):
         if self.text_head is None:
             raise ValueError("VQA requires a trained compatible text head; T5 encoder states are not token answers")
         if list(TASKS).index("vqa_answer") >= self.model.cfg.num_objectives:
             raise ValueError("checkpoint has no VQA objective slot")
+        if self.language_protocol == "pre":
+            from juice.export import QA_PRECISION
+            from juice.pipeline import HEAD_CHUNK, JuicePipeline, precision
+            from juice.representations import load_image
+
+            pipe = JuicePipeline.from_components(
+                self.model, self.image_encoder, self.text_encoder, self.text_head,
+                flow={name: getattr(self.config, name) for name in
+                      ("t_shift", "text_t_shift", "noise_scale", "text_noise_scale")},
+                defaults={"answer": {"steps": self.steps, "cfg_scale": self.cfg_scale,
+                                     "answer_window": self.config.qa_answer_window,
+                                     "precision": QA_PRECISION[self.config.image_space]}})
+            prefixes = [pipe.question_ids(question) for question in questions]
+            pixels = torch.stack([load_image(image, self.config.image_size) for image in images])
+            states = pipe.answer_states(pixels, prefixes, torch.Generator().manual_seed(self.generator.initial_seed()))
+            if diagnostics is None:
+                return pipe.read_answers(states, [len(prefix) for prefix in prefixes])
+            answers = []
+            with precision(QA_PRECISION[self.config.image_space]):
+                for start in range(0, len(states), HEAD_CHUNK):
+                    chunk = states[start:start + HEAD_CHUNK].to(torch.float16)
+                    with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
+                        logits = self.text_head(chunk).float()
+                    answers.extend(decode_text_states(
+                        chunk, logits, self.text_encoder, self.config.qa_answer_window, diagnostics,
+                        spans=[len(prefix) for prefix in prefixes[start:start + HEAD_CHUNK]]))
+            return answers
         encoded = self._encode(images, questions, domain="vqa")
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
             sampled = sample_vla(self.model, encoded, task="vqa_answer", steps=self.steps, generator=self.generator,
                                  noise_scales={"V": self.config.noise_scale, "L": self.config.text_noise_scale,
                                                "A": self.config.action_noise_scale})
-            tokens = self.text_head(sampled["L"]).argmax(-1).cpu()
-        return [clean_answer(self.text_encoder.decode(first_eos_answer(row, 0, self.config.qa_answer_window)))
-                for row in tokens]
+            logits = self.text_head(sampled["L"])
+        return decode_text_states(sampled["L"], logits, self.text_encoder,
+                                  self.config.qa_answer_window, diagnostics)

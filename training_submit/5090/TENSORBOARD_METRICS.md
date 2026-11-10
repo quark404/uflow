@@ -2,17 +2,47 @@
 
 V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validation/image_text/loss_V`、`validation/image_text/loss_L` 和各实际出现的 `validation/image_text/loss_task_*`；它们包括 VQA 与 caption，不等同于下方旧版的 `validation/vqa/loss`。轨迹标签保持不变。
 
-本文按当前代码和 `training_submit/5090/configs/mixed_1b_4gpu_20k.yaml` 整理，说明精简后保留的曲线。
+当前入口是 `v0_cluster_smoke.py`，基础配置为 `configs/v0_local_4gpu_smoke.yaml`。下方 `validation/vqa/*` 是旧五源训练的兼容标签，不代表当前全量图文只有 VQA。
 
 ## 查看前先了解
 
-- 当前配置为 4 卡、micro batch 2、梯度累积 8、global batch 64；混合 VQA 和轨迹，训练日志首步、每 100 step 和最后一步写一次。记录的是**该 optimizer step** 的数据，不是前 100 步的平均值。
-- 验证在 5000、10000、15000、20000 step 进行。固定留出 1000 条 VQA、100 个轨迹 episode；此前实际运行每个 episode 对应 4 类任务窗口，共 400 条轨迹验证样本。曲线上的连线不代表中间 step 实测。
+- 当前正式 `--optimized` 配方 micro=4、accum=8，global batch=GPU数×4×8；全量 VQA+caption 与轨迹混合，每步记录。每点是**该 optimizer step** 的数据，不是滑动均值。
+- 正式训练每 1000 步固定留出验证、每 5000 步保存；500 步短测在 250/500 步验证并保存。留出 1000 条图文样本、100 个轨迹 episode；五任务配置对应 500 个轨迹任务样本。实际配置见当次 `run/config`，曲线连线不是中间 step 实测。
 - 另有 `run/config` 文本。标签数量由任务配置及实际记录决定；未到验证时不会出现验证标签，V0增加caption后不能沿用旧版固定标签总数。
-- 标量写在 `/job_tboard/<run_name>/`；此前集群任务文件浏览页面的 `output/` 旁可找到 `tboardlog/<run_name>/`。平台 TensorBoard 标签页的浏览器显示尚未亲自验证。
+- 标量写在 `/job_tboard/<run_name>/`；任务文件浏览页面的 `output/` 旁可找到 `tboardlog/<run_name>/`。验收必须查询平台 TensorBoard 的 `/data/plugin/scalars/tags` 和实际曲线，不能只回读下载的事件。
 - 标签精简只影响新运行，历史 TensorBoard 事件保留原标签，不会自动更新。
 - 已修复同一秒内重建writer的事件文件排序问题：新writer启动时等待至已有事件文件时间戳的下一秒，通常不超过1秒，不增加训练单步开销、不重写历史日志。恢复保留checkpoint步并隐藏之后的废弃步骤；事件时间戳明显超前则报系统时钟错误，避免无限等待。CPU回归覆盖计数9→10边界，完整集群恢复仍需验收。
 - loss 是 flow-matching 的误差或其加权结果，通常越低越好，但不等同于 VQA 答案准确率、机器人执行成功率或官方测试集成绩。训练和验证的归一化口径不同，绝对值不要直接当作一一对应。
+
+## 显示故障检查（2026-11-09）
+
+- **平台读权限问题**：成功任务 `bcloud-bj-zone1-525c57239fac` 的平台标量接口返回四条 reference 曲线，而 `aidc01-75c57e063375` 同接口返回 `{}`。两者 `/job_tboard` 均映射平台服务读取的存储位置；区别是 V0 的 `run` 与 `submit` 共用入口，继承了保护提交凭据的 `umask 077`，事件目录/文件成为 `700/600`。成功任务的独立训练入口没有这个设置。现在仅训练运行时改为 `022`，目录/事件为 `755/644`；提交端仍为 `077`，不改历史事件、不改 loss/采样/权重逻辑。启动记录输出实际权限；新任务还需通过平台标量接口验证。
+- **启动空白已复现并修复**：旧 writer 首步前只写 `run/config` 文本；V0 新入口也没有调用旧入口的启动检查。现在主节点在 bucket 校验/数据准备之前写入并读回启动标量，再关闭 writer，避免后台写线程跨数据 worker 的 fork。训练 writer 打开时也立即写入并 flush `startup/writer_ready`；没有伪造 step=0 的训练 loss。
+- **恢复显示修复补齐**：此前仅测旧 `EventAccumulator`，漏掉了网页后端首次 `SessionLog.START` 不执行清理的情况。现在新日志包含初始 START，恢复时补充 START，兼容缺少初始标记的历史日志。保留 checkpoint 步，隐藏其后的废弃点；不修改/删除任何历史事件文件。同秒文件排序保护仍保留。
+- **真实事件核验**：任务 `aidc01-7bc8f4d2baf7` 的 FP32/BF16 两组各 58 个标量标签、500 个 `train/loss` 点，验证点均为 250/500；训练 loss 与 JSONL 逐点一致。下载的真实事件通过 TensorBoard 2.21 普通/快速两种 HTTP 后端的曲线读取。
+- **回归范围**：现用训练镜像 CPU 测试覆盖启动检查、实时 HTTP 曲线、恢复清理、同秒排序、训练/验证 JSONL 对齐和 checkpoint 保存；不需要修改镜像。
+- **平台页面边界**：任务文件浏览根目录下选择 `tboardlog/<run_name>/`，不是 `output/`；对应容器路径 `/job_tboard/<run_name>/`。BF16 顺序对照使用 `_fp32` / `_bf16` 两个 run。平台页面的实际 logdir、权限和浏览器渲染尚未直接验收；事件检查通过不等于页面已验证。
+- 自行启动服务可用 `tensorboard --logdir /job_tboard --samples_per_plugin scalars=100000`。TensorBoard 2.21 中这里设为 `scalars=0` 会返回空曲线，不等于 Python `EventAccumulator` 的无限保留选项；默认展示抽样也不代表事件文件丢点。
+- 本次不重启已有任务、不改冻结提交；修复随下次提交生效。
+
+## 两卡集群验收
+
+`v0_cluster_smoke.py submit --tensorboard-2gpu --directory <新目录> --apsw-wheel <已校验wheel>`
+默认提交到 `project-5090-horizon-labs-aidc`；添加 `--tensorboard-queue project-5090-robot-lab-debug-bcloud-bj` 可提交相同配方到 debug 队列。两卡 micro=4、accum=2、global batch=16，
+DDP BF16 压缩和 compile 开启，全量 V0 VQA+caption+ABC-130K 不变。
+按用户要求，本次不遵循 batch4096；跑 500 个 optimizer step，在 250/500 步验证并保存 checkpoint，每步记录标量。
+提交前 unset 全部大小写代理变量。验收启动事件、训练/验证曲线和 checkpoint，
+不能仅凭 event 文件存在判断平台页面可用。提交成功并落盘回执后自动删除重复上传 tar；
+失败提交保留诊断材料。完成后仅清理本次临时下载和临时服务；
+保留提交快照、回执、简要结论及全部 checkpoint。
+
+2026-11-09 实测 `aidc01-75c57e063375`：Succeeded、6 步无 OOM，
+两份事件共 60 个标量标签，训练点 1–6、验证点 3/6 与 JSONL 一致；
+下载的集群事件在普通/快速两种 TensorBoard HTTP 后端均返回完整曲线。
+第 6 步 checkpoint 保存成功（19,975,668,397 字节，未下载权重），两次验证使用同一留出 fingerprint。
+但平台真实标量接口返回空：此前本地 HTTP 回放通过不能代表平台服务可读。历史记录：
+`.output/cluster_submit/tensorboard_2gpu_batch4096_20261109/verification.json`。
+清理约 9.3 MB 重复上传包、临时下载及调试日志；保留源码快照和 checkpoint。
 
 ## 验证指标
 
@@ -74,7 +104,6 @@ V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validati
 | `train/loss_task_world_model` | 世界模型任务，目标 V。 |
 | `train/loss_task_joint_va` | 视觉和动作联合预测任务，目标 V、A。 |
 | `train/loss_task_world_model_no_language` | 不输入语言的VA→V任务，目标V。 |
-| `train/loss_task_world_model_no_language` | 无语言世界模型任务，当前视觉和动作预测未来视觉，目标 V。 |
 
 ### 联合任务模态细分：2 个
 
@@ -120,11 +149,12 @@ V0 流式图文开启验证时，使用 `validation/image_text/loss`、`validati
 
 `performance/samples_per_second` 不再重复输出，需要时可用 global batch 除以 `performance/last_step_seconds` 计算。
 
-## 启动与文本：1 个标量 + 1 个文本
+## 启动与文本：2 个标量 + 1 个文本
 
 | 标签 | 类型 | 含义 |
 |---|---|---|
 | `startup/preflight_ready` | 标量 | 集群启动时 TensorBoard 事件写入和读回检查成功，值为 1；不表示训练已经开始或训练效果。 |
+| `startup/writer_ready` | 标量 | 当前 writer 已创建并 flush，值为 1；新运行在 0 步，恢复时在 checkpoint 步，不是训练 loss。 |
 | `run/config` | 文本 | 当次实际配置的 JSON 快照，不是曲线。 |
 
 ## 核对代码

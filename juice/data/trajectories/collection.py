@@ -33,7 +33,7 @@ def instruction_stamp(directory):
 def collection_sources(config_path, selected_sources=None):
     path = Path(config_path).resolve()
     config = yaml.safe_load(path.read_text())
-    fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization", "overrides"}
+    fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization", "overrides", "representations"}
     if not isinstance(config, dict) or config.get("version") != 1 or config.get("kind") != "collection" or set(config) - fields:
         raise ValueError("invalid trajectory collection configuration")
     inventory_path = Path(config["inventory"])
@@ -94,7 +94,7 @@ def collection_sources(config_path, selected_sources=None):
             options["instruction_paths"] = instruction_paths
             options["instruction_fingerprints"] = [instruction_stamp(directory) for directory in instruction_paths]
         override = config.get("overrides", {}).get(name, {})
-        if set(override) - {"camera", "normalization", "annotations", "index_length_policy", "identity_policy", "action_conversion", "episode_manifest"}:
+        if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy", "identity_policy", "action_conversion", "episode_manifest", "representations"}:
             raise ValueError("unsupported source override; paths/splits live in the inventory")
         if "camera" in override:
             options["camera"] = override["camera"]
@@ -109,12 +109,25 @@ def collection_sources(config_path, selected_sources=None):
         source = {"version": 1, "name": name, "adapter": "hwm_lmdb", "options": options,
                   "primary_camera": "top", "splits": splits, "catalog": str(root / name / "catalog.sqlite"),
                   "normalization": override.get("normalization", config.get("normalization", {"mode": "deferred"}))}
+        if "catalog" in override:
+            catalog = override["catalog"]
+            if not isinstance(catalog, str) or not Path(catalog).is_absolute():
+                raise ValueError("source catalog override must be an absolute path")
+            source["catalog"] = catalog
         if "annotations" in override:
             source["annotations"] = override["annotations"]
         if "action_conversion" in override:
             source["action_conversion"] = override["action_conversion"]
         if "episode_manifest" in override:
             source["episode_manifest"] = override["episode_manifest"]
+        representations = override.get("representations", config.get("representations"))
+        if representations is not None:
+            from juice.data.trajectories.hwm_conversion import training_representation_source
+
+            if (not isinstance(representations, dict)
+                    or set(representations) != {"action", "state", "calibration_provenance"}):
+                raise ValueError("Collection representations require action, state (or null), calibration_provenance")
+            source = training_representation_source(source, **representations)
         sources.append(load_source_config(source))
     return config, sources, hashlib.sha256(payload).hexdigest()
 
@@ -250,6 +263,10 @@ class CollectionEpisodes(Sequence):
     def read_window(self, index, action_steps, *, anchor=None):
         dataset, local = self.locate(index)
         return dataset.read_window(local, action_steps, anchor=anchor)
+
+    def read_state(self, index, anchor):
+        dataset, local = self.locate(index)
+        return dataset.read_state(local, anchor)
 
     def read_many(self, indices, *, workers=1, readahead=True):
         result = []

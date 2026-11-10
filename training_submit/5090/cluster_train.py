@@ -22,7 +22,7 @@ from juice.data.adapters.lmdb_vqa import checked_source
 from juice.data.catalog import load_catalog
 from juice.data.preparation import DataPreparation
 from juice.train.config import TrainConfig
-from juice.train.tensorboard import tensorboard_directory
+from juice.train.tensorboard import create_tensorboard_writer, tensorboard_directory
 from juice.train.trajectory_data import load_training_sources
 from juice.train.trainer import train
 
@@ -216,6 +216,27 @@ def check_trajectory_inputs(config_path):
             require_bucket_input(source["annotations"]["root"])
 
 
+def tensorboard_preflight(cfg):
+    if not cfg.tensorboard:
+        return
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    run_dir = Path(cfg.output_dir) / cfg.run_name
+    event_dir = tensorboard_directory(cfg, run_dir)
+    with create_tensorboard_writer(cfg, run_dir, 0) as writer:
+        writer.add_scalar("startup/preflight_ready", 1.0, 0)
+        writer.flush()
+    events = EventAccumulator(str(event_dir)).Reload()
+    if events.Scalars("startup/preflight_ready")[-1].value != 1.0:
+        raise RuntimeError("TensorBoard startup event readback failed")
+    print(json.dumps({"event": "tensorboard_preflight", "log_directory": str(event_dir),
+                      "resolved_directory": str(event_dir.resolve()), "event_readback": True,
+                      "directory_mode": oct(event_dir.stat().st_mode & 0o777),
+                      "event_modes": sorted({oct(path.stat().st_mode & 0o777)
+                                             for path in event_dir.glob("events.out.tfevents.*")}),
+                      "scalar": "startup/preflight_ready", "training_started": False}), flush=True)
+
+
 def node_preflight(cfg, rank, gpus_per_worker=8):
     if sys.prefix != "/opt/juice-5090":
         raise RuntimeError("The prepared image Python must launch every rank")
@@ -231,6 +252,8 @@ def node_preflight(cfg, rank, gpus_per_worker=8):
     storage = storage_preflight(cfg)
     run_dir = Path(cfg.output_dir) / cfg.run_name
     host = socket.gethostname()
+    if rank == 0:
+        tensorboard_preflight(cfg)
     if rank % gpus_per_worker == 0:
         catalog = load_catalog(cfg.dataset_info_path)
         for name in cfg.train_datasets:
@@ -241,20 +264,6 @@ def node_preflight(cfg, rank, gpus_per_worker=8):
             require_bucket_input(os.environ[variable])
             if not (Path(os.environ[variable]) / "config.json").is_file():
                 raise FileNotFoundError(os.environ[variable])
-        if cfg.tensorboard:
-            from torch.utils.tensorboard import SummaryWriter
-            from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
-
-            event_dir = tensorboard_directory(cfg, run_dir)
-            with SummaryWriter(str(event_dir)) as writer:
-                writer.add_scalar("startup/preflight_ready", 1.0, 0)
-                writer.flush()
-            events = EventAccumulator(str(event_dir)).Reload()
-            if events.Scalars("startup/preflight_ready")[-1].value != 1.0:
-                raise RuntimeError("TensorBoard startup event readback failed")
-            print(json.dumps({"event": "tensorboard_preflight", "log_directory": str(event_dir),
-                              "resolved_directory": str(event_dir.resolve()), "event_readback": True,
-                              "scalar": "startup/preflight_ready", "training_started": False}), flush=True)
         marker = {"hostname": host, "storage": storage}
         marker_path = run_dir / f"node_{rank // gpus_per_worker}_io.json"
         write_json(marker_path, marker)

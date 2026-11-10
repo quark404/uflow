@@ -12,6 +12,7 @@
 | 数据与缓存 | `test_streaming_image_text.py`、`test_lmdb_vqa.py`、`test_trajectory_catalog.py`、`test_trajectory_task_cache.py` | 防止漏样本、错索引、写入输入和缓存误用 |
 | 验证与保存 | `test_training_validation.py`、`test_checkpoint.py`、`test_tensorboard_logging.py` | 防止训练/验证混用、恢复错误、指标丢失 |
 | 转换与评测 | `test_hwm_*.py`、`test_vqa_*.py`、`test_simulation_eval.py` | 保护单位、坐标系、来源标注和评分协议 |
+| RoboTwin 批跑 | `test_robotwin_benchmark.py` | 固定 seed 计划、逐 episode 收据、超时与输出隔离；不启动真实仿真 |
 | 诊断与兼容入口 | `test_train_gc.py`、`test_train_tail.py`、`test_cluster_*.py` | 开关仍存在，诊断清理和旧入口仍需覆盖；不能因正式配方未启用而删除 |
 
 5090配方和平台说明只维护在 [training_submit/5090](../training_submit/5090/README.md)；
@@ -47,3 +48,4 @@ skip不等于已验证，缺依赖导致的error也不能用删测试掩盖。
 - 未拆分训练/轨迹大文件：它们涉及分布式生命周期、动作语义和已发布索引指纹，机械移动有兼容风险。
 - 不改`.output/`冻结源码、历史输出或已发布数据，也不清理运行中的训练文件。
 - 后续回归修复同步5090兼容配方的第五种轨迹任务；短测仍保留低学习率，不冒充正式预训练日程。
+- RoboTwin 三表示的逐源契约检查合入转换选源检查；state+动作布局回归放回动作布局模块，去掉重复循环及跨测试模块导入。模型、隔离、采样与 checkpoint 检查保留。

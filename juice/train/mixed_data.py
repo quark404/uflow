@@ -4,15 +4,13 @@ from array import array
 import json
 import random
 
-import numpy as np
-from PIL import Image
 import torch
 from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 
 from juice.data.catalog import ImageCaption, load_catalog, load_image_captions
 from juice.data.lmdb_reader import ImageReader, LMDBImage
 from juice.data.profiling import attach_data_timings, data_phase, sample_timings
-from juice.train.trajectory_data import TokenizedTaskCollator, collate_tasks, make_trajectory_loader, validate_training_sources
+from juice.train.trajectory_data import collate_tasks, make_trajectory_loader, validate_training_sources
 
 
 def validate_vqa_sources(cfg):
@@ -25,12 +23,13 @@ def validate_vqa_sources(cfg):
 
 
 def read_vqa_task(record, image_size, reader):
+    from juice.representations import load_image
+
     with reader.read(record.image) as image:
         with data_phase("image_resize"):
-            pixels = np.array(image.convert("RGB").resize(
-                (image_size, image_size), Image.Resampling.BICUBIC), copy=True)
+            pixels = load_image(image, image_size)
     return {"task": "vqa_answer", "source": record.dataset, "sample_id": record.source_id,
-            "condition": {"vision": torch.from_numpy(pixels).permute(2, 0, 1)[None],
+            "condition": {"vision": pixels[None],
                           "instruction": record.metadata["model_question"]},
             "target": {"language_plan": record.metadata["answer"]}, "action_fields": ()}
 
@@ -215,8 +214,10 @@ def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=Non
         stream = StreamingImageText(cfg, rank, world, tokenizer, resume_key, preparation=preparation)
     else:
         stream = VQAStream(cfg, rank, world, tokenizer, resume_key, preparation=preparation)
+    from juice.train.pre_vl import ImageTextCollator
+
     vqa = DataLoader(stream, batch_size=cfg.micro_batch_size, num_workers=cfg.num_workers,
-                     collate_fn=TokenizedTaskCollator(cfg, tokenizer) if cfg.mixed_worker_tokenize else collate_tasks,
+                     collate_fn=ImageTextCollator(cfg, tokenizer) if cfg.mixed_worker_tokenize else collate_tasks,
                      drop_last=True,
                      prefetch_factor=cfg.prefetch if cfg.num_workers else None)
     trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
@@ -236,12 +237,10 @@ def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=Non
 
 def validate_mixed_batch(batch, allow_caption=False):
     domain, items = batch["domain"], batch["items"]
-    if domain not in ("vqa", "trajectory") or not items:
-        raise ValueError("invalid or empty mixed microbatch")
-    if any((item["task"] == "vqa_answer" or (
+    if domain not in ("vqa", "trajectory") or not items or any((item["task"] == "vqa_answer" or (
             allow_caption and item["task"] in ("caption_joint", "caption_t2i", "caption_i2t")))
            != (domain == "vqa") for item in items):
-        raise ValueError("mixed microbatches must be domain-homogeneous")
+        raise ValueError("mixed microbatches must be nonempty and domain-homogeneous")
 
 
 def mixed_window_normalizations(encodings, domains, cfg, device):
@@ -254,31 +253,34 @@ def mixed_window_normalizations(encodings, domains, cfg, device):
     totals = torch.zeros(2, 4)
     for encoded, domain in zip(encodings, domains):
         position = names.index(domain)
-        totals[position, :3] += vla_target_counts(encoded, cfg).cpu()
-        totals[position, 3] += encoded["A"].shape[0]
+        if not (cfg.language_protocol == "pre" and domain == "vqa"):
+            totals[position, :3] += vla_target_counts(encoded, cfg).cpu()
+        totals[position, 3] += encoded["task_ids"].shape[0]
     totals = totals.to(device)
     world = dist.get_world_size() if dist.is_initialized() else 1
     if world > 1:
         dist.all_reduce(totals)
     fractions = totals[:, 3] / totals[:, 3].sum()
     normalizations = cfg.grad_accum_steps * world * fractions[:, None] / totals[:, :3].clamp_min(1)
-    return [normalizations[names.index(domain)] for domain in domains]
+    return [None if cfg.language_protocol == "pre" and domain == "vqa"
+            else normalizations[names.index(domain)] for domain in domains]
 
 
 def prepare_mixed_window(batches, cfg, tokenizer, device):
-    from juice.train.trajectory_data import prepare_trajectory_batch
+    from juice.train.pre_vl import prepare_batch
 
     prepared = []
     for batch in batches:
         validate_mixed_batch(batch, allow_caption=cfg.mixed_streaming_image_text)
         if cfg.mixed_worker_tokenize and "tokens" not in batch:
             raise ValueError("mixed worker tokenization requires tokens from both domain loaders")
-        prepared.append(prepare_trajectory_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens")))
+        prepared.append(prepare_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens")))
     if cfg.mixed_prepare_tasks:
         from juice.train.vla import prepare_task_sampling
 
         for item in prepared:
-            item["encoded"]["task_sampling"] = prepare_task_sampling(item["encoded"], cfg)
+            if not item.get("image_text", False):
+                item["encoded"]["task_sampling"] = prepare_task_sampling(item["encoded"], cfg)
     normalizations = mixed_window_normalizations([item["encoded"] for item in prepared],
                                                 [batch["domain"] for batch in batches], cfg, device)
     if cfg.mixed_pin_memory:

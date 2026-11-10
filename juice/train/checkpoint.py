@@ -25,7 +25,7 @@ def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
 def load_backbone_weights(model, weights):
     """Reuse V/L weights while reinitializing schema-specific Action weights."""
     def action_key(key):
-        return key.startswith(("action.", "act_", "codec_")) or ".act_" in key
+        return key.startswith(("action.", "act_", "codec_", "state_projection.")) or ".act_" in key
 
     selected = {key: value for key, value in weights.items() if not action_key(key)}
     if ("objective_embed.weight" in selected and hasattr(model, "objective_embed")
@@ -38,15 +38,22 @@ def load_backbone_weights(model, weights):
 
 
 def loss_reduction_name(cfg: TrainConfig) -> str:
+    if cfg.mixed_training and cfg.language_protocol == "pre":
+        return "pre_vl_micro_trajectory_window_v1"
     return "domain_window_v1" if cfg.mixed_training else "micro_v1"
 
 
 def check_loss_reduction(cfg: TrainConfig, payload: dict) -> None:
+    saved = payload.get("config", {})
+    if saved.get("action_dim", 0) and saved.get("language_protocol", "separate_v1") != cfg.language_protocol:
+        raise ValueError("checkpoint language protocol mismatch; the old separate QA model needs a new training run")
     if payload.get("loss_reduction", "micro_v1") != loss_reduction_name(cfg):
         raise ValueError("checkpoint loss reduction mismatch; old micro-mean training cannot be resumed as domain-window training")
 
 
 def check_trajectory_resume(cfg: TrainConfig, payload: dict, normalization_contract: dict) -> None:
+    if payload.get("config", {}).get("state_dim", 0) != getattr(cfg, "state_dim", 0):
+        raise ValueError("checkpoint state_dim mismatch; state conditioning requires explicit backbone migration")
     if cfg.action_normalization == "hwm_affine" or "trajectory_normalization" in payload:
         if payload.get("trajectory_normalization") != normalization_contract:
             raise ValueError("checkpoint trajectory normalization profile/table mismatch")
@@ -57,10 +64,9 @@ def check_trajectory_resume(cfg: TrainConfig, payload: dict, normalization_contr
 
     if any(is_hwm_ego(item) for item in normalization_contract.values()):
         saved = payload.get("config")
-        if not isinstance(saved, dict) or type(saved.get("action_horizon")) is not int:
-            raise ValueError("HWM ego checkpoint needs its recorded action_horizon")
-        if saved["action_horizon"] != cfg.action_horizon:
-            raise ValueError("HWM ego checkpoint action_horizon mismatch; do not resume with a different time window")
+        if (not isinstance(saved, dict) or type(saved.get("action_horizon")) is not int
+                or saved["action_horizon"] != cfg.action_horizon):
+            raise ValueError("HWM ego checkpoint action_horizon mismatch; resume requires the recorded action_horizon")
 
 
 def checkpoint_payload(cfg: TrainConfig, model, ema, ema_fast, opt, step: int) -> dict:

@@ -1,91 +1,83 @@
-# RoboTwin 2 相关机械臂数据
+# RoboTwin2：数据计划与 Action / State
 
-更新：2026-11-07；库存沿用2026-11-05快照。本文统一维护 **RoboTwin2相关 pretrain + SFT计划**，不按动作维度/厂商混本体。明细见 [robotwin2_inventory.json](robotwin2_inventory.json)，实际当前V0仍仅用ABC轨迹，不因为本页计划自动扩源。
+更新：2026-11-07。数量为 episode，不是窗口；完整索引不等于全部媒体或真机回放验收。
 
-## 直接可对照的 RoboTwin 2 数据
+| 阶段 | 已有可读索引库存 | 后续计划 |
+|---|---:|---|
+| Pretrain | **325,248 / 20 配置源** | 19 个有独立 episode 的来源；Grasp 仅别名、不重复采样；初期计划索引已齐 |
+| Posttrain / SFT | **49,276 / 5 源** | 五本体独立训练/报告；clean 16,414，randomized/noise 32,862 |
 
-| 来源 | HWM 机器人设置 | train 轨迹 | 保留时间步 | 任务名数 | 目录入口 |
-|---|---|---:|---:|---:|---|
-| `robotwin2_0` | `aloha_v2`，ALOHA/AgileX 路径 | 29,340 | 6,750,494 | 50 | 已发布 bucket |
-| `robotwin2_0_piper` | `piper` | 13,329 | 1,913,920 | 27 | 已发布 bucket |
-| `robotwin2_0_ur5_wsg` | `ur5_wsg` | 2,032 | 301,619 | 47 | 原 JFS catalog |
-| `robotwin2_0_arx_x5a` | `arx_x5a` | 2,306 | 367,460 | 49 | 原 JFS catalog |
-| `robotwin2_0_franka_panda` | `franka_panda` | 2,269 | 335,408 | 48 | 原 JFS catalog |
+初期只选 RoboTwin 本体及相近双臂：Piper、Piper-old、Piper-X、Split ALOHA。YAM、所有单臂、复杂躯干/底盘、DOS-W1、ego 真人暂缓。真机和相关仿真都可候选，尽量扩充 pretrain；RoboTwin2 示范只用于 posttrain。
+325,248 为包+UUID去别名口径，排除 39,750 条别名重复；尚未跨路径内容查重或扣除开发留出，不是官方 SFT 示范预算。扩源 bucket 已发布并通过分散读取回归；当前 ABC/V0 训练不切换。
 
-现有 `hwm_selected.yaml` 中的两个 RoboTwin 2 来源合计 **42,669 条**；五种机器人版本合计 **49,276 条**。不同本体不能混成一种数据量，任务/步数不跨源去重。后三种已补对应HWM FK/TCP数值转换，但归一化、训练和rollout仍未验收，不因目录complete或FK能运行就称GPU训练就绪。
+## 来源与准备状态
 
-配置媒体入口为 `/horizon-bucket/robot_lab2/datasets/all_data/robotwin2.0/`，经目录映射后，catalog 中的实际包根目录分别为：
+| 阶段 / 来源 | 库存或完整扫描范围 | 状态 |
+|---|---:|---|
+| Pre：Beijing / Shanghai / fold-clothes / AgileX | 69,568 / 9,944 / 23,967 / 15,193 | 既有完整索引；按 HWM 可选 master 夹爪策略，不把全部 AgileX 误标为 observed-only |
+| Pre：Challenge / finetune / self-collect | 1,588 / 100 / 149 | 完整索引；各自 Piper-old/Piper preset |
+| Pre：Beijing Piper-X / Grasp-Anything | 22,929 / 5,839 | 完整索引；Grasp 的 5,273 条属于 Beijing、566 条属于 Piper-X，泛化别名不优先套 Piper URDF |
+| Pre：Table30 ALOHA / RoboTwin1 | 10,554 / 1,700 | 完整索引；前者实际为 Piper preset，后者需核独立评测协议 |
+| Pre：PnP | **4,315；9 包；787,276 帧** | 完整索引、零包失败/episode issue；新 bucket 版本已发布 |
+| Pre：InternData Split ALOHA | **66,096；152 包** | 完整索引；1 空包、16 非法/短记录排除；action 可选 master，state 始终 observed |
+| Pre：Shanghai lowcam | **11,431；61 包；净增 1,487** | 已发布；9,944 条与旧 Shanghai 包别名重合，不重复计数/采样 |
+| Pre：Shanghai highcam / Piper-X | **27,018（净增 3,051） / 7,847；141 / 37 包** | 完整索引；各 1 空包，103 / 96 原始错误标记仍排除 |
+| Pre：Giga Piper / Giga Piper-X | **9,705 / 26,613；48 / 120 包** | 完整索引；分别排除 3 / 14 非法记录及 1,364 / 2 重复 UUID 行 |
+| Pre：AgileX Piper / Wuwen Piper-X | **33,099 / 17,343；164 / 157 包** | 完整索引；分别排除 5 / 6 非法记录及 1,334 / 0 重复 UUID 行；Wuwen 的 8 空包已直接核实 |
+| Post：`robotwin2_0` | 29,340；50 任务 | ALOHA v2；clean 4,474 + randomized 24,866 |
+| Post：`robotwin2_0_piper` | 13,329；27 任务 | Piper；clean 5,333 + noise 7,996 |
+| Post：UR5+WSG / ARX-X5A / 双 Panda | 2,032 / 2,306 / 2,269 | 47 / 49 / 48 任务；各本体独立 SFT |
 
-- ALOHA v2：`/horizon-bucket/robot_lab2/users/xuewu.lin/robotwin2.0/`；clean 4,474 条，randomized 十片 24,866 条。
-- Piper：`/horizon-bucket/robot_lab2/users/tianwei.lin/data/robotwin2/data/`；clean 5,333 条，noise 7,996 条。
+新增九源的 889 个逐源包入口全部扫描完成，零包失败；其中 11 个为空包，不增加库存。显式 `actual_records` 不放过坏 header、源错误标记或非法长度；有坏包的来源仍阻止发布。
+原生索引检查全部 index 记录及 episode header；动作 shard、图像、语言/任务边界在 loader 另行检查。不能把过滤后的库存写成“所有原始帧通过”。
+原始路径、HWM 匹配规则和排除规则来自固定 `dataset_specs.py`；不递归扫描无关 bucket，不复制媒体。
+新配方始终先选 canonical Beijing/Piper-X，再去 Grasp 包别名；Grasp 无独立新增轨迹，禁止单独按标准 Piper 套全部泛化包。总 episode 数不变，旧运行快照不改。
 
-其他子目录在 JSON 和原 `../trajectory_sources.json` 中。采用现有完整 catalog，不叠加旧 JFS 的 ALOHA v2 部分失败计数。
+## TCP7 / TCP8 与归一化
 
-## 同机械臂家族候选
-
-| RoboTwin 2 对照组 | 我们已有的相关来源 | 每来源 train 轨迹 | 尚需核实 |
-|---|---|---|---|
-| ALOHA v2 | RoboTwin 1.0 | 1,700 | HWM 引用同一个 ARX5 命名 URDF，但夹爪归一化和数据版本不同 |
-| Piper | Challenge finetune / self collect | 100 / 149 | 底座、关节顺序、夹爪和相机 |
-| Piper | Horizon Grasp-Anything / Beijing | 5,839 / 69,568 | 两者有路径别名，不能直接相加 |
-| Piper | Horizon Shanghai / fold clothes | 9,944 / 23,967 | 任务范围与相机布局不同 |
-| Piper | AgileX / Table30 ALOHA | 15,193 / 10,554 | AgileX 夹爪语义未解决；Table30 ALOHA 的 URDF 实际是 Piper |
-| Piper 变体 | Challenge / Beijing Piper-X | 1,588 / 22,929 | Piper-old / Piper-X 各自 URDF，不当作标准 Piper |
-| Piper 变体 | InternData AgileX Split ALOHA | 已读部分 66,096，完整数未知 | catalog 有包失败；不能计入可加载全量，也不是相同双臂安装 |
-| UR5+WSG | Table30 UR5 / RH20T UR5 / UR5-v2 | 3,073 / 513 / 1,545 | 单双臂、夹爪、末端与控制单位 |
-| ARX X5A | Table30 ARX5 | 6,250 | URDF 为 X5A recorded-EE，需核对关节/EE目标 |
-| Franka Panda | DROID / RH20T Franka | 39,481 / 622 | DROID 为单臂；RH20T 具体型号与夹爪未确认 |
-
-七组标准 Piper 家族候选（不含 Piper-old、Piper-X、Table30、InternData）原记录 **124,760 条**，按物理包＋UUID去除 **5,273 条**别名后为 **119,487 条**。这是候选集合规模，不是已确认相同硬件或全部可训练数量；也未做跨路径内容去重。
-
-若再包含 Challenge 的 Piper-old 和 Beijing 的 Piper-X，九组候选按相同别名规则去重后为 **143,438 条**；其中包含不同机械臂变体，不能称标准 Piper 数量，不与七组数量相加。
-
-**ABC-130K 不计入同机械臂数量**：HWM 配置引用 `yam_dual_arm`，不是上述 RoboTwin 2 机器人。ALOHA v2 的 URDF 名含 ARX5，真实 Piper 的 URDF 则是 Piper；不能因为同为 14 维就强行合并。
-
-## 新版 HWM 提供的八组线索
-
-用户提供的 `hwm-main.zip` 已解压到与 JUICE-Code 并列的 `/home/users/yaoting.huang-labs/hwm-main/`。归档注释标识 `459c913e…`，不是独立 Git 核验；源配置共 49 项，旧清单 41 项保留不改。
-
-| 新来源名 | 机械臂设置 | 本机命中的候选目录 |
+| 选择 | 每臂字段 | 双臂维数 |
 |---|---|---:|
-| `horizon_pnp` | Piper-X 405/455 | 9 |
-| `horizon_shanghai_lowcam` | Piper 435 low | 61 |
-| `horizon_shanghai_highcam` | Piper 435 high | 141 |
-| `horizon_shanghai_piper_x` | Piper-X 405/455 | 37 |
-| `horizon_giga_piper` | Piper 435 low | 48 |
-| `horizon_giga_piper_x` | Giga Piper-X | 120 |
-| `horizon_agilex_piper` | AgileX Piper | 164 |
-| `horizon_wuwen_piper_x` | Piper-X 435 | 157 |
+| `joint` | 来源固定关节顺序 + 原生夹爪 | 通常 14；双 Panda 16 |
+| `eef7` / TCP7 | `[x,y,z,rotvec_x,rotvec_y,rotvec_z,gripper]` | 14 |
+| `eef8` / TCP8 | `[x,y,z,qw,qx,qy,qz,gripper]` | 16 |
 
-这些是命中目录，不是轨迹数；新旧Shanghai可能重叠，不当八套全新语料。新名称没有全量新catalog/正式训练，轨迹数仍为`null`；本次已补对应Piper/Piper-X的固定URDF转换契约，不等于全集媒体验收。
+FK 使用各源固定 URDF、TCP/link、关节顺序，先从**原始关节值**算 base 下绝对 TCP，再做表示归一化；不对归一化关节直接做 FK。
+`rotvec = Log(R)`，不是 RPY；TCP8 为单位 `qwxyz`。二者还原为同一旋转矩阵。旧 `hwm_tcp8` 的 `[gripper,xyz,qwxyz]` 顺序不改。
+模型归一化为 `z=(raw-shift)/scale`，反向为 `raw=z*scale+shift`。HWM 的 `joint_min_max` 已是 **scale/shift**，不是再用来算一次上下界。
+- Joint：按各源固定 HWM affine；EEF 的 xyz 保留米，shift=0、scale=1。
+- TCP7：rotvec 除以 π；TCP8：单位四元数不缩放；两者夹爪沿用本源 HWM affine。
+- 不 clipping，不从验证数据拟合；无效/padded 通道保持 mask 和模型值 0，回读只比较有效通道。
+- Piper/InternData action 沿用 HWM：关节用 observed，**有 master 时夹爪用 master，否则回退 observed**；统一训练标签描述这个固定策略，`native_action_semantics` 保留每条实际选择，未知动作语义仍拒绝。State **独立读取 anchor t 的 observed 关节/夹爪**，不拿 master/action/未来帧回填。
 
-## 统计依据与下一步
+| 来源组 | HWM 迁移依据 |
+|---|---|
+| RoboTwin1/2 五本体 | `config_robotwin_dataset.py` 各 ALOHA v1/v2、Piper、UR5、ARX、Panda preset |
+| 标准 Piper、Piper-old、low/highcam、Giga/AgileX Piper | `config_agilex_dataset.py` 各源 preset；不按目录名统一套 URDF |
+| Beijing/Shanghai/Wuwen Piper-X、PnP、Giga Piper-X | 同文件各 Piper-X 435、405/455、Giga preset |
+| Table30 ALOHA / InternData Split ALOHA | `config_table30v2_dataset.py` Piper / `config_interna1_dataset.py` Split ALOHA |
 
-- 复用现有 `catalog.json` 和只读 SQLite，核对 train/ready 行数、时间步和任务名；本次不解码图片、不读取动作、不重扫原始媒体。
-- 已发布目录在自有 `-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba/`；后三种 RoboTwin 和其他历史来源在 JFS `uflow-data/trajectory_catalogs/hwm_native_v1/`。它们不是媒体副本。
-- 先确定评测/训练采用 RoboTwin 2 哪个 embodiment，再核对对应 URDF、关节顺序、夹爪、控制表示、相机与时间对齐。相同家族不直接复用同一归一化表。
-- 再对新增匹配目录排除旧源别名，准备独立新版本 catalog，统计真实轨迹及过滤结果；包失败来源先修复，验证集保持隔离。
+本源 base 不证明共同 world 或实体标定；EEF 不是可直接发送的控制命令，无通用 IK。夹爪保留源单位，并非全部已物理统一成 openness。Split ALOHA 未记录安装/升降时沿用 HWM 零值，这一实体校准仍待验收。
 
-## 预训练和SFT安排
+## 证据与使用
 
-| 路线 | Pretrain候选 | SFT / 后训练 | 当前缺口 |
-|---|---|---|---|
-| **标准Piper主线** | Beijing69,568 + Shanghai9,944 + fold-clothes23,967，共103,479条去重/留出前库存 | Piper clean5,333条，noise7,996条保留为默认关闭增强；现有27任务 | 硬件/TCP/夹爪、相机坐标、clean-only manifest和控制器验收 |
-| Piper扩展 | 去别名后七组119,487条候选，Table30/InternData等再逐本体验收 | 同Piper SFT；不混Piper-old/X的契约 | 跨路径内容去重、源内master/observed夹爪分组、安装高度校准 |
-| 默认ALOHA路线 | 尚未确认足够同本体真实数据，不能以Piper替代 | `robotwin2_0` clean/randomized；正式示范预算和评测协议需固定 | 同本体pretrain来源、v1/v2夹爪及控制接口、50任务协议 |
-| 双UR5-WSG | Table30/RH20T单UR5是条件候选，不等于同安装双臂 | 2,032条库存，独立本体SFT | 单双臂、工具/夹爪、固定train/val、rollout |
-| 双ARX-X5A | Table30 ARX5为条件候选 | 2,306条库存 | 工具与安装、夹爪映射、时间尺度和评测 |
-| 双Panda | DROID/RH20T单Panda为条件候选，不可无说明等同双臂 | 2,269条库存 | 单双臂布局、冗余关节/IK、控制契约和评测 |
+- 本轮 **41 FK 源 × 4 合成帧**对照 HWM `MultiArmKinematics`：joint/xyz 最大误差 2.98e-8，四元数符号等价误差 2.38e-7；TCP7/8 旋转矩阵等价有回归。
+- **25 源 × 三表示 × 五任务**真实 bucket 加载通过；action/observed state 固定归一化及回读最大误差 **2.38e-7**。每源 1 episode（包别名后 24 条独立轨迹），不是全集动作/媒体验收。
+- 发布版全集索引读取通过；24 个有独立数据的来源各取首/中/末 episode，共 **72 条轨迹、216 张原图**；joint/TCP7/TCP8 窗口、独立 state、旋转等价及训练归一化契约通过，最大回读误差 **1.19e-7**。pretrain/posttrain 包+UUID 重合为 0，不证明跨路径内容不重复。
+- **18 个全量配置入口**（pre/post × 三种 action × 三种 state）通过只准备检查，配置两卡但不分配 GPU；修复可选 master 的 source 标签，不改目标数值或尺度。
+- 回归包含 state 独立读取、mask、旧 ABC 兼容、空包/错误记录边界、源清单扩展及不可覆盖发布；本轮 **86 项通过**。
+- 证据根：`.output/robotwin2_sources_20261107T100935Z/`；最终 `verification_v2/bucket-readiness.json`、`final-regression.log`、`prepare-entrypoint-regression.json`，FK/原始抽样及失败快照保留在根目录。
+- 准备与核验已结束，均用独立 CPU 容器、未分配 GPU；GPU4–7 旧训练及冻结源码不改，不自动切换正在跑的训练。
+- 新索引区：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/`；新版本内保存 SQLite、报告、带 SHA256 的来源 inventory。只新建，不覆盖/改名旧 bucket 内容。
+- 扩源发布版：`v1_20261107T104721Z_complete`，九个新增来源都收录于版本根的 `PUBLISHED.json` 收据；既有来源复用原 bucket 版本。报告中的原 JFS/catalog 路径仅作历史来源，运行读路径以配置为准。
 
-`benchmark_recipes/robotwin2_piper.yaml`和`libero.yaml`是`draft_not_launchable`选源计划，不是训练配置。Piper建议源概率50%/20%/30%只是计划，未写入当前V0。
+当前集合：`robotwin2_training.yaml`，**20 pretrain 配置源 + 5 posttrain 源**；均为完整原生索引。十源全量 V0 VQA+caption 保持不变。
+入口：`python -m training_submit.5090.train_robotwin2 --stage pretrain --action eef7 --state joint --gpus 2 --run-name <新名称>`；action/state 可独立选 `joint/eef7/eef8`，省略 state 关闭条件 token。
+默认全所选 catalog；`--episodes-per-source 4` 只用于短测。当前按完整 episode 固定留出后才构建窗口，train/validation 不共用 episode；跨 session/content 去重及最终评测 seed/manifest 仍需独立协议。
+模型双臂 padded16；state 单独投影、不加噪/不算 target loss；VQA/caption 的 state mask 全 False。新 state 模型从旧权重初始化用 backbone-only；resume 严格检查表示、维数及归一化。
+`--dataset abc130k` 保留原 joint32/无 state、五任务及全量图文；原 ABC 配方和 bucket 缓存不改。
+新来源原生 catalog 可跨表示复用；任务索引当前启动内存生成，`trajectory_task_cache_dir=null`，不冒充旧 ABC P0 缓存。
+小范围两卡 `joint/eef7/eef8` 各 10 步、state joint、compile、验证/保存已通过；此前完整 500 步在准备阶段 rank6 SIGSEGV 退出、未进训练，根因未确认，不能当作全集实训成功或 GPU OOM。
 
-- `robotwin*`示范整体排除出这条路线的pretrain，仅在对应SFT使用；LIBERO示范同理。自己的开发验证优先按session、完整episode兜底，固定seed4242留5%，**计划manifest还没生成**，不同于当前V0已执行的100条轨迹留出。
-- 先按resolved pack + UUID去别名，再核内容重复；划分先于窗口，不让同轨迹不同窗口跨训练/验证。最后评测环境seed独立，不使用noise示范本身当测试集。
-- `hwm_selected.yaml`同时含Piper clean和noise。声明clean-only不够，必须落实包/episode manifest。
-- 预训练joint/FK观测目标不是直接可执行的EEF控制命令；SFT需要IK/控制器和动作head迁移。当前`init_from`动作head迁移限制须核验，不能称已无缝继承。
-
-## 转换和验收结论
-
-49源转换路线及边界集中在 [处理总表](HWM_DATASETS.md)，不再另维护Piper/pretrain-traj/EEF多份说明。标准Piper已有11来源的有界真实FK/ego检查；本次补全部41个joint来源的HWM预设、固定URDF哈希、逐关节state与TCP7/8维数值转换。**没有据此批准跨源共享坐标、归一化或正式EEF训练。**
-
-转成绝对TCP仍需实际工具、底座、夹爪、控制模式确认；做世界/ego坐标要对应标定，不能把identity当作所有源相同世界。Piper-X和YAM不会复用标准Piper URDF。后续新数据缓存只发布自己bucket的新版本，不改原始数据；不停止或修改当前冻结训练。
+本地离线准备：`python -m data.trajectory_datasets.prepare_robotwin2 --hwm-root /home/users/yaoting.huang-labs/hwm-main --work-dir <新输出目录>`；续扫用已有 `prepare.py --config <输出>/collection.yaml --work-dir <原work>`，不覆写历史输出。
+HWM 配置/URDF/关节顺序 SHA256：`juice/data/trajectories/hwm_contracts.json`；不是 UniWAM 的转换。全量处理边界见 `HWM_DATASETS.md`。
+提交先 unset 六个代理变量。集群媒体、URDF、inventory、catalog 都读 bucket；历史 JFS 表需发布到自有新版本，不将媒体暂存到其他盘。

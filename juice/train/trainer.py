@@ -2,8 +2,8 @@
 
 One optimizer step = grad_accum_steps micro-batches on every GPU:
     1. encode the micro-batch with the frozen encoders (bfloat16 autocast, no gradient)
-    2. loss under bfloat16 autocast: mixed training uses all-rank domain/window
-       denominators; other recipes divide micro-batch loss by grad_accum_steps
+    2. loss under bfloat16 autocast: original V/L uses micro-batch means;
+       mixed trajectory targets use all-rank domain/window denominators
     3. backward (DDP synchronizes the gradients only on the last micro-batch)
 then: learning rate (linear warmup from 1e-6, then constant), gradient clipping at
 max_grad_norm, fused AdamW (beta1 0.9), and two EMA copies of the weights.
@@ -81,6 +81,7 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
     return MMRiT(MMRiTConfig(image_latent_dim=IMAGE_SPACES[cfg.image_space].latent_dim,
         hidden_size=cfg.hidden_size, depth=cfg.depth, num_heads=cfg.num_heads, head_dim=cfg.head_dim,
         action_dim=action_codec.latent_dim if action_codec else cfg.action_dim, action_adapter=cfg.action_adapter, action_hidden_dim=cfg.action_hidden_dim,
+        state_dim=getattr(cfg, "state_dim", 0),
         action_mode=cfg.action_mode, action_fields=cfg.action_fields, action_layouts=cfg.action_layouts,
         action_normalization=getattr(cfg, "action_normalization", "bounded"),
         num_objectives=num_objectives,
@@ -88,14 +89,16 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
 
 
 @torch.no_grad()
-def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_known: bool) -> dict:
+def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_known: bool, *,
+                       non_blocking=False, merge_text=False) -> dict:
     """Frozen-encoder states of one micro-batch (bfloat16 autocast, as in the paper's runs)."""
-    tb = TextBatch.from_ids(batch["input_ids"].to(device), batch["attention_mask"].to(device))
-    spans = batch["answer_tok_start"].to(device)
+    device = torch.device(device)
+    tb = TextBatch.from_ids(batch["input_ids"].to(device, non_blocking=non_blocking),
+                           batch["attention_mask"].to(device, non_blocking=non_blocking))
+    spans = batch["answer_tok_start"].to(device, non_blocking=non_blocking)
     out = {"text": tb, "spans": spans, "qa_window": batch.get("qa_window")}
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        out["img"] = image_encoder(to_unit_range(batch["pixel_values"].to(device)))
-        out["txt"] = text_encoder.encode(tb, dtype=torch.bfloat16)
+    with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        out["img"] = image_encoder(to_unit_range(batch["pixel_values"].to(device, non_blocking=non_blocking)))
         out["qa_cond"] = None
         if bool((spans >= 1).any()):
             # Condition states of QA rows: T5 states of "question prefix + EOS" alone,
@@ -103,7 +106,16 @@ def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_kn
             pos = torch.arange(tb.ids.shape[1], device=device)[None, :]
             start = spans.clamp(min=0)[:, None]
             prefix_ids = torch.where(pos < start, tb.ids, torch.zeros_like(tb.ids))
-            out["qa_cond"] = text_encoder.encode(TextBatch.from_ids(prefix_ids, pos < start + 1), dtype=torch.bfloat16)
+            condition = TextBatch.from_ids(prefix_ids, pos < start + 1)
+            if merge_text:
+                combined = TextBatch(*(torch.cat((target, prefix)) for target, prefix in zip(tb, condition)))
+                features = text_encoder.encode(combined, dtype=torch.bfloat16)
+                out["txt"], out["qa_cond"] = features.chunk(2)
+            else:
+                out["txt"] = text_encoder.encode(tb, dtype=torch.bfloat16)
+                out["qa_cond"] = text_encoder.encode(condition, dtype=torch.bfloat16)
+        else:
+            out["txt"] = text_encoder.encode(tb, dtype=torch.bfloat16)
         out["img_known"] = out["img_in"] = None
         if need_known:
             if "img_known_patches" not in batch:
@@ -120,7 +132,7 @@ def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=No
         if cfg.action_dim:
             from juice.train.vla import vla_flow_loss
             options = {"profiler": profiler} if profiler is not None else {}
-            if getattr(cfg, "mixed_defer_metrics", False):
+            if getattr(cfg, "mixed_defer_metrics", False) and not enc.get("image_text", False):
                 if not cfg.mixed_training or loss_normalization is None:
                     raise ValueError("mixed_defer_metrics requires mixed window normalization")
                 return vla_flow_loss(model, enc, cfg, loss_normalization=loss_normalization, reduce_metrics=False, **options)
@@ -148,6 +160,8 @@ def training_summary(cfg: TrainConfig, world_size: int) -> dict:
         "global_batch_size": cfg.batch_size,
         "micro_batch_size": cfg.micro_batch_size,
         "grad_accum_steps": cfg.grad_accum_steps,
+        "num_steps": cfg.num_steps,
+        "planned_samples": cfg.batch_size * cfg.num_steps,
         "hardware_validated": False,
     }
 
@@ -301,7 +315,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         start_step, opt_state = int(payload["step"]), payload["optimizer"]
     elif cfg.init_from:
         if (cfg.action_mode == "heterogeneous" or cfg.action_representation == "x_tokenizer"
-                or cfg.action_normalization == "hwm_affine") and not cfg.init_backbone_only:
+                or cfg.action_normalization == "hwm_affine" or cfg.state_dim) and not cfg.init_backbone_only:
             raise ValueError("use resume for a matching heterogeneous checkpoint, or init_backbone_only=true for explicit migration")
         weights = load_weights(cfg.init_from)
         if cfg.init_backbone_only:
@@ -327,7 +341,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
 
     if distributed:
         model = torch.nn.parallel.DistributedDataParallel(
-            model, device_ids=[local_rank], gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view)
+            model, device_ids=[local_rank], gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view,
+            find_unused_parameters=cfg.mixed_training and cfg.language_protocol == "pre")
         if not resume:
             ema.load_state_dict(raw_model.state_dict())
             ema_fast.load_state_dict(raw_model.state_dict())
@@ -366,7 +381,9 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         print(json.dumps({"event": "training_ready", "parameters": sum(parameter.numel() for parameter in raw_model.parameters()),
                           "world_size": world, "initialization_seconds": t_start - run_started,
                           "loss_reduction": loss_reduction_name(cfg),
-                          "global_batch_size": cfg.batch_size, "micro_batch_size": cfg.micro_batch_size}), flush=True)
+                          "ddp_bf16_compress": distributed and cfg.ddp_bf16_compress,
+                          "global_batch_size": cfg.batch_size, "micro_batch_size": cfg.micro_batch_size,
+                          "grad_accum_steps": cfg.grad_accum_steps, "num_steps": cfg.num_steps}), flush=True)
     copy_stream = torch.cuda.Stream(device=device) if cfg.mixed_copy_stream else None
     cached_ema = cached_ema_fast = None
     if cfg.ema_cache_parameters:
@@ -427,21 +444,18 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                 with profiler.phase("data_wait", cuda=False):
                     batch = next(data)
             if cfg.mixed_training:
-                from juice.train.trajectory_data import encode_prepared_trajectory_batch
+                from juice.train.pre_vl import encode_batch
 
                 prepared, loss_normalization = window[accum] if copy_stream is None else window_copy.get(accum)
-                encode_options = {}
-                if cfg.mixed_merge_vision:
-                    encode_options["merge_vision"] = True
-                if cfg.mixed_merge_text:
-                    encode_options["merge_text"] = True
                 with profiler.phase("encode"):
-                    enc = encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encoder,
-                                                           non_blocking=cfg.mixed_non_blocking, **encode_options)
+                    enc = encode_batch(prepared, device, image_encoder, text_encoder,
+                                       non_blocking=cfg.mixed_non_blocking,
+                                       merge_vision=cfg.mixed_merge_vision, merge_text=cfg.mixed_merge_text)
             elif cfg.trajectory_config:
-                from juice.train.trajectory_data import encode_trajectory_batch
+                from juice.train.pre_vl import prepare_batch, encode_batch
 
-                enc = encode_trajectory_batch(batch, cfg, device, image_encoder, text_encoder)
+                enc = encode_batch(prepare_batch(batch, cfg, text_encoder.tokenizer),
+                                   device, image_encoder, text_encoder)
             elif cfg.action_dim:
                 def move(x):
                     return {k: move(v) for k, v in x.items()} if isinstance(x, dict) else x.to(device)

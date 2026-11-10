@@ -1,4 +1,7 @@
 from dataclasses import replace
+import contextlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -104,6 +107,27 @@ class TensorBoard5090Tests(unittest.TestCase):
                 (events / cfg.run_name).symlink_to(root)
                 with self.assertRaisesRegex(RuntimeError, "/job_tboard"):
                     CLUSTER.storage_preflight(cfg)
+
+    @unittest.skipUnless(importlib.util.find_spec("tensorboard"), "install the optional tensorboard extra")
+    def test_preflight_writes_readable_scalars_without_training(self):
+        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+        with tempfile.TemporaryDirectory() as temporary:
+            cfg = replace(self.recipe(), output_dir=temporary, tensorboard_dir=temporary)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                CLUSTER.tensorboard_preflight(cfg)
+            report = json.loads(output.getvalue())
+            self.assertTrue(report["event_readback"])
+            self.assertFalse(report["training_started"])
+            directory = Path(temporary) / cfg.run_name
+            events = EventAccumulator(str(directory)).Reload()
+            self.assertEqual(events.Scalars("startup/preflight_ready")[0].value, 1.0)
+            self.assertIn("startup/writer_ready", events.Tags()["scalars"])
+            self.assertNotIn("train/loss", events.Tags()["scalars"])
+            with patch.object(CLUSTER, "create_tensorboard_writer") as create:
+                CLUSTER.tensorboard_preflight(replace(cfg, tensorboard=False))
+            create.assert_not_called()
 
     def manifest(self, queue, cluster):
         return dict(tensorboard_4gpu=True, debug_4gpu=False, full_48gpu=False, queue=queue, cluster=cluster,

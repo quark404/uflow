@@ -5,7 +5,7 @@
 | 位置 | 职责 |
 |---|---|
 | `vqa/` | 11 项单图问答 benchmark；数据、运行和结果说明见 [VQA 手册](vqa/README.md) |
-| `simulation/` | RoboTwin 策略服务、环境桥接、episode 收据与成功率汇总 |
+| `simulation/` | 公共服务与协议；`benchmark/` 放环境适配，`scripts/` 放运行脚本，`configs/` 放配置 |
 | `policy.py` | 原生 uflow checkpoint 的推理适配 |
 | `outputs.py` | 限制输出位置，禁止写回输入 bucket、覆盖已有结果 |
 | `.result/` | Git 忽略的真实评测结果与必要运行证据；本机链接到 JFS |
@@ -24,17 +24,19 @@ python -m evaluation.vqa.run --bench all \
 
 ## RoboTwin 仿真
 
+完整任务批跑、独立仿真镜像、固定 seeds 与成功率汇总见 [RoboTwin benchmark](simulation/README.md)。
+
 采用 HWM 的服务与环境分离方式。模型端仅安装 `.[simulation]`，仿真环境放在独立进程或机器，不向训练环境混装 SAPIEN/MuJoCo。
 
 ```bash
-python -m evaluation.simulation.serve \
+python -m evaluation.simulation.scripts.serve \
   --checkpoint /models/uflow/checkpoint.pt --unnorm-key robotwin2_0 \
   --weights ema --device cuda --steps 20 --host 127.0.0.1 --port 5694
 
-python -m evaluation.simulation.run_robotwin \
+python -m evaluation.simulation.scripts.run_robotwin \
   --runtime /opt/RoboTwin --driver /path/to/hwm/eval_policy_cached.py \
   --result-root /platform/export/output/simulation/robotwin --dry-run -- \
-  --config /path/to/uflow/evaluation/simulation/robotwin.yaml --overrides \
+  --config /path/to/uflow/evaluation/simulation/configs/robotwin2.yaml --overrides \
   --task_name pick_task --task_config YOUR_ROBOT_CONFIG --seed 0 --policy_name uflow
 ```
 
@@ -57,14 +59,17 @@ python -m evaluation.simulation.run_robotwin \
 ```
 
 ```bash
-python -m evaluation.simulation.score --episodes /results/episodes.jsonl \
+python -m evaluation.simulation.scripts.score --episodes /results/episodes.jsonl \
   --expected-episodes 100 --out /results/metrics.json
 ```
 
-失败计入分母，重复或缺失 episode 拒绝汇总。当前已完成 CPU 协议和通信验证，**尚未取得真实闭环成功率**。
+失败计入分母，重复或缺失 episode 拒绝汇总。已用本地 40k ABC checkpoint 完成 RoboTwin
+真实图像＋文本→动作返回→执行一次的连通性测试；这是跨来源 smoke，**不是任务成功率评测**。
 
 ## 结果与维护
 
+- 历史结论入口：[三组40k训练与checkpoint对比](TRAINING_REPORT_20261109.md)、[本地VQAv2诊断](LOCAL_VQAV2_CHECKPOINTS_20261108.md)、[CFG消融](VQAV2_GUIDANCE_ABLATION_20261109.md)、[采样步数消融](VQAV2_W3_STEPS_1_16_20261109.md)。这些是旧训练协议的历史成绩，不是当前 `language_protocol=pre` 配方的验收结果。
+- `training_curves.py`、`vqa/checkpoints.py`、`vqa/guidance_ablation.py` 分别重绘日志、逐 checkpoint 评测及运行采样消融；保留复现入口，原始图片/逐题答案不入 Git。
 - 结果默认放 `evaluation/.result/`；集群通过 `--result-root` 或 `UFLOW_EVAL_RESULT_ROOT` 选择可导出的可写位置，禁止写回 bucket。
 - 每次运行保留模型、数据版本、推理参数、逐条收据和完成状态；没有执行的评测不记成成绩。
 - 仿真依赖与 VQA 依赖分别维护；回归测试留在 `tests/`，不把临时诊断脚本当作正式评测入口。

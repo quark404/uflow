@@ -30,7 +30,7 @@ def batch():
 
 
 def config(task):
-    return SimpleNamespace(vla_tasks={task: 1.}, noise_scale=1., text_noise_scale=2.,
+    return SimpleNamespace(vla_tasks={task: 1.}, language_protocol="separate_v1", noise_scale=1., text_noise_scale=2.,
                            action_noise_scale=1., lambda_img=1., lambda_txt=.25, lambda_action=1.,
                            t_lognorm_mu=0., t_lognorm_sigma=1., t_shift=8.485,
                            text_t_mu=-1.5, text_t_sigma=.8, text_t_shift=1.,

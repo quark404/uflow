@@ -2,6 +2,7 @@ version: 1
 kind: benchmark_data_recipe
 name: robotwin2_piper
 status: draft_not_launchable
+selection_scope: historical_same_embodiment_piper_subset_not_current_broad_pretrain
 benchmark:
   name: robotwin2
   embodiment: dual_arm_piper

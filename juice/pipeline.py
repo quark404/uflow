@@ -30,8 +30,8 @@ from juice.representations import (
     to_unit_range,
 )
 from juice.sampling import sample_joint, sample_text_to_image
+from juice.tasks.planning import QA_TEMPLATE
 
-QA_TEMPLATE = "Question: {question} Answer:"
 # Instruction that the paper appends to open questions of the short-answer benchmarks.
 SHORT_ANSWER = "Answer the question using a single word or phrase."
 HEAD_CHUNK = 64  # text-head batch of the paper's runs
@@ -63,10 +63,21 @@ class JuicePipeline:
         self.defaults = self.config["defaults"]
         self.space = self.config["image_space"]
         self.model = MMRiT(MMRiTConfig(**self.config["architecture"]))
+        if self.model.cfg.action_dim and self.config.get("language_protocol", "separate_v1") != "pre":
+            raise ValueError("this action checkpoint uses separate QA; evaluate it with CheckpointPolicy")
         self.model.load_state_dict(load_file(str(self.folder / "model.safetensors")), strict=True)
         self.model.to(self.device).eval().requires_grad_(False)
         self.text = T5TextEncoder().to(self.device)
         self._image_encoder = self._decoder = self._text_head = None
+
+    @classmethod
+    def from_components(cls, model, image_encoder, text_encoder, text_head, *, flow, defaults):
+        """Build the QA path around components already loaded for checkpoint evaluation."""
+        pipe = cls.__new__(cls)
+        pipe.model, pipe.device = model, next(model.parameters()).device
+        pipe.text, pipe._image_encoder, pipe._text_head = text_encoder, image_encoder, text_head
+        pipe.flow, pipe.defaults = flow, defaults
+        return pipe
 
     @classmethod
     def from_pretrained(cls, name_or_path: str, device: str | torch.device = "cuda") -> "JuicePipeline":
@@ -120,6 +131,7 @@ class JuicePipeline:
                     t_shift=self.flow["t_shift"], generator=torch.Generator().manual_seed(seed + made),
                     null_txt=null_txt, null_mask=null_tb.valid.to(self.device),
                     noise_scale=self.flow["noise_scale"], text_noise_scale=self.flow["text_noise_scale"],
+                    model_kwargs={"image_text": True} if self.model.cfg.action_dim else None,
                 )
                 out.append(states)
             return torch.cat(out)
@@ -169,6 +181,7 @@ class JuicePipeline:
                 t_shift=self.flow["t_shift"], generator=generator, txt_key_mask=~tail,
                 noise_scale=self.flow["noise_scale"], text_noise_scale=self.flow["text_noise_scale"],
                 text_t_shift=self.flow["text_t_shift"],
+                model_kwargs={"image_text": True} if self.model.cfg.action_dim else None,
             )
         return sample.txt
 

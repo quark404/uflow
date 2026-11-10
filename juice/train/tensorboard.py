@@ -32,6 +32,7 @@ def create_tensorboard_writer(cfg, run_directory, rank, start_step=0):
         return None
     check_tensorboard_available(cfg)
     from torch.utils.tensorboard import SummaryWriter
+    from tensorboard.compat.proto.event_pb2 import Event, SessionLog
 
     directory = tensorboard_directory(cfg, run_directory)
     timestamps = []
@@ -50,7 +51,11 @@ def create_tensorboard_writer(cfg, run_directory, rank, start_step=0):
         max_queue=512, flush_secs=30, purge_step=start_step + 1 if start_step else None,
     )
     try:
+        if start_step or not timestamps:
+            writer.file_writer.add_event(Event(step=start_step + 1 if start_step else 0,
+                                              session_log=SessionLog(status=SessionLog.START)))
         writer.add_text("run/config", "```json\n" + json.dumps(cfg.to_dict(), indent=2) + "\n```", start_step)
+        _write_scalars(writer, {"startup/writer_ready": 1.0}, start_step)
         writer.flush()
     except Exception:
         writer.close()

@@ -5,11 +5,16 @@ import json
 import math
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
+import urllib.request
 
 from juice.train.config import TrainConfig
 from juice.train.tensorboard import (
@@ -75,6 +80,75 @@ class TensorBoardEventsTests(unittest.TestCase):
         from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
         return EventAccumulator(str(self.root / self.cfg.run_name), size_guidance={"scalars": 0}).Reload()
+
+    def test_writer_has_a_flushed_startup_scalar_before_training(self):
+        with create_tensorboard_writer(self.cfg, self.root, 0):
+            events = self.accumulator()
+            self.assertEqual([(event.step, event.value) for event in events.Scalars("startup/writer_ready")],
+                             [(0, 1.0)])
+            self.assertNotIn("train/loss", events.Tags()["scalars"])
+
+    def test_http_dashboard_reads_startup_live_metrics_and_resume(self):
+        for load_fast in ("false", "true"):
+            with self.subTest(load_fast=load_fast):
+                self.cfg = replace(self.cfg, run_name=f"dashboard-{load_fast}")
+                self.check_http_dashboard(load_fast)
+
+    def check_http_dashboard(self, load_fast):
+        writer = create_tensorboard_writer(self.cfg, self.root, 0)
+        self.addCleanup(writer.close)
+        with tempfile.TemporaryFile(mode="w+") as output:
+            server = subprocess.Popen(
+                [sys.executable, "-m", "tensorboard.main", "--logdir", str(self.root),
+                 "--host", "127.0.0.1", "--port", "0", "--load_fast", load_fast,
+                 "--reload_interval", "1", "--samples_per_plugin", "scalars=10000"],
+                stdout=output, stderr=output,
+            )
+            try:
+                address = None
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline and server.poll() is None:
+                    output.seek(0)
+                    match = re.search(r"http://127\.0\.0\.1:\d+", output.read())
+                    if match:
+                        address = match[0]
+                        break
+                    time.sleep(.1)
+                output.seek(0)
+                self.assertIsNotNone(address, output.read())
+
+                def points(tag, expected_steps):
+                    deadline = time.monotonic() + 10
+                    records = []
+                    while time.monotonic() < deadline:
+                        with urllib.request.urlopen(address + "/data/plugin/scalars/tags", timeout=5) as response:
+                            tags = json.load(response)
+                        if tag in tags.get(self.cfg.run_name, {}):
+                            query = urlencode({"run": self.cfg.run_name, "tag": tag})
+                            with urllib.request.urlopen(
+                                    address + "/data/plugin/scalars/scalars?" + query, timeout=5) as response:
+                                records = json.load(response)
+                            if [record[1] for record in records] == expected_steps:
+                                return records
+                        time.sleep(.2)
+                    self.fail(f"TensorBoard HTTP {tag}: expected steps {expected_steps}, got {records}")
+
+                self.assertEqual(points("startup/writer_ready", [0])[0][2], 1.0)
+                write_training_scalars(writer, {"step": 10, "loss": 1.5})
+                write_training_scalars(writer, {"step": 20, "loss": 9.0})
+                write_validation_scalars(writer, {"step": 10, "loss": 1.2, "seconds": .1, "domains": {}})
+                self.assertEqual([record[2] for record in points("train/loss", [10, 20])], [1.5, 9.0])
+                self.assertAlmostEqual(points("validation/loss", [10])[0][2], 1.2)
+                writer.close()
+                writer = create_tensorboard_writer(self.cfg, self.root, 0, start_step=10)
+                self.addCleanup(writer.close)
+                write_training_scalars(writer, {"step": 11, "loss": .9})
+                writer.flush()
+                self.assertAlmostEqual(points("train/loss", [10, 11])[-1][2], .9)
+                self.assertEqual([record[1] for record in points("validation/loss", [10])], [10])
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
 
     def test_events_are_readable_live_and_after_close(self):
         writer = create_tensorboard_writer(self.cfg, self.root, 0)
@@ -148,6 +222,20 @@ class TensorBoardEventsTests(unittest.TestCase):
         writer = create_tensorboard_writer(self.cfg, self.root, 0, start_step=10)
         write_training_scalars(writer, {"step": 11, "loss": .9})
         writer.close()
+        self.assertEqual([event.step for event in self.accumulator().Scalars("train/loss")], [10, 11])
+
+    def test_resume_legacy_events_purges_future_in_dashboard_reader(self):
+        from tensorboard.backend.event_processing.plugin_event_accumulator import EventAccumulator
+        from torch.utils.tensorboard import SummaryWriter
+
+        directory = self.root / self.cfg.run_name
+        with SummaryWriter(str(directory)) as writer:
+            writer.add_scalar("train/loss", 1.0, 10)
+            writer.add_scalar("train/loss", 9.0, 20)
+        with create_tensorboard_writer(self.cfg, self.root, 0, start_step=10) as writer:
+            write_training_scalars(writer, {"step": 11, "loss": .9})
+        events = EventAccumulator(str(directory)).Reload()
+        self.assertEqual([event.step for event in events.Tensors("train/loss")], [10, 11])
         self.assertEqual([event.step for event in self.accumulator().Scalars("train/loss")], [10, 11])
 
     def test_resume_purges_future_at_event_filename_counter_boundary(self):

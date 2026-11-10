@@ -107,9 +107,9 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
             "juice/data/trajectories/task_cache.py":
                 "24e06f40f7891d20364a004f54376d2e122fffaccacbca5fd49e92355ca62e6a",
             "juice/data/trajectories/catalog.py":
-                "c81c7e7e509b657b7c7434b981d11ed63790c454e303fb5c81b0e59ed101a380",
+                "f18f203759c5af31c22c342e8fe0158ce5b079110029daabedbfea0a79d42fd5",
             "juice/train/trajectory_data.py":
-                "20a2e2f11fddc830135797747f0b4e4bdfad691143b7a0455d97f5553f821761",
+                "d0a63757149a7fbc1b393a1bc2c9674f65086b4e0e9c002374993d912c7f5997",
             "juice/data/trajectories/hwm.py":
                 "fddb048fcb77221cc2077395f99d5d983d354f45ab7622b2943d37e5da6599ee",
         }.items():

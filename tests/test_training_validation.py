@@ -135,7 +135,7 @@ class TrainingValidationTests(MixedDataTestCase):
         validation.start()
         model = build_model(self.cfg).eval()
         state = torch.get_rng_state().clone()
-        with mock.patch("juice.train.validation.encode_trajectory_batch", side_effect=ValueError("broken media")):
+        with mock.patch("juice.train.validation.encode_batch", side_effect=ValueError("broken media")):
             with self.assertRaisesRegex(ValueError, "broken media"):
                 validation.run(model, self.image_encoder, self.text_encoder, "cpu", 10)
         self.assertFalse(model.training)

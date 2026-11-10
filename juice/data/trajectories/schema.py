@@ -134,6 +134,9 @@ def register_adapter(name, factory):
 
 
 def make_adapter(name, source=None):
+    if name == "hwm_representation_lmdb":
+        from juice.data.trajectories import hwm_conversion
+
     if name not in ADAPTERS:
         raise ValueError(f"unknown trajectory adapter: {name}; available: {sorted(ADAPTERS)}")
     adapter = ADAPTERS[name]()

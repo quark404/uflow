@@ -18,8 +18,6 @@ def map_tensors(value, operation):
 
 def pin_prepared_batch(prepared):
     def pin(tensor):
-        if tensor.device.type != "cpu":
-            raise ValueError("Prepared pinning requires CPU tensors")
         return tensor if tensor.is_pinned() else tensor.pin_memory()
 
     return map_tensors(prepared, pin)

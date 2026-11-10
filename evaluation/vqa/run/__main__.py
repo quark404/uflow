@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -61,8 +62,11 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
         raise ValueError("seed must be a nonnegative integer")
     if not isinstance(config["device"], str) or not config["device"].strip():
         raise ValueError("device must be an explicit device string")
-    if config["weights"] not in ("model", "ema", "ema_fast") or config["cfg_scale"] != 1:
-        raise ValueError("select checkpoint weights and cfg_scale=1")
+    if config["weights"] not in ("model", "ema", "ema_fast") or (
+            config["cfg_scale"] is not None and
+            (not isinstance(config["cfg_scale"], (int, float)) or not math.isfinite(config["cfg_scale"])
+             or config["cfg_scale"] <= 0)):
+        raise ValueError("select checkpoint weights and a positive cfg_scale or null")
     selected_checkpoint = checkpoint if checkpoint is not None else profile["checkpoint"]
     if selected_checkpoint is None:
         raise ValueError("set --checkpoint to a completed checkpoint visible on this machine/container")

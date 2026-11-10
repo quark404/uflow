@@ -6,7 +6,6 @@ import json
 import random
 
 import torch
-from PIL import Image
 from torch.utils.data import IterableDataset
 
 from juice.data.catalog import load_image_captions
@@ -38,8 +37,6 @@ class ImageCaptionStream(IterableDataset):
         info = torch.utils.data.get_worker_info()
         worker_id, num_workers = (info.id, info.num_workers) if info is not None else (0, 1)
         own = self.indices_for_slot(worker_id, num_workers)
-        if not own:
-            raise RuntimeError("no image-caption samples assigned to this worker")
         slot = self.rank * num_workers + worker_id
         cycle = 0
         with ImageReader() as reader:
@@ -48,10 +45,7 @@ class ImageCaptionStream(IterableDataset):
                 random.Random(self.stream_seed + 104_729 * (slot + 1) + cycle * 1_000_003).shuffle(order)
                 for index in order:
                     record = self.records[index]
-                    try:
-                        with reader.read(record.image) as image:
-                            sample = self.processor({"png": image, "txt": record.caption, "json": record.metadata})
-                    except (OSError, ValueError, Image.DecompressionBombError) as error:
-                        raise RuntimeError(f"{record.dataset}/{record.source_id}: cannot read {record.image}") from error
+                    with reader.read(record.image) as image:
+                        sample = self.processor({"png": image, "txt": record.caption, "json": record.metadata})
                     yield sample
                 cycle += 1

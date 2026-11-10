@@ -251,6 +251,7 @@ class ClusterSmokeTests(unittest.TestCase):
         self.assertEqual({name: result[name] for name in names}, {name: getattr(cfg, name) for name in names})
         self.assertEqual(result['image_latent_dim'], 1152)
         self.assertEqual(result['action_dim'], 0)
+        self.assertEqual(result['state_dim'], 0)
 
     def test_h20_submissions_share_runtime_setup(self):
         for path in (ROOT / 'training_submit/H20').glob('submit_cfg_*.json'):

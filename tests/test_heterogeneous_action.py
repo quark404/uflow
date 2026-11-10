@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 import torch
 from torch.utils.data import default_collate
 from juice.action_schema import ActionSchema, check_action_checkpoint
@@ -53,6 +54,20 @@ def raw(layout):
 
 
 class HeterogeneousActionTest(unittest.TestCase):
+    def test_state_is_preserved_with_native_action_layout_masks(self):
+        network = MMRiT(MMRiTConfig(**{**tiny().cfg.to_dict(), "state_dim": 4}))
+        encoded = enc()
+        encoded.update(state=torch.randn(2, 4), state_mask=torch.ones(2, 4, dtype=torch.bool))
+        with patch.object(network, "forward", wraps=network.forward) as forward:
+            loss, _ = vla_flow_loss(network, encoded, cfg())
+            loss.backward()
+            self.assertGreater(network.state_projection.weight.grad.abs().sum().item(), 0)
+            sampled = sample_vla(network, encoded, steps=1)
+            self.assertTrue(torch.isfinite(sampled["A"]).all())
+            for call in forward.call_args_list:
+                self.assertIs(call.kwargs["state_condition"], encoded["state"])
+                self.assertIs(call.kwargs["state_condition_mask"], encoded["state_mask"])
+
     def test_semantic_pack_and_unpack(self):
         schema = ActionSchema(FIELDS, LAYOUTS)
         x = torch.tensor([[.2, .8], [.1, .9], [.3, .7]])
@@ -158,6 +173,9 @@ class HeterogeneousActionTest(unittest.TestCase):
         altered = copy.deepcopy(architecture)
         altered["action_fields"] = list(reversed(FIELDS))
         with self.assertRaisesRegex(ValueError, "action_fields"):
+            check_action_checkpoint(model.cfg, altered)
+        altered.update(action_mode="fixed", num_objectives=architecture["num_objectives"] + 1)
+        with self.assertRaisesRegex(ValueError, "action_mode.*num_objectives.*action_fields"):
             check_action_checkpoint(model.cfg, altered)
         with self.assertRaisesRegex(ValueError, "action_mode"):
             check_action_checkpoint(model.cfg, {})

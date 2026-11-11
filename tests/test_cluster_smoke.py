@@ -240,13 +240,13 @@ class ClusterSmokeTests(unittest.TestCase):
                        and node.name == 'build_model')
         module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0),
                                   builder], type_ignores=[])
-        namespace = {'MMRiT': lambda cfg: cfg, 'MMRiTConfig': lambda **values: values,
+        namespace = {'MMRiT': lambda cfg, **kwargs: cfg, 'MMRiTConfig': lambda **values: values,
                      'IMAGE_SPACES': {'siglip2': SimpleNamespace(latent_dim=1152)}}
         exec(compile(ast.fix_missing_locations(module), '<model-builder-wiring>', 'exec'), namespace)
         cfg = SimpleNamespace(hidden_size=768, depth=8, num_heads=12, head_dim=64,
                               image_space='siglip2', action_representation='continuous', action_dim=0,
                               action_adapter='continuous', action_hidden_dim=256, action_mode='fixed',
-                              action_fields=[], action_layouts={})
+                              action_fields=[], action_layouts={}, mmrit_sdpa_backend='auto')
         result = namespace['build_model'](cfg)
         self.assertEqual({name: result[name] for name in names}, {name: getattr(cfg, name) for name in names})
         self.assertEqual(result['image_latent_dim'], 1152)
@@ -257,7 +257,10 @@ class ClusterSmokeTests(unittest.TestCase):
         for path in (ROOT / 'training_submit/H20').glob('submit_cfg_*.json'):
             spec = json.loads(path.read_text())
             self.assertIn('export PYTHONUSERBASE=/opt/uflow-runtime', spec['cmd'])
-            self.assertEqual(spec['cmd'][-1], 'python3 training_submit/H20/install_runtime.py --check-only')
+            expected = 'python3 training_submit/H20/install_runtime.py --check-only'
+            if 'mixed_h20_' in path.name:
+                expected += ' --require-tensorboard'
+            self.assertEqual(spec['cmd'][-1], expected)
             self.assertNotIn('.python_user', '\n'.join(spec['cmd']))
             self.assertNotIn('pip install', '\n'.join(spec['cmd']))
             self.assertIn('training_submit', spec['to_upload'])
@@ -284,7 +287,8 @@ class ClusterSmokeTests(unittest.TestCase):
                 patch('training_submit.H20.install_runtime.version', side_effect=expected.__getitem__), \
                 patch('training_submit.H20.install_runtime.verify_imports') as imports, \
                 patch('builtins.print'):
-            def checked_imports():
+            def checked_imports(require_tensorboard=False):
+                self.assertFalse(require_tensorboard)
                 install.assert_called_once()
                 add_site.assert_called_once_with('/cluster/user-site')
             imports.side_effect = checked_imports
@@ -292,7 +296,7 @@ class ClusterSmokeTests(unittest.TestCase):
             self.assertIn('--user', install.call_args.args[0])
             self.assertIn('--constraint', install.call_args.args[0])
             self.assertIn('transformers==5.13.1', install.call_args.args[0])
-            imports.assert_called_once()
+            imports.assert_called_once_with(require_tensorboard=False)
 
     def test_cluster_installer_check_only_never_installs(self):
         expected = runtime_versions(ROOT / 'training_submit/H20/constraints-h20.txt')
@@ -304,7 +308,19 @@ class ClusterSmokeTests(unittest.TestCase):
                 patch('builtins.print'):
             install_runtime_main(['--check-only'])
             install.assert_not_called()
-            imports.assert_called_once()
+            imports.assert_called_once_with(require_tensorboard=False)
+
+    def test_cluster_installer_checks_tensorboard_when_required(self):
+        expected = runtime_versions(ROOT / 'training_submit/H20/constraints-h20.txt')
+        environment = {'JUICE_CLUSTER_IO_CONFIRMED': '1', 'WORKING_PATH': str(ROOT)}
+        with patch.dict(os.environ, environment, clear=True), \
+                patch('training_submit.H20.install_runtime.version', side_effect=expected.__getitem__), \
+                patch('training_submit.H20.install_runtime.verify_imports') as imports, \
+                patch('training_submit.H20.install_runtime.subprocess.run') as install, \
+                patch('builtins.print'):
+            install_runtime_main(['--check-only', '--require-tensorboard'])
+            install.assert_not_called()
+            imports.assert_called_once_with(require_tensorboard=True)
 
     def test_cluster_installer_rejects_different_cuda_stack_before_pip(self):
         environment = {'JUICE_CLUSTER_IO_CONFIRMED': '1', 'WORKING_PATH': str(ROOT)}

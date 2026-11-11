@@ -1,6 +1,6 @@
 # H20训练时间与显存优化
 
-更新：**2026-11-04**。本文维护训练性能结论；数据读取见 [加载优化](DATA_LOADING_OPTIMIZATION.md)，实际配方见 [训练台账](data/TRAINING_DATASETS.md)。
+更新：**2026-11-11**。本文保留历史3B训练性能结论；新的1B H20消融见 [H20 优化](training_submit/H20/optimization/README.md)。
 
 ## 汇报摘要
 
@@ -66,13 +66,8 @@
 - **保存与恢复**：完整checkpoint历史约62.24 GB，包含模型、AdamW和双EMA；当前基线未保存，完整恢复需另验，不启用自动续训。
 - **多节点**：本机四卡通过不代表24/32卡长训通过；集群CPU/RAM、I/O、通信和实际吞吐需独立测量。
 
-## 实测依据
+## 记录说明
 
-JFS根目录：`/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/`。
-
-- 当前全量基线：`full_3b_current_20261104_103023/timing_summary.json`及冻结源码、配置、原始日志。
-- 固定验证集验收：`validation_3b_100step_20261104_1640/smoke_summary.json`；逐次曲线、固定划分与冻结源码保留在同目录。
-- 历史有界前后：`mixed_vqa_abc_100step_4h20_20261028/`、`domain_window_micro4_100step_20261028/train100/`。
-- 历史全量与显存诊断：`targeted_loading_retry_20261030_1510/attempt_01/summary.json`、`adamw_micro_20261028/`。
-
-逐次重试和失败堆栈留JFS。训练实现见`juice/train/trainer.py`，目标归约见 [混训损失](docs/MIXED_TRAINING_LOSS.md)；本地修改不会热更新已提交集群快照。
+以上是历史测试汇总，旧中间日志按用户要求清理；checkpoint 不删除。
+训练实现见 `juice/train/trainer.py`，目标归约见 [混训损失](docs/MIXED_TRAINING_LOSS.md)；
+本地修改不会热更新已提交集群快照。

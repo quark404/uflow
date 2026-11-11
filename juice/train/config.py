@@ -150,6 +150,8 @@ class TrainConfig(YamlConfig):
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
     ddp_gradient_as_bucket_view: bool = False
+    ddp_bucket_cap_mb: float | None = None
+    mmrit_sdpa_backend: str = "auto"
 
     # Logs and checkpoints
     log_every: int = 50
@@ -168,6 +170,12 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if (self.mmrit_sdpa_backend not in ("auto", "cudnn")
+                or (self.ddp_bucket_cap_mb is not None and (
+                    isinstance(self.ddp_bucket_cap_mb, bool)
+                    or not isinstance(self.ddp_bucket_cap_mb, (int, float))
+                    or not math.isfinite(self.ddp_bucket_cap_mb) or self.ddp_bucket_cap_mb <= 0))):
+            raise ValueError("mmrit_sdpa_backend must be auto or cudnn and ddp_bucket_cap_mb must be positive or null")
         if self.language_protocol not in ("pre", "separate_v1"):
             raise ValueError("language_protocol must be pre or separate_v1")
         if type(self.profile_image_io) is not bool or (self.profile_image_io and (

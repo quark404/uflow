@@ -50,10 +50,12 @@ def verify_versions(expected: dict[str, str]) -> dict[str, str]:
     return actual
 
 
-def verify_imports() -> None:
+def verify_imports(require_tensorboard=False) -> None:
+    tensorboard = 'from torch.utils.tensorboard import SummaryWriter; ' if require_tensorboard else ''
     subprocess.run([sys.executable, '-c',
                     'import torch, torchvision, webdataset, lmdb; '
-                    'from transformers import AutoTokenizer, SiglipVisionModel, T5EncoderModel'], check=True)
+                    + tensorboard
+                    + 'from transformers import AutoTokenizer, SiglipVisionModel, T5EncoderModel'], check=True)
 
 
 def export_build_script(code_root: Path, destination: Path) -> None:
@@ -98,6 +100,7 @@ def main(argv: list[str] | None = None) -> None:
     mode.add_argument('--check-only', action='store_true', help='verify the baked runtime without installing packages')
     mode.add_argument('--bootstrap', action='store_true', help='prepare the pinned DLP base during image construction')
     mode.add_argument('--export-build-script', type=Path, help='export a self-contained web build script without installing')
+    parser.add_argument('--require-tensorboard', action='store_true', help='also check TensorBoard imports')
     args = parser.parse_args(argv)
     code_root = Path(__file__).resolve().parents[2]
     if args.export_build_script:
@@ -120,7 +123,7 @@ def main(argv: list[str] | None = None) -> None:
     site.addsitedir(site.getusersitepackages())
     invalidate_caches()
     versions = verify_versions(expected)
-    verify_imports()
+    verify_imports(require_tensorboard=args.require_tensorboard)
     print(json.dumps({'cluster_runtime_packages': versions, 'juice_source': str(code_root / 'juice')}), flush=True)
 
 

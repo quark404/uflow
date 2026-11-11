@@ -85,7 +85,15 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         action_mode=cfg.action_mode, action_fields=cfg.action_fields, action_layouts=cfg.action_layouts,
         action_normalization=getattr(cfg, "action_normalization", "bounded"),
         num_objectives=num_objectives,
-        action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}))
+        action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}),
+        sdpa_backend=cfg.mmrit_sdpa_backend)
+
+
+def wrap_distributed_model(model, cfg: TrainConfig, local_rank: int):
+    return torch.nn.parallel.DistributedDataParallel(
+        model, device_ids=[local_rank], gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view,
+        find_unused_parameters=cfg.mixed_training and cfg.language_protocol == "pre",
+        bucket_cap_mb=cfg.ddp_bucket_cap_mb)
 
 
 @torch.no_grad()
@@ -340,9 +348,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
     raw_model = model
 
     if distributed:
-        model = torch.nn.parallel.DistributedDataParallel(
-            model, device_ids=[local_rank], gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view,
-            find_unused_parameters=cfg.mixed_training and cfg.language_protocol == "pre")
+        model = wrap_distributed_model(model, cfg, local_rank)
         if not resume:
             ema.load_state_dict(raw_model.state_dict())
             ema_fast.load_state_dict(raw_model.state_dict())

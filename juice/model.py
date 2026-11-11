@@ -154,10 +154,15 @@ def sincos_2d(embed_dim: int, grid: int) -> torch.Tensor:
 
 
 def attention(
-    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, head_dim: int, impl: str, bias: torch.Tensor | None
+    q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, head_dim: int, impl: str, bias: torch.Tensor | None,
+    sdpa_backend: str = "auto",
 ) -> torch.Tensor:
     """Bidirectional attention. bias: additive [B, 1, 1, K] (0 = keep, -inf = drop) or None."""
     if impl == "sdpa":
+        if sdpa_backend == "cudnn":
+            from torch.nn.attention import SDPBackend, sdpa_kernel
+            with sdpa_kernel(SDPBackend.CUDNN_ATTENTION):
+                return F.scaled_dot_product_attention(q, k, v, attn_mask=bias, dropout_p=0.0, is_causal=False, scale=head_dim**-0.5)
         return F.scaled_dot_product_attention(q, k, v, attn_mask=bias, dropout_p=0.0, is_causal=False, scale=head_dim**-0.5)
     if impl == "einsum":
         scores = torch.einsum("bhqd,bhkd->bhqk", q, k) * (head_dim**-0.5)
@@ -176,9 +181,10 @@ def key_padding_bias(keep: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
 class TextBlock(nn.Module):
     """Text-only pre-norm block (the two preamble layers)."""
 
-    def __init__(self, cfg: MMRiTConfig):
+    def __init__(self, cfg: MMRiTConfig, sdpa_backend: str = "auto"):
         super().__init__()
         self.num_heads, self.head_dim, self.attention_impl = cfg.num_heads, cfg.head_dim, cfg.attention_impl
+        self.sdpa_backend = sdpa_backend
         inner = cfg.num_heads * cfg.head_dim
         self.norm1 = RMSNorm(cfg.hidden_size)
         self.norm2 = RMSNorm(cfg.hidden_size)
@@ -195,7 +201,7 @@ class TextBlock(nn.Module):
         q, k, v = (z.transpose(1, 2) for z in (q, k, v))
         q, k = apply_1d_rope(q), apply_1d_rope(k)
         bias = None if key_mask is None else key_padding_bias(key_mask, q.dtype)
-        out = attention(q, k, v, self.head_dim, self.attention_impl, bias)
+        out = attention(q, k, v, self.head_dim, self.attention_impl, bias, self.sdpa_backend)
         txt = txt + self.proj(out.transpose(1, 2).reshape(b, n, -1))
         return txt + self.mlp(self.norm2(txt))
 
@@ -203,9 +209,10 @@ class TextBlock(nn.Module):
 class JointBlock(nn.Module):
     """Two-stream block: modality-specific weights, one joint attention (paper Eq. 7)."""
 
-    def __init__(self, cfg: MMRiTConfig, n_time_tokens: int):
+    def __init__(self, cfg: MMRiTConfig, n_time_tokens: int, sdpa_backend: str = "auto"):
         super().__init__()
         self.num_heads, self.head_dim, self.attention_impl = cfg.num_heads, cfg.head_dim, cfg.attention_impl
+        self.sdpa_backend = sdpa_backend
         self.image_grid = cfg.image_grid
         self.n_time_tokens = n_time_tokens
         inner = cfg.num_heads * cfg.head_dim
@@ -262,7 +269,7 @@ class JointBlock(nn.Module):
             k = torch.cat([k, apply_1d_rope(self.k_norm(ka).transpose(1, 2))], dim=2)
             v = torch.cat([v, va.transpose(1, 2)], dim=2)
             bias = key_padding_bias(joint_key_mask, q.dtype)
-        out = attention(q, k, v, self.head_dim, self.attention_impl, bias).transpose(1, 2)
+        out = attention(q, k, v, self.head_dim, self.attention_impl, bias, self.sdpa_backend).transpose(1, 2)
         txt = txt + self.txt_proj(out[:, :lt].reshape(b, lt, -1))
         img = img + self.img_proj(out[:, lt:lt + li].reshape(b, li, -1))
         img = img + self.img_mlp(self.img_norm2(img))
@@ -277,7 +284,7 @@ class JointBlock(nn.Module):
 class MMRiT(nn.Module):
     """Multimodal Representation Diffusion Transformer (clean-state prediction)."""
 
-    def __init__(self, cfg: MMRiTConfig):
+    def __init__(self, cfg: MMRiTConfig, *, sdpa_backend: str = "auto"):
         super().__init__()
         if cfg.action_dim < 0 or (cfg.action_dim and not cfg.token_time):
             raise ValueError("Action models require action_dim > 0 and token_time=True")
@@ -298,8 +305,8 @@ class MMRiT(nn.Module):
         if cfg.token_time:
             self.img_tok_t_proj = nn.Linear(h, h)
             self.txt_tok_t_proj = nn.Linear(h, h)
-        self.txt_blocks = nn.ModuleList([TextBlock(cfg) for _ in range(cfg.text_preamble_depth)])
-        self.blocks = nn.ModuleList([JointBlock(cfg, 2 * cfg.time_tokens) for _ in range(cfg.depth)])
+        self.txt_blocks = nn.ModuleList([TextBlock(cfg, sdpa_backend) for _ in range(cfg.text_preamble_depth)])
+        self.blocks = nn.ModuleList([JointBlock(cfg, 2 * cfg.time_tokens, sdpa_backend) for _ in range(cfg.depth)])
         self.final_norm = RMSNorm(h)
         self.final = nn.Linear(h, cfg.image_latent_dim)
         self.txt_final_norm = RMSNorm(h)

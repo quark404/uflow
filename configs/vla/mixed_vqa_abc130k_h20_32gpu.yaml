@@ -65,6 +65,8 @@ num_steps: 30000
 learning_rate: 0.0001
 warmup_steps: 1000
 compile_model: false
+mmrit_sdpa_backend: cudnn
+ddp_bucket_cap_mb: 100
 ddp_gradient_as_bucket_view: true
 ddp_bf16_compress: false
 log_every: 10

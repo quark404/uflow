@@ -31,7 +31,7 @@
         "mkdir -p data && mv dataset_info.json data/dataset_info.json && mv trajectory_tasks trajectory_datasets data/",
         "export PYTHONUSERBASE=/opt/uflow-runtime",
         "export PYTHONPATH=\"${WORKING_PATH}:/opt/uflow-runtime/lib/python3.10/site-packages:${PYTHONPATH:-}\"",
-        "python3 training_submit/H20/install_runtime.py --check-only"
+        "python3 training_submit/H20/install_runtime.py --check-only --require-tensorboard"
     ],
     "python_launcher": "torchrun",
     "python_executable": "training_submit/H20/mixed_h20.py --run-name uflow_vqa_abc130k_24h20_24h --hours 24",

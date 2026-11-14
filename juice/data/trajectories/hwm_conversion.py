@@ -362,7 +362,7 @@ def target_joint_semantics(source, native_semantics="absolute_observed_joint_tar
     return native_semantics
 
 
-def representation_normalization(source, representation, native_semantics, *, observed=False):
+def representation_normalization(source, representation, native_semantics, *, observed=False, xyz_stats=None):
     from juice.data.trajectories.hwm import joint_fields
 
     contract = source_contract(source)
@@ -382,12 +382,23 @@ def representation_normalization(source, representation, native_semantics, *, ob
         scale, shift = np.ones(len(fields)), np.zeros(len(fields))
         if representation == "eef7":
             scale.reshape(2, width)[:, 3:6] = np.pi
+        if xyz_stats is not None:
+            if representation != "eef8":
+                raise ValueError("XYZ statistics currently require EEF8 actions")
+            minimum = np.asarray(xyz_stats["minimum"], dtype=np.float64)
+            maximum = np.asarray(xyz_stats["maximum"], dtype=np.float64)
+            if (minimum.shape != (2, 3) or maximum.shape != (2, 3)
+                    or not np.isfinite(minimum).all() or not np.isfinite(maximum).all()
+                    or not (maximum > minimum).all()):
+                raise ValueError("XYZ statistics need finite nondegenerate per-arm min/max")
+            scale.reshape(2, width)[:, :3] = (maximum - minimum) / 2
+            shift.reshape(2, width)[:, :3] = (maximum + minimum) / 2
         scale.reshape(2, width)[:, -1] = statistics[list(grippers), 0]
         shift.reshape(2, width)[:, -1] = statistics[list(grippers), 1]
         scale, shift = scale.tolist(), shift.tolist()
     else:
         raise ValueError("Representation must be joint, eef7 or eef8")
-    return {"mode": "hwm_affine", "fields": list(fields), "scale": scale, "shift": shift,
+    result = {"mode": "hwm_affine", "fields": list(fields), "scale": scale, "shift": shift,
             "semantics": ("actual_observed_state_at_t_not_master_or_command" if observed else
                           f"hwm_joint_target:{representation}:{target_joint_semantics(source, native_semantics)}"),
             "provenance": {"method": "hwm_joint_or_tcp_gripper_affine_rotvec_pi_v1",
@@ -396,9 +407,15 @@ def representation_normalization(source, representation, native_semantics, *, ob
                            "contract_sha256": hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest(),
                            "xyz": "meters_unscaled", "rotation": "rotvec_div_pi_or_unit_qwxyz",
                            "clipping": False}}
+    if xyz_stats is not None:
+        result["provenance"]["xyz"] = "train_catalog_minmax_to_minus1_1"
+        result["provenance"]["xyz_statistics_sha256"] = hashlib.sha256(
+            json.dumps(xyz_stats, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return result
 
 
-def training_representation_source(source, action, state=None, *, calibration_provenance):
+def training_representation_source(source, action, state=None, *, calibration_provenance, rotation_branch=None,
+                                   xyz_stats=None):
     from copy import deepcopy
     from juice.data.trajectories.normalization import resolve_normalization
 
@@ -408,15 +425,36 @@ def training_representation_source(source, action, state=None, *, calibration_pr
     native = resolve_normalization(source["normalization"])
     if native["mode"] != "hwm_affine":
         raise ValueError("Native source must declare its HWM action semantics")
+    if rotation_branch is not None and (action != "eef7" or rotation_branch != "window_continuous_v1"):
+        raise ValueError("rotation_branch=window_continuous_v1 requires EEF7 actions")
+    if xyz_stats is not None:
+        expected = ("train_catalog_full_frame_xyz_minmax_v1", source["name"], "base", "eef8")
+        actual = (xyz_stats.get("method"), xyz_stats.get("source"), xyz_stats.get("frame"),
+                  xyz_stats.get("representation"))
+        if (action != "eef8" or state not in (None, "eef8") or actual != expected or xyz_stats.get("version") != 1
+                or xyz_stats.get("validation_seed") != 4242 or len(xyz_stats.get("validation_episodes", [])) != 100
+                or xyz_stats.get("urdf_sha256") != _source_contract(source["name"])["kinematics"]["urdf_sha256"]):
+            raise ValueError("XYZ statistics require the matching EEF8 source, FK and validation split")
+        digest = hashlib.sha256()
+        with Path(source["catalog"]).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != xyz_stats.get("catalog_sha256"):
+            raise ValueError("XYZ statistics catalog does not match the training source")
     source["adapter"] = "hwm_representation_lmdb"
     source["representations"] = {
         "action": action, "state": state or "joint", "frame": "base",
         "common_from_base": np.eye(4).tolist(),
         "calibration_provenance": calibration_provenance}
-    source["normalization"] = representation_normalization(source["name"], action, native["semantics"])
+    if rotation_branch is not None:
+        source["representations"]["rotation_branch"] = rotation_branch
+    if xyz_stats is not None:
+        source["representations"]["xyz_stats"] = xyz_stats
+    source["normalization"] = representation_normalization(source["name"], action, native["semantics"],
+                                                            xyz_stats=xyz_stats)
     if state is not None:
         source["state_normalization"] = representation_normalization(
-            source["name"], state, native["semantics"], observed=True)
+            source["name"], state, native["semantics"], observed=True, xyz_stats=xyz_stats)
     else:
         source.pop("state_normalization", None)
     return source
@@ -430,7 +468,10 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
         self.representation_config = source.pop("representations", None)
         config = self.representation_config
         required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
-        if (not isinstance(config, dict) or set(config) != required
+        if (not isinstance(config, dict) or not required <= set(config)
+                or set(config) - required - {"rotation_branch", "xyz_stats"}
+                or (config.get("rotation_branch") is not None
+                    and (config["action"] != "eef7" or config["rotation_branch"] != "window_continuous_v1"))
                 or any(config[key] not in ("joint", "eef7", "eef8") for key in ("action", "state"))
                 or source.get("action_conversion") is not None):
             raise ValueError("Representations require explicit joint/eef7/eef8 action/state and no prior conversion")

@@ -34,6 +34,7 @@ def one_action(task_name, task_env, args, model, st_seed, test_num=1,
                "task_success_rate": None, "policy_metadata": model.client.metadata}
     started = time.monotonic()
     initialized = False
+    before = None
     try:
         args.update(eval_mode=True, collect_data=False)
         local_embodiment(args, root)
@@ -48,11 +49,18 @@ def one_action(task_name, task_env, args, model, st_seed, test_num=1,
         Image.fromarray(image).save(root / "before.png")
         example = {"lang": task_env.get_instruction(), "image": [image]}
         inference_start = time.monotonic()
-        action = model.step(example, step=task_env.take_action_cnt)
+        if model.eef_solver is not None:
+            from evaluation.simulation.benchmark.robotwin2 import observed_qpos
+
+            before = np.array(observed_qpos(task_env.robot))
+        action = model.step(example, step=task_env.take_action_cnt,
+                            current_qpos=before if model.eef_solver is not None else None)
         receipt.update(policy_requests=1, inference_seconds=time.monotonic() - inference_start,
                        instruction=example["lang"], instruction_source="fixed_smoke_not_official_scoring",
                        observation_shape=list(image.shape), requested_qpos=action.tolist(),
                        predicted_chunk_shape=list(model.chunk.shape))
+        if model.last_ik is not None:
+            receipt.update(predicted_eef7=model.chunk[0].tolist(), ik=model.last_ik)
         execution_start = time.monotonic()
         initial_count = task_env.take_action_cnt
         task_env.take_action(action, action_type="qpos")
@@ -74,6 +82,10 @@ def one_action(task_name, task_env, args, model, st_seed, test_num=1,
         return seed, 0
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         receipt.update(status="failed", error=f"{type(error).__name__}: {error}")
+        if before is not None and np.isfinite(before).all():
+            receipt["observed_joint_before"] = before.tolist()
+        if model.chunk is not None and np.isfinite(model.chunk).all():
+            receipt["predicted_chunk"] = model.chunk.tolist()
         raise
     finally:
         receipt["elapsed_seconds"] = time.monotonic() - started

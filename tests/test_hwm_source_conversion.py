@@ -12,6 +12,18 @@ from juice.data.trajectories.hwm_conversion import (
 
 
 class HWMControlConversionTests(unittest.TestCase):
+    def test_robotwin_eef8_matches_hwm_tcp_slot_normalization(self):
+        import torch
+        from juice.data.trajectories.normalization import normalize_action
+
+        values = torch.tensor([[0.1, -0.2, 0.3, 0.7, 0.1, 0.2, 0.3, 0.0,
+                                -0.4, 0.5, 0.6, 0.8, -0.1, 0.2, -0.3, 1.0]])
+        config = representation_normalization("robotwin2_0", "eef8", "absolute_observed_joint_target")
+        actual = normalize_action(values, torch.ones_like(values, dtype=torch.bool), config)
+        expected = values.clone()
+        expected[:, [7, 15]] = (expected[:, [7, 15]] - 0.5) / 0.5
+        torch.testing.assert_close(actual, expected)
+
     def test_optional_master_policy_does_not_hide_unknown_action_semantics(self):
         with self.assertRaisesRegex(ValueError, "Unsupported native joint semantics"):
             representation_normalization("agilex", "joint", "relative_joint_delta")

@@ -135,11 +135,14 @@ def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_kn
     return out
 
 
-def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=None, profiler=None) -> tuple[torch.Tensor, dict]:
+def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=None, profiler=None,
+                    record_eef8_diagnostics=False) -> tuple[torch.Tensor, dict]:
     with torch.autocast("cuda", dtype=torch.bfloat16):
         if cfg.action_dim:
             from juice.train.vla import vla_flow_loss
             options = {"profiler": profiler} if profiler is not None else {}
+            if record_eef8_diagnostics:
+                options["record_eef8_diagnostics"] = True
             if getattr(cfg, "mixed_defer_metrics", False) and not enc.get("image_text", False):
                 if not cfg.mixed_training or loss_normalization is None:
                     raise ValueError("mixed_defer_metrics requires mixed window normalization")
@@ -229,6 +232,10 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         from juice.train.trajectory_data import validate_training_sources
 
         normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+        if cfg.eef8_diagnostics != "off":
+            from juice.train.eef8_diagnostics import validate_eef8_diagnostic_sources
+
+            validate_eef8_diagnostic_sources(normalization_contract, cfg.eef8_diagnostics)
     if payload is not None:
         check_trajectory_resume(cfg, payload, normalization_contract)
     if cfg.mixed_training:
@@ -430,6 +437,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             tail_monitor.begin_step(step + 1, watchdog=step != start_step)
         step_started = time.monotonic()
         sums: dict[str, torch.Tensor] = {}
+        record_eef8 = (cfg.eef8_diagnostics != "off"
+                       and ((step + 1) % cfg.log_every == 0 or step == start_step or step + 1 == end_step))
         if cfg.mixed_training:
             from juice.train.mixed_data import prepare_mixed_window
 
@@ -474,10 +483,10 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             sync = contextlib.nullcontext() if (last or not distributed) else model.no_sync()
             with sync:
                 with profiler.phase("forward_loss"):
-                    if cfg.profile_tail and profiler.enabled:
-                        loss, metrics = micro_step_loss(model, enc, cfg, loss_normalization=loss_normalization, profiler=profiler)
-                    else:
-                        loss, metrics = micro_step_loss(model, enc, cfg, loss_normalization=loss_normalization)
+                    options = {"profiler": profiler} if cfg.profile_tail and profiler.enabled else {}
+                    if record_eef8:
+                        options["record_eef8_diagnostics"] = True
+                    loss, metrics = micro_step_loss(model, enc, cfg, loss_normalization=loss_normalization, **options)
                 with profiler.phase("backward_sync" if last and distributed else "backward_no_sync"):
                     (loss / cfg.grad_accum_steps).backward()
             if cfg.mixed_training:

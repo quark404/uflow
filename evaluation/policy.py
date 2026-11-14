@@ -7,7 +7,7 @@ import torch
 from PIL import Image, ImageOps
 
 from juice.data.trajectories.language import require_english_text
-from juice.data.trajectories.normalization import denormalize_action, normalization_parameters
+from juice.data.trajectories.normalization import denormalize_action, normalize_action, normalization_parameters
 from juice.heads import ParallelTextHead, clean_answer, first_eos_answer
 from juice.model import MMRiT, MMRiTConfig
 from juice.representations import T5TextEncoder, build_image_encoder
@@ -89,7 +89,7 @@ class CheckpointPolicy:
             "weight_variant": weight_variant, "action_chunk_size": config.action_horizon,
             "action_num_inference_steps": steps, "sampler": "euler",
             "available_unnorm_keys": keys, "default_unnorm_key": keys[0] if len(keys) == 1 else None,
-            "proprio_enabled": False, "camera_roles": ["main"], "image_count": 1,
+            "proprio_enabled": bool(model.cfg.state_dim), "camera_roles": ["main"], "image_count": 1,
             "observation_image_size": [config.image_size, config.image_size],
             "text_canvas": config.text_canvas, "action_model_dim": model.cfg.action_dim,
             "action_contracts": self.normalizations,
@@ -216,6 +216,17 @@ class CheckpointPolicy:
         native = normalization_parameters(self.normalizations[source])[1].numel()
         encoded = self._encode([example["image"][0] for example in examples],
                                [example["lang"] for example in examples], domain="trajectory", native_dim=native)
+        if self.model.cfg.state_dim:
+            contract = self.normalizations[source].get("state_normalization")
+            if not contract or contract.get("semantics") != "actual_observed_state_at_t_not_master_or_command":
+                raise ValueError("state-enabled checkpoint requires its observed-state normalization contract")
+            state = torch.as_tensor(np.asarray([example["state"] for example in examples]), dtype=torch.float32,
+                                    device=self.device)
+            if state.ndim != 2 or state.shape[1] != self.model.cfg.state_dim:
+                raise ValueError("observed state shape disagrees with checkpoint")
+            mask = torch.ones_like(state, dtype=torch.bool)
+            encoded["state"] = normalize_action(state, mask, contract)
+            encoded["state_mask"] = mask
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
             result = sample_vla(self.model, encoded, task="action_policy", steps=steps, generator=self.generator,
                                 noise_scales={"V": self.config.noise_scale, "L": self.config.text_noise_scale,

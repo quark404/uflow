@@ -371,7 +371,12 @@ class TrajectoryTaskDataset(Dataset):
             condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
         if reference.action_steps:
             destination = condition if rule.name in WORLD_MODEL_TASKS else target
-            destination.update(action=torch.from_numpy(episode.action_targets), action_mask=torch.from_numpy(episode.action_valid))
+            actions = episode.action_targets
+            if (source.get("representations") or {}).get("rotation_branch") == "window_continuous_v1":
+                from juice.data.trajectories.rotvec import unwrap_eef7_window
+
+                actions = unwrap_eef7_window(actions, episode.action_valid)
+            destination.update(action=torch.from_numpy(actions), action_mask=torch.from_numpy(episode.action_valid))
         if reference.target_step is not None:
             destination = condition if rule.name == "inverse_dynamics" else target
             destination["future_vision"] = (future_vision if future_vision is not None

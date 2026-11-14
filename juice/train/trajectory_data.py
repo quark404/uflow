@@ -65,7 +65,11 @@ def validate_training_sources(config_path, expected_mode=None):
                 representations = source["representations"]
                 required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
                 if (source.get("adapter") != "hwm_representation_lmdb" or conversion is not None
-                        or not isinstance(representations, dict) or set(representations) != required
+                        or not isinstance(representations, dict) or not required <= set(representations)
+                        or set(representations) - required - {"rotation_branch", "xyz_stats"}
+                        or (representations.get("rotation_branch") is not None
+                            and (representations["action"] != "eef7"
+                                 or representations["rotation_branch"] != "window_continuous_v1"))
                         or any(representations[key] not in ("joint", "eef7", "eef8") for key in ("action", "state"))):
                     raise ValueError("Training representations require a dedicated native HWM overlay")
                 options = source.get("options", {})
@@ -77,14 +81,16 @@ def validate_training_sources(config_path, expected_mode=None):
                 if not resolved["semantics"].startswith(prefix):
                     raise ValueError("Action representation and normalization semantics disagree")
                 expected = representation_normalization(
-                    source["name"], representations["action"], resolved["semantics"][len(prefix):])
+                    source["name"], representations["action"], resolved["semantics"][len(prefix):],
+                    xyz_stats=representations.get("xyz_stats"))
                 for key in ("mode", "fields", "scale", "shift", "semantics", "provenance"):
                     if resolved[key] != expected[key]:
                         raise ValueError("Representation normalization must match the pinned source policy")
                 state_bounds = source.get("state_normalization")
                 if state_bounds is not None:
                     expected_state = representation_normalization(
-                        source["name"], representations["state"], "", observed=True)
+                        source["name"], representations["state"], "", observed=True,
+                        xyz_stats=representations.get("xyz_stats"))
                     if state_bounds != expected_state:
                         raise ValueError("State normalization must use the independent observed-state contract")
                 resolved = {**resolved, "representations": representations, "state_normalization": state_bounds}
@@ -384,6 +390,10 @@ class TrajectoryStream(IterableDataset):
         self.dataset = build_task_dataset(cfg.trajectory_config, dataset_factory=factory, **options)
         self.validation = None
         try:
+            if not cfg.validation_every and any(
+                    (source.get("representations") or {}).get("xyz_stats") is not None
+                    for source in self.dataset.sources.values()):
+                raise ValueError("XYZ statistics require the matching held-out validation split")
             if cfg.trajectory_image_read_mode != "parallel":
                 setter = getattr(self.dataset.episodes, "set_image_read_mode", None)
                 if setter is None:

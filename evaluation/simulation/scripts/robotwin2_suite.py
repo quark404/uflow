@@ -46,12 +46,18 @@ def build_plan(cache, tasks, modes, episodes, offset):
 
 
 def parse_episodes(text, job, offset):
-    rows, steps = [], None
+    rows, steps, replans, near_zero_skips, short_path_fallbacks = [], None, 0, 0, 0
     if any(marker in text for marker in ("[SEED_FALLBACK]", "[CACHED_SEED_SKIP]", "[EPISODE_SKIP]")):
         raise ValueError("RoboTwin skipped/replaced a planned seed; this run is not comparable")
     for line in text.splitlines():
         if line.startswith("[EPISODE_START]"):
-            steps = None
+            steps, replans, near_zero_skips, short_path_fallbacks = None, 0, 0, 0
+        if line.startswith("[POLICY_REPLAN]"):
+            replans += 1
+        if line.startswith("[TOPP_NEAR_ZERO_SKIPPED]"):
+            near_zero_skips += 1
+        if line.startswith("[TOPP_SHORT_PATH_FALLBACK]"):
+            short_path_fallbacks += 1
         step = STEP.fullmatch(line)
         if step:
             steps = int(step[1])
@@ -66,7 +72,9 @@ def parse_episodes(text, job, offset):
             rows.append({"category": "simulation", "benchmark": "robotwin",
                          "mode": job["mode"], "task": job["task"], "episode": index,
                          "seed": int(seed), "success": success == "1", "steps": steps,
-                         "attempt": int(attempt), "max_attempts": int(max_attempts)})
+                         "attempt": int(attempt), "max_attempts": int(max_attempts),
+                         "replans": replans, "topp_near_zero_skips": near_zero_skips,
+                         "topp_short_path_fallbacks": short_path_fallbacks})
     if len(rows) != len(job["seeds"]):
         raise ValueError("missing RoboTwin episode receipts; do not score a partial run")
     return rows
@@ -107,6 +115,12 @@ def run_benchmark(args, plan, seed_cache, driver):
     manifest = {**vars(args), "status": "running", "plan": plan,
                 "seed_cache_sha256": hashlib.sha256(seed_cache.read_bytes()).hexdigest(),
                 "driver_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
+                "asset_adapter_sha256": hashlib.sha256((HERE / "robotwin2_cached_driver.py").read_bytes()).hexdigest(),
+                "policy_adapter_sha256": hashlib.sha256(
+                    (HERE.parent / "benchmark/robotwin2.py").read_bytes()).hexdigest(),
+                "eef_controller_sha256": hashlib.sha256((HERE.parent / "robotwin_eef7.py").read_bytes()).hexdigest(),
+                "collision_guard_sha256": hashlib.sha256(
+                    (HERE.parent / "robotwin_collision.py").read_bytes()).hexdigest(),
                 "runtime_driver_sha256": hashlib.sha256(runtime_driver.read_bytes()).hexdigest(),
                 "task_config_sha256": {
                     mode: hashlib.sha256((runtime / f"task_config/{mode}.yml").read_bytes()).hexdigest()
@@ -117,11 +131,9 @@ def run_benchmark(args, plan, seed_cache, driver):
     started = time.monotonic()
     try:
         client = ModelClient(args.host, args.port, unnorm_key="robotwin2_0",
-                             execute_horizon=args.execute_horizon)
+                             execute_horizon=args.execute_horizon, max_joint_step=args.max_joint_step)
         try:
             write_json(result_root / "policy_metadata.json", client.client.metadata)
-            if client.client.metadata.get("proprio_enabled"):
-                raise ValueError("this benchmark is head-camera-only and does not provide proprio/state")
         finally:
             client.close()
         if not args.skip_render_check:
@@ -133,7 +145,7 @@ def run_benchmark(args, plan, seed_cache, driver):
             job_root = result_root / job["mode"] / job["task"]
             job_root.mkdir(parents=True)
             command = [sys.executable, "-u", "-B", "-m", "evaluation.simulation.scripts.run_robotwin",
-                       "--runtime", str(runtime), "--driver", str(driver),
+                       "--runtime", str(runtime), "--driver", str(HERE / "robotwin2_cached_driver.py"),
                        "--result-root", str(job_root / "native"), "--",
                        "--config", str(HERE.parent / "configs/robotwin2.yaml"),
                        "--policy_ckpt_path", "served-remotely", "--overrides",
@@ -141,14 +153,38 @@ def run_benchmark(args, plan, seed_cache, driver):
                        "--ckpt_setting", "juice", "--seed", str(args.seed),
                        "--policy_name", "uflow", "--host", args.host, "--port", str(args.port),
                        "--execute_horizon", str(args.execute_horizon)]
+            if args.max_joint_step is not None:
+                command += ["--max_joint_step", str(args.max_joint_step)]
             environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
                            "ROBOTWIN_TEST_NUM": str(args.episodes),
                            "ROBOTWIN_DISABLE_EVAL_VIDEO": "0" if args.save_video else "1",
                            "ROBOTWIN_EXPERT_CHECK": "1", "ROBOTWIN_SKIP_SAPIEN_TEST": "1",
+                           "UFLOW_ROBOTWIN_CACHED_DRIVER": str(driver),
                            "ROBOTWIN_SEED_CACHE_PATH": str(seed_cache),
                            "ROBOTWIN_SEED_CACHE_KEY": f"{job['mode']}/{job['task']}",
                            "ROBOTWIN_SEED_CACHE_OFFSET": str(args.seed_offset),
-                           "ROBOTWIN_SEED_CACHE_COUNT": str(args.episodes)}
+                           "ROBOTWIN_SEED_CACHE_COUNT": str(args.episodes),
+                           "UFLOW_ROBOTWIN_IK_FAILURE_PATH": str(job_root / "ik_failures.jsonl"),
+                           "UFLOW_ROBOTWIN_IK_TRANSITION_PATH": str(job_root / "ik_transitions.jsonl"),
+                           "UFLOW_ROBOTWIN_TOPP_FAILURE_PATH": str(job_root / "topp_failures.jsonl"),
+                           "UFLOW_ROBOTWIN_STATE_SOURCE": args.experimental_state_source}
+            if args.trace_actions:
+                environment["UFLOW_ROBOTWIN_ACTION_TRACE_PATH"] = str(job_root / "actions.jsonl")
+            if args.trace_physics is not None:
+                environment["UFLOW_ROBOTWIN_PHYSICS_TRACE"] = json.dumps(
+                    [str(job_root / "physics.jsonl"), *args.trace_physics])
+            if args.physics_summary:
+                environment["UFLOW_ROBOTWIN_PHYSICS_SUMMARY_PATH"] = str(job_root / "physics_summary.jsonl")
+            if args.experimental_self_collision_guard:
+                environment["UFLOW_ROBOTWIN_SELF_COLLISION_GUARD"] = "1"
+            if args.experimental_short_path_fallback:
+                environment["UFLOW_ROBOTWIN_SHORT_PATH_FALLBACK"] = "1"
+            if args.experimental_chunk_blend_steps:
+                environment["UFLOW_ROBOTWIN_CHUNK_BLEND_STEPS"] = str(args.experimental_chunk_blend_steps)
+            if args.instruction is not None:
+                environment["UFLOW_ROBOTWIN_INSTRUCTION"] = args.instruction
+            if args.instruction_seed is not None:
+                environment["UFLOW_ROBOTWIN_INSTRUCTION_SEED"] = str(args.instruction_seed)
             print(f"[{number}/{len(plan)}] {job['mode']}/{job['task']} → {job_root}", flush=True)
             job_start = time.monotonic()
             with (job_root / "client.log").open("x", encoding="utf-8") as output:
@@ -186,12 +222,33 @@ def main():
     parser.add_argument("--seed-offset", type=int, default=0, help="fixed HWM seed-cache slice")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--execute-horizon", type=int, default=16)
+    parser.add_argument("--max-joint-step", type=float, help="experimental EEF7 joint displacement limit in radians")
+    parser.add_argument("--trace-actions", action="store_true", help="record predicted, commanded and observed actions")
+    parser.add_argument("--trace-physics", type=int, nargs=2, metavar=("FIRST", "LAST"),
+                        help="record simulator substeps for an inclusive zero-based action-step range")
+    parser.add_argument("--physics-summary", action="store_true",
+                        help="summarize joint speeds and contact impulses for each action")
+    parser.add_argument("--experimental-self-collision-guard", action="store_true",
+                        help="experimentally reject newly sampled self-collisions")
+    parser.add_argument("--experimental-short-path-fallback", action="store_true",
+                        help="experimentally parameterize short paths when TOPP fails")
+    parser.add_argument("--experimental-chunk-blend-steps", type=int, default=0,
+                        help="experimentally blend chunk starts from observed pose over N actions")
+    parser.add_argument("--experimental-state-source", choices=("actual", "drive_target"), default="actual",
+                        help="select EEF8 model state joints; IK always uses actual joints")
+    parser.add_argument("--instruction", help="fix the English instruction for a controlled comparison")
+    parser.add_argument("--instruction-seed", type=int, help="seed RoboTwin instruction generation")
     parser.add_argument("--task-timeout", type=int, default=14400, help="seconds per task/mode subprocess")
     parser.add_argument("--save-video", action="store_true")
     parser.add_argument("--skip-render-check", action="store_true", help="only after separately proving rendering")
     parser.add_argument("--dry-run", action="store_true", help="no service connection, GPU or output writes")
     args = parser.parse_args()
     if (len(set(args.modes)) != len(args.modes) or args.execute_horizon <= 0
+            or (args.max_joint_step is not None and not 0 < args.max_joint_step <= 0.5)
+            or (args.instruction is not None and not args.instruction.strip())
+            or (args.trace_physics is not None
+                and (args.trace_physics[0] < 0 or args.trace_physics[1] < args.trace_physics[0]))
+            or not 0 <= args.experimental_chunk_blend_steps <= args.execute_horizon
             or args.task_timeout <= 0 or not 0 < args.port < 65536):
         parser.error("use distinct modes, a positive horizon/timeout and a valid server port")
     common = Path(args.hwm_root).resolve() / HWM_CLIENT

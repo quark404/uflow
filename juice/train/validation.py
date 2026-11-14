@@ -122,6 +122,11 @@ def split_trajectory_holdout(dataset, cfg):
                                "episode_id": episode_public_id(reference, dataset.sources[reference.source])})
     finally:
         dataset.close()
+    for source in dataset.sources.values():
+        stats = (source.get("representations") or {}).get("xyz_stats")
+        if stats is not None and (validation_seed(cfg) != stats["validation_seed"]
+                                  or identities != stats["validation_episodes"]):
+            raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
     for (episode, rule), groups in sorted(candidates.items()):
         offset = rng.randrange(sum(len(anchors) for anchors in groups))
         for anchors in groups:
@@ -164,6 +169,9 @@ def validation_metric_keys(cfg):
                *(f"loss_task_{task}_{modality}" for task in cfg.vla_tasks))]
     if cfg.action_mode == "padded":
         labels.extend(("loss_A_native", "loss_A_padding"))
+    from juice.train.eef8_diagnostics import eef8_diagnostic_labels
+
+    labels.extend(eef8_diagnostic_labels(cfg.eef8_diagnostics))
     labels.append("loss_txt_qa_tail")
     return tuple(sorted(["examples", *(f"rows_{task}" for task in cfg.vla_tasks),
                          *(f"diag_{kind}_{label}" for label in labels for kind in ("sum", "count"))]))
@@ -172,15 +180,16 @@ def validation_metric_keys(cfg):
 class HeldOutValidation:
     def __init__(self, vqa, trajectory, cfg, rank, world):
         self.cfg, self.rank, self.world = cfg, rank, world
-        self.datasets = {"vqa": vqa, "trajectory": trajectory}
+        self.datasets = ({"vqa": vqa} if vqa is not None else {}) | {"trajectory": trajectory}
         self.manifest = {
-            "seed": validation_seed(cfg), "vqa_samples": len(vqa),
+            "seed": validation_seed(cfg), "vqa_samples": len(vqa) if vqa is not None else 0,
             "trajectory_episodes": len(trajectory.identities), "trajectory_samples": len(trajectory),
             "trajectory_tasks": dict(trajectory.dataset.counts),
             "excluded_training_tasks": trajectory.excluded_tasks,
             "window_policy": "one_fixed_random_window_per_available_task_per_held_out_episode",
-            "vqa_isolation": "QA_identity_not_image_level",
-            "vqa": [{"source": record.dataset, "sample_id": record.source_id} for record in vqa.records],
+            "vqa_isolation": "QA_identity_not_image_level" if vqa is not None else None,
+            "vqa": [{"source": record.dataset, "sample_id": record.source_id}
+                    for record in vqa.records] if vqa is not None else [],
             "trajectory": trajectory.identities,
             "windows": [{"episode_number": episode, "task": trajectory.dataset.rules[rule].name,
                          "anchor": anchors[0]} for episode, rule, anchors in trajectory.dataset.blocks],
@@ -230,7 +239,7 @@ class HeldOutValidation:
         started = time.monotonic()
         training_modes = {module: module.training for module in model.modules()}
         keys = validation_metric_keys(self.cfg)
-        totals = torch.zeros(2, len(keys), dtype=torch.float64, device=device)
+        totals = torch.zeros(len(self.datasets), len(keys), dtype=torch.float64, device=device)
         try:
             model.eval()
             with validation_random_state(validation_seed(self.cfg) + self.rank, device):
@@ -242,7 +251,9 @@ class HeldOutValidation:
                         encoded = encode_batch(prepare_batch(items, self.cfg, text_encoder.tokenizer),
                                                device, image_encoder, text_encoder)
                         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-                            _, metrics = vla_flow_loss(model, encoded, self.cfg, reduce_metrics=False)
+                            options = ({"record_eef8_diagnostics": True}
+                                       if self.cfg.eef8_diagnostics != "off" else {})
+                            _, metrics = vla_flow_loss(model, encoded, self.cfg, reduce_metrics=False, **options)
                         metrics["examples"] = totals.new_tensor(len(items))
                         totals[position] += torch.stack([metrics[key].double() for key in keys])
                 if dist.is_initialized():

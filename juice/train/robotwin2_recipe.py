@@ -26,7 +26,7 @@ POSTTRAIN_SOURCES = (
 
 
 def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
-                     stage="pretrain", sources=None, episodes_per_source=None):
+                     stage="pretrain", sources=None, episodes_per_source=None, rotation_branch=None, xyz_stats=None):
     if action not in ("joint", "eef7", "eef8") or state not in (None, "joint", "eef7", "eef8"):
         raise ValueError("action/state must be joint, eef7 or eef8; state may be disabled")
     groups = {"pretrain": PRETRAIN_SOURCES, "posttrain": POSTTRAIN_SOURCES}
@@ -55,6 +55,15 @@ def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
     collection["representations"] = {
         "action": action, "state": state,
         "calibration_provenance": "hwm_pinned_urdf_source_base_not_world_calibrated"}
+    if rotation_branch is not None:
+        if action != "eef7" or rotation_branch != "window_continuous_v1":
+            raise ValueError("rotation_branch=window_continuous_v1 requires EEF7 actions")
+        collection["representations"]["rotation_branch"] = rotation_branch
+    if xyz_stats is not None:
+        if (action != "eef8" or state not in (None, "eef8")
+                or names != ["robotwin2_0"] or episodes_per_source is not None):
+            raise ValueError("XYZ statistics require full robotwin2_0 EEF8 action and optional EEF8 state")
+        collection["representations"]["xyz_stats"] = xyz_stats
     for name in names:
         if "normalization" in collection["overrides"][name]:
             continue
@@ -94,9 +103,24 @@ def abc130k_recipe(base, task_path, *, episodes=None):
     return cfg, None, tasks
 
 
-def write_robotwin2_recipe(directory, cfg, collection, tasks):
+def robotwin2_trajectory_recipe(base, collection_path, task_path, *, action, state="joint",
+                                stage="pretrain", sources=None, episodes_per_source=None, rotation_branch=None,
+                                xyz_stats=None):
+    cfg, collection, tasks = robotwin2_recipe(
+        base, collection_path, task_path, action=action, state=state, stage=stage,
+        sources=sources, episodes_per_source=episodes_per_source, rotation_branch=rotation_branch, xyz_stats=xyz_stats)
+    task_names = {task["name"] for task in tasks["tasks"]}
+    cfg = replace(cfg, trajectory_only_training=True, train_datasets=[], train_dataset_samples=[],
+                  vqa_source_weights=[], mixed_streaming_image_text=False, vqa_compact_index=False,
+                  mixed_domain_cycle=["trajectory"],
+                  eef8_diagnostics=("action_state" if state == "eef8" else "action") if action == "eef8" else "off",
+                  vla_tasks={name: weight for name, weight in cfg.vla_tasks.items() if name in task_names})
+    return cfg, collection, tasks
+
+
+def write_robotwin2_recipe(directory, cfg, collection, tasks, *, allow_jfs=False):
     directory = Path(directory).resolve()
-    if directory.is_relative_to("/horizon-bucket") or directory.is_relative_to("/jfs-public"):
+    if directory.is_relative_to("/horizon-bucket") or (not allow_jfs and directory.is_relative_to("/jfs-public")):
         raise ValueError("run recipes must be written to job output, not input storage")
     directory.mkdir(parents=True, exist_ok=False)
     files = []

@@ -12,8 +12,12 @@
 | `install_runtime.py`＋`constraints-h20.txt` | 安装/检查固定依赖；成品镜像使用 `--check-only`，不在训练节点在线安装 |
 | `Dockerfile.h20` | 本地与网页共用的独立构建指令，不需要 `COPY` 或上传文件；依赖版本与约束文件由回归测试校验 |
 | `run_local_1b_2gpu.sh`＋`configs/local_1b_bucket.yaml` | 本机两张或四张 H20、约 1B 模型性能测试 |
+| `train_robotwin2.py`＋`run_robotwin2_local.sh` | RoboTwin 纯轨迹 pretrain/posttrain，支持 joint、eef7、eef8；说明见 [RoboTwin2 数据与训练](../../data/trajectory_datasets/ROBOTWIN2.md#纯轨迹训练入口) |
+| `run_robotwin2_comparison.sh` | 本地 GPU 4、5 串行对比 `robotwin2_0` 的 policy-only 与五任务训练 |
 
 训练超参数放 `configs/`；提交 JSON 只管理资源、镜像、上传和启动；所有训练复用 `juice.train.trainer.train`，不复制训练循环。开发机使用标准 `scripts.train.train`，不再维护旧 VQA 专用 shell 启动器。
+
+RoboTwin 对比入口从零训练两组各 20,000 步，EEF7、不输入 state、horizon 16、micro8 / accum2，留出 100 条轨迹，每 1,000 步验证，仅最终保存 checkpoint 到 JFS。第一组正常完成后才启动第二组；依赖通过 `UFLOW_RUNTIME_SITE` 和 `UFLOW_EEF_SITE` 指定，输入 bucket 只读。两组各自生成固定验证集，跨组比较前应核对划分。
 
 本机测试入口使用 32 个 CPU 准备 rank、每 rank 16 个 I/O 线程，随后按 `UFLOW_GPU_DEVICES` 中的两张或四张 GPU 训练；默认物理 GPU 6、7。默认每卡每域 `workers16 / prefetch16`，容器共享内存上限 128 GiB，可分别通过 `UFLOW_WORKERS`、`UFLOW_PREFETCH`、`UFLOW_SHM_SIZE` 覆盖。容器打开文件软限制为 65535；输出默认位于按日期划分的 JFS 目录，可自行指定。Bucket 只读挂载，使用已有 ABC 任务索引。当前默认 `micro64 / accum4`，200 step、两卡 global batch 512、四卡 1024；启用轨迹视觉合批，不保存 checkpoint，也不触发验证：
 

@@ -95,6 +95,24 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(actions.shape, (1, 5, 3))
         self.assertTrue(np.isfinite(actions).all())
 
+    def test_state_uses_checkpoint_observation_normalization(self):
+        policy = make_policy()
+        policy.model.cfg.state_dim = 3
+        contract = dict(policy.normalizations["test"])
+        contract["state_normalization"] = {
+            **contract, "scale": [2., 4., 5.], "shift": [1., 2., 3.],
+            "semantics": "actual_observed_state_at_t_not_master_or_command"}
+        policy = CheckpointPolicy(policy.model, policy.config, {"test": contract},
+                                  policy.image_encoder, policy.text_encoder, steps=2)
+        example = {"image": [np.zeros((224, 224, 3), np.uint8)],
+                   "lang": "pick cup", "state": np.array([3., 6., 8.])}
+        with mock.patch("evaluation.policy.sample_vla", return_value={"A": torch.zeros(1, 5, 3)}) as sampler:
+            policy.predict_action([example])
+        encoded = sampler.call_args.args[1]
+        torch.testing.assert_close(encoded["state"], torch.ones(1, 3))
+        self.assertTrue(encoded["state_mask"].all())
+        self.assertTrue(policy.metadata["proprio_enabled"])
+
     def test_refuse_multiview_chinese_and_ambiguous_normalization(self):
         policy = make_policy()
         image = np.zeros((224, 224, 3), np.uint8)
@@ -259,6 +277,57 @@ class RobotwinTest(unittest.TestCase):
         transport.predict_action.return_value = {"ok": False, "error": {"message": "bad contract"}}
         with self.assertRaisesRegex(RuntimeError, "bad contract"):
             client.step({"image": [np.zeros((8, 8, 3), np.uint8)], "lang": "pick cup"}, 0)
+
+    def test_robotwin_joint_representation_contract(self):
+        _, transport = self.make_client()
+        fields = [f"{arm}_{field}" for arm in ("left", "right")
+                  for field in [*(f"joint_{number}" for number in range(1, 7)), "gripper"]]
+        transport.metadata["action_contracts"] = {"robotwin2_0": {
+            "fields": fields, "scale": [1] * 14,
+            "semantics": "hwm_joint_target:joint:absolute_observed_joint_target"}}
+        client = ModelClient(connection=transport)
+        np.testing.assert_array_equal(client.step({"lang": "pick cup"}, 0), np.arange(14))
+
+    def test_joint_trace_preserves_model_action(self):
+        client, _ = self.make_client()
+        observed = np.zeros(14)
+        action = client.step({"lang": "pick cup"}, 0, current_qpos=observed)
+        np.testing.assert_array_equal(action, np.arange(14))
+        self.assertEqual(client.last_action_trace["predicted_qpos"], action.tolist())
+        self.assertEqual(client.last_action_trace["commanded_qpos"], action.tolist())
+        self.assertEqual(client.last_action_trace["current_qpos"], observed.tolist())
+
+    def test_eef_state_source_is_independent_of_ik_start(self):
+        client, transport = self.make_client()
+        transport.predict_action.return_value = {"ok": True, "data": {"actions": np.zeros((1, 3, 16))}}
+        client.eef8 = True
+        client.proprio_enabled = True
+        client.eef_solver = mock.Mock()
+        client.eef_solver.eef8_from_joints.return_value = np.arange(16)
+        client.eef_solver.eef8_to_eef7.return_value = np.zeros(14)
+        client.eef_solver.solve_transition.return_value = (np.zeros(14), [], 1.0)
+        actual = np.zeros(14)
+        target = np.ones(14)
+        client.step({"lang": "pick cup"}, 0, current_qpos=actual, state_qpos=target)
+        np.testing.assert_array_equal(client.eef_solver.eef8_from_joints.call_args.args[0], target)
+        np.testing.assert_array_equal(client.eef_solver.solve_transition.call_args.args[1], actual)
+        self.assertEqual(client.last_action_trace["state_qpos"], target.tolist())
+        self.assertEqual(client.last_action_trace["state_eef8"], list(range(16)))
+
+    def test_eval_passes_drive_target_only_as_model_state(self):
+        actual, target = np.zeros(14), np.ones(14)
+        client = SimpleNamespace(eef_solver=object(), proprio_enabled=True,
+                                 step=mock.Mock(return_value=np.zeros(14)))
+        env = SimpleNamespace(robot=object(), get_instruction=lambda: "pick cup",
+                              take_action_cnt=0, take_action=mock.Mock())
+        observation = {"observation": {"head_camera": {"rgb": np.zeros((8, 8, 3), np.uint8)}},
+                       "joint_action": {"vector": target}}
+        with mock.patch.dict("os.environ", {"UFLOW_ROBOTWIN_STATE_SOURCE": "drive_target"}), \
+                mock.patch("evaluation.simulation.benchmark.robotwin2.observed_qpos", return_value=actual), \
+                mock.patch("evaluation.simulation.benchmark.robotwin2.trace_planner_errors"):
+            robotwin_eval(env, client, observation)
+        np.testing.assert_array_equal(client.step.call_args.kwargs["current_qpos"], actual)
+        np.testing.assert_array_equal(client.step.call_args.kwargs["state_qpos"], target)
 
     def test_plugin_only_reads_head_camera(self):
         client, transport = self.make_client()

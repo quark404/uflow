@@ -124,8 +124,9 @@ def collection_sources(config_path, selected_sources=None):
         if representations is not None:
             from juice.data.trajectories.hwm_conversion import training_representation_source
 
-            if (not isinstance(representations, dict)
-                    or set(representations) != {"action", "state", "calibration_provenance"}):
+            required = {"action", "state", "calibration_provenance"}
+            if (not isinstance(representations, dict) or not required <= set(representations)
+                    or set(representations) - required - {"rotation_branch", "xyz_stats"}):
                 raise ValueError("Collection representations require action, state (or null), calibration_provenance")
             source = training_representation_source(source, **representations)
         sources.append(load_source_config(source))

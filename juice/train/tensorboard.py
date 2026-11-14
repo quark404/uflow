@@ -119,6 +119,9 @@ def write_validation_scalars(writer, record):
         },
     }
     for domain, metrics in record["domains"].items():
+        if domain == "trajectory":
+            fields["trajectory"].update({name: f"validation/trajectory/{name}" for name in metrics
+                                         if name.startswith("eef8_")})
         if domain == "vqa" and any(metrics.get(f"rows_{task}", 0) for task in
                                     ("caption_joint", "caption_t2i", "caption_i2t")):
             fields["vqa"] = {

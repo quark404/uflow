@@ -44,6 +44,14 @@
 - 控制源不通过逆 FK 猜 joint；未知本体、四元数顺序、控制模式、实际标定拒绝猜测。
 - 通用控制源 source-TCP 仍为审计接口；相近双臂的 `hwm_representation_lmdb` 已接训练、验证、采样及独立 observed state，默认关闭 state，不切换运行中训练。
 
+## 归一化待办
+
+- **RoboTwin2 ALOHA v2 joint**：已有 HWM 逐关节/夹爪 scale、shift，正在进行 no-state 对照训练。
+- **EEF7，所有来源 TODO**：现有 xyz 不缩放、rotvec 除 π 为历史试验方案，不是已确认的 HWM EEF7 统计。需按来源和训练集研究合理归一化、旋转连续性及各通道 loss 权重，不能把它当作正式结论。
+- **其他轨迹源 TODO**：逐源核验已有 joint/夹爪参数与原始单位、动作语义是否匹配；EEF 还需确认各源的 FK、坐标系和分布。即使有 HWM joint 参数，也不等于已验收 EEF7。
+- **HWM robot_state 对照**：每槽为 `[关节或夹爪, xyz, qwxyz]`，HWM 仅仿射变换第一个标量，xyz 和四元数原样使用。已有 `eef8` 是其中 TCP slot 的字段换序，不是完整 robot_state；HWM 此处没有可直接套给 EEF7 rotvec 的欧拉角统计。
+- 保留旧配置以兼容已训练 checkpoint；替代方案应记录来源、训练集划分和版本，不用验证集拟合，不改只读 bucket。
+
 ## 实现、证据与路径
 
 - HWM 来源：`/home/users/yaoting.huang-labs/hwm-main/starVLA/config/holobrain_data_configs/` 及 `dataloader/common/kinematics.py::MultiArmKinematics`。

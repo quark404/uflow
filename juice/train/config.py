@@ -91,12 +91,14 @@ class TrainConfig(YamlConfig):
     # Opt-in robotic VLA workflow. Legacy configs remain unchanged.
     action_dim: int = 0
     state_dim: int = 0
+    eef8_diagnostics: str = "off"
     action_horizon: int = 16
     trajectory_config: str | None = None
     data_preparation_threads: int = 4
     data_preparation_ranks: int | None = None
     data_preparation_readahead: bool = True
     mixed_training: bool = False
+    trajectory_only_training: bool = False
     mixed_worker_tokenize: bool = False
     mixed_non_blocking: bool = False
     mixed_pin_memory: bool = False
@@ -281,17 +283,32 @@ class TrainConfig(YamlConfig):
                 raise ValueError("raw trajectory tasks require fixed or padded continuous actions")
             if self.train_manifests or self.train_manifest_counts or (self.train_datasets and not self.mixed_training):
                 raise ValueError("trajectory_config cannot be mixed with feature manifests or VQA datasets")
+        if type(self.trajectory_only_training) is not bool or (self.trajectory_only_training and not self.mixed_training):
+            raise ValueError("trajectory_only_training requires mixed_training")
+        if (self.eef8_diagnostics not in ("off", "action", "action_state")
+                or (self.eef8_diagnostics != "off"
+                    and (not self.trajectory_only_training or self.action_dim != 16
+                         or self.action_mode != "padded" or self.action_representation != "continuous"))
+                or (self.eef8_diagnostics == "action_state" and self.state_dim != 16)):
+            raise ValueError("EEF8 diagnostics require trajectory-only padded EEF8 actions and matching EEF8 state")
         if self.mixed_training:
-            if not self.trajectory_config or not self.train_datasets or self.action_mode != "padded":
+            if not self.trajectory_config or self.action_mode != "padded":
                 raise ValueError("mixed_training requires trajectory_config, train_datasets and padded actions")
-            if self.vla_tasks.get("vqa_answer", 0) <= 0 or not any(
+            if self.trajectory_only_training:
+                if (self.train_datasets or self.train_dataset_samples or self.vqa_source_weights
+                        or self.mixed_streaming_image_text or self.vqa_compact_index
+                        or any(name in self.vla_tasks for name in
+                               ("vqa_answer", "caption_joint", "caption_t2i", "caption_i2t"))):
+                    raise ValueError("trajectory_only_training cannot include image-text sources or objectives")
+            elif not self.train_datasets or self.vla_tasks.get("vqa_answer", 0) <= 0 or not any(
                     weight > 0 for name, weight in self.vla_tasks.items() if name != "vqa_answer"):
                 raise ValueError("mixed_training requires vqa_answer and positive trajectory task weights")
             if (not isinstance(self.mixed_domain_cycle, list) or not self.mixed_domain_cycle
                     or any(domain not in ("vqa", "trajectory") for domain in self.mixed_domain_cycle)
-                    or set(self.mixed_domain_cycle) != {"vqa", "trajectory"}
+                    or set(self.mixed_domain_cycle) != ({"trajectory"} if self.trajectory_only_training
+                                                        else {"vqa", "trajectory"})
                     or self.grad_accum_steps % len(self.mixed_domain_cycle)):
-                raise ValueError("mixed_domain_cycle must contain both domains and divide grad_accum_steps")
+                raise ValueError("mixed_domain_cycle must match selected domains and divide grad_accum_steps")
         elif self.vqa_source_weights or (self.trajectory_config and self.vla_tasks.get("vqa_answer", 0) > 0):
             raise ValueError("VQA source weights and raw vqa_answer require mixed_training")
         if self.vqa_source_weights and (len(self.vqa_source_weights) != len(self.train_datasets)

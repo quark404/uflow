@@ -1,4 +1,4 @@
-"""Variable-group flow objectives. No proprioceptive State input.
+"""Variable-group flow objectives with optional proprioceptive state conditioning.
 
 Current vision / instruction are separate from future vision / language plan.
 Actions always use normalized physical coordinates; adapters live inside MMRiT.
@@ -109,7 +109,8 @@ def prepare_task_sampling(enc, cfg):
     }
 
 
-def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True, profiler=None):
+def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True, profiler=None,
+                  record_eef8_diagnostics=False):
     if enc.get("image_text", False):
         from juice.train.pre_vl import image_text_loss
 
@@ -234,6 +235,19 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     metrics["loss"] = (scales * reported).sum()
     metrics["diag_sum_loss_txt_qa_tail"] = local_sums.new_zeros(())
     metrics["diag_count_loss_txt_qa_tail"] = local_sums.new_zeros(())
+    if record_eef8_diagnostics:
+        from juice.train.eef8_diagnostics import eef8_diagnostics
+
+        details = eef8_diagnostics(prediction[2], states["A"], times["A"], active["A"],
+                                   enc["action_native_dims"], cfg.eef8_diagnostics,
+                                   enc.get("state"), enc.get("state_mask"))
+        detail_totals = torch.stack((torch.stack([item[0] for item in details.values()]),
+                                     torch.stack([item[1] for item in details.values()])))
+        if reduce_metrics and getattr(cfg, "mixed_training", False) and dist.is_initialized():
+            dist.all_reduce(detail_totals)
+        for index, name in enumerate(details):
+            metrics[f"diag_sum_{name}"] = detail_totals[0, index]
+            metrics[f"diag_count_{name}"] = detail_totals[1, index]
     return loss, metrics
 
 
@@ -244,6 +258,8 @@ def summarize_vla_metrics(values, cfg):
         if name.startswith("diag_sum_"):
             label = name.removeprefix("diag_sum_")
             denominator = values[f"diag_count_{label}"]
+            if label.startswith("eef8_") and not denominator:
+                continue
             result[label] = numerator / denominator if denominator else 0.
     tail = getattr(cfg, "qa_window_tail_weight", 0.) * result.get("loss_txt_qa_tail", 0.)
     if "loss_target_L" in result:

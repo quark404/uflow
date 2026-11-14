@@ -158,10 +158,15 @@ class TrajectoryStateIntegrationTests(unittest.TestCase):
                       "paths": [str(pack)], "max_episodes": 1,
                       "options": {"family": "agilex", "setting_type": "horizon_piper_435_low_beijing"},
                       "normalization": {"mode": "hwm_affine", "profile": "agilex_hwm_min_max"}}
-            for action_mode, state_mode in product(("joint", "eef7", "eef8"), (None, "joint", "eef7", "eef8")):
-                with self.subTest(action=action_mode, state=state_mode):
+            cases = [(action, state, None)
+                     for action, state in product(("joint", "eef7", "eef8"), (None, "joint", "eef7", "eef8"))]
+            cases.extend([("eef7", None, "window_continuous_v1"),
+                          ("eef7", "eef7", "window_continuous_v1")])
+            for action_mode, state_mode, rotation_branch in cases:
+                with self.subTest(action=action_mode, state=state_mode, rotation_branch=rotation_branch):
                     source = training_representation_source(
-                        native, action_mode, state_mode, calibration_provenance="synthetic_fixture_only")
+                        native, action_mode, state_mode, calibration_provenance="synthetic_fixture_only",
+                        rotation_branch=rotation_branch)
                     path = Path(temporary) / "tasks.yaml"
                     path.write_text(yaml.safe_dump({
                         "version": 1, "sources": [source], "tasks": [{"name": name, "horizon": 2} for name in tasks],

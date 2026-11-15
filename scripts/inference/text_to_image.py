@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from juice.pipeline import JuicePipeline
+from juice.model.pipeline import JuicePipeline
 
 
 def main() -> None:

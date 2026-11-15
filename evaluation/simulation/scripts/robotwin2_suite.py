@@ -45,9 +45,12 @@ def build_plan(cache, tasks, modes, episodes, offset):
     return plan
 
 
-def parse_episodes(text, job, offset):
+def parse_episodes(text, job, offset, *, allow_partial=False):
     rows, steps, replans, near_zero_skips, short_path_fallbacks = [], None, 0, 0, 0
-    if any(marker in text for marker in ("[SEED_FALLBACK]", "[CACHED_SEED_SKIP]", "[EPISODE_SKIP]")):
+    markers = ("[SEED_FALLBACK]", "[CACHED_SEED_SKIP]")
+    if not allow_partial:
+        markers += ("[EPISODE_SKIP]",)
+    if any(marker in text for marker in markers):
         raise ValueError("RoboTwin skipped/replaced a planned seed; this run is not comparable")
     for line in text.splitlines():
         if line.startswith("[EPISODE_START]"):
@@ -75,7 +78,7 @@ def parse_episodes(text, job, offset):
                          "attempt": int(attempt), "max_attempts": int(max_attempts),
                          "replans": replans, "topp_near_zero_skips": near_zero_skips,
                          "topp_short_path_fallbacks": short_path_fallbacks})
-    if len(rows) != len(job["seeds"]):
+    if not allow_partial and len(rows) != len(job["seeds"]):
         raise ValueError("missing RoboTwin episode receipts; do not score a partial run")
     return rows
 

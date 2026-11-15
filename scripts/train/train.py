@@ -1,4 +1,4 @@
-"""Train uflow with one configuration file; see docs/TRAIN.md.
+"""Train uflow with one configuration file; see docs/train.md.
 
 The global batch must equal micro_batch_size x grad_accum_steps x world_size.
 --set accepts KEY=VALUE YAML overrides. --resume restores model, AdamW, EMA
@@ -11,9 +11,9 @@ import argparse
 import json
 import os
 
-from juice.train.cli import parse_config_overrides
-from juice.train.config import TrainConfig
-from juice.train.trainer import train, training_summary
+from juice.training.cli import parse_config_overrides
+from juice.training.config import TrainConfig
+from juice.training.engine import train, training_summary
 
 
 def main() -> None:
@@ -40,6 +40,10 @@ def main() -> None:
         world_size = args.world_size if args.world_size is not None else int(os.environ.get("WORLD_SIZE", "1"))
         print(json.dumps(training_summary(cfg, world_size), indent=2))
         return
+    try:
+        cfg.validate_training_monitoring()
+    except ValueError as error:
+        ap.error(str(error))
     if args.training_world_size is None:
         train(cfg, resume=args.resume, max_steps=args.max_steps)
     else:

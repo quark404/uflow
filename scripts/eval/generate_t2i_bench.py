@@ -77,7 +77,7 @@ def main() -> None:
     local = shard_items(items, args.num_shards, args.shard)
     out = Path(args.out)
 
-    from juice.pipeline import JuicePipeline  # after the argument checks: loading takes time
+    from juice.model.pipeline import JuicePipeline  # after the argument checks: loading takes time
 
     pipe = JuicePipeline.from_pretrained(args.model, device=args.device)
     d = pipe.defaults["text_to_image"]

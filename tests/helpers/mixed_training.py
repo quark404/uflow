@@ -83,10 +83,10 @@ class _CPUTorch:
 @contextlib.contextmanager
 def cpu_training(image_encoder, text_encoder):
     with mock.patch.dict(os.environ, {}, clear=True), \
-            mock.patch("juice.train.trainer.torch", _CPUTorch()), \
-            mock.patch("juice.representations.load_tokenizer", return_value=text_encoder.tokenizer), \
-            mock.patch("juice.train.trainer.T5TextEncoder", return_value=text_encoder), \
-            mock.patch("juice.train.trainer.build_image_encoder", return_value=image_encoder), \
+            mock.patch("juice.training.engine.torch", _CPUTorch()), \
+            mock.patch("juice.model.representations.load_tokenizer", return_value=text_encoder.tokenizer), \
+            mock.patch("juice.training.engine.T5TextEncoder", return_value=text_encoder), \
+            mock.patch("juice.training.engine.build_image_encoder", return_value=image_encoder), \
             mock.patch.object(text_encoder, "to", return_value=text_encoder, create=True), \
             mock.patch.object(image_encoder, "to", return_value=image_encoder, create=True), \
             contextlib.redirect_stdout(io.StringIO()):

@@ -43,7 +43,7 @@ from typing import Sequence
 
 from PIL import Image, ImageDraw
 
-from juice.representations import TEXT_CANVAS
+from juice.model.representations import TEXT_CANVAS
 from juice.tasks.planning import answer_span
 
 SIZE = 224

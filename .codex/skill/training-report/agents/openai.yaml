@@ -1,4 +1,0 @@
-interface:
-  display_name: "训练技术报告"
-  short_description: "Evidence-based ML training analysis and Markdown reports"
-  default_prompt: "Use $training-report to analyze the provided training artifacts and write a traceable Markdown technical report in Chinese."

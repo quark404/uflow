@@ -29,7 +29,7 @@ python -m evaluation.vqa.run --bench all \
 采用 HWM 的服务与环境分离方式。模型端仅安装 `.[simulation]`，仿真环境放在独立进程或机器，不向训练环境混装 SAPIEN/MuJoCo。
 
 ```bash
-python -m evaluation.simulation.scripts.serve \
+python -m deployment.model_server.serve \
   --checkpoint /models/uflow/checkpoint.pt --unnorm-key robotwin2_0 \
   --weights ema --device cuda --steps 20 --host 127.0.0.1 --port 5694
 
@@ -68,7 +68,7 @@ python -m evaluation.simulation.scripts.score --episodes /results/episodes.jsonl
 
 ## 结果与维护
 
-- 历史结论入口：[三组40k训练与checkpoint对比](TRAINING_REPORT_20261109.md)、[本地VQAv2诊断](LOCAL_VQAV2_CHECKPOINTS_20261108.md)、[CFG消融](VQAV2_GUIDANCE_ABLATION_20261109.md)、[采样步数消融](VQAV2_W3_STEPS_1_16_20261109.md)。这些是旧训练协议的历史成绩，不是当前 `language_protocol=pre` 配方的验收结果。
+- 分析报告与图表统一放 `docs/.report/<日期>/<主题>/`；使用 [.codex分析skill](../docs/layout.md#分析与产物)，不在此堆积历史训练或VQAv2分析报告。
 - `training_curves.py`、`vqa/checkpoints.py`、`vqa/guidance_ablation.py` 分别重绘日志、逐 checkpoint 评测及运行采样消融；保留复现入口，原始图片/逐题答案不入 Git。
 - 结果默认放 `evaluation/.result/`；集群通过 `--result-root` 或 `UFLOW_EVAL_RESULT_ROOT` 选择可导出的可写位置，禁止写回 bucket。
 - 每次运行保留模型、数据版本、推理参数、逐条收据和完成状态；没有执行的评测不记成成绩。

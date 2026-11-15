@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import torch
 
-from juice.model import MMRiT, MMRiTConfig
-from juice.train.vla import TASKS
+from juice.model.backbone import MMRiT, MMRiTConfig
+from juice.training.objectives.vla import TASKS
 
 
 def model(mode="continuous", enabled=True):

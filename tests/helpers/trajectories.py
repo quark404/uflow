@@ -9,10 +9,10 @@ from PIL import Image
 import torch
 import yaml
 
-from juice.data.trajectories.dataset import TrajectoryTaskDataset
-from juice.data.trajectories.hwm import PRIMARY_CAMERAS
-from juice.data.trajectories.schema import Episode, EpisodeRef, register_adapter
-from juice.train.config import TrainConfig
+from juice.dataloader.trajectory.tasks import TrajectoryTaskDataset
+from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
+from juice.dataloader.trajectory.common.schema import Episode, EpisodeRef, register_adapter
+from juice.training.config import TrainConfig
 
 
 class ToyAdapter:
@@ -103,7 +103,7 @@ class FakeImageEncoder:
         return images.mean((1, 2, 3))[:, None, None].expand(-1, 256, 1152)
 
 
-def write_hwm_pack(path, family, identity="episode", shard_size=None, mobile=False, mimicgen=False):
+def write_hwm_pack(path, family, identity="episode", shard_size=None, mobile=False, mimicgen=False, width=None):
     path.mkdir(parents=True)
     length = 6
     camera = PRIMARY_CAMERAS[family][0] if PRIMARY_CAMERAS[family] else "external"
@@ -116,7 +116,8 @@ def write_hwm_pack(path, family, identity="episode", shard_size=None, mobile=Fal
             f"{identity}/num_steps_per_shard": shard_size}
     if family in ("egodex", "behavior"):
         meta.pop(f"{identity}/camera_names")
-    width = 20 if family in ("agibot", "behavior") else 8 if family == "rh20t" else 7 if family == "droid" else 14
+    if width is None:
+        width = 20 if family in ("agibot", "behavior") else 8 if family == "rh20t" else 7 if family == "droid" else 14
     joints = np.arange(length * width, dtype=np.float32).reshape(length, width) / 10
     sequences = {}
     if family == "egodex":

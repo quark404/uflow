@@ -367,7 +367,7 @@ def thinkmorph_grid(png_bytes: bytes, sprites: dict[str, np.ndarray]) -> tuple[s
 def make_record(tokenizer, split: str, idx: int, source: str, grid: Sequence[str], moves: Sequence[str],
                 extra: dict | None = None) -> tuple[dict | None, str | None]:
     """One puzzle record, or (None, reason) when a filter rejects it."""
-    from juice.representations import TEXT_CANVAS
+    from juice.model.representations import TEXT_CANVAS
     from juice.tasks.planning import answer_span
 
     n = len(grid)

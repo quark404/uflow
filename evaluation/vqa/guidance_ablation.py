@@ -12,7 +12,7 @@ import time
 import torch
 
 from evaluation.outputs import writable_output_path
-from evaluation.policy import CheckpointPolicy
+from deployment.model_server.policy import CheckpointPolicy
 from evaluation.vqa.checkpoints import write_json
 from evaluation.vqa.run import predict_probe
 from evaluation.vqa.run.__main__ import check_inputs, load_profile
@@ -90,11 +90,11 @@ def run(args):
     probe = json.loads(probe_bytes)
     if len(probe["items"]) != 1000:
         raise ValueError("use the published fixed VQAv2 n1000")
-    import juice
+    from deployment.model_server import policy as policy_module
+    from juice.model import backbone, vla_sampling
 
-    source_files = [Path(__file__), Path(__file__).parents[1] / "policy.py",
-                    Path(juice.__file__).parent / "vla_sampling.py",
-                    Path(juice.__file__).parent / "model.py"]
+    source_files = [Path(__file__)] + [
+        Path(module.__file__) for module in (policy_module, vla_sampling, backbone)]
     write_json(root / "run.json", {
         "started_at": datetime.now(timezone.utc).isoformat(), "arguments": vars(args),
         "checkpoint_size": Path(args.checkpoint).stat().st_size,

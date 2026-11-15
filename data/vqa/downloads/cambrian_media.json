@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "checked_at": "2026-10-31",
+  "root": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian_media_expansion_v1",
+  "inventory": "data/vqa/datasets.json",
+  "policy": "Download nine explicitly selected missing Cambrian media archives to JFS. Reuse existing Cambrian7M annotations and completed sources without copying. All new media remain review-only until split, image identity, licensing and pairing checks. No extraction, conversion, training registration or bucket writes/copies.",
+  "reuse": [
+    {
+      "source": "cambrian_annotations_and_17_sources",
+      "catalog_key": "derived_collections.cambrian_lmdb_v1",
+      "revision": "a087b9234c59bc6c64e7e4a091a6a618cb887132",
+      "next": "Reuse Cambrian7M.jsonl and already partitioned QA/caption annotations. Do not redownload the original 17 archives or automatically change the existing conversion_status.json. The new archive collection must be explicitly mapped into conversion later."
+    },
+    {
+      "source": "textvqa_and_allava",
+      "catalog_key": "datasets.bucket_textvqa_train",
+      "next": "Native TextVQA and ALLaVA media already have read-only bucket adapters. Audit coverage and reuse identifiers; no bucket copies, and no automatic download of textvqa/share_textvqa/allava archives."
+    }
+  ],
+  "downloads": [
+    {
+      "source": "cambrian_missing_media",
+      "transport": "hf",
+      "repo_id": "nyu-visionx/Cambrian-10M",
+      "revision": "a087b9234c59bc6c64e7e4a091a6a618cb887132",
+      "patterns": [
+        {"glob": "alfworld.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "arxivqa.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "geo170k.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "llavar.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "screen_qa.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "synthdog.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "web-celebrity.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "web-landmark.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"},
+        {"glob": "wikiart.tar.gz", "count": 1, "usage": "review_only", "split": "preserve_annotation_provenance"}
+      ],
+      "media": "compressed_archives_not_extracted",
+      "license_review": "Retain upstream provenance and review component licenses and native evaluation splits before training. Archive checksum differences do not establish cross-source image uniqueness."
+    }
+  ],
+  "deferred": [
+    {"source": "textvqa_share_textvqa_allava", "reason": "Existing read-only native/bucket assets; compare coverage and image IDs rather than fetch whole duplicate media packages."},
+    {"source": "llava_gpt4v_dataset_idk_sam_data_engine", "reason": "Composite/repackaged sources require underlying image provenance and existing-media overlap audit before deciding which additional archives are needed."},
+    {"source": "mathvision_design2code", "reason": "Benchmark or evaluation-related provenance must be resolved; do not treat Cambrian inclusion as train-split clearance."}
+  ]
+}

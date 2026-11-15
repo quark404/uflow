@@ -12,13 +12,13 @@ import time
 import torch
 
 from evaluation.outputs import new_output, writable_output_path
-from evaluation.policy import CheckpointPolicy, decode_text_states
+from deployment.model_server.policy import CheckpointPolicy, decode_text_states
 from evaluation.vqa.run import predict_probe
 from evaluation.vqa.run.__main__ import check_inputs, load_profile
 from evaluation.vqa.score import score_files
 from evaluation.vqa.suite import runtime_environment
-from juice.heads import clean_answer, first_eos_answer
-from juice.representations import TEXT_LATENT_STD
+from juice.model.heads import clean_answer, first_eos_answer
+from juice.model.representations import TEXT_LATENT_STD
 
 
 def write_json(path, payload):
@@ -36,7 +36,7 @@ def head_controls(policy, items, batch_size):
         with torch.autocast(policy.device.type, dtype=torch.bfloat16, enabled=policy.device.type == "cuda"):
             spans = None
             if policy.language_protocol == "pre":
-                from juice.train.pre_vl import image_text_tokens
+                from juice.training.objectives.pre_vl import image_text_tokens
 
                 tokens = image_text_tokens([
                     {"task": "vqa_answer", "condition": {"instruction": item["question"]},
@@ -126,8 +126,8 @@ def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
         "probe": str(probe_path), "probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
         "training_code_root": str(juice_root),
         "source_sha256": {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (
-            juice_root / "model.py", juice_root / "vla_sampling.py", juice_root / "representations.py",
-            juice_root / "heads.py", code_root / "evaluation/policy.py", Path(__file__),
+            juice_root / "model/backbone.py", juice_root / "model/vla_sampling.py", juice_root / "model/representations.py",
+            juice_root / "model/heads.py", code_root / "deployment/model_server/policy.py", Path(__file__),
         )},
     }
     write_json(root / "run.json", provenance)

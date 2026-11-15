@@ -4,7 +4,7 @@
 
 The config runs the two stages of the released head (8,000 steps each, batch 64).
 Stage k is written to <output_dir>/<run_name>/stage_<k>/ (config.json + model.safetensors);
-the last stage is the head. Load it with juice.heads.ParallelTextHead.from_folder.
+the last stage is the head. Load it with juice.model.heads.ParallelTextHead.from_folder.
 
 --init-from starts stage 1 from a text-head folder instead of the pretrained Flan-T5-Small.
 --set takes key=value pairs (YAML values) that replace config keys, for example
@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import argparse
 
-from juice.train.cli import parse_config_overrides
-from juice.train.text_head import TextHeadConfig, train_text_head
+from juice.training.cli import parse_config_overrides
+from juice.training.text_head import TextHeadConfig, train_text_head
 
 
 def main() -> None:

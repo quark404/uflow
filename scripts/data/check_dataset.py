@@ -8,9 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
-from juice.data.catalog import load_image_captions
-from juice.data.lmdb_reader import ImageReader, LMDBImage
-from juice.train.config import TrainConfig
+from juice.dataloader.vqa.catalog import load_image_captions
+from juice.dataloader.common.lmdb_reader import ImageReader, LMDBImage
+from juice.training.config import TrainConfig
 
 
 def check_image(record, reader=None):

@@ -1,1 +1,1 @@
-"""Standalone evaluation entrypoints; training lives in juice.train."""
+"""Standalone evaluation entrypoints; training lives in juice.training."""

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from evaluation.simulation.protocol import PolicyConnection
+from deployment.model_server.protocol import PolicyConnection
 
 
 class ModelClient:

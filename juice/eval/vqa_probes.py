@@ -40,8 +40,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from juice.pipeline import QA_TEMPLATE, SHORT_ANSWER
-from juice.representations import EOS_ID, TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION
+from juice.model.pipeline import QA_TEMPLATE, SHORT_ANSWER
+from juice.model.representations import EOS_ID, TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION
 
 MCQ_INSTRUCTION = "Answer with the option's letter from the given choices directly."
 LETTERS = "ABCDEFGHI"

@@ -1,0 +1,168 @@
+import importlib
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+from juice.dataloader.trajectory.catalog import signature
+from juice.dataloader.trajectory.common.conversion import source_contract
+from juice.dataloader.trajectory.common.representation import representation_normalization
+
+
+class TrajectorySourceInterfaceTests(unittest.TestCase):
+    def test_each_pinned_source_has_an_independent_module(self):
+        from juice.dataloader.trajectory.sources import SOURCE_MODULES, SOURCES, get_source
+
+        for name, profile in SOURCES.items():
+            with self.subTest(name=name):
+                module = importlib.import_module(SOURCE_MODULES[name])
+                self.assertIs(get_source(name), module.SOURCE)
+                self.assertEqual(profile.family, source_contract(name)["family"])
+                self.assertNotIn(".sources.", module.__name__)
+        with self.assertRaises(KeyError):
+            get_source("unregistered")
+
+    def test_action_selection_excludes_humans_without_changing_historical_registry(self):
+        from juice.dataloader.trajectory.sources import action_sources, get_source
+
+        self.assertEqual(len(action_sources()), 48)
+        self.assertNotIn("egodex", action_sources())
+        self.assertEqual(get_source("egodex").representations, ())
+        self.assertEqual(get_source("droid").representations, ("joint", "eef7", "eef8"))
+        self.assertEqual(get_source("agibot").representations, ("joint",))
+        self.assertEqual(get_source("libero_goal").representations, ("eef7", "eef8"))
+
+    def test_all_arm_only_sources_expose_normalized_action_and_observed_state(self):
+        from juice.dataloader.trajectory.sources import SOURCES
+
+        names = [name for name, source in SOURCES.items() if source.representations == ("joint", "eef7", "eef8")]
+        self.assertEqual(len(names), 38)
+        for name in names:
+            profile = SOURCES[name]
+            native = {
+                "name": name, "adapter": "hwm_lmdb",
+                "options": {"family": profile.family}, "normalization": profile.native_normalization(),
+            }
+            for representation in profile.representations:
+                with self.subTest(source=name, representation=representation):
+                    selected = profile.represent(native, action=representation, state=representation,
+                                                 calibration_provenance="source_base_audit_only")
+                    for key in ("fields", "scale", "shift"):
+                        self.assertEqual(selected["normalization"][key], selected["state_normalization"][key])
+                    fields = selected["normalization"]["fields"]
+                    self.assertEqual(len(fields), len(set(fields)))
+
+    def test_body_and_control_sources_do_not_invent_normalization(self):
+        from juice.dataloader.trajectory.sources import get_source
+
+        for name in ("behavior_manipulation", "libero_goal", "robocasa_pretrain", "egodex"):
+            with self.subTest(source=name):
+                with self.assertRaisesRegex(ValueError, "normalization|robot action"):
+                    get_source(name).native_normalization()
+
+    def test_all_robotwin_stages_support_three_actions_and_matching_state(self):
+        from juice.dataloader.trajectory.sources import SOURCES, stage_sources
+
+        self.assertEqual(len(stage_sources("pretrain")), 20)
+        self.assertEqual(len(stage_sources("posttrain")), 5)
+        for stage in ("pretrain", "posttrain"):
+            for name in stage_sources(stage):
+                profile = SOURCES[name]
+                native = {
+                    "version": 1, "name": name, "adapter": "hwm_lmdb",
+                    "catalog": "/horizon-bucket/catalog.sqlite", "primary_camera": "top",
+                    "splits": {"train": {"patterns": ["/horizon-bucket/packs/*"]}},
+                    "options": {"family": profile.family, "setting_type": source_contract(name)["setting"]},
+                    "normalization": profile.native_normalization(),
+                }
+                before = signature(native)
+                for representation in ("joint", "eef7", "eef8"):
+                    with self.subTest(name=name, representation=representation):
+                        selected = profile.represent(
+                            native, action=representation, state=representation,
+                            calibration_provenance="pinned_source_base_not_world_calibrated")
+                        expected = representation_normalization(
+                            name, representation, native["normalization"]["semantics"])
+                        self.assertEqual(selected["normalization"], expected)
+                        self.assertEqual(selected["representations"]["state"], representation)
+                        for key in ("fields", "scale", "shift"):
+                            self.assertEqual(selected["normalization"][key], selected["state_normalization"][key])
+                        self.assertEqual(signature(selected), before)
+                        self.assertLessEqual(len(expected["fields"]), 16)
+                        self.assertTrue(np.isfinite(expected["scale"]).all())
+                self.assertEqual(native["adapter"], "hwm_lmdb")
+                self.assertNotIn("representations", native)
+
+    def test_source_options_keep_language_filters_and_robot_identity_separate(self):
+        from juice.dataloader.trajectory.sources import get_source
+
+        entry = {"dataset_type": "agilex", "setting_type": "challenge"}
+        options = get_source("challenge").options(entry, None)
+        self.assertEqual(options["task_name_prefix_map"]["倒水-AH202502130001"], "water_pouring")
+        self.assertNotIn("task_name_prefix_map", get_source("challenge_self_collect").options(entry, None))
+        entry = {"dataset_type": "agilex"}
+        options = get_source("horizon_grasp_anything").options(entry, "/horizon-bucket/data")
+        self.assertEqual(options["instruction_paths"], [
+            "/horizon-bucket/data/instructions_v2/agilex",
+            "/horizon-bucket/data/instructions_v2/horizon_piper_grasp_anything_2025",
+        ])
+        self.assertNotIn("instruction_paths", get_source("robotwin2_0").options({"dataset_type": "robotwin"}, None))
+        with self.assertRaisesRegex(ValueError, "family"):
+            get_source("robotwin2_0").options(entry, None)
+
+    @unittest.skipUnless(importlib.util.find_spec("pytorch_kinematics"), "optional FK dependencies")
+    def test_extended_sources_load_windows_and_independent_state(self):
+        from juice.dataloader.trajectory.common.representation import HWMRepresentationAdapter
+        from juice.dataloader.trajectory.common.schema import EpisodeWindow
+        from juice.dataloader.trajectory.sources import SOURCES
+        from tests.helpers.trajectories import write_hwm_pack
+
+        names = [name for name, source in SOURCES.items()
+                 if source.representations == ("joint", "eef7", "eef8") and source.stage is None]
+        names.append("agibot")
+        for name in names:
+            profile = SOURCES[name]
+            contract = source_contract(name)
+            width = len(contract["joint_min_max"]) - (1 if profile.family == "droid" else 0)
+            with tempfile.TemporaryDirectory() as temporary:
+                pack = Path(temporary) / "train" / "pack"
+                write_hwm_pack(pack, profile.family, width=width, shard_size=4)
+                native = {"name": name, "adapter": "hwm_lmdb", "split": "train",
+                          "paths": [str(pack)], "max_episodes": 1,
+                          "options": {"family": profile.family, "setting_type": contract["setting"]},
+                          "normalization": profile.native_normalization()}
+                for representation in profile.representations:
+                    with self.subTest(source=name, representation=representation):
+                        source = profile.represent(native, action=representation, state=representation,
+                                                   calibration_provenance="synthetic_only")
+                        adapter = HWMRepresentationAdapter()
+                        try:
+                            reference = adapter.discover(source)[0]
+                            episode = adapter.read_episode(reference)
+                            self.assertEqual(episode.action_targets.shape[1], len(source["normalization"]["fields"]))
+                            expected = EpisodeWindow.from_episode(episode, (1, 3, -1))
+                            actual = adapter.read_window(reference, (1, 3, -1), anchor=0)
+                            np.testing.assert_array_equal(actual.action_targets, expected.action_targets)
+                            np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
+                            state, valid = adapter.read_state(reference, 2)
+                            np.testing.assert_array_equal(state, episode.observations["robot/state"][2])
+                            np.testing.assert_array_equal(valid, episode.observations["robot/state_valid"][2])
+                            self.assertTrue(valid.all())
+                            if profile.family == "droid":
+                                self.assertFalse(episode.action_valid[2].any())
+                            if representation == "joint" and profile.family in ("abc130k", "interna1"):
+                                grips = episode.metadata["gripper_indices"]
+                                self.assertFalse(np.array_equal(state[grips], episode.action_targets[2, grips]))
+                            if name == "droid":
+                                from scripts.data.trajectory.check_sources import check_representation
+
+                                report = check_representation(profile, native, reference, representation)
+                                self.assertEqual(report["status"], "passed")
+                                self.assertEqual(len(report["tasks"]), 5)
+                        finally:
+                            adapter.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

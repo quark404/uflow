@@ -10,7 +10,7 @@ Seeds. The 4 samples of prompt <index> come from one batch with the generator se
 seed + 1000 * index. The seed depends only on the prompt index, so the images do not
 depend on the number of shards. Shard s of n gets the prompts s, s + n, s + 2n, ...
 
-No model code here: the generation script calls juice.pipeline.JuicePipeline.
+No model code here: the generation script calls juice.model.pipeline.JuicePipeline.
 """
 
 from __future__ import annotations

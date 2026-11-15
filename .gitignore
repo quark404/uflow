@@ -27,8 +27,9 @@ tmp*/
 *.prof
 *.trace
 events.out.tfevents.*
-training_submit/**/*.local.json
-/training_submit/5090/*.local.json
+deployment/**/*.local.json
 aidi_job_submit.json
 /evaluation/.result
-/example/abc130k_predictions_*/
+/docs/.report/*
+!/docs/.report/.gitkeep
+/examples/abc130k_predictions_*/

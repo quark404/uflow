@@ -14,7 +14,7 @@ try:
 except ImportError:
     lmdb = None
 
-from juice.train.config import TrainConfig
+from juice.training.config import TrainConfig
 
 
 class Tokenizer:

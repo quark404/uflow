@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "source_revision": "e67775c",
+  "purpose": "Reviewed layout and source-policy relocation with unchanged ABC-only cache semantics; later edits invalidate the exact compatibility hash.",
+  "files": [
+    {
+      "logical_path": "data/trajectories/__init__.py",
+      "path": "dataloader/trajectory/__init__.py",
+      "relocated_sha256": "72ad740a459bb97abab311dd50c27f023bd28972c2647a67f538402c629ac61b",
+      "compatible_sha256": "7a99346c94b7322640c1af59f4243939ec1119110d984d813eff00d54f1665b6"
+    },
+    {
+      "logical_path": "data/trajectories/abc130k.py",
+      "path": "dataloader/trajectory/abc130k/dataset.py",
+      "relocated_sha256": "d773ad27c2c9781bbf44dfdec2a9922810190dc46da3cfcf770ada33f73cc705",
+      "compatible_sha256": "409e6018442e725a070277e3e7cd113c4cb9fb4f6f44916d1e72f3bbd42201b1"
+    },
+    {
+      "logical_path": "data/trajectories/abc130k_annotations.py",
+      "path": "dataloader/trajectory/abc130k/annotations.py",
+      "relocated_sha256": "b0969df710c989b2f91f18c4386db73e05ca2933537a9a276a0c1dc015d32456",
+      "compatible_sha256": "f1b9a52cea9d437293b48ac510f065f121c34d4e7d20563797035317ebf98dd7"
+    },
+    {
+      "logical_path": "data/trajectories/catalog.py",
+      "path": "dataloader/trajectory/catalog.py",
+      "relocated_sha256": "dc48f2c0120516233834ec82f7bff49a8a8977dab1bfbe46b64c15ebe8003009",
+      "compatible_sha256": "f18f203759c5af31c22c342e8fe0158ce5b079110029daabedbfea0a79d42fd5"
+    },
+    {
+      "logical_path": "data/trajectories/collection.py",
+      "path": "dataloader/trajectory/collection.py",
+      "relocated_sha256": "326a53e3eb3d6998b763499183ae723a069324282a1da28d5a437751ffefbe98",
+      "compatible_sha256": "4800350b117986923ba17a2ef92efa364cd7ab887a901a8a20e6f4eeab1036b2"
+    },
+    {
+      "logical_path": "data/trajectories/dataset.py",
+      "path": "dataloader/trajectory/tasks.py",
+      "relocated_sha256": "3935f74b8ed0fc0fb35d9245656cc4a69c515bca1a53693fc099007c85e412d8",
+      "compatible_sha256": "f67f75ed8eec798ade951a8397f2e94cc91ba081e6ff837b93d88955b8067698"
+    },
+    {
+      "logical_path": "data/trajectories/eef_statistics.py",
+      "path": "dataloader/trajectory/common/eef_statistics.py",
+      "relocated_sha256": "057ce22b05451eeb1d7710bb2b8bc515f216900f7dfc1553b920d1fe9f0467ac",
+      "compatible_sha256": "5531d428be89f619a9f4a0c9ac7188062b13c35dd9f679d0d5c73274e2a27bac"
+    },
+    {
+      "logical_path": "data/trajectories/hwm.py",
+      "path": "dataloader/trajectory/common/hwm.py",
+      "relocated_sha256": "c74e88e4053d13798725eaa9541cd1f30268fbb73db971b07218ebb55814d286",
+      "compatible_sha256": "fddb048fcb77221cc2077395f99d5d983d354f45ab7622b2943d37e5da6599ee"
+    },
+    {
+      "logical_path": "data/trajectories/hwm_ego.py",
+      "path": "dataloader/trajectory/piper/ego.py",
+      "relocated_sha256": "80c55f3c115eeaca4d98f847db8d93f6b6b854c87af388acbbcb67c009df447d",
+      "compatible_sha256": "80c55f3c115eeaca4d98f847db8d93f6b6b854c87af388acbbcb67c009df447d"
+    },
+    {
+      "logical_path": "data/trajectories/language.py",
+      "path": "dataloader/trajectory/common/language.py",
+      "relocated_sha256": "27d46984106afaffef4787ec49c15eb436f5c378f1505fcfe7811c6d62db80e4",
+      "compatible_sha256": "27d46984106afaffef4787ec49c15eb436f5c378f1505fcfe7811c6d62db80e4"
+    },
+    {
+      "logical_path": "data/trajectories/normalization.py",
+      "path": "dataloader/trajectory/common/normalization.py",
+      "relocated_sha256": "f274cc76ece7ad9ec018d100654b0f65c0fc2104099c6e071f894b5e8dbef13b",
+      "compatible_sha256": "f274cc76ece7ad9ec018d100654b0f65c0fc2104099c6e071f894b5e8dbef13b"
+    },
+    {
+      "logical_path": "data/trajectories/piper_eef.py",
+      "path": "dataloader/trajectory/piper/eef.py",
+      "relocated_sha256": "2d0b1ae658c7ac3c6979398838a0a1e12861e6b8c1753553c5e19ba238753d5e",
+      "compatible_sha256": "2d0b1ae658c7ac3c6979398838a0a1e12861e6b8c1753553c5e19ba238753d5e"
+    },
+    {
+      "logical_path": "data/trajectories/piper_fk.py",
+      "path": "dataloader/trajectory/piper/fk.py",
+      "relocated_sha256": "f8ae70ca32bf120bb0637c8bd852da4042fd4e82faa2abc9c22f0f5c32f61aac",
+      "compatible_sha256": "6b7dea7531819d09532ad3a230dc418fe1b7ae62fb639b188ae48c5c997fab15"
+    },
+    {
+      "logical_path": "data/trajectories/rotvec.py",
+      "path": "dataloader/trajectory/common/rotvec.py",
+      "relocated_sha256": "fbe8b0983c529acd325601bc046079ffd26ae63de0a6ad690127f5d4c0362c69",
+      "compatible_sha256": "fbe8b0983c529acd325601bc046079ffd26ae63de0a6ad690127f5d4c0362c69"
+    },
+    {
+      "logical_path": "data/trajectories/schema.py",
+      "path": "dataloader/trajectory/common/schema.py",
+      "relocated_sha256": "4792f4d696fb68e088462540946683062f3d18ed841afef4fb2e6de637ac4d96",
+      "compatible_sha256": "e946753f68c55bad64518283d4e487bca8ee5d5061a26832c7cd41d5016cca50"
+    },
+    {
+      "logical_path": "data/trajectories/storage.py",
+      "path": "dataloader/trajectory/common/storage.py",
+      "relocated_sha256": "b152176daedc2ce38de3e1067e91c256445cca44291d46790ec8830b0d3f1c1c",
+      "compatible_sha256": "e9190838adc9eacd9edf965603d218302539e6bc004bbbaef7c70cfd97998fb4"
+    },
+    {
+      "logical_path": "data/trajectories/task_cache.py",
+      "path": "dataloader/trajectory/task_cache.py",
+      "relocated_sha256": "6a53efde50d1fe44fe7310fb92f9669e6c4613a91f8e61eef0623837df97ed03",
+      "compatible_sha256": "24e06f40f7891d20364a004f54376d2e122fffaccacbca5fd49e92355ca62e6a"
+    },
+    {
+      "logical_path": "data/preparation.py",
+      "path": "dataloader/common/preparation.py",
+      "relocated_sha256": "159686a8dde344a18ee46809b7913a00ef9b3b3248c1b5115b201369bc42ce76",
+      "compatible_sha256": "258ed217ee26a31f364676f1115297edbc8c04cef1ee88001ec15a7ff782e4c1"
+    },
+    {
+      "logical_path": "data/lmdb_reader.py",
+      "path": "dataloader/common/lmdb_reader.py",
+      "relocated_sha256": "4cefc70f97ba714ccc7055d85c33f07195b66bf74255a196b193503efa0f65c9",
+      "compatible_sha256": "1e35b35b2b02a4412fd49cb54f6ca16f76ac6be945a1974934380f0249a6e5f5"
+    },
+    {
+      "logical_path": "train/trajectory_data.py",
+      "path": "dataloader/trajectory/loader.py",
+      "relocated_sha256": "a20dc1232a2716ebc41aee2a578acad10862e37e81c1996cfe2b20bcdcfd5a05",
+      "compatible_sha256": "60127d46725d837a7ba8f7651df0ee2e7ca6023c2cf51812416b385d343a6b58"
+    },
+    {
+      "logical_path": "representations.py",
+      "path": "model/representations.py",
+      "relocated_sha256": "c13c14920051b02cad53032581f8638336795c28d590b2ff75d21a6aec1198ee",
+      "compatible_sha256": "d915262b8b26a65cdccf87519ce6f4cdf3418f43e13680932f2975eb978ec756"
+    }
+  ]
+}

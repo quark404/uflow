@@ -11,7 +11,7 @@ solved image and the answer text together, in one run of the joint sampler:
          states of "Question: <q> Answer:" + EOS, as in question answering.
 
 Readouts:
-  text   a linear head (juice.heads.LinearTextHead) takes the argmax token of each
+  text   a linear head (juice.model.heads.LinearTextHead) takes the argmax token of each
          slot from the first answer slot on, up to the first EOS.
   image  the RAE decoder makes pixels; each task reads its route from the pixels.
 
@@ -30,7 +30,7 @@ from typing import NamedTuple
 import numpy as np
 import torch
 
-from juice.representations import PAD_ID, TEXT_CANVAS, TextBatch
+from juice.model.representations import PAD_ID, TEXT_CANVAS, TextBatch
 
 NOISE_SEED_STRIDE = 1_000_003
 QA_TEMPLATE = "Question: {question} Answer:"
@@ -66,7 +66,7 @@ def images_to_unit(images) -> torch.Tensor:
     """PIL images or uint8 [H, W, 3] arrays -> float32 [B, 3, H, W] in [-1, 1].
 
     Computed as x / 255 * 2 - 1, the rule of the paper's planning runs. (It can
-    differ from juice.representations.to_unit_range in the last bit.)
+    differ from juice.model.representations.to_unit_range in the last bit.)
     """
     arr = np.stack([np.asarray(im, dtype=np.float32) / 255.0 for im in images])
     return torch.from_numpy(arr).permute(0, 3, 1, 2) * 2 - 1
@@ -86,8 +86,8 @@ class Planner:
     """A planning release folder (model + task_head) ready for joint sampling."""
 
     def __init__(self, folder: str | Path, device: str | torch.device = "cuda"):
-        from juice.heads import LinearTextHead
-        from juice.pipeline import JuicePipeline
+        from juice.model.heads import LinearTextHead
+        from juice.model.pipeline import JuicePipeline
 
         self.pipe = JuicePipeline(folder, device)
         self.settings = self.pipe.defaults["plan"]
@@ -105,9 +105,9 @@ class Planner:
         images: input renders (PIL or uint8 arrays, 224 px); questions: one per image;
         known_patches: [B, 256] 0/1 (1 = the patch keeps the input image state).
         """
-        from juice.heads import first_eos_answer
-        from juice.pipeline import precision
-        from juice.sampling import sample_joint
+        from juice.model.heads import first_eos_answer
+        from juice.model.pipeline import precision
+        from juice.model.sampling import sample_joint
 
         pipe, s = self.pipe, self.settings
         device, window, b = pipe.device, int(s["answer_window"]), len(questions)

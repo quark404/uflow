@@ -57,7 +57,7 @@ python -m evaluation.vqa.run \
 - 默认 `ema_fast`、batch 4、16 步、seed 0。`language_protocol=pre` 用原联合 QA、
   question-only 前缀、time-swap CFG 3，从 prefix 偏移读出；未记录协议的旧 action
   checkpoint 仍用 `separate_v1`、CFG 1、目标槽 0，保留其画布及窗口，不套用新协议。
-- 完整对齐说明见 `training_submit/5090/optimization/LANGUAGE_ALIGNMENT.md`；
+- 完整对齐说明见 `deployment/5090/optimization/LANGUAGE_ALIGNMENT.md`；
   复现历史结果必须显式指定当时的权重版本，不能拿新默认值直接比较。
 - 评分检查全题覆盖、重复 ID、模型/协议和 probe 哈希。更改图片路径会改变 probe 哈希，旧 JFS 答案仍用原 probe 评分，不能混用新 bucket 收据。
 
@@ -91,7 +91,7 @@ CUDA_VISIBLE_DEVICES=<空闲单卡> python -m evaluation.vqa.checkpoints \
 
 ## 4. 已有真实结果
 
-2026-11-08，本地 V0 训练的 5 个 checkpoint 均已统一 `model` 和慢 `ema` 完成单卡 n1000 评测，另补测 25k 快 EMA。成绩变化、EOS 监督、尾部干扰和文本 head 对照见 [本地 checkpoint 报告](../LOCAL_VQAV2_CHECKPOINTS_20261108.md)；真实答案/长度仅用于诊断，不计为正式问答成绩。
+2026-11-08，本地 V0 训练的 5 个 checkpoint 均已统一 `model` 和慢 `ema` 完成单卡 n1000 评测，另补测 25k 快 EMA。原始答案与计分保留在 `.result/`，历史分析报告不再放此目录；后续分析写入 `docs/.report/`。真实答案/长度仅用于诊断，不计为正式问答成绩。
 
 2026-11-04，同一固定 VQAv2 n1000：
 
@@ -124,6 +124,6 @@ CPU 回归不占训练卡：
 ```bash
 CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-python -m unittest tests.test_vqa_benchmarks tests.test_vqa_evaluation \
-  tests.test_vqa_probes tests.test_vqa_scoring tests.test_text_head
+python -m unittest tests.evaluation.vqa.test_vqa_benchmarks tests.evaluation.vqa.test_vqa_evaluation \
+  tests.evaluation.vqa.test_vqa_probes tests.evaluation.vqa.test_vqa_scoring tests.model.test_text_head
 ```

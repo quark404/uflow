@@ -39,7 +39,7 @@ def _tokenizer():
     if _TOKENIZER is None:
         from transformers import AutoTokenizer
 
-        from juice.representations import TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION
+        from juice.model.representations import TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION
 
         _TOKENIZER = AutoTokenizer.from_pretrained(TEXT_ENCODER_ID, revision=TEXT_ENCODER_REVISION, model_max_length=TEXT_CANVAS)
     return _TOKENIZER

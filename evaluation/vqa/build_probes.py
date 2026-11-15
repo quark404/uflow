@@ -9,7 +9,7 @@ from pathlib import Path
 from evaluation.outputs import writable_output_path
 from evaluation.vqa.benchmarks import BENCHMARKS, REFERENCE_COMMIT
 from juice.eval.vqa_probes import build
-from juice.representations import TEXT_CANVAS
+from juice.model.representations import TEXT_CANVAS
 
 
 def local_tokenizer(directory):

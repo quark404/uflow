@@ -5,7 +5,7 @@
 
 Writes <out>/<bench>/probe_shard{0..3}.json (VQAv2 n1000: probe_shard0.json only),
 <out>/<bench>/drops.json and, for benchmarks with reference answers,
-<out>/<bench>/annotations.json. See docs/EVALUATION.md for source requirements.
+<out>/<bench>/annotations.json. See evaluation/README.md for source requirements.
 
 --images: the COCO folder for okvqa, pope, vqav2_n1000 (val2014) and vqav2_testdev
 (test2015). For the other benchmarks the images are exported from the parquet files
@@ -21,8 +21,8 @@ from collections import Counter
 from pathlib import Path
 
 from juice.eval.vqa_probes import BENCHES, MCQ_BENCHES, build, load_tokenizer
-from juice.pipeline import SHORT_ANSWER
-from juice.representations import TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION
+from juice.model.pipeline import SHORT_ANSWER
+from juice.model.representations import TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCODER_REVISION
 
 
 def main() -> None:

@@ -26,8 +26,8 @@ from pathlib import Path
 
 import torch
 
-from juice.pipeline import JuicePipeline
-from juice.representations import load_image
+from juice.model.pipeline import JuicePipeline
+from juice.model.representations import load_image
 
 
 def main() -> None:

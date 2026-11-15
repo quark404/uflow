@@ -10,9 +10,9 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 import torch
 
-from juice.data.trajectories.collection import collection_sources
-from juice.data.trajectories.normalization import denormalize_action, normalize_action
-from juice.data.trajectories.schema import EpisodeRef, make_adapter
+from juice.dataloader.trajectory.collection import collection_sources
+from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action
+from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 
 
 def describe(values):

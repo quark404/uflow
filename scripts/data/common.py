@@ -15,7 +15,7 @@ from pathlib import Path
 
 from juice.tasks.planning import answer_span as _answer_span
 
-CANVAS = 128                 # text slots of the model (juice.representations.TEXT_CANVAS)
+CANVAS = 128                 # text slots of the model (juice.model.representations.TEXT_CANVAS)
 SHUFFLE_SEED = 4242          # seed of every row shuffle of the paper packs
 SHORT_ANSWER_CUE = "Answer the question using a single word or phrase."  # LLaVA-1.5 instruction
 SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -23,7 +23,7 @@ SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 def load_t5_tokenizer():
     """Flan-T5-Small tokenizer at the revision of the paper."""
-    from juice.representations import load_tokenizer
+    from juice.model.representations import load_tokenizer
 
     return load_tokenizer()
 

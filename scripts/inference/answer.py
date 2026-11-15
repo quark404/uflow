@@ -10,7 +10,7 @@ One question per image; give --image and --question once each, or several times 
 the same order. --short adds the short-answer instruction of the paper's benchmarks
 ("Answer the question using a single word or phrase."). For a multiple-choice
 question, put the options and "Answer with the option's letter from the given
-choices directly." in --question, as docs/EVALUATION.md shows.
+choices directly." in --question, as evaluation/README.md shows.
 
 The defaults are the settings of the paper (config.json "defaults": 16 steps,
 guidance 3, an answer window of 12 slots, the parallel text head).
@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import argparse
 
-from juice.pipeline import SHORT_ANSWER, JuicePipeline
+from juice.model.pipeline import SHORT_ANSWER, JuicePipeline
 
 
 def main() -> None:

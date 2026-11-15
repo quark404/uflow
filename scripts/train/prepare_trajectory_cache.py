@@ -6,11 +6,11 @@ import json
 import os
 import time
 
-from juice.data.preparation import collective_preparation
-from juice.representations import load_tokenizer
-from juice.train.cli import parse_config_overrides
-from juice.train.config import TrainConfig
-from juice.train.trajectory_data import TrajectoryStream
+from juice.dataloader.common.preparation import collective_preparation
+from juice.model.representations import load_tokenizer
+from juice.training.cli import parse_config_overrides
+from juice.training.config import TrainConfig
+from juice.dataloader.trajectory.loader import TrajectoryStream
 
 
 def main():

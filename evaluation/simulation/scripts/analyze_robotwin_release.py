@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from juice.data.trajectories.collection import collection_sources
-from juice.data.trajectories.schema import EpisodeRef, make_adapter
+from juice.dataloader.trajectory.collection import collection_sources
+from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 
 
 def describe(values):

@@ -1,0 +1,231 @@
+{
+  "version": 2,
+  "processing_info": "processing.json",
+  "trajectory_sources": "../trajectory/inventory.json",
+  "datasets": {
+    "sat": {
+      "task": "vqa",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/sat",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/sat"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "sat", "format": "grouped_image_vqa_v2", "question_metadata": true},
+      "partitions": {
+        "images_01/train": {
+          "path": "images_01/vqa",
+          "names": {"bucket": "bucket_sat_vqa_images01_train", "jfs": "jfs_sat_vqa_images01_train"},
+          "reader": {"split": "train", "usage": "train", "image_count": 1, "image_policy": "single"}
+        },
+        "images_02/train": {
+          "path": "images_02/vqa",
+          "names": {"bucket": "bucket_sat_vqa_images02_train", "jfs": "jfs_sat_vqa_images02_train"},
+          "reader": {"split": "train", "usage": "not_selected", "image_count": 2, "image_policy": "reference_grid"}
+        }
+      }
+    },
+    "infovqa": {
+      "task": "vqa",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/infovqa",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/vqa_image_count_v1/infovqa"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "infovqa", "format": "grouped_image_vqa_v2", "question_metadata": true},
+      "partitions": {
+        "images_01/train": {
+          "path": "images_01/vqa",
+          "names": {"bucket": "bucket_infovqa_vqa_images01_train", "jfs": "jfs_infovqa_vqa_images01_train"},
+          "reader": {"split": "train", "usage": "train", "image_count": 1, "image_policy": "single"}
+        },
+        "images_01/review": {
+          "path": "images_01/vqa",
+          "names": {"bucket": "bucket_infovqa_vqa_images01_review", "jfs": "jfs_infovqa_vqa_images01_review"},
+          "reader": {"split": "review", "usage": "review_only", "image_count": 1, "image_policy": "single"}
+        }
+      }
+    },
+    "vqav2": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/vqav2"},
+      "reader": {"adapter": "lmdb_vqa", "source": "vqav2", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_vqav2_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "gqa": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/gqa_balanced"},
+      "reader": {"adapter": "lmdb_vqa", "source": "gqa_balanced", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_gqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "textvqa": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/textvqa"},
+      "reader": {"adapter": "lmdb_vqa", "source": "textvqa", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_textvqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "aokvqa": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/aokvqa"},
+      "reader": {"adapter": "lmdb_vqa", "source": "aokvqa", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_aokvqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "refcoco": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920/refcoco"},
+      "reader": {"adapter": "lmdb_vqa", "source": "refcoco", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_refcoco_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "nlvr2": {
+      "task": "vqa",
+      "note": "Historical stored collage, not native multi-image encoding; not selected in D04.",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920_nlvr2_single/nlvr2"},
+      "reader": {"adapter": "lmdb_vqa", "source": "nlvr2", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_nlvr2_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "robo2vlm": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260915/robo2vlm"},
+      "reader": {"adapter": "lmdb_vqa", "source": "robo2vlm", "format": "single_image_vqa_v1"},
+      "partitions": {"train": {"names": {"bucket": "bucket_robo2vlm_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "robovqa": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/robovqa"},
+      "reader": {"adapter": "lmdb_vqa", "source": "robovqa", "format": "reference_vqa", "image_policy": "chronological_grid"},
+      "partitions": {"video/train": {"names": {"bucket": "bucket_robovqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "robospatial": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260915/robospatial_home"},
+      "reader": {"adapter": "lmdb_vqa", "source": "robospatial_home", "format": "single_image_vqa_v1"},
+      "partitions": {"compatibility": {"names": {"bucket": "bucket_robospatial_compatibility_eval"}, "reader": {"split": "compatibility", "usage": "evaluation_only"}}}
+    },
+    "whatsup": {
+      "task": "vqa",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260920_whatsup_v2/whatsup"},
+      "reader": {"adapter": "lmdb_vqa", "source": "whatsup", "format": "grouped_image_vqa_v2"},
+      "partitions": {"COCO_QA_one_obj": {"names": {"bucket": "bucket_whatsup_coco_one_eval"}, "reader": {"split": "COCO_QA_one_obj", "usage": "evaluation_only"}}}
+    },
+    "visualwebinstruct": {
+      "task": "vqa",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/visualwebinstruct",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/visualwebinstruct"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/visualwebinstruct/collection.json",
+      "usage": "not_selected"
+    },
+    "docmatix": {
+      "task": "vqa",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/docmatix",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/docmatix"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/docmatix/collection.json",
+      "usage": "not_selected"
+    },
+    "robopoint": {
+      "task": "vqa",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/robopoint",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/robopoint"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/robopoint/collection.json",
+      "usage": "not_selected"
+    },
+    "coco2014": {
+      "task": "caption",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/coco2014",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/coco2014"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/coco2014/collection.json",
+      "usage": "not_selected"
+    },
+    "blip3o_short_caption": {
+      "task": "caption",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_short_caption",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/blip3o_short_caption"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_short_caption/collection.json",
+      "usage": "not_selected"
+    },
+    "blip3o_long_caption": {
+      "task": "caption",
+      "locations": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/blip3o_long_caption",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_long_caption"
+      },
+      "usage": "not_selected"
+    },
+    "journeydb": {
+      "task": "caption",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/journeydb",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/journeydb"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/journeydb/collection.json",
+      "usage": "not_selected"
+    },
+    "pixelprose": {
+      "task": "caption",
+      "locations": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/pixelprose",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/pixelprose"
+      },
+      "usage": "not_selected"
+    },
+    "blip3o_60k": {
+      "task": "caption",
+      "note": "Downloaded subset, not the complete upstream 60k.",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_60k",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/blip3o_60k"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/blip3o_60k/collection.json",
+      "usage": "review_only"
+    },
+    "dalle3": {
+      "task": "caption",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/dalle3",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/dalle3"
+      },
+      "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/dalle3/collection.json",
+      "usage": "review_only"
+    },
+    "allava": {
+      "task": "caption",
+      "locations": {"bucket": "/horizon-bucket/robot_lab2/datasets/ALLaVA-4V"},
+      "reader": {"adapter": "allava_caption"},
+      "partitions": {
+        "laion": {
+          "names": {"bucket": "allava_caption_laion"},
+          "reader": {"annotation": "allava_laion/ALLaVA-Caption-LAION-4V.json", "image_root": ".", "description": "Baseline: ALLaVA LAION image captions; original files are read-only."}
+        },
+        "vflan": {
+          "names": {"bucket": "allava_caption_vflan"},
+          "reader": {"annotation": "allava_vflan/ALLaVA-Caption-VFLAN-4V.json", "image_root": "allava_vflan", "description": "Alternative: ALLaVA VFLAN captions with a different image-path base."}
+        }
+      }
+    },
+    "cambrian10m": {
+      "task": ["vqa", "caption"],
+      "locations": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m"
+      },
+      "catalog": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cambrian10m_sharded_v1/dataset_info.json",
+      "train_catalogs": {
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/cambrian-coco-acceptance-20261103_172320/combined-jfs/dataset_info.json",
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/cambrian10m/collections/train_v2_20261103_coco/dataset_info.json"
+      },
+      "usage": "not_selected"
+    },
+    "abc130k": {
+      "task": "trajectory",
+      "source_config": "data/trajectory/sources/abc130k_subtasks.yaml",
+      "task_config": "data/trajectory/tasks/abc130k.yaml",
+      "catalog": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/abc130k/v1_20261103_7284dcf53389/catalog.sqlite"
+    }
+  }
+}

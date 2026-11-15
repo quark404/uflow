@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_5090(name):
-    directory = ROOT / "training_submit/5090"
+    directory = ROOT / "deployment/5090"
     spec = importlib.util.spec_from_file_location(name, directory / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     with patch.object(sys, "path", [str(directory), *sys.path]):

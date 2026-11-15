@@ -1,8 +1,8 @@
 # Linear task head of the VSP (FrozenLake) planning models: 1,500 steps at batch 64 on one GPU,
-# on the texts ("Question: ... Answer: ...") of the task's training shards (docs/EVALUATION.md).
+# on the texts ("Question: ... Answer: ...") of the task's training shards (evaluation/README.md).
 # The images are not used. The data order depends on num_workers, data_seed and wds_shard_seed.
 # seed: torch seed of the initialization (drawn on the CPU) and of the corruption noise.
-# The paper's heads had no fixed seed; other seeds give equivalent heads (docs/TRAIN.md, section 9).
+# The paper's heads had no fixed seed; other seeds give equivalent heads (docs/train.md, section 9).
 run_name: task_head_vsp
 train_manifests: [data/manifests/vsp_train.txt]
 train_manifest_counts: [55939]

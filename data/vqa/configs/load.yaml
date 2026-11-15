@@ -1,0 +1,17 @@
+run_name: vqa_ready_load_check
+dataset_info_path: data/vqa/datasets.json
+train_datasets: [bucket_vqav2_train, bucket_gqa_train, bucket_textvqa_train, bucket_aokvqa_train, bucket_robo2vlm_train, bucket_sat_vqa_images01_train, bucket_infovqa_vqa_images01_train]
+train_dataset_samples: [32, 32, 32, 32, 32, 32, 32]
+image_space: siglip2
+image_size: 224
+text_canvas: 128
+qa_answer_window: 32
+qa_rows_force_i2t: true
+num_workers: 2
+prefetch: 2
+micro_batch_size: 4
+batch_size: 4
+grad_accum_steps: 1
+num_steps: 1
+seed: 4242
+output_dir: outputs/data-check/vqa-ready

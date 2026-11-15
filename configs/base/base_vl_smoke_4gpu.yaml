@@ -3,7 +3,7 @@ image_space: siglip2
 init_from: null
 action_dim: 0
 
-dataset_info_path: data/dataset_info.json
+dataset_info_path: data/vqa/datasets.json
 train_datasets: [allava_caption_laion]
 train_dataset_samples: [10000]
 

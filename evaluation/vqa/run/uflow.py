@@ -91,7 +91,7 @@ def main(argv=None):
     for variable in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME", "TMPDIR"):
         Path(environment[variable]).mkdir(parents=True, exist_ok=True)
     os.environ.update(environment)
-    from evaluation.policy import CheckpointPolicy
+    from deployment.model_server.policy import CheckpointPolicy
 
     probe_path = Path(args.probe)
     probe_bytes = probe_path.read_bytes()

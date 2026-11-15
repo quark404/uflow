@@ -1,10 +1,11 @@
 # Project Instructions
 
-- Put 5090-specific submission settings, launch scripts, experiment recipes and documentation under `training_submit/5090/`, alongside `training_submit/H20/`; create subdirectories there as needed, not under `submit_config/`, at repository root or under general configs.
-- Keep reusable training implementation in `juice/` and regression tests in `tests/`.
-- Preserve historical experiment outputs and frozen submission snapshots; do not rewrite their paths during reorganizations.
-- Keep all checkpoints during cleanup. Deleting checkpoint weights requires a separate explicit request identifying the checkpoints to remove.
-- Do not create or update `.planning` files; preserve existing historical planning files without further writes.
-- Keep validation at the owning configuration or external-data boundary; internal functions trust that contract instead of repeating checks or supplying defaults for required fields.
-- Keep `raise ValueError` sparse: use native exceptions for ordinary lookup/type/shape failures, consolidate related boundary checks, and avoid per-function defensive guards or rechecking validated inputs. Retain checks that prevent invalid training data, semantic corruption, or data loss.
-- Use the supported path directly. Do not add speculative compatibility fallbacks, silent error recovery, or blanket exception handlers. Consolidate essential checks for train/validation isolation, action/state semantics, normalization, checkpoint compatibility, and safe writes at module boundaries rather than repeating them in each function.
+Read and follow `.agent/README.md` and its two instruction files before edits.
+Project architecture is defined in `docs/layout.md`; do not copy HWM branding.
+
+- Keep VQA and caption code under `juice/dataloader/vqa/` and `scripts/data/vqa/`.
+- Keep `data/` implementation-free and regression tests grouped by subsystem.
+- Do not alter training semantics, action/state normalization or checkpoint contracts during cleanup.
+- Existing bucket objects are read-only; preserve checkpoints, historical outputs and frozen snapshots.
+- Do not create `.planning` files, compatibility wrappers or speculative fallback paths.
+- Validate external/configuration boundaries once; trust validated internal inputs.

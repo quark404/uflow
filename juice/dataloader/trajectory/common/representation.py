@@ -1,0 +1,236 @@
+"""Joint/EEF training views with shared action and observed-state normalization."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from juice.dataloader.trajectory.common.conversion import (
+    HWMJointConverter, _source_contract, source_contract, tcp_fields, validate_source_conversion,
+)
+from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
+from juice.dataloader.trajectory.common.schema import register_adapter
+
+
+def target_joint_semantics(source, native_semantics="absolute_observed_joint_target"):
+    if _source_contract(source)["family"] in ("agilex", "interna1"):
+        if native_semantics not in (
+                "absolute_observed_joint_target", "absolute_observed_joint_target_with_master_gripper",
+                "absolute_observed_joint_target_with_optional_master_gripper"):
+            raise ValueError("Unsupported native joint semantics for the optional-master target policy")
+        return "absolute_observed_joint_target_with_optional_master_gripper"
+    return native_semantics
+
+
+def representation_normalization(source, representation, native_semantics, *, observed=False, xyz_stats=None):
+    from juice.dataloader.trajectory.common.hwm import joint_fields
+
+    contract = source_contract(source)
+    if contract["kind"] != "joint_fk":
+        raise ValueError("Control sources require their own approved normalization, not a joint FK policy")
+    statistics = np.asarray(contract["joint_min_max"], dtype=np.float64)
+    native_fields, grippers = joint_fields(len(statistics), contract["family"])
+    arms = len(grippers)
+    arm_only = len(native_fields) == sum(len(links) + 1 for links in contract["kinematics"]["arm_link_keys"])
+    if contract["family"] == "behavior" or representation != "joint" and not arm_only:
+        raise ValueError("Body/auxiliary joints require an explicit separate training schema")
+    if representation == "joint":
+        fields = native_fields
+        scale, shift = statistics.T.tolist()
+    elif representation in ("eef7", "eef8"):
+        fields = tcp_fields(arms, representation)
+        width = 7 if representation == "eef7" else 8
+        scale, shift = np.ones(len(fields)), np.zeros(len(fields))
+        if representation == "eef7":
+            scale.reshape(arms, width)[:, 3:6] = np.pi
+        if xyz_stats is not None:
+            if representation != "eef8":
+                raise ValueError("XYZ statistics currently require EEF8 actions")
+            minimum = np.asarray(xyz_stats["minimum"], dtype=np.float64)
+            maximum = np.asarray(xyz_stats["maximum"], dtype=np.float64)
+            if (minimum.shape != (arms, 3) or maximum.shape != (arms, 3)
+                    or not np.isfinite(minimum).all() or not np.isfinite(maximum).all()
+                    or not (maximum > minimum).all()):
+                raise ValueError("XYZ statistics need finite nondegenerate per-arm min/max")
+            scale.reshape(arms, width)[:, :3] = (maximum - minimum) / 2
+            shift.reshape(arms, width)[:, :3] = (maximum + minimum) / 2
+        scale.reshape(arms, width)[:, -1] = statistics[list(grippers), 0]
+        shift.reshape(arms, width)[:, -1] = statistics[list(grippers), 1]
+        scale, shift = scale.tolist(), shift.tolist()
+    else:
+        raise ValueError("Representation must be joint, eef7 or eef8")
+    result = {"mode": "hwm_affine", "fields": list(fields), "scale": scale, "shift": shift,
+            "semantics": ("actual_observed_state_at_t_not_master_or_command" if observed else
+                          f"hwm_joint_target:{representation}:{target_joint_semantics(source, native_semantics)}"),
+            "provenance": {"method": "hwm_joint_or_tcp_gripper_affine_rotvec_pi_v1",
+                           "source": source, "representation": representation,
+                           "observed": observed, "hwm_config": contract["config"],
+                           "contract_sha256": hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest(),
+                           "xyz": "meters_unscaled", "rotation": "rotvec_div_pi_or_unit_qwxyz",
+                           "clipping": False}}
+    if xyz_stats is not None:
+        result["provenance"]["xyz"] = "train_catalog_minmax_to_minus1_1"
+        result["provenance"]["xyz_statistics_sha256"] = hashlib.sha256(
+            json.dumps(xyz_stats, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return result
+
+
+def training_representation_source(source, action, state=None, *, calibration_provenance, rotation_branch=None,
+                                   xyz_stats=None):
+    from copy import deepcopy
+    from juice.dataloader.trajectory.common.normalization import resolve_normalization
+
+    source = deepcopy(source)
+    if source.get("adapter") != "hwm_lmdb" or source.get("action_conversion") is not None:
+        raise ValueError("Select representations on an unconverted native HWM source")
+    native = resolve_normalization(source["normalization"])
+    if native["mode"] != "hwm_affine":
+        raise ValueError("Native source must declare its HWM action semantics")
+    if rotation_branch is not None and (action != "eef7" or rotation_branch != "window_continuous_v1"):
+        raise ValueError("rotation_branch=window_continuous_v1 requires EEF7 actions")
+    if xyz_stats is not None:
+        expected = ("train_catalog_full_frame_xyz_minmax_v1", source["name"], "base", "eef8")
+        actual = (xyz_stats.get("method"), xyz_stats.get("source"), xyz_stats.get("frame"),
+                  xyz_stats.get("representation"))
+        if (action != "eef8" or state not in (None, "eef8") or actual != expected or xyz_stats.get("version") != 1
+                or xyz_stats.get("validation_seed") != 4242 or len(xyz_stats.get("validation_episodes", [])) != 100
+                or xyz_stats.get("urdf_sha256") != _source_contract(source["name"])["kinematics"]["urdf_sha256"]):
+            raise ValueError("XYZ statistics require the matching EEF8 source, FK and validation split")
+        digest = hashlib.sha256()
+        with Path(source["catalog"]).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != xyz_stats.get("catalog_sha256"):
+            raise ValueError("XYZ statistics catalog does not match the training source")
+    source["adapter"] = "hwm_representation_lmdb"
+    source["representations"] = {
+        "action": action, "state": state or "joint", "frame": "base",
+        "common_from_base": np.eye(4).tolist(),
+        "calibration_provenance": calibration_provenance}
+    if rotation_branch is not None:
+        source["representations"]["rotation_branch"] = rotation_branch
+    if xyz_stats is not None:
+        source["representations"]["xyz_stats"] = xyz_stats
+    source["normalization"] = representation_normalization(source["name"], action, native["semantics"],
+                                                            xyz_stats=xyz_stats)
+    if state is not None:
+        source["state_normalization"] = representation_normalization(
+            source["name"], state, native["semantics"], observed=True, xyz_stats=xyz_stats)
+    else:
+        source.pop("state_normalization", None)
+    return source
+
+
+class HWMRepresentationAdapter(HWMTrajectoryAdapter):
+    def configure(self, source):
+        from copy import deepcopy
+
+        source = deepcopy(source)
+        self.representation_config = source.pop("representations", None)
+        config = self.representation_config
+        required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
+        if (not isinstance(config, dict) or not required <= set(config)
+                or set(config) - required - {"rotation_branch", "xyz_stats"}
+                or (config.get("rotation_branch") is not None
+                    and (config["action"] != "eef7" or config["rotation_branch"] != "window_continuous_v1"))
+                or any(config[key] not in ("joint", "eef7", "eef8") for key in ("action", "state"))
+                or source.get("action_conversion") is not None):
+            raise ValueError("Representations require explicit joint/eef7/eef8 action/state and no prior conversion")
+        validate_source_conversion(
+            {key: config[key] for key in required - {"action", "state"}} | {"type": "hwm_source_tcp_v1"},
+            source["options"]["family"], source["name"], source["options"].get("setting_type"))
+        super().configure(source)
+        self.representation_fk = HWMJointConverter(source["name"], config["common_from_base"])
+        if (len(self.representation_fk.tcp_slots) != len(self.representation_fk.links)
+                and any(config[key] != "joint" for key in ("action", "state"))):
+            raise ValueError("Body sources need their own EEF schema; do not drop body/auxiliary channels")
+
+    def _represent_joints(self, values, valid, representation):
+        if representation == "joint":
+            width = 23 if self.family == "behavior" else 20 if self.family == "agibot" else self.representation_fk.width
+            if values.ndim != 2 or values.shape[1] != width or valid.shape != values.shape:
+                raise ValueError("Native joint layout disagrees with the pinned robot")
+            if self.family in ("agibot", "behavior"):
+                mask = valid & np.isfinite(values)
+            else:
+                rows = (valid & np.isfinite(values)).all(axis=1)
+                mask = np.broadcast_to(rows[:, None], values.shape).copy()
+            return np.where(mask, values, 0).astype(np.float32), mask
+        return self.representation_fk.convert(values, valid).representation(representation)
+
+    def _convert_action(self, episode):
+        fields, semantics = episode.action_fields, episode.action_semantics
+        native_units = episode.metadata["action_units"]
+        config = self.representation_config
+        episode.action_targets, episode.action_valid = self._represent_joints(
+            episode.action_targets, episode.action_valid, config["action"])
+        arms = len(self.representation_fk.tcp_slots)
+        if config["action"] != "joint":
+            episode.action_fields = tcp_fields(arms, config["action"])
+            width = 7 if config["action"] == "eef7" else 8
+            episode.metadata.update(
+                gripper_indices=list(range(width - 1, arms * width, width)),
+                action_units=(["meter"] * 3 + (["rotation_vector_radian"] * 3 if width == 7 else ["unit_quaternion"] * 4)
+                              + ["native_gripper_coordinate"]) * arms)
+        target_semantics = target_joint_semantics(self.config["name"], semantics)
+        episode.action_semantics = f"hwm_joint_target:{config['action']}:{target_semantics}"
+        episode.metadata.update(
+            representations=dict(config), native_action_semantics=semantics,
+            state_fields=list(fields if config["state"] == "joint" else tcp_fields(arms, config["state"])),
+            state_units=(list(native_units) if config["state"] == "joint" else
+                         (["meter"] * 3 + (["rotation_vector_radian"] * 3 if config["state"] == "eef7"
+                                          else ["unit_quaternion"] * 4) + ["native_gripper_coordinate"]) * arms),
+            state_semantics="actual_observed_state_at_t_not_master_or_command",
+            coordinate_frame=config["frame"], raw_action_width=len(episode.action_fields),
+            urdf_sha256=self.representation_fk.contract["kinematics"]["urdf_sha256"])
+        return episode
+
+    def read_episode(self, reference):
+        episode = self._convert_action(super().read_episode(reference))
+        observed = np.concatenate(
+            [episode.observations[key].reshape(reference.length, -1) for key in self._observed_keys()], axis=1)
+        episode.observations["robot/state"], episode.observations["robot/state_valid"] = self._represent_joints(
+            observed, np.isfinite(observed), self.representation_config["state"])
+        episode.validate()
+        return episode
+
+    def _observed_keys(self):
+        if self.family == "behavior":
+            return ("observation/robot_state/joint_position", "observation/robot_state/mobile_traj")
+        keys = ("observation/robot_state/joint_positions",)
+        if self.family == "droid":
+            keys += ("observation/robot_state/gripper_position",)
+        return keys
+
+    def read_window(self, reference, action_steps, *, anchor=None):
+        from juice.dataloader.trajectory.common.schema import EpisodeWindow
+
+        if self.family in ("agilex", "robotwin"):
+            return self._convert_action(super().read_window(reference, action_steps, anchor=anchor))
+        return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
+
+    def read_state(self, reference, anchor):
+        if type(anchor) is not int or not 0 <= anchor < reference.length:
+            raise ValueError("State must be read at a valid current-frame anchor")
+        metadata = self.read_metadata(reference)["metadata"]
+        shard_size = metadata["num_steps_per_shard"]
+        stride = shard_size or reference.length
+        prefix = f"{reference.uuid}/" + (f"{anchor // stride}/" if shard_size else "")
+        observations = []
+        expected = min(stride, reference.length - anchor // stride * stride)
+        for suffix in self._observed_keys():
+            values = self.store.get(Path(reference.path) / "meta", prefix + suffix, array=True)
+            if values.ndim not in (1, 2) or len(values) != expected:
+                raise ValueError("Observed state shard length disagrees with index")
+            observations.append(values[anchor % stride:anchor % stride + 1].reshape(1, -1))
+        observed = np.concatenate(observations, axis=1)
+        values, valid = self._represent_joints(observed, np.isfinite(observed), self.representation_config["state"])
+        return values[0], valid[0]
+
+    def close(self):
+        super().close()
+        self.representation_fk = None
+
+
+register_adapter("hwm_representation_lmdb", HWMRepresentationAdapter)

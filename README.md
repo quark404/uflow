@@ -1,88 +1,92 @@
 # uflow
 
-面向大规模预训练的视觉–语言–动作统一建模框架。在连续表示空间中，通过 flow matching 联合学习视觉问答、动作预测与未来视觉生成。
+视觉、语言、动作统一 Flow Matching 训练框架，支持图文与轨迹混训、纯轨迹训练，以及独立的 VQA / 仿真评测。
+模型包仍名为 `juice`，不因目录整理改变模型参数、动作定义和 checkpoint 格式。
 
-当前 V0 基线为 **十源全量 VQA＋caption＋ABC-130K**，图文与轨迹交替训练。
-图文使用与 JUICE-pre 对齐的 `language_protocol=pre`，RoboTwin 是独立可选链路，不替换 ABC。
-AI 接管先读 [ai-readme.md](ai-readme.md) 和 [AGENTS.md](AGENTS.md)。
+## 项目结构
 
-## 模型与任务
+```text
+juice/
+  model/                         MM-RiT、冻结编码器、动作表示和采样
+  dataloader/
+    common/                      LMDB、索引、分布式准备、计时
+    vqa/                         VQA 与 caption 的 adapter、catalog、流式读取
+    trajectory/
+      common/                    Episode 契约、归一化、共享 HWM 转换
+      abc130k/                   ABC-130K 读取和英文子任务标注
+      robotwin/                  joint / EEF7 / EEF8 动作与 state
+      piper/                     Piper FK 和坐标转换
+      tasks.py                   来源无关的轨迹任务构造
+      loader.py                  轨迹采样、按需读取和批次
+    mixed.py                     图文 / 轨迹混采
+  training/                      唯一训练引擎、loss、验证、checkpoint
+deployment/
+  H20/                           H20 镜像、提交、配置和性能诊断
+  5090/                          5090 独立平台配置
+  model_server/                  checkpoint 推理服务与通信协议
+scripts/                         下载、转换、发布、训练和推理命令
+data/{vqa,trajectory}/           数据登记、来源配置和说明，不放 Python 工具
+configs/                         共享配方示例；正式平台配置放 deployment/
+evaluation/{vqa,simulation}/      两类 benchmark；结果写 .result/
+tests/                           按 model / dataloader / training 等分类的回归
+examples/                        小规模任务样例，不存训练数据
+docs/                            安装、技术路线和维护说明
+```
 
-- **统一骨干**：V/L/A 三模态 MM-RiT，当前完整配置约 3.112B 参数，从零初始化；视觉与文本使用冻结的 SigLIP2 / Flan-T5 编码器。
-- **混合训练**：一个模型、一套 AdamW 优化器；按任务启用对应的生成目标和损失，支持多机多卡 DDP。
-- **轨迹任务**：来源读取与任务构造解耦。当前采用主视角和英文，ABC 按 HWM 参数归一化后将动作补零至 32 维；预测窗口长度可配置。
+模型、condition与各模态去噪见 [架构说明](docs/architecture.md)；
+职责分工、HWM 对照与新增代码规则见 [项目布局](docs/layout.md)。
 
-任务与轨迹处理见 [轨迹总表](data/trajectory_datasets/HWM_DATASETS.md)，损失见 [混训损失](docs/MIXED_TRAINING_LOSS.md)，真实数据示例见 [example/](example/README.md)。当前V0已使用全量VQA+Caption+ABC，具体来源见 [当前数据](data/TRAINING_DATASETS.md)。
+## 训练入口
 
-## 使用入口
+一套训练器支持两条路线，不按数据集复制训练循环：
+
+| 路线 | 说明 |
+|---|---|
+| 图文＋轨迹混训 | 图文使用 LMDB；ABC-130K 使用已发布任务索引和按需读取，来源见 [训练数据台账](data/vqa/README.md) |
+| 纯轨迹训练 | RoboTwin pretrain / posttrain 支持 joint、EEF7、EEF8，可选同表示、同归一化的 state；见 [RoboTwin 手册](data/trajectory/robotwin.md) |
 
 ```bash
 conda activate juice
-python -m scripts.train.train --config configs/vla/mixed_vqa_abc130k_debug.yaml --dry-run --world-size 4
+python -m scripts.train.train \
+  --config deployment/H20/configs/local_1b_bucket.yaml --dry-run --world-size 2
 ```
 
-新机器安装见 [环境说明](docs/INSTALL.md)。项目名为 `uflow`，包名与现有 Conda 环境名仍为 `juice`。
+实际启动、batch / accum、验证、TensorBoard 与多机提交分别见
+[训练手册](docs/train.md)、[H20](deployment/H20/README.md)、[5090](deployment/5090/README.md)。
+验证集在启动时固定留出：轨迹按 episode、图文按图像隔离，训练中不使用留出样本。
+验证 loss 不等于 VQA 正确率或机器人任务成功率。
 
-| 用途 | 入口 |
+## 数据与评测
+
+| 内容 | 入口 |
 |---|---|
-| VQA＋ABC 有界功能调试 | `configs/vla/mixed_vqa_abc130k_debug.yaml` |
-| VQA＋ABC 全量 32 卡训练配方 | `configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml` |
-| 本地训练、固定验证集与TensorBoard | [训练手册](docs/TRAIN.md) |
-| 当前 5090 V0、32卡 batch4096 / 60k | [training_submit/5090/](training_submit/5090/README.md) |
-| H20 镜像与集群提交 | [training_submit/H20/](training_submit/H20/README.md) |
-| 独立仿真与通用 VQA 评测 | [evaluation/](evaluation/README.md)，两条路线分开维护 |
+| 新数据接入、验收、迁移 | [data/README.md](data/README.md) |
+| 图文来源、规模、领域和训练选源 | [训练数据台账](data/vqa/README.md)；路径集中在 `data/vqa/datasets.json` |
+| JUICE pretrain 来源与缺口 | [参考数据](data/vqa/pretrain.md) |
+| 轨迹来源、任务、动作与 state 契约 | [轨迹数据](data/trajectory/README.md) |
+| VQA / 仿真评测 | [evaluation/README.md](evaluation/README.md) |
 
-已有 bucket 对象只读；当前 5090 训练输出为 `/job_data/juice_train/<唯一run_name>/`，
-TensorBoard 为 `/job_tboard/<唯一run_name>/`，不假定任务输出已自动同步。
-评测结果放 Git 忽略的 `evaluation/.result/` 或显式指定的外部可写盘。
-5090 与 H20 启动器独立维护，冻结提交不会随工作树修改。
+**已有 bucket 对象只读，不覆盖、改名、删除或搬运。** 下载与转换先写 JFS；经授权发布时仅创建独立新版本。
+运行中的训练使用独立源码快照，不修改历史输出、checkpoint 或冻结提交。
+评测结果默认存于 Git 忽略的 `evaluation/.result/`。
 
-## 数据与训练约定
-
-| 内容 | 唯一入口 |
-|---|---|
-| 当前 V0 图文来源、数量与实际选源 | [data/TRAINING_DATASETS.md](data/TRAINING_DATASETS.md) |
-| JUICE pretrain/SFT 来源及缺口 | [data/JUICE_PRETRAIN.md](data/JUICE_PRETRAIN.md) |
-| 轨迹 action/state 转换与来源契约 | [HWM_DATASETS.md](data/trajectory_datasets/HWM_DATASETS.md) |
-| RoboTwin pretrain/posttrain 计划 | [ROBOTWIN2.md](data/trajectory_datasets/ROBOTWIN2.md) |
-| 论文 PDF、SHA256 与阅读记录 | [paper/](paper/README.md) |
-
-图文流式读取 LMDB；ABC 使用已发布的 bucket 任务索引，训练按需读取图片，
-不在每步扫描全部轨迹。当前使用五种轨迹任务，历史七任务库存不等于实际配方。
-固定留出在训练前生成，训练排除对应图片的全部 QA/caption 和留出 episode 的全部窗口。
-验证 flow loss 与官方 VQAv2 正确率、仿真成功率分开报告。
-
-来源库存不等于可训练量，不把 train/review、单图/多图/视频混算；跨来源尚无全局图片去重保证。
-正式配置、优化选择与验收边界统一维护在 [5090 手册](training_submit/5090/README.md)，不在根目录复制逐次实验记录。
-
-## 仓库结构
-
-| 目录 | 职责 |
-|---|---|
-| `juice/`、`configs/`、`scripts/` | 模型/数据/训练实现、配方和命令入口 |
-| `data/`、`example/` | 数据登记/处理、任务说明与真实样例 |
-| `training_submit/` | 平台提交；H20 在独立子目录 |
-| `evaluation/`、`tests/` | benchmark 评测与回归测试分离，结果在 `.result/` |
-| `docs/` | 安装、训练及模型设计说明 |
-
-## 开发与文档
-
-测试分工、依赖和本次精简边界见 [tests/README.md](tests/README.md)。
-在仓库根目录、已激活的环境中运行离线 CPU 回归：
+## 开发
 
 ```bash
-CUDA_VISIBLE_DEVICES='' TMPDIR=/tmp OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1 \
-  python -m unittest discover -s tests -t .
+make test
+make test-data
+make test-training
 ```
 
-| 内容 | 文档 |
-|---|---|
-| 阶段计划 | [timeline.md](timeline.md) |
-| 架构与技术路线 | [TECHNICAL_ROADMAP.md](TECHNICAL_ROADMAP.md) |
-| 训练时间与显存结论 | [TRAINING_PERFORMANCE.md](TRAINING_PERFORMANCE.md) |
-| 启动准备与训练读取优化 | [DATA_LOADING_OPTIMIZATION.md](DATA_LOADING_OPTIMIZATION.md) |
-| 数据接入、验证与迁移 | [data/README.md](data/README.md) |
+依赖和分类测试命令见 [测试说明](tests/README.md)。新增代码先确认所属层，不再向仓库根目录、
+`data/` 或 `tests/` 根目录堆脚本；平台配置只放对应的 `deployment/<硬件>/`。
+
+安装见 [环境说明](docs/install.md)，技术路线见 [技术路线](docs/roadmap.md)，
+训练性能见 [训练性能](docs/performance.md)，加载优化见 [加载优化](docs/loading.md)。
+分析skill在 `.codex/skills/`，分为故障诊断、TensorBoard读取和结果统计；
+分析报告与图表存于Git忽略的 `docs/.report/`，使用规则见 [分析与产物](docs/layout.md#分析与产物)。
+AI 接管先读 [ai-readme.md](ai-readme.md) 和 [.agent](.agent/README.md)；计划见 [timeline.md](timeline.md)。
 
 ## 许可
 
-代码许可见 [LICENSE](LICENSE)，第三方代码、模型与数据的许可说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+见 [LICENSE](LICENSE)。论文与来源记录在 [参考资料](docs/references/juice/README.md)。

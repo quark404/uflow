@@ -39,10 +39,9 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTEC
 
 ## 保留与删除
 
-保留当前功能的行为回归，不根据修改日期删除有效测试。归一化、时间对齐、train/val 隔离、
-缓存校验和 checkpoint 兼容性必须保留。
-本次删除的是已撤销的额外 I/O monkeypatch 测试及旧耗时矩阵汇总器测试；对应实现也一起移除，
-不是删断言掩盖仍在使用的功能。历史实验输出和 checkpoint 不在清理范围。
-
-2026-11-14 整理后验收：CPU 回归 1,057 项，1,028 项通过、29 项环境依赖跳过；
-独立 wheel 安装与 CLI 检查通过，不作为真实多机训练或仿真成功率验收。
+新增或修改的 `test_*.py` 在文件顶部 docstring 标记 `Last modified: YYYY-MM-DD`；
+旧文件尚未标记时用 `git log --follow -- <文件>` 查询历史。修改时间不等于最后执行时间，
+没有执行记录就不能认定“未使用”。定期按日期筛选，再对照现有功能和覆盖检查：
+只删功能已撤销或已被其他回归完整覆盖的测试，不通过删测试掩盖失败。
+归一化、时间对齐、train/val 隔离、缓存校验和 checkpoint 兼容性应保留。
+具体规则见 [.agent 测试规范](../.agent/instructions/testing.md)。

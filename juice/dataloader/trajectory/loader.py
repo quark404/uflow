@@ -321,6 +321,14 @@ class TrajectoryStream(IterableDataset):
         def factory(episodes, sources, rules, cameras, image_size):
             cache_path = cache_key = None
             cache_preparation = preparation
+            if getattr(cfg, "trajectory_task_cache_dir", None) is not None and hasattr(episodes, "datasets"):
+                from juice.dataloader.common.preparation import DataPreparation
+                from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
+
+                return prepare_collection_task_index(
+                    episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation or DataPreparation(),
+                    lambda episode: validate_episode(episode, cfg, sources, layouts),
+                    text_filter if tokenizer is not None else None, build=build_task_cache, layouts=layouts)
             if getattr(cfg, "trajectory_task_cache_dir", None) is not None:
                 from juice.dataloader.common.preparation import DataPreparation
                 from juice.dataloader.trajectory.catalog import writable_output

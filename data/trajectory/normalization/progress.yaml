@@ -5,13 +5,15 @@ catalog_episodes: 348323
 alias_duplicates_removed: 33911
 sources: 19
 previous_scan_snapshot: {episodes_seen: 219500, episodes_total: 325248, status: superseded_mixed_beijing_robot_catalog, updated: '2026-11-15'}
-scan_snapshot: {episodes_seen: 298444, episodes_total: 348323, status: corrected_full_task_preparation_running_not_xyz_fitting, updated: '2026-11-15T15:52:53Z'}
+scan_snapshot: {episodes_seen: 348323, episodes_total: 348323, status: xyz_fit_complete, updated: '2026-11-16T07:54:00+08:00'}
 acceptance:
   source_interfaces: passed_one_real_episode_each_not_full_dataset_coverage
   beijing_partition: corrected_catalogs_published
-  full_training_frame_xyz: pending_after_task_preparation
-  production_minmax_tables: not_published
-  full_joint_training: waiting_for_xyz_and_complete_image_text_dedup
+  full_training_frame_xyz: complete_348223_training_episodes_fixed_100_episode_holdout
+  production_minmax_tables: published_19_sources_sha256_verified_2026_11_16
+  full_trajectory_training: stopped_before_first_step_not_yet_accepted
+  per_source_task_index: building_jfs_32_ranks_16_io_20261116T193623
+  full_joint_training: waiting_for_complete_image_text_dedup_and_training_acceptance
 background_container: uflow-robotwin-pretrain-v2-20261115
 publication_policy: full_19_source_fit_then_finite_nondegenerate_urdf_sha_and_bucket_readback_before_PUBLISHED_marker
 policy: full_training_frames_per_source_robot_per_arm_xyz_minmax_excluding_fixed_validation
@@ -33,27 +35,27 @@ beijing_partition:
   corrected_source_episodes: {horizon_beijing: 65605, horizon_beijing_piper_x: 49967}
   newly_included_net_episodes: 23075
   prior_statistics_publication: stopped_before_publishing
-  status: corrected_catalogs_published_full_task_preparation_in_progress
+  status: corrected_catalogs_published_full_xyz_fit_complete
 datasets:
-  challenge: {status: queued_for_corrected_fit}
-  challenge_finetune: {status: queued_for_corrected_fit}
-  challenge_self_collect: {status: queued_for_corrected_fit}
-  horizon_beijing: {robot_setting: horizon_piper_435_low_beijing, catalog_episodes: 65605, status: corrected_robot_homogeneous_catalog_published_waiting_full_fit}
-  horizon_beijing_piper_x: {robot_setting: horizon_piper_x_435, catalog_episodes: 49967, status: corrected_robot_homogeneous_catalog_published_waiting_full_fit}
-  horizon_shanghai: {status: queued_for_corrected_fit}
-  horizon_shanghai_fold_clothes: {status: queued_for_corrected_fit}
-  agilex: {status: queued_for_corrected_fit}
-  robotwin1_0: {status: queued_for_corrected_fit}
-  table30v2_aloha: {status: queued_for_corrected_fit}
-  interna1_agile_split_aloha: {status: queued_for_corrected_fit}
-  horizon_pnp: {status: queued_for_corrected_fit}
-  horizon_shanghai_lowcam: {status: queued_for_corrected_fit}
-  horizon_shanghai_highcam: {status: queued_for_corrected_fit}
-  horizon_shanghai_piper_x: {status: queued_for_corrected_fit}
-  horizon_giga_piper: {status: queued_for_corrected_fit}
-  horizon_giga_piper_x: {status: queued_for_corrected_fit}
-  horizon_agilex_piper: {status: queued_for_corrected_fit}
-  horizon_wuwen_piper_x: {status: queued_for_corrected_fit}
+  challenge: {status: xyz_published}
+  challenge_finetune: {status: xyz_published}
+  challenge_self_collect: {status: xyz_published}
+  horizon_beijing: {robot_setting: horizon_piper_435_low_beijing, catalog_episodes: 65605, status: corrected_catalog_and_xyz_published}
+  horizon_beijing_piper_x: {robot_setting: horizon_piper_x_435, catalog_episodes: 49967, status: corrected_catalog_and_xyz_published}
+  horizon_shanghai: {status: xyz_published}
+  horizon_shanghai_fold_clothes: {status: xyz_published}
+  agilex: {status: xyz_published}
+  robotwin1_0: {status: xyz_published}
+  table30v2_aloha: {status: xyz_published}
+  interna1_agile_split_aloha: {status: xyz_published}
+  horizon_pnp: {status: xyz_published}
+  horizon_shanghai_lowcam: {status: xyz_published}
+  horizon_shanghai_highcam: {status: xyz_published}
+  horizon_shanghai_piper_x: {status: xyz_published}
+  horizon_giga_piper: {status: xyz_published}
+  horizon_giga_piper_x: {status: xyz_published}
+  horizon_agilex_piper: {status: xyz_published}
+  horizon_wuwen_piper_x: {status: xyz_published}
 excluded_alias:
   horizon_grasp_anything: duplicate_beijing_pack_uuid_no_independent_statistics
 diagnostic_test:
@@ -67,7 +69,7 @@ diagnostic_test:
   statistics: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-15/uflow-ready-eef8-2gpu-20261115T140857Z/output/challenge_finetune_xyz.json
   action: eef8
   state: none
-  production_statistics: unchanged_waiting_for_full_19_source_fit
+  production_statistics: full_19_source_fit_published_separately
   validation_steps: [10, 20]
   checkpoint_steps: [10, 20]
   result: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-15/uflow-ready-eef8-2gpu-20261115T141408Z/output/test_result.json

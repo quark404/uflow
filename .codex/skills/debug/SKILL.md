@@ -7,41 +7,42 @@ metadata:
   adapted-on: "2026-11-14"
 ---
 
-# 训练与仿真诊断
+# Training and Simulation Diagnosis
 
-基于上游的“证据先于结论”流程，去掉插件 hook 和自动重启假设。
-本 skill 定位异常；曲线读取交给 [tensorboard](../tensorboard/SKILL.md)，
-多实验统计交给 [results-analysis](../results-analysis/SKILL.md)，不重复生成三份报告。
+Use evidence before conclusions. This skill locates failures;
+[tensorboard](../tensorboard/SKILL.md) reads curves and
+[results-analysis](../results-analysis/SKILL.md) compares runs.
 
-## 先确认现场
+## Establish the Facts
 
-- 确认 run/checkpoint、冻结源码、配置、数据版本和检查时间，区分当前进程与历史快照。
-- TensorBoard事件不存在时直接使用原始训练/验证日志，不将event缺失本身误判为训练故障。
-- 按症状读取进程/容器状态、GPU占用、日志尾部、checkpoint写入和存储状态；
-  内核日志无权限时记录限制，不把权限失败当成故障。
-- OOM区分CUDA分配失败、CPU/cgroup OOM和其他进程抢占。NaN检查损失、梯度和输入；
-  变慢检查DataLoader等待、编码、前后向、通信、验证和保存，不把总耗时统称为load。
-- 使用已有计时口径；累计 `sec_per_step` 不是当步时间，异步/重叠阶段不能直接相加。
+- Identify the run, checkpoint, frozen source, configuration, dataset versions
+  and observation time. Distinguish current processes from historical snapshots.
+- If events are missing, use the original training and validation logs; missing
+  TensorBoard events alone do not establish a training failure.
+- Inspect process/container state, GPU usage, logs, checkpoint writes and
+  storage as relevant. Report unavailable kernel logs as an access limitation.
+- Distinguish CUDA allocation failures, CPU/cgroup OOM and competing processes.
+  For NaN inspect inputs, loss and gradients. For slowness separate data wait,
+  encoding, forward/backward, communication, validation and checkpointing.
+  Cumulative `sec_per_step` is not the current step; overlapping phases do not
+  necessarily add up.
 
-## 假设与定位
+## Isolate and Report
 
-先写“观测 → 候选解释 → 如何区分”，至少保留尚未排除的替代解释。
-需要测试且已获本任务授权时，用最小复现，只改变一个变量并保留对照：
+State observation, candidate explanations and a discriminating check; retain
+plausible alternatives until ruled out. When testing is authorized, change one
+variable with a matched control. For action problems compare original labels,
+normalized predictions, inverse normalization and executed commands.
 
-| 症状 | 可选择的对照 |
-|---|---|
-| 内存不足 | 同一输入减少batch；同时核对OOM日志与内存峰值 |
-| 数据等待 | 固定样本、相同bucket读取，CPU-only与训练等待分别测量 |
-| 数值异常 | 固定输入，区分编码、前向、loss和optimizer |
-| 分布式异常 | 单卡与多卡对照，保留相同模型/数据和NCCL日志 |
-| 动作异常 | 比较原始标签、归一化预测、反向归一化和实际执行 |
+A smaller batch succeeding does not establish the OOM cause; one successful
+seed does not establish policy stability. Label unsupported explanations as
+unconfirmed. Write a concise Chinese report under `docs/.report/` with evidence,
+checks performed, residual risks and next steps. Read-only diagnosis does not
+authorize restarts, config changes, cluster submissions or bucket mutations.
 
-batch变小后成功不单独证明OOM根因；一个seed成功不证明策略稳定。
-没有足够证据就标“尚未确认”，不能把猜测提升为已修复。
+## Test Maintenance
 
-## 交付
-
-写一份短报告：结论、证据位置、已执行的定位、剩余风险和下一步。
-诊断报告和图表存 [docs/.report/](../../../docs/layout.md#分析与产物)，
-原始训练/仿真产物仍留原位置。只读分析不包含重启、改配置或提交集群的授权；
-不修改bucket、运行快照、归一化契约或他人的任务。
+Follow `.agent/instructions/testing.md`: each new or changed test module records
+`Last modified: YYYY-MM-DD` in its top-level docstring. This is not a last-run
+timestamp. Review older tests against active callers and coverage; do not delete
+valuable regression tests solely because their modification date is old.

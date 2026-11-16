@@ -139,7 +139,9 @@ class TrainConfig(YamlConfig):
     grad_accum_steps: int = 64
     num_steps: int = 60_000
     learning_rate: float = 4e-4
-    warmup_steps: int = 5000             # linear warmup from 1e-6, then constant
+    warmup_steps: int = 5000
+    lr_schedule: str = "constant"
+    min_learning_rate: float = 1e-6
     adam_beta2: float = 0.95
     weight_decay: float = 0.01
     max_grad_norm: float = 1.0
@@ -174,6 +176,12 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if (self.lr_schedule not in ("constant", "cosine")
+                or (self.lr_schedule == "cosine" and (
+                    type(self.warmup_steps) is not int or not 0 <= self.warmup_steps < self.num_steps
+                    or not math.isfinite(self.learning_rate) or not math.isfinite(self.min_learning_rate)
+                    or not 0 <= self.min_learning_rate <= self.learning_rate))):
+            raise ValueError("cosine learning rate requires 0 <= warmup_steps < num_steps and 0 <= min_learning_rate <= learning_rate")
         if (self.mmrit_sdpa_backend not in ("auto", "cudnn")
                 or (self.ddp_bucket_cap_mb is not None and (
                     isinstance(self.ddp_bucket_cap_mb, bool)

@@ -2,6 +2,16 @@
 
 **11 项单图 benchmark，默认从自己的 bucket 读取。VQAv2 只使用固定 `vqav2_n1000`，不跑完整 validation、test 或 test-dev。**
 
+## 目录职责
+
+| 位置 | 用途 |
+|---|---|
+| `benchmark/registry.py` | benchmark、划分、题数和指标 |
+| `benchmark/probes.py`、`benchmark/score.py` | 原始数据整理为 probe、对预测结果计分 |
+| `run/` | `python -m evaluation.vqa.run` 主入口、模型推理与多 benchmark 编排 |
+| `analysis/` | 多 checkpoint 评测与 guidance 消融，不是默认入口 |
+| `environment.yaml`、`run/uflow.yaml` | 数据/编码器路径和默认推理参数 |
+
 ## 1. 数据与模型
 
 统一数据版本：
@@ -66,7 +76,7 @@ python -m evaluation.vqa.run \
 同一训练的多个**已保存完成**的 checkpoint 可串行评测，编码器和文本 head 只加载一次：
 
 ```bash
-CUDA_VISIBLE_DEVICES=<空闲单卡> python -m evaluation.vqa.checkpoints \
+CUDA_VISIBLE_DEVICES=<空闲单卡> python -m evaluation.vqa.analysis.checkpoints \
   --checkpoints /models/checkpoint_005000.pt /models/checkpoint_010000.pt \
   --result-root /results/new_checkpoint_trend --weights ema_fast --batch 32
 ```
@@ -112,12 +122,13 @@ CUDA_VISIBLE_DEVICES=<空闲单卡> python -m evaluation.vqa.checkpoints \
 
 | 职责 | 代码 |
 |---|---|
-| benchmark 清单、split、数量、指标 | `benchmarks.py` |
-| 原始数据适配、问题格式、过滤 | `juice/eval/vqa_probes.py`、`build_probes.py` |
+| benchmark 清单、split、数量、指标 | `benchmark/registry.py` |
+| 原始数据适配、问题格式、过滤 | `juice/eval/vqa_probes.py`、`benchmark/probes.py` |
 | 原生推理与整套运行 | `run/uflow.py`、`run/__main__.py` |
-| 覆盖/身份校验、评分、汇总 | `score.py`、`suite.py`；复用 `scripts/eval/score_vqa.py` |
+| 覆盖/身份校验、评分、汇总 | `benchmark/score.py`、`run/suite.py`；复用 `scripts/eval/score_vqa.py` |
 
-正常评测直接读已发布 probe，**不重新下载或构建**。只有修改适配器时才使用 `suite doctor/prepare`，原始输入默认取 bucket `raw/`，输出写新的可写目录。原始数据准备额外需要项目的 `eval` 依赖；统一版本不包含重建 n1000 所需的完整 COCO validation，n1000 直接复用现成 probe。原 `scripts/eval/` 保留导出模型兼容，独立 test-dev 入口不属于当前清单。
+正常评测直接读已发布 probe，**不重新下载或构建**。只有修改适配器时才使用
+`python -m evaluation.vqa.run.suite doctor` 或 `prepare`，原始输入默认取 bucket `raw/`，输出写新的可写目录。原始数据准备额外需要项目的 `eval` 依赖；统一版本不包含重建 n1000 所需的完整 COCO validation，n1000 直接复用现成 probe。原 `scripts/eval/` 保留导出模型兼容，独立 test-dev 入口不属于当前清单。
 
 CPU 回归不占训练卡：
 

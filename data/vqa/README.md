@@ -1,11 +1,22 @@
 # 图文数据集
 
-来源与bucket路径在 `datasets.json`，转换目标在 `conversion.yaml`，当前处理状态在
-[progress.yaml](progress.yaml)。默认配方为 `deployment/5090/configs/v0_bucket_dataset_info.json`：
-**24个训练入口；Karpathy单独保存为validation，不进入训练。注册完成不等于全量验收完成。**
+来源与 bucket 路径在 `datasets.json`；默认配方为 `deployment/5090/configs/v0_bucket_dataset_info.json`：
+**当前配方21个图文训练入口；Karpathy单独保存为validation。注册完成不等于全量验收完成。**
 
-新增数据在自有JFS完整转换为LMDB，再校验、发布到自有bucket新版本。
-原生文本/图片全量保存；128文本槽、12答案窗只在reader筛选，不能提前删掉原始长文本。
+新增数据处理流程见[数据接入规范](../../.agent/instructions/data.md)。
+
+## 目录和文件
+
+| 位置 | 作用 |
+|---|---|
+| [sources/](sources/README.md) | 按数据集或同源系列查看用途、适配器和限制，caption 也在这里 |
+| [datasets.json](datasets.json) | 程序读取的来源、存储位置及分区登记，不等于训练选择 |
+| [conversion.yaml](conversion.yaml) | 特定 v2 转换任务的输入及目标配置，不是所有来源的状态 |
+| [progress.yaml](progress.yaml) | 2026-11-16 的转换、发布和短训快照，不是实时进程状态 |
+| [processing.json](processing.json) | 历史原始数据、转换和发布收据入口；也保留旧轨迹 catalog 引用 |
+| [downloads/](downloads/README.md) | 公共来源的下载计划，不是已下载完成清单 |
+| [configs/](configs/README.md) | 数据加载检查配置，不决定正式训练配比 |
+| [pretrain.md](pretrain.md)、[video.md](video.md) | JUICE 参考数据缺口 / 视频准备状态 |
 
 ## 按数据集登记
 
@@ -20,20 +31,20 @@
 | SAT | QA | 151,036 | images_01/train；不混两图分区 |
 | InfoVQA | QA | 23,934 | images_01/train；不混review |
 | Docmatix | QA | 870,866 | images_01/train |
-| RoboPoint | QA | 666,578 | images_01/train |
+| RoboPoint | QA | 666,578 | 当前128/12抽样全部被过滤，暂不纳入 pretrain |
 | VisualWebInstruct | QA | 80,092 | images_01/train |
 | BLIP3o Long | Caption | 29,202,153 | images_01/train |
 | BLIP3o Short | Caption | 4,766,690 | images_01/train |
 | JourneyDB | Caption | 4,107,734 | images_01/train |
 | COCO train2014 | Caption | 413,986 | images_01/train |
 | PixelProse | Caption | 15,054,414 | images_01/train |
-| ALLaVA LAION | Caption | 468,670原始行 | 缺图样本静默跳过，待转换 |
+| ALLaVA LAION | Caption | 468,670原始行 | 缺图按授权记录并跳过；散图损坏，同源ZIP回读已单图验证，全集待转换 |
 | ALLaVA VFLAN | Caption | 194,976 | bucket LMDB已发布，152,521图 |
 | COCO InternVL | Caption | 108,265 | 新bucket LMDB，108,260图 |
 | COCO Karpathy | Caption | 567 | validation-only，113图 |
 | COCO REM | QA | 650,332 | 新bucket LMDB，117,305图 |
 | COCOTextV2 | QA | 16,210 | 新bucket LMDB，16,210图 |
-| COCOTextV2 GPT4o | QA | 90 | 新bucket LMDB；128/12有效5条 |
+| COCOTextV2 GPT4o | QA | 90 | 128/12有效5条，过少，不用于 pretrain |
 | OK-VQA | QA | 9,007 | 新bucket LMDB，8,996图 |
 | TallyQA COCO | QA | 135,556 | 新bucket LMDB，66,935图 |
 
@@ -49,16 +60,30 @@
 |---|---|---|
 | 原生LMDB | 完整标注转换、写入图片全部解码、计数/格式核对 | 七个新增分区已发布；ALLaVA未全就绪 |
 | bucket发布 | 独占新路径、SHA256回读、保留JFS和发布收据 | 七个新增分区完成，见progress |
-| 全集隔离 | 原生监督精确去重索引、固定验证图片跨库排除 | 新24来源全集索引待生成 |
+| 全集隔离 | 原生监督精确去重索引、固定验证图片跨库排除 | 当前21来源索引在JFS生成，尚未发布或完成验收 |
 | 联合训练 | 全图文+19轨迹，无OOM、验证/保存/TensorBoard正常 | micro8子集200步通过；全集500步未启动 |
 
 去重入口 `scripts/data/vqa/deduplicate.py` 以解码RGB+监督类型+原生问题/答案判重；
 不同编码但相同RGB可识别，近似图片/语义近义句不属于精确重复。Cambrian聚合源排在独立源之后。
 固定留出按图片，关联图片的全部QA/caption从训练排除；不混review/evaluation分区。
-只写独立索引，不改LMDB；新全集索引为自有bucket
-`juice_artifacts/vqa_extended/v2_lmdb_20261115/dedup.sqlite`，缺失或配方不符时不启动全量训练。
-转换/发布/索引入口集中在 `deployment/5090/prepare_image_text.sh`；已发布来源按匹配收据复用，
-失败转换不会被静默跳过。短测索引不能冒充全集索引。
+只写独立索引，不改LMDB；新索引的bucket目标是
+`juice_artifacts/vqa_extended/v3_21_sources_20261116/dedup.sqlite`，尚未发布，缺失或配方不符时不启动全量训练。
+每个数据集在JFS生成独立索引，默认32个CPU进程×16个I/O线程；数据和规则未变时重复使用。
+新增或更换数据集时只扫描缺失的来源，再根据所选来源组合生成跨库去重索引，训练读取组合索引。
+完成、校验和授权发布到新bucket版本是独立步骤。当前旧任务仍使用旧实现，不会生成这些独立索引。
+
+```bash
+python -m scripts.data.vqa.deduplicate --catalog deployment/5090/configs/v0_bucket_dataset_info.json \
+  --cache-dir <持久化JFS索引目录> --prepare-only --datasets <来源名...>
+python -m scripts.data.vqa.deduplicate --catalog deployment/5090/configs/v0_bucket_dataset_info.json \
+  --cache-dir <持久化JFS索引目录> --output <新JFS目录>/dedup.sqlite --datasets <训练来源名...>
+```
+
+不指定 `--datasets` 时选择整个catalog；指定时名称和顺序与训练配置 `train_datasets` 一致。
+组合索引按来源选择变化重建，不重复读取已缓存来源的图片；来源配置或完成标记变化时重新准备该来源。
+旧的24源索引未生成：队列在等待ALLaVA时遇到转换失败而退出；不把旧的ABC轨迹任务缓存当作图文去重索引。
+以前10源H20配置未设置图文跨源去重索引；原有LMDB和ABC轨迹任务索引仍在bucket，可继续复用各自功能。
+短测索引不能冒充全集索引。
 
 ALLaVA LAION的Caption/Instruct各468,670行，原桶10个ZIP共484,530个成员；
 标注引用的 `99997.jpeg`、`99998.jpeg` 在解压目录与所有ZIP均缺失，不是本次转换删除。
@@ -66,6 +91,8 @@ ALLaVA LAION的Caption/Instruct各468,670行，原桶10个ZIP共484,530个成员
 按标注原始URL定向恢复两图返回HTTP403。LLaVA格式图文LMDB转换时，对所有找不到图片的样本静默跳过，
 不使用替代图；收据记录缺图路径和对应的排除样本数。其他读取或解码错误仍报错。
 后续处理其Instruct标注时也按此规则。
+另有散图 `allava_laion/images/40965063.jpeg` 无法解码，同源 `images_6.zip` 中同名原图可解码；
+转换器已支持显式指定该图回读来源，并记录修复清单。单图转换检查通过；全集尚未重新转换。
 目前训练配方接入的是ALLaVA Caption，Instruct尚未转换或纳入训练；共享原桶只读。
 
 ## 读取规则与参考缺口

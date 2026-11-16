@@ -40,6 +40,10 @@ if [[ -n "${UFLOW_EEF8_XYZ_STATS:-}" ]]; then
   extra_mounts=(-v "$UFLOW_EEF8_XYZ_STATS:/eef8-xyz-stats.json:ro")
   selection+=(--eef8-xyz-stats /eef8-xyz-stats.json)
 fi
+if [[ -n "${UFLOW_TRAJECTORY_TASK_CACHE_DIR:-}" ]]; then
+  extra_mounts+=(-v "$UFLOW_TRAJECTORY_TASK_CACHE_DIR:/trajectory-task-cache:ro")
+  selection+=(--task-cache-dir /trajectory-task-cache)
+fi
 if [[ -n "${UFLOW_SOURCES:-}" ]]; then
   read -r -a sources <<< "$UFLOW_SOURCES"
   selection+=(--sources "${sources[@]}")
@@ -75,7 +79,8 @@ timeout --signal=TERM --kill-after=60s "${UFLOW_TIMEOUT_SECONDS:-604800}s" \
   --stage "${UFLOW_STAGE:-posttrain}" --action "${UFLOW_ACTION:-eef7}" --state "${UFLOW_STATE:-same}" \
   --gpus "$gpu_count" --run-name smoke --output-root /runout "${episodes[@]}" "${selection[@]}" \
   --set num_steps="${UFLOW_STEPS:-15000}" warmup_steps="${UFLOW_WARMUP_STEPS:-1000}" micro_batch_size="${UFLOW_MICRO:-64}" \
-  grad_accum_steps="${UFLOW_ACCUM:-2}" data_preparation_ranks=2 data_preparation_threads=2 \
+  learning_rate="${UFLOW_LEARNING_RATE:-0.0001}" lr_schedule="${UFLOW_LR_SCHEDULE:-cosine}" min_learning_rate="${UFLOW_MIN_LEARNING_RATE:-0.000001}" \
+  grad_accum_steps="${UFLOW_ACCUM:-2}" data_preparation_ranks=32 data_preparation_threads=16 \
   num_workers="${UFLOW_NUM_WORKERS:-16}" prefetch="${UFLOW_PREFETCH:-16}" compile_model="${UFLOW_COMPILE_MODEL:-true}" tensorboard=true \
   save_checkpoints="${UFLOW_SAVE_CHECKPOINTS:-true}" ckpt_every="${UFLOW_CKPT_EVERY:-5000}" \
   ckpt_milestones="${UFLOW_CKPT_MILESTONES:-[]}" log_every="${UFLOW_LOG_EVERY:-20}" \

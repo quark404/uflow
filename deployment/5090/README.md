@@ -7,7 +7,7 @@
 
 | 项目 | 5090 V0配置 |
 |---|---|
-| 数据 | 24个图文训练LMDB入口，Karpathy另存validation；默认ABC-130K，独立RoboTwin pretrain入口 |
+| 数据 | 当前21个图文训练LMDB入口，Karpathy另存validation；默认ABC-130K，独立RoboTwin pretrain入口 |
 | 图文协议 | 所有来源统一`pre`、128槽/12答案窗、干净问题前缀；PAD-tail权重0.1 |
 | 轨迹任务 | policy、goal、world model、joint VA、无语言world model，权重均1 |
 | 读取 | bucket只读；所有图文（含ALLaVA）只读LMDB+冻结去重索引；ABC离线任务索引 |
@@ -26,7 +26,7 @@
 catalog和任务索引只读入内存查询，不生成或修改bucket索引；缺失或不匹配在入口报错。
 micro8沿用JUICE-Code于2026-11-11跑通的轨迹重计算：每两块重算一块，不改图文前向、验证、参数结构或loss。
 重构时该实现遗漏导致micro8第二步OOM；现已迁移，5090混合配方固定启用，通用/H20默认0保持不变。
-全部图文入口走LMDB；新增9个全量分区（含Karpathy validation）先在JFS转换，发布及全集去重索引就绪后启动。
+当前图文入口均走已登记的bucket LMDB；匹配21源的索引尚在JFS构建，完成并发布前不能启动该混训配方。
 超限QA按JUICE-Code-pre规则过滤，不扩窗或逐源改resize；有效来源规模以过滤后结果为准。
 当前镜像缺SQLite deserialize，提交附件包含已校验APSW3.46.1.0 wheel，任务内离线安装。
 编译缓存写节点`/tmp`，模型/媒体仍读bucket，源码提交直接带完整`data/`元信息。
@@ -73,9 +73,10 @@ Pretrain EEF8需`--eef8-xyz-stats`提供每源/每臂/每轴的固定训练集mi
 默认全所选catalog，`--episodes-per-source`只用于小测；需要固定HWM/URDF与FK依赖。
 `--dataset abc130k`保留原ABC配方，不套新任务缓存；H20纯轨迹入口是另一条明确配方，
 两者共同复用训练器。来源、表示与归一化见 [RoboTwin](../../data/trajectory/robotwin.md)。
-`prepare_image_text.sh <新JFS证据目录>`等待全量LMDB发布，再精确查重并发布索引；128/12筛选只在reader做。
+5090 AIDC 仿真评测、收据和续跑规则见 [RoboTwin 评测](robotwin2_cluster_test/README.md)。
+`prepare_image_text.sh <JFS输出目录> <持久化JFS数据集索引目录> [--datasets 来源名...]` 构造所选来源的去重索引，复用已准备的数据集；不自动发布。128/12筛选只在reader做。
 `run_full_pretrain_smoke.sh <唯一run名>`为全图文+19源pretrain EEF8/no_state，两卡micro8/accum8/batch128，
-500步、250/500验证保存；此全源测试暂设workers2（GPT4o仅5条符合128/12），全集去重后复核小源容量；
+500步、250/500验证保存；此全源测试暂设workers2；
 依赖完整LMDB、全集索引及pretrain XYZ表，不自动换小数据或旧表，当前尚未完成GPU验收。
 
 ## 验证与保留

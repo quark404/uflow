@@ -81,7 +81,7 @@ def main(argv=None):
         diagnostic_destination = writable_output_path(args.diagnostics_out)
         if diagnostic_destination == destination or diagnostic_destination.exists():
             raise FileExistsError("choose a separate new diagnostics path")
-    from evaluation.vqa.suite import load_config, runtime_environment
+    from evaluation.vqa.run.suite import load_config, runtime_environment
 
     config = load_config()
     config["output_root"] = str(destination.parent)

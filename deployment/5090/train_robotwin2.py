@@ -29,6 +29,7 @@ def main():
     parser.add_argument("--run-name", required=True)
     parser.add_argument("--output-root", default="/job_data/juice_train")
     parser.add_argument("--episodes-per-source", type=int)
+    parser.add_argument("--task-cache-dir", type=Path, help="directory containing per-source task indexes")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--set", nargs="*", default=[])
     args = parser.parse_args()
@@ -37,6 +38,9 @@ def main():
         parser.error("pretrain EEF8 requires fitted per-source XYZ min/max; pass --eef8-xyz-stats")
     if args.gpus < 1 or not args.run_name or Path(args.run_name).name != args.run_name or args.run_name in (".", ".."):
         parser.error("positive GPU count and a single-component unique run name required")
+    if (args.dataset == "robotwin2" and not args.prepare_only
+            and args.episodes_per_source is None and args.task_cache_dir is None):
+        parser.error("full trajectory training requires --task-cache-dir; prepare source indexes offline first")
     overrides = parse_config_overrides(args.set)
     reserved = {"trajectory_config", "trajectory_task_cache_dir", "trajectory_image_read_mode", "action_mode", "action_dim",
                 "state_dim", "action_normalization", "mixed_training", "mixed_streaming_image_text",
@@ -61,7 +65,8 @@ def main():
             sources=args.sources, episodes_per_source=args.episodes_per_source,
             xyz_stats=load_xyz_statistics(args.eef8_xyz_stats) if args.eef8_xyz_stats else None)
     cfg, tasks = select_trajectory_tasks(cfg, tasks, args.tasks, parse_config_overrides(args.task_weights))
-    cfg = replace(cfg, run_name=args.run_name, output_dir=args.output_root,
+    cfg = replace(cfg, trajectory_task_cache_dir=str(args.task_cache_dir) if args.task_cache_dir else None,
+                  run_name=args.run_name, output_dir=args.output_root,
                   tensorboard_dir=(cfg.tensorboard_dir if "tensorboard_dir" in overrides
                                    else str(Path(args.output_root).parent / "tensorboard")),
                   batch_size=cfg.micro_batch_size * cfg.grad_accum_steps * args.gpus)

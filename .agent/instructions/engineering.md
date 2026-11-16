@@ -1,19 +1,27 @@
-# 工程原则
+---
+name: engineering-design
+description: Project engineering standards combining TDD/YAGNI/KISS/SOLID/DRY with uflow codebase layout, ML contract safety, and validation rules. Trigger when writing code, fixing bugs, refactoring, designing interfaces, or reviewing PRs.
+---
 
-采用本机 `engineering-principles` skill 的决策顺序：**TDD → YAGNI → KISS → SOLID → DRY**。
-不是强制增加抽象层或仪式；最简单、可验证的实现优先。
+# Engineering Design & Codebase Standards
 
-- 先读调用者、配置和相关测试；确认基线，再为新行为补失败用例，修改后跑针对性回归。
-- 只解决当前问题；复用现有训练器、来源 adapter 和归一化契约，不复制训练循环。
-- 校验放在配置、外部数据或资源边界。内部已验证的字段直接使用，不重复判类型或给必需字段补默认值。
-- 保留数据安全、train/val 隔离、动作/state 对齐、归一化和 checkpoint 兼容性检查；不以“简化”为由删除。
-- 普通内部查找用原生异常；不堆逐函数 `ValueError`、吞异常、静默换样本或多路兼容兜底。
-- 每个数据类别一个文件夹，类别内每个数据集一个来源文件，以 `SOURCE` 声明身份、字段和策略。
-  不将来源平铺进注册表目录，不建空继承类；新增轨迹同步同名 `data/trajectory/adaptation/` 类别台账，
-  写明joint/EEF7/EEF8、归一化依据及已执行的验收，未知参数标TODO而非猜测。
-  多来源共用 LMDB、FK、任务和训练器，不复制底层实现或自动合并媒体库。
-- EEF XYZ使用固定的来源×机械臂本体×左右臂×轴min/max；同地区不同本体分源，
-  绑定各自URDF和训练集统计，排除验证集，不按episode/batch重拟合或借用其他本体参数。
-- VQA 包括 QA 与 caption 的工程归属；保留各自监督类型、任务和统计，目录合并不修改训练语义。
-- 文档一事一处：README 放概览，手册放使用规则，原始日志放输出目录；不复制整段失败过程。
-- 修改后报告实际命令和结果；未跑的训练、仿真或集群验证明确标记，不能当成通过。
+## 1. Core Principles & Workflow
+- **Priority Order:** **TDD → YAGNI → KISS → SOLID → DRY**. Prefer the simplest concrete change using existing patterns over premature abstractions or compatibility wrappers.
+- **Read First:** Inspect relevant code (authoritative over docs), configs, callers, and tests before editing. Update affected docs when behavior changes.
+- **TDD Loop:** Baseline existing tests → write a deterministic failing test for observable behavior (Red) → write minimal code to pass (Green) → refactor cleanly → run tests/lint/typechecks.
+- **Validate Once at Boundaries:** Validate external inputs and configs **once** at the system entry point, then trust internal types and contracts. **Never** stack repetitive defensive checks (e.g., scattered `raise ValueError(...)`, redundant type/shape guards across internal layers), add silent fallbacks, drop invalid samples, weaken tests, or swallow errors.
+
+## 2. ML & Contract Guardrails
+- **Never Silently Alter Core Contracts:** Any change to training objectives, sampling, train/val isolation, action/state alignment, normalization, checkpoints, or serving interfaces requires explicit justification and focused validation.
+
+## 3. Repository Layout Boundaries
+- **`data/`**: Dataset registration, ledgers, and facts only (**no** Python code or media).
+- **`juice/dataloader/` & `scripts/data/`**:
+  - `vqa/`: Shared infrastructure for VQA and captioning while preserving distinct supervision.
+  - `trajectory/`: Grouped by category (one source module per dataset) sharing LMDB/FK/task builders.
+- **`docs/`**: User-facing guides and analysis reports (`docs/.report/`).
+- **Outside Repo**: Keep datasets, checkpoints, traces, `.planning` files, and experiment artifacts out of Git.
+
+## 4. Reporting
+- Summarize changes and key design decisions concisely.
+- Report exact validation commands/results and explicitly state any unverified behavior or risks—never claim unexecuted tests passed.

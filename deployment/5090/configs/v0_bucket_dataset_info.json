@@ -2,10 +2,21 @@
   "version": 1,
   "extensions": {
     "registry": "../../../data/vqa/datasets.json",
-    "datasets": ["sat", "infovqa", "docmatix", "pixelprose", "robopoint", "visualwebinstruct", "allava",
-                 "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2", "cocotextv2_gpt4o", "okvqa", "tallyqa"]
+    "datasets": ["sat", "infovqa", "docmatix", "pixelprose", "visualwebinstruct",
+                 "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2", "okvqa", "tallyqa"]
   },
   "datasets": {
+    "allava_caption_vflan": {
+      "adapter": "lmdb_caption",
+      "source": "allava",
+      "format": "grouped_image_vqa_v2",
+      "split": "train",
+      "usage": "train",
+      "caption_overflow": "truncate",
+      "root": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/allava_vflan",
+      "training_approved": true,
+      "image_key_layout": "uuid_v1"
+    },
     "bucket_vqav2_train": {
       "adapter": "lmdb_vqa",
       "source": "vqav2",

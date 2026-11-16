@@ -5,7 +5,7 @@
 Pretrain保留双臂RoboTwin、Piper/Piper-old/Piper-X、Split ALOHA相关真机和仿真；
 ABC、YAM、单臂、复杂躯干与ego真人数据不加入此配方，ABC旧联合训练入口不变。
 修正后已排除33,911条包+UUID别名重复；尚未跨路径做内容查重。
-完整XYZ拟合仍待任务准备结束，catalog计数不等于已处理的训练帧数。
+完整XYZ拟合和发布已完成；catalog计数不等于已训练样本数。
 
 ## 数据安排
 
@@ -79,20 +79,27 @@ EEF7新统计仍TODO；历史xyz米、rotvec/π仅保留实验兼容。
 同一入口支持joint/EEF7和posttrain，`--dataset abc130k`保留ABC。
 VQA+caption使用[当前全量扩展配方](../vqa/README.md)，不将caption伪装成QA。
 H20入口 `deployment/H20/train_robotwin2.py`为纯轨迹，具体资源参数见平台手册。
+H20本地默认`--state same`，也可用`--state none`；默认`compile_model=true`、`micro=64`、
+`accum=2`、15,000步、warmup 1,000步，学习率从`1e-6`升至`1e-4`后按cosine衰减至
+`1e-6`，每5,000步保存checkpoint；两卡global batch为256。
+本地Docker入口默认每来源最多1,000条，`UFLOW_EPISODES_PER_SOURCE=full`才使用全量。
 默认全所选catalog；`--episodes-per-source`仅小测，不能用于多源全集XYZ拟合。
 五任务为policy、goal、world model、joint VA、无语言world model；任务权重独立于来源权重。
 固定完整轨迹先从训练排除，每可用任务取一个固定验证窗口；默认100条，每1,000步验证loss。
 TensorBoard必须开启，checkpoint全部保留；validation loss不是仿真成功率。
 新轨迹索引在启动时构建，不伪装成ABC缓存；从零训练默认，resume必须保持表示/norm/划分兼容。
+EEF8配方可记录XYZ、四元数、夹爪的flow MSE和预测MAE；默认MAE为归一化量，
+四元数分量MAE不等于旋转角误差，这些诊断指标也不是任务成功率。
 
 ## 验证状态
 
 2026-11-14：25来源×3表示、375次五任务加载及anchor state核对通过，9份选源等价。
 2026-11-15：19个净贡献pretrain来源各一条bucket实样通过EEF8读取、单位四元数及affine反向检查。
 这些是接口测试，不等于全集媒体、真机标定或训练成功率；测试上下界不作为生产统计。
-**北京旧Piper catalog混有18包/3,963条Piper-X；修正分源catalog已发布，全集XYZ仍未就绪。**
+**北京旧Piper catalog混有18包/3,963条Piper-X；修正分源catalog和全集XYZ已发布。**
 旧325,248条因未选全Piper-X复合名称目录少计23,075条；新计数及XYZ状态见`normalization/progress.yaml`。
-完成后保留JFS审计，并自动导出19份逐数据集YAML及总表到bucket新版本
+已保留JFS审计，并导出19份逐数据集YAML及总表到bucket新版本
 `juice_artifacts/xyz_minmax/robotwin_pretrain/v2_20261115/`，联合500步测试必须使用修正后的pretrain表。
-总表为`pretrain.yaml`；导出程序等待完整拟合结束并校验后才发布，不用少量轨迹/测试上下界占位。
-图文已统一JUICE-Code-pre的128/12，无逐源扩窗；归一化按数据集固定，未完成统计不用测试上下界代替。
+总表为`pretrain.yaml`；发布清单21个文件的SHA256已回读核对。统计采用seed 4242留出的100条整轨迹，
+与训练配置的catalog、URDF和固定验证身份仍须在启动时核对；不以此认定全量媒体或联合训练已验收。
+图文已统一JUICE-Code-pre的128/12，无逐源扩窗；归一化按数据集固定。

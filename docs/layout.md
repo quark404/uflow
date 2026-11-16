@@ -14,8 +14,8 @@
 | 训练 | `juice/training/` | 唯一引擎、目标、优化、验证和checkpoint |
 | 命令 | `scripts/{data,train,inference,eval}/` | 可复用入口，不放平台资源配置 |
 | 部署 | `deployment/{H20,5090,model_server}/` | 各硬件独立配置/提交，通用推理通信 |
-| 数据说明 | `data/{vqa,trajectory}/` | 登记、配置与接入规则，不放Python或媒体 |
-| 评测 | `evaluation/{vqa,simulation}/` | benchmark、执行和判分；结果写忽略的.result |
+| 数据说明 | `data/{vqa,trajectory}/` | 登记、配置与数据状态，不放Python或媒体 |
+| 评测 | `evaluation/{vqa,simulation}/` | benchmark、执行与分析分开；结果写忽略的.result |
 | 回归 | `tests/{model,dataloader,training,deployment,evaluation,tools}/` | 跟随被测模块分类 |
 
 ## 处理链路
@@ -38,7 +38,8 @@ collection是逻辑选源视图，不是将不同数据集打包成一个物理�
 
 - VQA和caption按数据集放 `vqa/<dataset>/source.py`，BLIP3o的三种来源同在 `vqa/blip3o/`；
   `vqa/datasets/`只放注册表和来源契约，`vqa/adapters/`只管通用存储格式。
-  数据集身份、原始字段和监督在来源文件维护，路径/分区仍在 `data/vqa/datasets.json`。
+  数据集身份、原始字段和监督在来源文件维护，按来源说明在 `data/vqa/sources/`，
+  路径/分区仍在 `data/vqa/datasets.json`。
   工具放 `scripts/data/vqa/`；
   下载、视频和可选WDS分别在其 `pretrain/`、`video/`、`packing/`。
 - 新轨迹放 `trajectory/<类别>/<dataset>.py`，单来源类别可用 `source.py`；
@@ -68,7 +69,7 @@ ABC可选缓存的精确布局兼容映射在 `juice/dataloader/trajectory/cache
 |---|---|
 | [tensorboard](../.codex/skills/tensorboard/SKILL.md) | 事件读取、曲线展示和空dashboard排查 |
 | [debug](../.codex/skills/debug/SKILL.md) | 故障证据、候选原因和最小定位 |
-| [results-analysis](../.codex/skills/results-analysis/SKILL.md) | 对齐实验、统计比较和简短结论 |
+| [results-analysis](../.codex/skills/results-analysis/SKILL.md) | 全部已记录指标的趋势、统计与简短结论 |
 
 分析报告、数值表和图表放 `docs/.report/<日期>/<主题>/`，仅目录占位入Git；
 仿真视频、动作和逐条收据仍放 `evaluation/.result/`。文档使用小写短名，

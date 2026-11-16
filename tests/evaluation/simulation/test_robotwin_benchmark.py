@@ -1,4 +1,4 @@
-"""Small CPU-only checks for benchmark planning and HWM episode receipts."""
+"""Benchmark planning and episode receipts. Last modified: 2026-11-16."""
 
 import argparse
 import importlib
@@ -17,7 +17,7 @@ from unittest import mock
 import numpy as np
 
 from evaluation.simulation.benchmark.robotwin2 import summarize_physics, trace_physics
-from evaluation.simulation.robotwin_collision import SelfCollisionGuard
+from evaluation.simulation.benchmark.robotwin_collision import SelfCollisionGuard
 from evaluation.simulation.scripts.robotwin2_suite import HERE, build_plan, parse_episodes, run_benchmark, summarize
 from evaluation.simulation.scripts.robotwin2_parallel import recover_completed
 

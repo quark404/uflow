@@ -1,3 +1,5 @@
+"""Project layout regression. Last modified: 2026-11-16."""
+
 import ast
 import json
 from pathlib import Path
@@ -32,8 +34,17 @@ class ProjectLayoutTests(unittest.TestCase):
     def test_agent_guidance_has_one_entry_point(self):
         self.assertIn(".agent/README.md", (ROOT / "AGENTS.md").read_text())
         for relative in (".agent/README.md", ".agent/instructions/engineering.md",
-                         ".agent/instructions/runtime.md"):
+                         ".agent/instructions/runtime.md", ".agent/instructions/data.md",
+                         ".agent/instructions/testing.md", ".agent/instructions/git.md"):
             self.assertTrue((ROOT / relative).is_file(), relative)
+        self.assertIn(".agent/instructions/data.md", (ROOT / "data/README.md").read_text())
+
+    def test_agent_instructions_and_skill_bodies_are_english(self):
+        paths = list((ROOT / ".agent").rglob("*.md"))
+        paths += list((ROOT / ".codex/skills").glob("*/SKILL.md"))
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertFalse(any("\u4e00" <= char <= "\u9fff" for char in path.read_text()))
 
     def test_analysis_skills_replace_the_legacy_report_bundle(self):
         self.assertFalse((ROOT / ".codex/skill/training-report").exists())
@@ -97,6 +108,27 @@ class ProjectLayoutTests(unittest.TestCase):
             self.assertTrue((ROOT / f"data/trajectory/adaptation/{category}/README.md").is_file())
         for category in ("sat", "infovqa", "cambrian10m", "blip3o", "docmatix"):
             self.assertTrue((ROOT / f"juice/dataloader/vqa/{category}/__init__.py").is_file())
+
+    def test_vqa_source_guides_match_source_packages(self):
+        source_root = ROOT / "juice/dataloader/vqa"
+        categories = [path for path in source_root.iterdir()
+                      if path.is_dir() and ((path / "source.py").is_file() or path.name == "blip3o")]
+        for category in categories:
+            with self.subTest(category=category.name):
+                self.assertTrue((ROOT / "data/vqa/sources" / category.name / "README.md").is_file())
+
+    def test_evaluation_has_explicit_component_ownership(self):
+        for path in ("evaluation/vqa/benchmark/registry.py", "evaluation/vqa/benchmark/probes.py",
+                     "evaluation/vqa/benchmark/score.py", "evaluation/vqa/run/suite.py",
+                     "evaluation/vqa/analysis/checkpoints.py", "evaluation/vqa/analysis/guidance_ablation.py",
+                     "evaluation/simulation/benchmark/robotwin_eef7.py",
+                     "evaluation/simulation/benchmark/robotwin_collision.py",
+                     "evaluation/simulation/analysis/analyze_robotwin_actions.py",
+                     "evaluation/simulation/analysis/robotwin_denoise_summary.py"):
+            self.assertTrue((ROOT / path).is_file(), path)
+        for path in ("evaluation/simulation/robotwin.py", "evaluation/simulation/run_robotwin.py",
+                     "evaluation/vqa/benchmarks.py", "evaluation/vqa/suite.py"):
+            self.assertFalse((ROOT / path).exists(), path)
 
     def test_local_import_modules_exist(self):
         for package in PACKAGES:

@@ -1,5 +1,5 @@
 version: 1
-updated: '2026-11-16T03:00:00Z'
+updated: '2026-11-16'
 format: grouped_image_vqa_v2
 jfs_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115
 bucket_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115
@@ -8,16 +8,27 @@ conversion_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/develo
 storage_policy: full_native_text_and_original_images_no_token_window_filter
 eligibility_policy: reader_only_128_text_slots_12_answer_window
 deduplication:
-  status: blocked_allava_conversion_failed
-  sources: 24
-  bucket_target: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/vqa_extended/v2_lmdb_20261115/dedup.sqlite
+  status: building_21_source_index_on_jfs
+  sources: 21
+  excluded: [cocotextv2_gpt4o, robopoint, allava_laion]
+  bucket_target: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/vqa_extended/v3_21_sources_20261116/dedup.sqlite
+  bucket_publication: not_published
+  recipe_sha256: 7869c159fa8a350288b01884b05c6e70d8d1eed2c5c71be7a369b1a4dbbd8121
+  jfs_run: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vqa-dedup-21-parallel16-20261116T190458
+  workers: 16
+  chunk_size: 8
+  previous_serial: {pairs_seen: 10000, images_seen: 5340, elapsed_seconds: 3479.75, status: stopped_replaced_by_parallel}
+  previous_run: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vqa-dedup-21-20261116-175834
   queue_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-missing-skip-20261116T030847Z/dedup-queue.log
 datasets:
   sat: {status: bucket_lmdb_ready}
   infovqa: {status: bucket_lmdb_ready}
   docmatix: {status: bucket_lmdb_ready}
   pixelprose: {status: bucket_lmdb_ready}
-  robopoint: {status: bucket_lmdb_ready}
+  robopoint:
+    status: bucket_lmdb_ready_excluded_from_current_pretrain_pending_long_answer_protocol
+    random_sample_20261116: {seed: 4242, images: 128, pairs: 171, answer_window_filtered: 167, text_canvas_filtered: 4}
+    sample_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/readiness-20261116-h20-gpu6/robopoint-filter.log
   visualwebinstruct: {status: bucket_lmdb_ready}
   allava_laion:
     status: conversion_failed_corrupt_image
@@ -34,6 +45,9 @@ datasets:
     conversion_container: uflow-allava-skip-20261116T030847Z
     conversion_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-missing-skip-20261116T030847Z
     upstream_archive_content: unverified_official_metadata_sizes_match_local_archives
+    corrupt_image: allava_laion/images/40965063.jpeg
+    recovery: same_name_original_images_6_zip_real_single_image_conversion_passed
+    recovery_scope: explicit_single_image_only_full_conversion_not_restarted
   allava_vflan:
     status: bucket_lmdb_ready
     native_rows: 194976
@@ -46,18 +60,19 @@ datasets:
   coco_karpathy: {status: validation_bucket_lmdb_ready, images: 113, pairs: 567, training_rows: 0, receipt: coco_karpathy_full/publication.json}
   cocorem: {status: bucket_lmdb_ready, images: 117305, pairs: 650332, receipt: cocorem/publication.json}
   cocotextv2: {status: bucket_lmdb_ready, images: 16210, pairs: 16210, receipt: cocotextv2/publication.json}
-  cocotextv2_gpt4o: {status: bucket_lmdb_ready, images: 90, pairs: 90, eligible_pairs_128_12: 5, receipt: cocotextv2_gpt4o/publication.json}
+  cocotextv2_gpt4o: {status: bucket_lmdb_ready_excluded_from_pretrain_too_few_eligible_pairs, images: 90, pairs: 90, eligible_pairs_128_12: 5, receipt: cocotextv2_gpt4o/publication.json}
   okvqa: {status: bucket_lmdb_ready, images: 8996, pairs: 9007, receipt: okvqa/publication.json}
   tallyqa: {status: bucket_lmdb_ready, images: 66935, pairs: 135556, receipt: tallyqa/publication.json}
   vqav2_internvl: {status: reuse_existing, training_source: bucket_vqav2_train}
 training_test:
-  status: retry_preparing_without_allava_robopoint_or_cross_source_dedup
+  status: failed_before_first_step_without_allava_robopoint_or_cross_source_dedup
+  failure: torchinductor_permission_denied_root_triton_cache
   previous_failure: rank0_20_89_gib_free_below_required_28_gib_after_data_preparation
   trajectory_stage: pretrain
   action: eef8
   state: none
   image_text_sources: 21_registered_training_sources_excluding_allava_and_robopoint
-  robopoint_exclusion: first_1000_validation_candidates_had_no_eligible_samples_under_128_12
+  robopoint_exclusion: sampled_1000_validation_candidates_had_no_eligible_samples_under_128_12
   trajectory_sources: all_19_corrected_pretrain_sources
   steps: 500
   container: uflow-full-no-allava-robopoint-w1-retry-20261116T065412Z

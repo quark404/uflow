@@ -46,26 +46,4 @@ Lift2、AgiBot和BEHAVIOR两源的旧catalog存在失败包，不能宣称全量
 - action取未来目标，state独立取anchor t观测；两者若同表示，用同一参数但不同原始值。
   验证集不得用于拟合参数；不丢躯干、底盘、head或有效维mask。
 
-## 每个数据集必须走的流程
-
-1. **登记/契约**：来源版本、主视角、英文描述、单位、关节顺序/URDF哈希、command/observed时间对齐。
-2. **原生读取**：选定完整catalog；查index/meta/image和长度、mask。失败包、别名、验证拆分先处理。
-3. **表示/归一化**：比对joint与FK；EEF检查TCP/四元数顺序、范数和符号。
-   检查独立state、chunk顺序/末端padding、归一化→反向归一化；无依据标TODO，不填虚构上下界。
-4. **训练数据链路**：读主视角并构造policy/world/joint等任务；验证实际tokenizer和同配置DataLoader批次。
-5. **短训/准入**：经授权使用正式训练入口短训，检查有限loss、验证隔离、checkpoint契约；
-   记录运行报告后才更新配方来源/比例，不以CPU抽样替代训练验收。
-
-```bash
-make test-data
-python -m scripts.data.trajectory.check_sources \
-  --config data/trajectory/sources/hwm.yaml --sources droid table30v2_ur5 \
-  --samples-per-source 1
-python -m scripts.data.trajectory.check_sources \
-  --config data/trajectory/sources/robotwin.yaml --sources robotwin2_0
-```
-
-脚本复用catalog和原bucket媒体，不建立新索引、不做媒体转换。默认每来源一条，
-检查三表示/独立state/归一化反向/五类任务；未完成norm来源仅记录原生读取，不冒称训练通过。
-报告默认stdout；保存用 `--report /jfs-public/.../<日期>/<运行>/acceptance.json`。
-全量catalog有失败会明确报错，不能用部分库存冒称全量ready。
+逐数据集接入及验收流程见[数据接入规范](../../../.agent/instructions/data.md)。

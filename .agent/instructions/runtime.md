@@ -1,29 +1,69 @@
-# 数据与运行约束
+---
+name: runtime-storage-ops
+description: Infrastructure, storage hierarchy, hardware configs (H20/5090), code-freeze discipline, and cluster job submission rules for uflow. Trigger whenever managing storage paths (/horizon-bucket, JFS, /tmp), configuring GPU batch sizes, submitting/monitoring cluster jobs, or handling checkpoints and artifacts.
+---
 
-- 已有 `/horizon-bucket/` 对象只读：不覆盖、删除、改名、移动或复制为另一套媒体库。
-  经用户批准的发布仅写自有 bucket 新版本目录；完成后回读校验和更新登记。
-- 新增图文/轨迹训练数据统一注入 LMDB；缺少 LMDB 时先在
-  `/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/` 下按数据集独立转换。
-  LMDB保存完整原始文本和图像，不在转换/去重阶段按128文本槽或12答案窗删减；
-  token窗口筛选/截断只在训练reader执行，独立索引只做原生监督精确去重。
-  完整转换、计数/去重及 LMDB 读取验收通过后，保留 JFS 副本并发布到
-  `/horizon-bucket/robot_lab/users/yaoting.huang-labs/` 下自有新版本；
-  更新来源注册表后才用于训练。原始标注/压缩包只用于离线转换，训练 dataloader 只读 LMDB。
-  逐数据集进度记录在 `data/vqa/` 或 `data/trajectory/`；集群正式输入只依赖已发布 bucket。
-- 不在仓库存数据、模型、checkpoint、event、trace 或转换临时文件。
-  清理保留全部 checkpoint；删除权重须另获用户明确授权。
-- 本机临时源码、依赖和工具放 `/tmp/yaoting.huang-labs/uflow/`；清理只处理确认属于自己的闲置内容。
-  正在运行的挂载保留原位，退出后才归档或清理；不改历史快照路径。
-- 正在运行的源码快照、历史输出和记录中的物理路径不因目录整理改写。
-- H20 / 5090 镜像、配置和提交工具分别在 `deployment/H20/`、`deployment/5090/`。
-  使用冻结源码快照提交，不热改正在训练的代码；修改布局同时验证上传后的目录重建。
-- 集群产物遵守平台导出目录，TensorBoard 保持 `/job_tboard`；评测产物放忽略的 `evaluation/.result/`。
-- 新训练必须开启TensorBoard并保留固定、从训练排除的验证集；默认每1,000步验证，
-  短测调整到测试步数以内，不为显存或速度禁用监控。修改micro时明确global batch是否改变。
-- 5090新启动默认micro=8；保持所选accum，global batch按GPU×micro×accum同步计算。
-  显式batch4096时32卡accum16、8卡accum64；历史micro4日志和冻结快照保持原值。
-- 分析报告、数值表和图表放 `docs/.report/<日期>/<主题>/`，不提交生成内容；文档用小写短名，
-  保留README/AGENTS/SKILL工具约定，目录改名不改运行快照和历史产物。
-- 只暂停或启动用户要求的任务，不扰动他人的 GPU；CPU 回归不占训练卡。
-- 不生成 `.planning` 或每次试验一个持久 Markdown。实验按日期存输出，手册只保留有效设置和结论。
-- 不将 token 写入代码、配置或文档；日志不展示凭据。提交、push、下载和长训按用户授权执行。
+# Runtime, Storage & Cluster Operations Policy
+
+Global infrastructure rules governing storage permissions, repository hygiene, hardware configurations, and cluster execution.
+
+---
+
+## 1. Hard Guardrails (Authorization & Security)
+
+- **Strict Authorization Required:** **NEVER** perform any of the following without explicit task approval:
+  - Submit, restart, or cancel cluster jobs.
+  - Disturb other users' GPUs or processes.
+  - Publish objects to `/horizon-bucket/` or delete existing model weights/checkpoints.
+  - Install new system/Python dependencies.
+- **Zero-Credential Policy:** **NEVER** hardcode, print, or commit credentials, tokens, or download URLs in code, configs, docs, or logs.
+- **Immutability:** **NEVER** rewrite historical runs, frozen snapshots, or existing bucket objects.
+
+---
+
+## 2. Storage & Directory Topology
+
+Strictly route files to their designated storage tiers:
+
+| Storage / Path | Access Mode | Allowed Contents & Rules |
+| :--- | :--- | :--- |
+| **`/horizon-bucket/`** | **Read-Only** | Shared production datasets. Never overwrite, delete, rename, move, or cross-copy. Publish only to a **new version** under your own bucket directory (with approval) and verify checksums. *(Cluster training inputs must be published bucket objects, not JFS-only paths).* |
+| **JFS (Dataset Dir)** | Read / Write | Download and convert raw datasets into a new dataset-specific JFS directory. |
+| **`/tmp/yaoting.huang-labs/uflow/`** | Scratch | Temporary tools, scripts, and intermediate sources. Clean up only confirmed unused personal artifacts. |
+| **`/job_tboard`** | Platform Managed | Preserve the platform TensorBoard mount path during cluster runs. |
+| **`docs/.report/<date>/<run-id>/`** | Local Output | Analysis reports and trend charts (keep out of Git). |
+| **`evaluation/.result/`** | Git-Ignored | Evaluation outputs, simulation videos, and per-seed receipts. |
+
+- For local and cluster training, keep temporary compilation caches in short per-run paths under each node's local `/tmp`, not JFS or bucket storage.
+
+---
+
+## 3. Code Freeze & Repository Hygiene
+
+- **Git Repository Cleanliness:**
+  - **DO NOT** store datasets, checkpoints, TensorBoard events, traces, temporary conversions, `.planning` folders, or per-experiment logs inside the Git repo.
+  - Preserve **all** checkpoints unless explicitly authorized to delete weights.
+- **Live Job Isolation:**
+  - **NEVER** modify a running job's frozen source snapshot, historical outputs, or mounted paths.
+  - Always launch new jobs from a frozen source snapshot; check for active jobs before editing shared working-tree files.
+
+---
+
+## 4. Cluster Submission & Hardware Configs
+
+### A. Hardware & Training Defaults (H20 / 5090)
+- **Deployment Ownership:** H20 and 5090 configs live in `deployment/H20/` and `deployment/5090/`.
+- Use `mmrit_sdpa_backend=cudnn` on 5090.
+- **Global Batch Formula:** $\text{Global Batch} = \text{GPUs} \times \text{micro} \times \text{accumulation}$.
+  - **5090 Defaults:** `micro = 8`, retaining the selected `accumulation` (e.g., for Global Batch `4096`: use `accum = 16` on 32 GPUs, or `accum = 64` on 8 GPUs).
+  - Always record Global Batch changes whenever modifying `micro` or `accumulation`.
+- **Mandatory Observability:** Every new training run (including short smoke tests) must enable **TensorBoard** and a **fixed validation set** (excluded from training, typically evaluated every `1,000` steps).
+
+### B. Submission & Health Verification
+1. **Pre-Flight Checks:**
+   - Use the matching platform entry point, a unique run name, and a private submission directory.
+   - Check for existing/pending jobs before retrying an ambiguous submission.
+   - Inspect the selected launcher and actual CPU/I/O settings—**never** infer CPU preparation-rank count directly from GPU count.
+   - Verify resource topology, global batch, data mounts, and `/job_data` export/persistence policy against the frozen config.
+2. **Post-Submission Verification:**
+   - Queue acceptance (`SUCCESS`/`RUNNING` in queue) is **not** proof that training started. Always inspect **rank-0 logs**, validation outputs, TensorBoard events, and checkpoint creation.

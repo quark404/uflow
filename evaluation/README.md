@@ -4,9 +4,13 @@
 
 | 位置 | 职责 |
 |---|---|
-| `vqa/` | 11 项单图问答 benchmark；数据、运行和结果说明见 [VQA 手册](vqa/README.md) |
-| `simulation/` | 公共服务与协议；`benchmark/` 放环境适配，`scripts/` 放运行脚本，`configs/` 放配置 |
-| `policy.py` | 原生 uflow checkpoint 的推理适配 |
+| `vqa/benchmark/` | 11 项 VQA benchmark 的定义、评测数据准备和评分 |
+| `vqa/run/` | VQA 模型推理和评测任务编排；用法见 [VQA 手册](vqa/README.md) |
+| `vqa/analysis/` | 多 checkpoint 与推理参数诊断，不是默认评测入口 |
+| `simulation/benchmark/` | RoboTwin、LIBERO 环境与动作适配 |
+| `simulation/analysis/` | 已有仿真轨迹的离线诊断 |
+| `simulation/scripts/`、`configs/` | 仿真运行、计分和环境配置；用法见 [仿真手册](simulation/README.md) |
+| `deployment/model_server/` | 原生 checkpoint 推理服务及通信协议 |
 | `outputs.py` | 限制输出位置，禁止写回输入 bucket、覆盖已有结果 |
 | `.result/` | Git 忽略的真实评测结果与必要运行证据；本机链接到 JFS |
 
@@ -45,7 +49,7 @@ python -m evaluation.simulation.scripts.run_robotwin \
 | 接口 | 约定 |
 |---|---|
 | 权重 | 原生 `.pt`，明确选择 `model/ema/ema_fast`，默认 EMA |
-| 输入 | 仅 `head_camera`，与训练相同的 RGB padding 和 224×224；不额外输入 State |
+| 输入 | `head_camera`、英文指令；state 模型额外使用与 checkpoint 对齐的 state |
 | 动作 | 对应 `robotwin*` 来源的归一化参数，去除 32D padding 后反归一化 |
 | 控制 | 14D 绝对 qpos：左臂 6＋左夹爪＋右臂 6＋右夹爪 |
 | 缓存 | 按 `execute_horizon` 执行动作；episode 或指令变化时清空缓存 |
@@ -69,7 +73,7 @@ python -m evaluation.simulation.scripts.score --episodes /results/episodes.jsonl
 ## 结果与维护
 
 - 分析报告与图表统一放 `docs/.report/<日期>/<主题>/`；使用 [.codex分析skill](../docs/layout.md#分析与产物)，不在此堆积历史训练或VQAv2分析报告。
-- `training_curves.py`、`vqa/checkpoints.py`、`vqa/guidance_ablation.py` 分别重绘日志、逐 checkpoint 评测及运行采样消融；保留复现入口，原始图片/逐题答案不入 Git。
+- `vqa/analysis/checkpoints.py`、`vqa/analysis/guidance_ablation.py` 分别用于逐 checkpoint 评测和采样消融；训练曲线分析使用 results-analysis skill。
 - 结果默认放 `evaluation/.result/`；集群通过 `--result-root` 或 `UFLOW_EVAL_RESULT_ROOT` 选择可导出的可写位置，禁止写回 bucket。
 - 每次运行保留模型、数据版本、推理参数、逐条收据和完成状态；没有执行的评测不记成成绩。
 - 仿真依赖与 VQA 依赖分别维护；回归测试留在 `tests/`，不把临时诊断脚本当作正式评测入口。

@@ -1,4 +1,4 @@
-"""CPU regression checks for the standalone benchmark suite, not benchmark runs."""
+"""Standalone VQA suite regression. Last modified: 2026-11-16."""
 
 import hashlib
 import json
@@ -11,17 +11,17 @@ from unittest import mock
 import torch
 from PIL import Image
 
-from evaluation.vqa.benchmarks import BENCHMARKS, select_benchmarks
-from evaluation.vqa.build_probes import build_probe, local_tokenizer
+from evaluation.vqa.benchmark.registry import BENCHMARKS, select_benchmarks
+from evaluation.vqa.benchmark.probes import build_probe, local_tokenizer
 from evaluation.vqa.run import predict_probe
 from evaluation.vqa.run.__main__ import check_inputs, load_profile, run_commands, run_profile
-from evaluation.vqa.score import score_files
-from evaluation.vqa.suite import commands, load_config, runtime_environment, summarize
+from evaluation.vqa.benchmark.score import score_files
+from evaluation.vqa.run.suite import commands, load_config, runtime_environment, summarize
 
 
 class SuiteTest(unittest.TestCase):
     def test_checkpoint_trend_shares_encoders_and_records_full_coverage(self):
-        from evaluation.vqa.checkpoints import run
+        from evaluation.vqa.analysis.checkpoints import run
         from types import SimpleNamespace
 
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ):
@@ -49,15 +49,15 @@ class SuiteTest(unittest.TestCase):
                     for item in items)
                 return [{"question_id": item["question_id"], "answer": ""} for item in items]
 
-            with mock.patch("evaluation.vqa.checkpoints.load_profile", return_value=profile), \
-                    mock.patch("evaluation.vqa.checkpoints.check_inputs"), \
-                    mock.patch("evaluation.vqa.checkpoints.runtime_environment",
+            with mock.patch("evaluation.vqa.analysis.checkpoints.load_profile", return_value=profile), \
+                    mock.patch("evaluation.vqa.analysis.checkpoints.check_inputs"), \
+                    mock.patch("evaluation.vqa.analysis.checkpoints.runtime_environment",
                                return_value={key: str(root / "cache") for key in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME", "TMPDIR")}), \
-                    mock.patch("evaluation.vqa.checkpoints.torch.load", side_effect=payloads), \
-                    mock.patch("evaluation.vqa.checkpoints.CheckpointPolicy.from_checkpoint", return_value=policy) as loading, \
-                    mock.patch("evaluation.vqa.checkpoints.predict_probe", side_effect=predictions), \
-                    mock.patch("evaluation.vqa.checkpoints.head_controls", return_value={"control": True}), \
-                    mock.patch("evaluation.vqa.checkpoints.score_files",
+                    mock.patch("evaluation.vqa.analysis.checkpoints.torch.load", side_effect=payloads), \
+                    mock.patch("evaluation.vqa.analysis.checkpoints.CheckpointPolicy.from_checkpoint", return_value=policy) as loading, \
+                    mock.patch("evaluation.vqa.analysis.checkpoints.predict_probe", side_effect=predictions), \
+                    mock.patch("evaluation.vqa.analysis.checkpoints.head_controls", return_value={"control": True}), \
+                    mock.patch("evaluation.vqa.analysis.checkpoints.score_files",
                                return_value={"n": 1000, "accuracy": 0., "per_answer_type": {}}):
                 run([str(path) for path in checkpoints], root / "results")
             loading.assert_called_once()
@@ -149,7 +149,7 @@ class PreparationTest(unittest.TestCase):
         result = {"shards": [[{"question_id": 7, "image_file": "/readonly/image.png"}]],
                   "drops": [], "annotations": [{"question_id": 7}]}
         with tempfile.TemporaryDirectory() as directory:
-            with mock.patch("evaluation.vqa.build_probes.build", return_value=result):
+            with mock.patch("evaluation.vqa.benchmark.probes.build", return_value=result):
                 report = build_probe("vqav2_n1000", directory, directory + "/probes",
                                      tokenizer=object(), images="/readonly/val2014", coco_val2017="/readonly/val2017")
                 self.assertEqual(report["kept"], 1)
@@ -175,7 +175,7 @@ class RunProfileTest(unittest.TestCase):
         jobs = run_commands(profile)
         self.assertEqual(len(jobs), 2)
         self.assertEqual(jobs[0][2], "evaluation.vqa.run")
-        self.assertEqual(jobs[1][2], "evaluation.vqa.score")
+        self.assertEqual(jobs[1][2], "evaluation.vqa.benchmark.score")
         self.assertIn(profile["probe_root"] + "/vqav2_n1000/probe_shard0.json", jobs[0])
 
     def test_default_profile_does_not_silently_select_an_old_debug_checkpoint(self):
@@ -229,7 +229,7 @@ class RunProfileTest(unittest.TestCase):
         self.assertEqual(profile["image_root"], str(Path.cwd() / "prepared"))
         jobs = run_commands(profile)
         running = [command for command in jobs if command[2] == "evaluation.vqa.run"]
-        scoring = [command for command in jobs if command[2] == "evaluation.vqa.score"]
+        scoring = [command for command in jobs if command[2] == "evaluation.vqa.benchmark.score"]
         self.assertEqual(len(running), 41)
         self.assertEqual(len(scoring), 11)
         self.assertTrue(all(profile["image_root"] in command for command in running))

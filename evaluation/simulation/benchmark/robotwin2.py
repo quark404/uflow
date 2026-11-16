@@ -39,7 +39,7 @@ class ModelClient:
             if (self.unnorm_key == "robotwin2_0" and not smoke_abc and contract.get("fields") == eef_fields
                     and contract.get("semantics") == "hwm_joint_target:eef7:absolute_observed_joint_target"
                     and width == 14):
-                from evaluation.simulation.robotwin_eef7 import RobotwinEEF7
+                from evaluation.simulation.benchmark.robotwin_eef7 import RobotwinEEF7
 
                 urdf = os.environ.get("UFLOW_ROBOTWIN_EEF_URDF")
                 if not urdf:
@@ -52,7 +52,7 @@ class ModelClient:
             if (self.unnorm_key == "robotwin2_0" and not smoke_abc and contract.get("fields") == eef8_fields
                     and contract.get("semantics") == "hwm_joint_target:eef8:absolute_observed_joint_target"
                     and width == 16):
-                from evaluation.simulation.robotwin_eef7 import RobotwinEEF7
+                from evaluation.simulation.benchmark.robotwin_eef7 import RobotwinEEF7
 
                 urdf = os.environ.get("UFLOW_ROBOTWIN_EEF_URDF")
                 if not urdf:
@@ -381,7 +381,7 @@ def eval(task_env, model, observation):
     step = task_env.take_action_cnt
     action = model.step(example, step, current_qpos=current_qpos, state_qpos=state_qpos)
     if os.environ.get("UFLOW_ROBOTWIN_SELF_COLLISION_GUARD") == "1":
-        from evaluation.simulation.robotwin_collision import SelfCollisionGuard
+        from evaluation.simulation.benchmark.robotwin_collision import SelfCollisionGuard
 
         if model.eef_solver is None:
             raise ValueError("experimental self-collision guard requires EEF7")

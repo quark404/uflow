@@ -1,6 +1,6 @@
 # Project Instructions
 
-Read and follow `.agent/README.md` and its two instruction files before edits.
+Read `.agent/README.md` and follow its task-specific instruction routing.
 Project architecture is defined in `docs/layout.md`; do not copy HWM branding.
 
 - Keep VQA and caption code under `juice/dataloader/vqa/` and `scripts/data/vqa/`.
@@ -9,4 +9,4 @@ Project architecture is defined in `docs/layout.md`; do not copy HWM branding.
 - Existing bucket objects are read-only; preserve checkpoints, historical outputs and frozen snapshots.
 - Do not create `.planning` files, compatibility wrappers or speculative fallback paths.
 - Validate external/configuration boundaries once; trust validated internal inputs.
-- Before injecting a dataset, follow the LMDB conversion/publication contract in `.agent/instructions/runtime.md`.
+- Before injecting a dataset, follow `.agent/instructions/data.md`.

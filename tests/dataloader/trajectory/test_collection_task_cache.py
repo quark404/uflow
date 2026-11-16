@@ -1,0 +1,173 @@
+"""Per-source trajectory task indexes. Last modified: 2026-11-16."""
+
+from collections import OrderedDict
+import contextlib
+import importlib
+import io
+import os
+from pathlib import Path
+import socket
+from types import SimpleNamespace
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import torch.multiprocessing as multiprocessing
+import yaml
+
+from juice.dataloader.common.preparation import collective_preparation
+from juice.dataloader.common.preparation import DataPreparation
+from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter
+from juice.dataloader.trajectory.catalog import CatalogEpisodes, scan_catalog
+from juice.dataloader.trajectory.collection import CollectionEpisodes
+from juice.dataloader.trajectory.loader import validate_episode
+from juice.dataloader.trajectory.tasks import TaskRule, TrajectoryTaskDataset
+from juice.training.validation import split_trajectory_holdout
+from tests.dataloader.trajectory.test_trajectory_task_cache import tokenizer, training
+from tests.helpers.trajectories import write_pack
+
+
+def distributed_collection_index(rank, port, source_paths, cache):
+    from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
+
+    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
+    sources = [yaml.safe_load(Path(path).read_text()) for path in source_paths]
+    collection = CollectionEpisodes.__new__(CollectionEpisodes)
+    collection.datasets = [CatalogEpisodes(source) for source in sources]
+    collection.ends = [sum(len(item) for item in collection.datasets[:index + 1])
+                       for index in range(len(sources))]
+    collection.sources = {name: source for dataset in collection.datasets for name, source in dataset.sources.items()}
+    collection.active_sources = OrderedDict()
+    collection.cameras = ("top",)
+    cfg = training(Path(cache).parent / "tasks.yaml", cache)
+    cfg.action_mode = "padded"
+    layouts = {}
+    with collective_preparation(rank, 2, io_threads=2) as preparation:
+        for build in (True, False):
+            dataset = prepare_collection_task_index(
+                collection, collection.sources, [TaskRule("action_policy", 2)], ["top"], 8, cfg, tokenizer(),
+                preparation, lambda episode: validate_episode(episode, cfg, collection.sources, layouts),
+                None, build=build, layouts=layouts)
+            assert len(dataset) == 20
+    collection.close()
+
+
+class CollectionTaskCacheTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.sources = []
+        for name in ("first", "second"):
+            directory = self.root / name / "train"
+            for number in range(2):
+                write_pack(directory / "test task" / str(number), identity=f"{name}-{number}")
+            source = {"version": 1, "name": name, "adapter": "abc130k_lmdb", "primary_camera": "top",
+                      "catalog": str(self.root / name / "catalog.sqlite"), "splits": {"train": str(directory)},
+                      "normalization": {"lower": [-4] * 14, "upper": [4] * 14, "provenance": "test"}}
+            scan_catalog(source, self.root / name / "work")
+            self.sources.append(source)
+        self.rules = [TaskRule("action_policy", 2), TaskRule("world_model", 2)]
+        self.cfg = training(self.root / "tasks.yaml", str(self.root / "cache"))
+        self.cfg.action_mode = "padded"
+
+    def collection(self, count):
+        collection = CollectionEpisodes.__new__(CollectionEpisodes)
+        collection.datasets = [CatalogEpisodes(source) for source in self.sources[:count]]
+        collection.ends = [sum(len(item) for item in collection.datasets[:index + 1])
+                           for index in range(count)]
+        collection.sources = {name: source for dataset in collection.datasets
+                              for name, source in dataset.sources.items()}
+        collection.active_sources = OrderedDict()
+        collection.cameras = ("top",)
+        return collection
+
+    def build(self, collection, allow_build):
+        from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
+
+        layouts = {}
+        return prepare_collection_task_index(
+            collection, collection.sources, self.rules, ["top"], 8, self.cfg, tokenizer(),
+            DataPreparation(), lambda episode: validate_episode(episode, self.cfg, collection.sources, layouts),
+            None, build=allow_build)
+
+    def test_build_reuse_and_add_only_new_source(self):
+        first = self.collection(1)
+        built = self.build(first, True)
+        first.close()
+        before = list((self.root / "cache" / "first").glob("*.sqlite"))
+        self.assertEqual(len(before), 1)
+
+        combined = self.collection(2)
+        baseline = TrajectoryTaskDataset(combined, combined.sources, self.rules, ["top"], 8)
+        original_read = ABC130KAdapter.read_episode
+
+        def read_new_only(adapter, reference):
+            if reference.source == "first":
+                raise AssertionError("existing source was rescanned")
+            return original_read(adapter, reference)
+
+        with patch.object(ABC130KAdapter, "read_episode", new=read_new_only):
+            actual = self.build(combined, True)
+        self.assertEqual(len(list((self.root / "cache" / "first").glob("*.sqlite"))), 1)
+        self.assertEqual(len(list((self.root / "cache" / "second").glob("*.sqlite"))), 1)
+        self.assertEqual(actual.counts, baseline.counts)
+        self.assertEqual([actual.task_reference(index) for index in range(len(actual))],
+                         [baseline.task_reference(index) for index in range(len(baseline))])
+        validation = SimpleNamespace(seed=42, validation_seed=None, validation_trajectory_episodes=1)
+        expected_holdout = split_trajectory_holdout(baseline, validation)
+        actual_holdout = split_trajectory_holdout(actual, validation)
+        self.assertEqual(actual_holdout.identities, expected_holdout.identities)
+        self.assertEqual(actual.counts, baseline.counts)
+        self.assertFalse({block[0] for block in actual_holdout.dataset.blocks}
+                         & {block[0] for block in actual.blocks})
+        combined.close()
+        self.assertGreater(len(built), 0)
+
+    def test_training_requires_prepared_sources(self):
+        collection = self.collection(2)
+        try:
+            with self.assertRaisesRegex(RuntimeError, "prepare it offline"):
+                self.build(collection, False)
+        finally:
+            collection.close()
+
+    def test_existing_holdout_identity_survives_source_insertion(self):
+        collection = self.collection(2)
+        dataset = self.build(collection, True)
+        expected = {"episode_number": 0, "source": "second", "episode_id": "second-0"}
+        stats = {"validation_seed": 42, "validation_episodes": [expected]}
+        for source in collection.sources.values():
+            source["representations"] = {"xyz_stats": stats}
+        held = split_trajectory_holdout(
+            dataset, SimpleNamespace(seed=42, validation_seed=None, validation_trajectory_episodes=1))
+        self.assertEqual(held.identities, [{**expected, "episode_number": 2}])
+        self.assertNotIn(2, {block[0] for block in dataset.blocks})
+        collection.close()
+
+    def test_two_rank_preparation_and_reuse(self):
+        source_paths = []
+        for source in self.sources:
+            path = self.root / f"{source['name']}.yaml"
+            path.write_text(yaml.safe_dump(source))
+            source_paths.append(str(path))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        multiprocessing.spawn(distributed_collection_index, args=(port, source_paths, str(self.root / "cache")),
+                              nprocs=2, join=True)
+        self.assertEqual(len(list((self.root / "cache").glob("*/*.sqlite"))), 2)
+
+    def test_full_training_entry_requires_task_cache(self):
+        for module in ("deployment.H20.train_robotwin2", "deployment.5090.train_robotwin2"):
+            launcher = importlib.import_module(module)
+            arguments = ["train_robotwin2", "--stage", "posttrain", "--action", "joint",
+                         "--run-name", "test", "--output-root", str(self.root)]
+            with self.subTest(module=module), patch("sys.argv", arguments), contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    launcher.main()
+                self.assertIn("requires --task-cache-dir", errors.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

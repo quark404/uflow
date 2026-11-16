@@ -1,4 +1,4 @@
-"""Evaluation contracts without checkpoints, downloaded encoders or simulators."""
+"""Offline evaluation contracts. Last modified: 2026-11-16."""
 
 import asyncio
 import json
@@ -16,7 +16,7 @@ from PIL import Image, ImageOps
 from deployment.model_server.policy import CheckpointPolicy
 from evaluation.simulation.metrics import summarize_episodes
 from deployment.model_server.protocol import dispatch, pack_message, unpack_message
-from evaluation.simulation.robotwin import ModelClient, eval as robotwin_eval, reset_model
+from evaluation.simulation.benchmark.robotwin2 import ModelClient, eval as robotwin_eval, reset_model
 from tests.helpers.vla import model
 
 
@@ -367,7 +367,7 @@ class EntrypointTest(unittest.TestCase):
         self.assertEqual(policy.answer.call_args.args[1], ["Is it red?"])
 
     def test_vqa_scoring_rejects_simulation_and_missing_questions(self):
-        from evaluation.vqa.score import score_files
+        from evaluation.vqa.benchmark.score import score_files
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -394,7 +394,7 @@ class EntrypointTest(unittest.TestCase):
                 new_output(path)
 
     def test_external_driver_resolves_uflow_without_modifying_runtime(self):
-        from evaluation.simulation.run_robotwin import run_driver
+        from evaluation.simulation.scripts.run_robotwin import run_driver
 
         source = (
             "RESULT_KEY = 'ROBOTWIN_EVAL_RESULT_ROOT'\n"
@@ -403,7 +403,7 @@ class EntrypointTest(unittest.TestCase):
             "def parse_args_and_config():\n"
             "    return {}\n"
             "def main(config):\n"
-            "    from evaluation.simulation.robotwin import get_model\n"
+            "    from evaluation.simulation.benchmark.robotwin2 import get_model\n"
             "    assert eval_function_decorator('uflow', 'get_model') is get_model\n"
         )
         with tempfile.TemporaryDirectory() as folder:

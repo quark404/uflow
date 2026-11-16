@@ -149,7 +149,7 @@ def main():
     parser.add_argument("--gpu", type=int, default=6)
     parser.add_argument("--parallel", type=int, default=4)
     parser.add_argument("--base-port", type=int, default=17660)
-    parser.add_argument("--episodes", type=int, default=50)
+    parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--steps", type=int, default=20)
     parser.add_argument("--task", default="adjust_bottle")
     parser.add_argument("--mode", default="demo_clean")

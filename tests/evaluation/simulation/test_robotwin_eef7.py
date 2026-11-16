@@ -1,4 +1,4 @@
-"""CPU tests for the pinned RoboTwin EEF7-to-qpos conversion."""
+"""RoboTwin EEF7-to-qpos conversion. Last modified: 2026-11-16."""
 
 import json
 import os
@@ -12,11 +12,11 @@ from unittest import mock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from evaluation.simulation.robotwin_eef7 import RobotwinEEF7, SIMULATOR_URDF, _transform, _vector
+from evaluation.simulation.benchmark.robotwin_eef7 import RobotwinEEF7, SIMULATOR_URDF, _transform, _vector
 from evaluation.simulation.benchmark.robotwin2 import (
     ModelClient, eval as evaluate, short_path_trajectory, trace_planner_errors,
 )
-from evaluation.simulation.scripts.analyze_robotwin_actions import summarize
+from evaluation.simulation.analysis.analyze_robotwin_actions import summarize
 
 
 @unittest.skipUnless(os.environ.get("UFLOW_ROBOTWIN_EEF_URDF"), "set UFLOW_ROBOTWIN_EEF_URDF")
@@ -46,7 +46,7 @@ class RobotwinEEF7Test(unittest.TestCase):
                 "fields": fields, "scale": [1] * 14,
                 "semantics": "hwm_joint_target:eef7:absolute_observed_joint_target"}},
         )
-        with mock.patch("evaluation.simulation.robotwin_eef7.RobotwinEEF7", return_value=solver):
+        with mock.patch("evaluation.simulation.benchmark.robotwin_eef7.RobotwinEEF7", return_value=solver):
             client = ModelClient(connection=connection, max_joint_step=max_joint_step)
         client.reset("pick cup")
         return client

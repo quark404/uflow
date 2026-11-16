@@ -75,6 +75,19 @@ RoboTwin的20个pretrain和5个posttrain来源共用一份选源配置与一份�
 实现为同目录的 `conversion.py`；
 历史数值回归在 `tests/fixtures/kinematics/`，动作/state契约及训练入口见 [robotwin.md](robotwin.md)。
 catalog在自有bucket的 `catalog/`，媒体和URDF保留原位置；实际路径以来源配置和inventory为准。
-ABC旧P0任务缓存继续只读复用；RoboTwin启动时内存造任务，不套ABC缓存。
+ABC旧任务缓存继续只读复用。多来源轨迹可按来源持久化任务索引：新增来源只需生成新索引，
+已有索引在配置、数据和代码兼容时复用；训练期间仍按完整轨迹划分固定验证集。
+
+```bash
+torchrun --standalone --nproc-per-node=32 -m scripts.train.prepare_trajectory_cache \
+  --config <recipe/train.yaml> --cache-dir <absolute-index-directory> \
+  --set data_preparation_ranks=32 data_preparation_threads=16
+```
+
+使用 H20 或 5090 RoboTwin 入口的 `--task-cache-dir <absolute-index-directory>` 读取索引；
+全量训练必须指定索引目录，缺失或不兼容时会报错，不会在训练时重新全量构造。
+索引先写 JFS，集群使用前须按规范发布到新 bucket 版本。
+H20 本地脚本对应环境变量为 `UFLOW_TRAJECTORY_TASK_CACHE_DIR`。
+准备命令加 `--verify-only` 可只检查已有索引、验证集和归一化匹配，不重新生成。
 先跑 `make test-data`，再按来源验证真实动作、主视角、state和任务加载；离线/抽样通过不代表全媒体、
 实体标定或仿真成功率。后续主要待办为逐源EEF统计、内容去重、标定和效率实训。

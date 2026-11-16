@@ -15,7 +15,7 @@ unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
 cd "${ROOT}"
 
 for argument in "$@"; do
-  if [[ "${argument}" == "--dry-run" ]]; then
+  if [[ "${argument}" == "--dry-run" || ( "${argument}" == "--list-tasks" && "${MODULE}" == *robotwin2_suite ) ]]; then
     exec env PYTHONDONTWRITEBYTECODE=1 python -B -m "${MODULE}" \
       --hwm-root "${HWM_ROOT}" --result-root "${RESULT_ROOT}" "$@"
   fi

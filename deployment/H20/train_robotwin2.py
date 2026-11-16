@@ -1,4 +1,4 @@
-"""Launch RoboTwin-related trajectory-only pretraining or posttraining."""
+"""Launch RoboTwin trajectory-only or image-text mixed training on H20."""
 
 import argparse
 from dataclasses import replace
@@ -12,7 +12,8 @@ import sys
 from juice.training.cli import parse_config_overrides
 from juice.training.config import TrainConfig
 from juice.training.recipes.robotwin2 import (
-    robotwin2_trajectory_recipe, select_trajectory_tasks, write_robotwin2_recipe,
+    load_xyz_statistics, robotwin2_recipe, robotwin2_trajectory_recipe,
+    select_trajectory_tasks, write_robotwin2_recipe,
 )
 
 
@@ -28,6 +29,8 @@ def main():
         "action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language"))
     parser.add_argument("--task-weights", nargs="+", default=[], metavar="TASK=WEIGHT")
     parser.add_argument("--episodes-per-source", type=int)
+    parser.add_argument("--task-cache-dir", type=Path, help="directory containing per-source task indexes")
+    parser.add_argument("--mixed-vqa", action="store_true", help="use the registered full image-text training mixture")
     parser.add_argument("--gpus", type=int, default=2)
     parser.add_argument("--run-name", required=True)
     parser.add_argument("--output-root", required=True)
@@ -36,9 +39,13 @@ def main():
     args = parser.parse_args()
     if args.gpus < 1 or Path(args.run_name).name != args.run_name or args.run_name in ("", ".", ".."):
         parser.error("positive GPU count and a single-component run name required")
+    if not args.prepare_only and args.episodes_per_source is None and args.task_cache_dir is None:
+        parser.error("full trajectory training requires --task-cache-dir; prepare source indexes offline first")
     state = args.action if args.state == "same" else None if args.state == "none" else args.state
     if state is not None and state != args.action:
         parser.error("state representation must match action; use --state none to disable it")
+    if args.mixed_vqa and args.stage == "pretrain" and args.action == "eef8" and not args.eef8_xyz_stats:
+        parser.error("mixed pretrain EEF8 requires the fitted per-source XYZ statistics")
     overrides = parse_config_overrides(args.set)
     reserved = {"trajectory_config", "trajectory_task_cache_dir", "trajectory_image_read_mode", "trajectory_only_training",
                 "action_mode", "action_dim", "state_dim", "action_normalization",
@@ -55,8 +62,14 @@ def main():
             raise RuntimeError("RoboTwin representation loading needs scipy and pytorch-kinematics; "
                                "see data/trajectory/robotwin.md") from error
     base_overrides = dict(overrides)
+    if args.mixed_vqa:
+        image_text = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml")
+        for key in ("dataset_info_path", "train_datasets", "train_dataset_samples", "vqa_source_weights",
+                    "image_text_dedup_index"):
+            base_overrides.setdefault(key, getattr(image_text, key))
     for key, value in (("micro_batch_size", 64), ("num_steps", 15000), ("warmup_steps", 1000),
-                       ("num_workers", 16), ("prefetch", 16), ("compile_model", True)):
+                       ("num_workers", 16), ("prefetch", 16), ("compile_model", True),
+                       ("learning_rate", 1e-4), ("lr_schedule", "cosine"), ("min_learning_rate", 1e-6)):
         base_overrides.setdefault(key, value)
     accum = base_overrides.pop("grad_accum_steps", 2)
     base = TrainConfig.from_yaml("deployment/H20/configs/local_1b_bucket.yaml", **base_overrides)
@@ -64,15 +77,17 @@ def main():
         base.validate_training_monitoring()
     except ValueError as error:
         parser.error(str(error))
-    cfg, collection, tasks = robotwin2_trajectory_recipe(
+    recipe = robotwin2_recipe if args.mixed_vqa else robotwin2_trajectory_recipe
+    cfg, collection, tasks = recipe(
         base, "data/trajectory/sources/robotwin.yaml",
         "data/trajectory/tasks/robotwin.yaml",
         action=args.action, state=state,
         stage=args.stage, sources=args.sources, episodes_per_source=args.episodes_per_source,
         rotation_branch="window_continuous_v1" if args.eef7_unwrap else None,
-        xyz_stats=json.loads(args.eef8_xyz_stats.read_text()) if args.eef8_xyz_stats else None)
+        xyz_stats=load_xyz_statistics(args.eef8_xyz_stats) if args.eef8_xyz_stats else None)
     cfg, tasks = select_trajectory_tasks(cfg, tasks, args.tasks, parse_config_overrides(args.task_weights))
-    cfg = replace(cfg, run_name=args.run_name, output_dir=args.output_root,
+    cfg = replace(cfg, trajectory_task_cache_dir=str(args.task_cache_dir) if args.task_cache_dir else None,
+                  run_name=args.run_name, output_dir=args.output_root,
                   grad_accum_steps=cfg.grad_accum_steps if accum is None else accum,
                   tensorboard_dir=(cfg.tensorboard_dir if "tensorboard_dir" in overrides
                                    else str(Path(args.output_root) / "tensorboard")),
@@ -84,7 +99,8 @@ def main():
                       "action": args.action, "state": collection["representations"]["state"],
                       "tasks": list(cfg.vla_tasks),
                       "episodes_per_source": args.episodes_per_source, "gpus": args.gpus,
-                      "global_batch": cfg.batch_size}), flush=True)
+                      "global_batch": cfg.batch_size, "mixed_vqa": args.mixed_vqa,
+                      "image_text_sources": len(cfg.train_datasets)}), flush=True)
     if not args.prepare_only:
         env = dict(os.environ)
         for key in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):

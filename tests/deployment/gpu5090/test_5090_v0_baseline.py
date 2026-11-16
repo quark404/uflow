@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-16."""
 
 import json
 import os
@@ -96,8 +96,12 @@ class V0BaselineTests(unittest.TestCase):
         self.assertEqual(config.trajectory_checkpoint_every, 2)
         self.assertTrue(config.mixed_streaming_image_text)
         self.assertEqual(config.mixed_domain_cycle, ["vqa", "trajectory"])
-        self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 24, [1.] * 24))
+        self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 21, [1.] * 21))
         self.assertNotIn("bucket_coco_karpathy_caption_train", config.train_datasets)
+        self.assertNotIn("bucket_cocotextv2_gpt4o_vqa_train", config.train_datasets)
+        self.assertNotIn("bucket_robopoint_vqa_images_01_train", config.train_datasets)
+        self.assertNotIn("allava_caption_laion", config.train_datasets)
+        self.assertIn("allava_caption_vflan", config.train_datasets)
         self.assertEqual(config.shuffle_buffer, 8)
         self.assertTrue(config.save_checkpoints)
         self.assertEqual((config.validation_every, config.ckpt_every, config.save_keep), (1000, 5000, 8))
@@ -109,8 +113,8 @@ class V0BaselineTests(unittest.TestCase):
         self.assertTrue(set(catalog["datasets"]) < set(config.train_datasets))
         self.assertTrue(all(spec["root"].startswith("/horizon-bucket/") for spec in catalog["datasets"].values()))
         self.assertEqual(set(catalog["extensions"]["datasets"]),
-                         {"sat", "infovqa", "docmatix", "pixelprose", "robopoint", "visualwebinstruct", "allava",
-                          "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2", "cocotextv2_gpt4o",
+                         {"sat", "infovqa", "docmatix", "pixelprose", "visualwebinstruct",
+                          "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2",
                           "okvqa", "tallyqa"})
         self.assertTrue(config.image_text_dedup_index.startswith("/horizon-bucket/"))
         self.assertTrue(config.trajectory_task_cache_dir.startswith("/horizon-bucket/robot_lab/users/yaoting.huang-labs/"))

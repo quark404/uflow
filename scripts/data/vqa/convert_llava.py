@@ -54,13 +54,13 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
     output = parent / split
     annotation = source_path(Path(definition["root"]), definition["annotation"])
     source_stat = annotation.stat()
-    counts, excluded_counts, started = Counter(), Counter(), time.monotonic()
+    counts, excluded_counts, recovered_images, started = Counter(), Counter(), {}, time.monotonic()
     status_path = parent / "conversion_status.json"
 
     def progress(state, **details):
         report = {"state": state, "dataset": name, "source": definition["source"],
                   "annotation": str(annotation), "output": str(output), "counts": dict(counts),
-                  "seconds": time.monotonic() - started, **details}
+                  "recovered_images": recovered_images, "seconds": time.monotonic() - started, **details}
         write_json(status_path, report)
         print(json.dumps(report), flush=True)
 
@@ -71,6 +71,11 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
     try:
         with ExitStack() as stack:
             archives = [stack.enter_context(zipfile.ZipFile(path)) for path in definition.get("archives", [])]
+            repairs = definition.get("repair_images", {})
+            repair_archives = {
+                path: stack.enter_context(zipfile.ZipFile(path))
+                for path in {item["archive"] for item in repairs.values()}
+            }
             locations = {}
             for archive in archives:
                 for member in archive.namelist():
@@ -87,18 +92,34 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
                 if archives:
                     archive = locations.get(image)
                     if archive is None:
-                        return None, None, None, image
+                        return None, None, None, image, None
                     payload = archive.read(image)
                 else:
                     image_path = source_path(Path(definition["root"]) / definition["image_root"], image)
                     try:
                         payload = image_path.read_bytes()
                     except FileNotFoundError:
-                        return None, None, None, image
-                with Image.open(io.BytesIO(payload)) as decoded:
-                    decoded.load()
-                    shape = [decoded.height, decoded.width, 3]
-                return payload, shape, pairs, identity
+                        return None, None, None, image, None
+                recovery = None
+                try:
+                    with Image.open(io.BytesIO(payload)) as decoded:
+                        decoded.load()
+                        shape = [decoded.height, decoded.width, 3]
+                except OSError as error:
+                    repair = repairs.get(image)
+                    if repair is None or archives:
+                        error.args = (f"{image}: {error}", *error.args[1:])
+                        raise
+                    payload = repair_archives[repair["archive"]].read(repair["member"])
+                    try:
+                        with Image.open(io.BytesIO(payload)) as decoded:
+                            decoded.load()
+                            shape = [decoded.height, decoded.width, 3]
+                    except OSError as error:
+                        error.args = (f"{image} ({repair['archive']}:{repair['member']}): {error}", *error.args[1:])
+                        raise
+                    recovery = (image, repair)
+                return payload, shape, pairs, identity, recovery
 
             with ThreadPoolExecutor(max_workers=io_threads) as executor:
                 rows = iter(iter_annotations(annotation))
@@ -111,11 +132,15 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
                         if result is None:
                             counts["excluded_split"] += 1
                             continue
-                        payload, shape, pairs, identity = result
+                        payload, shape, pairs, identity, recovery = result
                         if payload is None:
                             counts["excluded_missing_images"] += 1
                             excluded_counts[identity] += 1
                             continue
+                        if recovery is not None:
+                            image, repair = recovery
+                            counts["recovered_image_rows"] += 1
+                            recovered_images[image] = repair
                         counts["input_pairs"] += len(pairs)
                         uuid = hashlib.sha256(payload).hexdigest()
                         previous = writer.get("labels", f"{uuid}/question_answer")
@@ -165,7 +190,7 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
     marker = {"status": "complete", "format": spec["format"], "sample_kind": definition["kind"],
               "dataset": definition["source"], "split": split, "usage": usage,
               "images": counts["images"], "questions": counts["questions"], "counts": dict(counts),
-              "excluded_images": dict(excluded_counts),
+              "excluded_images": dict(excluded_counts), "recovered_images": recovered_images,
               "annotation": str(annotation), "all_written_images_decoded": True,
               "deduplication": "encoded_image_and_native_pairs_within_dataset",
               "files": {f"{component}/data.mdb": {"bytes": (output / component / "data.mdb").stat().st_size}

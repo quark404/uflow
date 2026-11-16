@@ -89,6 +89,37 @@ class TrajectoryValidationDataset(Dataset):
         self.dataset.close()
 
 
+def pinned_trajectory_indices(dataset, eligible, expected):
+    from juice.dataloader.common.trajectory_cache_io import read_index_connection
+    from juice.dataloader.trajectory.common.schema import EpisodeRef, episode_public_id
+
+    episodes = dataset.episodes
+    parts = getattr(episodes, "datasets", [episodes])
+    if not all(hasattr(part, "ids") and hasattr(part, "config") for part in parts):
+        return {index for index in eligible
+                if (dataset.episodes[index].ref.source,
+                    episode_public_id(dataset.episodes[index].ref,
+                                      dataset.sources[dataset.episodes[index].ref.source])) in expected}
+    selected, offset = set(), 0
+    for part in parts:
+        name = part.config["name"]
+        wanted = {identity for source, identity in expected if source == name}
+        if wanted:
+            positions = {int(identity): offset + index for index, identity in enumerate(part.ids)
+                         if offset + index in eligible}
+            with read_index_connection(part.config["catalog"]) as connection:
+                for identity, pack, uuid in connection.execute(
+                        "SELECT id,pack,uuid FROM episodes WHERE split=? AND status='ready'", (part.split,)):
+                    position = positions.get(identity)
+                    if position is None:
+                        continue
+                    reference = EpisodeRef(name, part.split, pack, "", uuid, "", 0)
+                    if episode_public_id(reference, dataset.sources[name]) in wanted:
+                        selected.add(position)
+        offset += len(part)
+    return selected
+
+
 def split_trajectory_holdout(dataset, cfg):
     count = cfg.validation_trajectory_episodes
     eligible = sorted({block[0] for block in dataset.blocks})
@@ -101,19 +132,22 @@ def split_trajectory_holdout(dataset, cfg):
     if pinned:
         expected = {(item["source"], item["episode_id"]) for _, stats in pinned
                     for item in stats["validation_episodes"]}
-        if len(expected) != count or any(validation_seed(cfg) != stats["validation_seed"] for _, stats in pinned):
+        if (len(expected) != count
+                or any(validation_seed(cfg) != stats["validation_seed"]
+                       or {(item["source"], item["episode_id"]) for item in stats["validation_episodes"]} != expected
+                       for _, stats in pinned)):
             raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
-        if any(source.get("episode_manifest") for source, _ in pinned):
-            from juice.dataloader.trajectory.common.schema import episode_public_id
+        from juice.dataloader.trajectory.common.schema import episode_public_id
 
-            selected = set()
-            for index in eligible:
+        selected = {item["episode_number"] for _, stats in pinned for item in stats["validation_episodes"]}
+        observed = set()
+        if len(selected) == count and selected.issubset(eligible):
+            for index in selected:
                 reference = (dataset.episodes.descriptor(index)[0] if hasattr(dataset.episodes, "descriptor")
                              else dataset.episodes[index].ref)
-                if (reference.source, episode_public_id(reference, dataset.sources[reference.source])) in expected:
-                    selected.add(index)
-        else:
-            selected = {item["episode_number"] for _, stats in pinned for item in stats["validation_episodes"]}
+                observed.add((reference.source, episode_public_id(reference, dataset.sources[reference.source])))
+        if observed != expected:
+            selected = pinned_trajectory_indices(dataset, set(eligible), expected)
         if len(selected) != count or not selected.issubset(eligible):
             raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
     held = copy(dataset)
@@ -145,11 +179,8 @@ def split_trajectory_holdout(dataset, cfg):
         dataset.close()
     for source in dataset.sources.values():
         stats = (source.get("representations") or {}).get("xyz_stats")
-        observed = identities
-        expected = stats["validation_episodes"] if stats is not None else None
-        if stats is not None and source.get("episode_manifest"):
-            observed = {(item["source"], item["episode_id"]) for item in identities}
-            expected = {(item["source"], item["episode_id"]) for item in expected}
+        observed = {(item["source"], item["episode_id"]) for item in identities}
+        expected = {(item["source"], item["episode_id"]) for item in stats["validation_episodes"]} if stats else None
         if stats is not None and (validation_seed(cfg) != stats["validation_seed"] or observed != expected):
             raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
     for (episode, rule), groups in sorted(candidates.items()):

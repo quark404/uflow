@@ -122,7 +122,7 @@ class TrajectoryTaskDataset(Dataset):
             return
         if preparation is not None and (preparation.world > 1 or preparation.io_threads > 1):
             self._prepare_distributed(preparation, episode_validator, text_filter)
-            if not self.ends:
+            if not self.ends and not _allow_empty:
                 raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
             return
         has_language_tasks = any(rule.name in LANGUAGE_TASKS for rule in rules)

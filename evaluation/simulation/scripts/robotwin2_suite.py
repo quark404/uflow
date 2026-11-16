@@ -21,6 +21,22 @@ STEP = re.compile(r"^step: (\d+) / \d+$")
 HERE = Path(__file__).resolve().parent
 HWM_CLIENT = Path("examples/simBenchmarks/Robotwin/eval_horizon/common")
 
+# The 50-task RoboTwin 2.0 benchmark shared by the HWM seed cache and runtime.
+ROBOTWIN_TASKS = (
+    "adjust_bottle", "beat_block_hammer", "blocks_ranking_rgb", "blocks_ranking_size",
+    "click_alarmclock", "click_bell", "dump_bin_bigbin", "grab_roller", "handover_block",
+    "handover_mic", "hanging_mug", "lift_pot", "move_can_pot", "move_pillbottle_pad",
+    "move_playingcard_away", "move_stapler_pad", "open_laptop", "open_microwave",
+    "pick_diverse_bottles", "pick_dual_bottles", "place_a2b_left", "place_a2b_right",
+    "place_bread_basket", "place_bread_skillet", "place_burger_fries", "place_can_basket",
+    "place_cans_plasticbox", "place_container_plate", "place_dual_shoes", "place_empty_cup",
+    "place_fan", "place_mouse_pad", "place_object_basket", "place_object_scale",
+    "place_object_stand", "place_phone_stand", "place_shoe", "press_stapler",
+    "put_bottles_dustbin", "put_object_cabinet", "rotate_qrcode", "scan_object",
+    "shake_bottle", "shake_bottle_horizontally", "stack_blocks_three", "stack_blocks_two",
+    "stack_bowls_three", "stack_bowls_two", "stamp_seal", "turn_switch",
+)
+
 
 def build_plan(cache, tasks, modes, episodes, offset):
     available = {mode: {key.split("/", 1)[1] for key in cache["tasks"] if key.startswith(f"{mode}/")}
@@ -43,6 +59,48 @@ def build_plan(cache, tasks, modes, episodes, offset):
                 raise ValueError(f"{mode}/{task}: insufficient or invalid fixed evaluation seeds")
             plan.append({"mode": mode, "task": task, "seeds": seeds})
     return plan
+
+
+def validate_task_selection(plan, tasks, modes):
+    canonical = set(ROBOTWIN_TASKS)
+    if tasks != ["all"]:
+        unknown = set(tasks) - canonical
+        if unknown:
+            raise ValueError(f"unknown RoboTwin 2.0 benchmark tasks: {sorted(unknown)}")
+        return
+    for mode in modes:
+        selected = {job["task"] for job in plan if job["mode"] == mode}
+        missing, extra = canonical - selected, selected - canonical
+        if missing or extra:
+            raise ValueError(f"{mode}: fixed 50-task suite mismatch; missing={sorted(missing)}, extra={sorted(extra)}")
+
+
+def instruction_split(mode, requested):
+    return ("seen" if mode == "demo_clean" else "unseen") if requested == "auto" else requested
+
+
+def describe_protocol(plan, train_domain, offset, *, instruction_type="auto", fixed_instruction=False):
+    modes = {}
+    for mode in sorted({job["mode"] for job in plan}):
+        jobs = [job for job in plan if job["mode"] == mode]
+        eval_domain = "clean" if mode == "demo_clean" else "randomized"
+        label = None
+        if train_domain in ("clean", "randomized"):
+            train_label = "clean" if train_domain == "clean" else "random"
+            eval_label = "clean" if eval_domain == "clean" else "random"
+            label = f"{train_label}2{eval_label}"
+        modes[mode] = {
+            "evaluation_domain": eval_domain,
+            "train_to_eval": label,
+            "instruction_type": instruction_split(mode, instruction_type),
+            "task_count": len(jobs),
+            "planned_episodes": sum(len(job["seeds"]) for job in jobs),
+            "full_50x100_coverage": (offset == 0 and {job["task"] for job in jobs} == set(ROBOTWIN_TASKS)
+                                      and len(jobs) == 50 and all(len(job["seeds"]) == 100 for job in jobs)),
+        }
+    return {"training_domain": train_domain,
+            "training_domain_source": "not_provided" if train_domain == "unknown" else "user_declared",
+            "fixed_instruction": fixed_instruction, "modes": modes}
 
 
 def parse_episodes(text, job, offset, *, allow_partial=False):
@@ -115,15 +173,19 @@ def run_benchmark(args, plan, seed_cache, driver):
         raise FileNotFoundError("use the HWM starvla-robotwin:20260806 runtime with installed assets")
     result_root = writable_output_path(args.result_root)
     result_root.mkdir(parents=True, exist_ok=False)
-    manifest = {**vars(args), "status": "running", "plan": plan,
+    instruction_type = getattr(args, "instruction_type", "auto")
+    protocol = describe_protocol(plan, getattr(args, "train_domain", "unknown"), args.seed_offset,
+                                 instruction_type=instruction_type, fixed_instruction=args.instruction is not None)
+    manifest = {**vars(args), "status": "running", "plan": plan, "protocol": protocol,
+                "suite_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "seed_cache_sha256": hashlib.sha256(seed_cache.read_bytes()).hexdigest(),
                 "driver_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
                 "asset_adapter_sha256": hashlib.sha256((HERE / "robotwin2_cached_driver.py").read_bytes()).hexdigest(),
                 "policy_adapter_sha256": hashlib.sha256(
                     (HERE.parent / "benchmark/robotwin2.py").read_bytes()).hexdigest(),
-                "eef_controller_sha256": hashlib.sha256((HERE.parent / "robotwin_eef7.py").read_bytes()).hexdigest(),
+                "eef_controller_sha256": hashlib.sha256((HERE.parent / "benchmark/robotwin_eef7.py").read_bytes()).hexdigest(),
                 "collision_guard_sha256": hashlib.sha256(
-                    (HERE.parent / "robotwin_collision.py").read_bytes()).hexdigest(),
+                    (HERE.parent / "benchmark/robotwin_collision.py").read_bytes()).hexdigest(),
                 "runtime_driver_sha256": hashlib.sha256(runtime_driver.read_bytes()).hexdigest(),
                 "task_config_sha256": {
                     mode: hashlib.sha256((runtime / f"task_config/{mode}.yml").read_bytes()).hexdigest()
@@ -155,6 +217,7 @@ def run_benchmark(args, plan, seed_cache, driver):
                        "--task_name", job["task"], "--task_config", job["mode"],
                        "--ckpt_setting", "juice", "--seed", str(args.seed),
                        "--policy_name", "uflow", "--host", args.host, "--port", str(args.port),
+                       "--instruction_type", instruction_split(job["mode"], instruction_type),
                        "--execute_horizon", str(args.execute_horizon)]
             if args.max_joint_step is not None:
                 command += ["--max_joint_step", str(args.max_joint_step)]
@@ -198,9 +261,14 @@ def run_benchmark(args, plan, seed_cache, driver):
                 for row in episode_rows:
                     output.write(json.dumps(row) + "\n")
             rows.extend(episode_rows)
-            write_json(job_root / "summary.json", {"elapsed_seconds": time.monotonic() - job_start,
-                                                  **summarize(episode_rows, [job])})
+            write_json(job_root / "summary.json", {
+                "elapsed_seconds": time.monotonic() - job_start,
+                "protocol": describe_protocol([job], getattr(args, "train_domain", "unknown"), args.seed_offset,
+                                              instruction_type=instruction_type,
+                                              fixed_instruction=args.instruction is not None),
+                **summarize(episode_rows, [job])})
         report = summarize(rows, plan)
+        report["protocol"] = protocol
         report["elapsed_seconds"] = time.monotonic() - started
         write_json(result_root / "metrics.json", report)
         write_json(result_root / "status.json", {"status": "complete", "episodes": len(rows)})
@@ -213,14 +281,18 @@ def run_benchmark(args, plan, seed_cache, driver):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hwm-root", required=True, help="read-only HWM checkout; no installation into JUICE")
+    parser.add_argument("--hwm-root", help="read-only HWM checkout; no installation into JUICE")
     parser.add_argument("--runtime", default="/opt/RoboTwin")
-    parser.add_argument("--result-root", required=True)
+    parser.add_argument("--result-root")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5694)
     parser.add_argument("--tasks", nargs="+", default=["all"])
     parser.add_argument("--modes", nargs="+", choices=("demo_clean", "demo_randomized"),
                         default=["demo_clean", "demo_randomized"])
+    parser.add_argument("--train-domain", choices=("clean", "randomized", "mixed", "unknown"), default="unknown",
+                        help="declare checkpoint training domain; does not change model or evaluation scene")
+    parser.add_argument("--instruction-type", choices=("auto", "seen", "unseen"), default="auto",
+                        help="auto: clean=seen and randomized=unseen; override both when comparing other splits")
     parser.add_argument("--episodes", type=int, default=100, help="episodes per task per mode")
     parser.add_argument("--seed-offset", type=int, default=0, help="fixed HWM seed-cache slice")
     parser.add_argument("--seed", type=int, default=0)
@@ -244,8 +316,15 @@ def main():
     parser.add_argument("--task-timeout", type=int, default=14400, help="seconds per task/mode subprocess")
     parser.add_argument("--save-video", action="store_true")
     parser.add_argument("--skip-render-check", action="store_true", help="only after separately proving rendering")
+    parser.add_argument("--list-tasks", action="store_true", help="list the fixed 50-task suite without a runtime")
     parser.add_argument("--dry-run", action="store_true", help="no service connection, GPU or output writes")
     args = parser.parse_args()
+    if args.list_tasks:
+        print(json.dumps({"benchmark": "robotwin2", "task_count": len(ROBOTWIN_TASKS),
+                          "tasks": ROBOTWIN_TASKS}, indent=2))
+        return
+    if not args.hwm_root or not args.result_root:
+        parser.error("--hwm-root and --result-root are required unless --list-tasks is used")
     if (len(set(args.modes)) != len(args.modes) or args.execute_horizon <= 0
             or (args.max_joint_step is not None and not 0 < args.max_joint_step <= 0.5)
             or (args.instruction is not None and not args.instruction.strip())
@@ -257,10 +336,15 @@ def main():
     common = Path(args.hwm_root).resolve() / HWM_CLIENT
     seed_cache = common / "valid_seed_cache.json"
     plan = build_plan(json.loads(seed_cache.read_text()), args.tasks, args.modes, args.episodes, args.seed_offset)
+    validate_task_selection(plan, args.tasks, args.modes)
     if args.dry_run:
         print(json.dumps({"simulation_started": False, "result_root": args.result_root,
                           "server": f"{args.host}:{args.port}", "tasks_per_mode": len(plan) // len(args.modes),
-                          "planned_episodes": len(plan) * args.episodes, "plan": plan}, indent=2))
+                          "planned_episodes": len(plan) * args.episodes,
+                          "protocol": describe_protocol(plan, args.train_domain, args.seed_offset,
+                                                        instruction_type=args.instruction_type,
+                                                        fixed_instruction=args.instruction is not None),
+                          "plan": plan}, indent=2))
         return
     run_benchmark(args, plan, seed_cache, common / "eval_policy_cached.py")
 

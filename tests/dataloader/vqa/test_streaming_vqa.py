@@ -1,4 +1,4 @@
-"""Small synthetic checks for the experimental mixed image-text stream."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-16."""
 
 from collections import Counter
 from dataclasses import replace
@@ -7,6 +7,7 @@ import itertools
 import json
 from pathlib import Path
 import random
+import sqlite3
 from unittest import mock
 
 import torch
@@ -145,7 +146,7 @@ class StreamingImageTextTest(MixedDataTestCase):
     def test_frozen_index_excludes_duplicate_pairs_and_cross_source_validation_images(self):
         import io
         from PIL import Image
-        from scripts.data.vqa.deduplicate import build_index, native_records
+        from scripts.data.vqa.deduplicate import build_index, cached_native_records, native_records
         from juice.dataloader.vqa.deduplication import DedupIndex
 
         duplicate_root = self.root / "duplicate"
@@ -165,8 +166,18 @@ class StreamingImageTextTest(MixedDataTestCase):
         path = self.root / "dedup_catalog.json"
         path.write_text(json.dumps({"version": 1, "datasets": catalog}))
         index_path = self.root / "dedup.sqlite"
-        report = build_index(index_path, native_records(catalog), catalog)
+        report = build_index(index_path, cached_native_records(catalog, self.root / "dataset-cache"), catalog)
         self.assertEqual(report["duplicate_pairs"], 36)
+        parallel_path = self.root / "dedup-parallel.sqlite"
+        parallel_report = build_index(
+            parallel_path, native_records(catalog, workers=2, chunk_size=4), catalog)
+        for key in ("images_seen", "pairs_seen", "duplicate_pairs", "unique_pairs"):
+            self.assertEqual(report[key], parallel_report[key])
+        with sqlite3.connect(index_path) as serial, sqlite3.connect(parallel_path) as parallel:
+            for table in ("excluded", "discarded_images", "members", "shared_images"):
+                self.assertEqual(
+                    serial.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3").fetchall(),
+                    parallel.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3").fetchall())
         cfg = replace(self.cfg, dataset_info_path=str(path), train_datasets=list(catalog),
                       train_dataset_samples=[0, 0, 0], vqa_source_weights=[1., 2., 3.],
                       image_text_dedup_index=str(index_path), validation_every=10,
@@ -185,6 +196,26 @@ class StreamingImageTextTest(MixedDataTestCase):
                                     for record in sampled))
                 if name == "copy":
                     self.assertTrue(all(record.metadata["question_index"] == 1 for record in sampled))
+
+    def test_parallel_index_matches_vqa_and_caption_serial_index(self):
+        from scripts.data.vqa.deduplicate import build_index, native_records
+
+        catalog = {
+            "qa": self.vqa_fixture.spec,
+            "caption": {**self.caption.spec, "adapter": "lmdb_caption"},
+        }
+        serial_path = self.root / "serial.sqlite"
+        parallel_path = self.root / "parallel.sqlite"
+        serial_report = build_index(serial_path, native_records(catalog), catalog)
+        parallel_report = build_index(
+            parallel_path, native_records(catalog, workers=2, chunk_size=4), catalog)
+        for key in ("images_seen", "pairs_seen", "duplicate_pairs", "unique_pairs"):
+            self.assertEqual(serial_report[key], parallel_report[key])
+        with sqlite3.connect(serial_path) as serial, sqlite3.connect(parallel_path) as parallel:
+            for table in ("excluded", "discarded_images", "members", "shared_images"):
+                self.assertEqual(
+                    serial.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3").fetchall(),
+                    parallel.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3").fetchall())
 
     def test_streaming_validation_and_checkpoint_training(self):
         paths = list(self.source["paths"])

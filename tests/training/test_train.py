@@ -61,6 +61,21 @@ class TrainTest(unittest.TestCase):
         self.assertAlmostEqual(lr_at(cfg, 249), 1e-4)
         self.assertEqual(lr_at(cfg, 5000), 1e-4)
 
+    def test_warmup_then_cosine(self):
+        cfg = TrainConfig(run_name="t", learning_rate=1e-4, min_learning_rate=1e-6,
+                          lr_schedule="cosine", warmup_steps=1000, num_steps=15000)
+        self.assertAlmostEqual(lr_at(cfg, 999), 1e-4)
+        self.assertAlmostEqual(lr_at(cfg, 7999), (1e-4 + 1e-6) / 2)
+        self.assertAlmostEqual(lr_at(cfg, 14999), 1e-6)
+        self.assertAlmostEqual(lr_at(cfg, 16000), 1e-6)
+
+    def test_invalid_cosine_schedule(self):
+        for overrides in ({"warmup_steps": 10, "num_steps": 10},
+                          {"min_learning_rate": 2e-4, "learning_rate": 1e-4},
+                          {"min_learning_rate": -1e-6}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                TrainConfig(run_name="t", lr_schedule="cosine", **overrides)
+
     def test_ema(self):
         a, b = torch.nn.Linear(3, 3), torch.nn.Linear(3, 3)
         with torch.no_grad():

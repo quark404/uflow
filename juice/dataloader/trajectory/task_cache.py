@@ -1,4 +1,4 @@
-"""Opt-in persisted trajectory task indexes for catalog-backed ABC data."""
+"""Opt-in persisted trajectory task indexes for catalog-backed sources."""
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +27,15 @@ VERSION = 1
 
 def _json(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def _without_holdout(value):
+    if isinstance(value, dict):
+        return {key: _without_holdout(item) for key, item in value.items()
+                if key not in ("validation_episodes", "validation_seed", "xyz_statistics_sha256")}
+    if isinstance(value, list):
+        return [_without_holdout(item) for item in value]
+    return value
 
 
 def _file_hash(path):
@@ -74,8 +83,8 @@ def task_code_identity():
 
 def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation):
     def local_identity():
-        if not isinstance(episodes, CatalogEpisodes) or episodes.config["adapter"] != "abc130k_lmdb":
-            raise ValueError("trajectory task cache currently supports a single catalog-backed ABC source")
+        if not isinstance(episodes, CatalogEpisodes):
+            raise ValueError("trajectory task cache requires a catalog-backed source")
         token_identity = None
         if tokenizer is not None:
             backend = getattr(tokenizer, "backend_tokenizer", None)
@@ -90,7 +99,7 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
                 "add_eos_token": getattr(tokenizer, "add_eos_token", None),
                 "legacy": getattr(tokenizer, "legacy", None),
             }
-        return {
+        identity = {
             "version": VERSION,
             "episode_config": episodes.config_signature,
             "ids": hashlib.sha256(episodes.ids.tobytes()).hexdigest(),
@@ -107,6 +116,25 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
             "python": list(sys.version_info[:3]),
             "code": task_code_identity(),
         }
+        if episodes.config["adapter"] != "abc130k_lmdb":
+            identity["episode_config"] = _json(_without_holdout(json.loads(episodes.config_signature)))
+            identity["sources"] = _without_holdout(sources)
+            root = Path(__file__).resolve().parent
+            files = ("common/conversion.py", "common/representation.py",
+                     "collection_task_cache.py", "loader.py", "task_cache.py", "tasks.py")
+            identity["hwm_code"] = {name: _file_hash(root / name) for name in files}
+            identity["state_dim"] = cfg.state_dim
+            if episodes.config["adapter"] == "hwm_representation_lmdb":
+                from juice.dataloader.trajectory.common.conversion import source_contract
+
+                contract = source_contract(episodes.config["name"])
+                urdf = contract["kinematics"]
+                if _file_hash(urdf["urdf_path"]) != urdf["urdf_sha256"]:
+                    raise ValueError("HWM source URDF SHA256 mismatch")
+                identity["kinematics"] = contract
+                identity["kinematics_versions"] = {
+                    name: importlib.metadata.version(name) for name in ("scipy", "pytorch-kinematics")}
+        return identity
 
     identity = preparation.checked(local_identity)
     preparation.agree(identity)
@@ -262,7 +290,7 @@ def write_index(path, key, dataset):
             os.unlink(temporary)
 
 
-def read_index(path, key, episodes, rules):
+def read_index(path, key, episodes, rules, *, allow_empty=False):
     with read_index_connection(path) as connection:
         if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("trajectory task cache failed integrity check")
@@ -306,7 +334,7 @@ def read_index(path, key, episodes, rules):
             blocks.append((episode, rule, anchors))
             ends.append((ends[-1] if ends else 0) + len(anchors))
             counts[rules[rule].name] += len(anchors)
-        if not ends or counts != Counter(counters["counts"]) or digest.hexdigest() != metadata.get("sha256"):
+        if (not ends and not allow_empty) or counts != Counter(counters["counts"]) or digest.hexdigest() != metadata.get("sha256"):
             raise ValueError("trajectory task cache counts mismatch")
     return {"blocks": blocks, "ends": ends, "episode_lengths": lengths,
             "language_identities": language, "episode_contexts": contexts,

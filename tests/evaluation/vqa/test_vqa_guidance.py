@@ -1,11 +1,11 @@
-"""Guidance diagnostics must preserve the baseline and isolate conditions."""
+"""Guidance diagnostics preserve the baseline. Last modified: 2026-11-16."""
 
 from types import SimpleNamespace
 import unittest
 
 import torch
 
-from evaluation.vqa.guidance_ablation import GuidedModel
+from evaluation.vqa.analysis.guidance_ablation import GuidedModel
 
 
 class ConditionalModel(torch.nn.Module):

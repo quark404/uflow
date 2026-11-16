@@ -1,0 +1,126 @@
+"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-16."""
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from evaluation.simulation.scripts.robotwin2_suite import (
+    ROBOTWIN_TASKS,
+    build_plan,
+    describe_protocol,
+    run_benchmark,
+    validate_task_selection,
+)
+
+
+class RoboTwinProtocolTest(unittest.TestCase):
+    def test_list_tasks_needs_no_runtime_or_seed_cache(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "evaluation.simulation.scripts.robotwin2_suite", "--list-tasks"],
+            check=True, capture_output=True, text=True,
+        )
+        listing = json.loads(result.stdout)
+        self.assertEqual(listing["task_count"], 50)
+        self.assertEqual(listing["tasks"], list(ROBOTWIN_TASKS))
+        self.assertIn("adjust_bottle", listing["tasks"])
+        self.assertIn("turn_switch", listing["tasks"])
+
+    def test_all_requires_exact_canonical_tasks_in_each_mode(self):
+        cache = {"tasks": {
+            f"{mode}/{task}": [i for i in range(100)]
+            for mode in ("demo_clean", "demo_randomized") for task in ROBOTWIN_TASKS
+        }}
+        plan = build_plan(cache, ["all"], ["demo_clean", "demo_randomized"], 100, 0)
+        validate_task_selection(plan, ["all"], ["demo_clean", "demo_randomized"])
+        self.assertEqual(len(plan), 100)
+        self.assertEqual(sum(len(job["seeds"]) for job in plan), 10000)
+        for mode in ("demo_clean", "demo_randomized"):
+            del cache["tasks"][f"{mode}/turn_switch"]
+        missing = build_plan(cache, ["all"], ["demo_clean", "demo_randomized"], 100, 0)
+        with self.assertRaisesRegex(ValueError, "turn_switch"):
+            validate_task_selection(missing, ["all"], ["demo_clean", "demo_randomized"])
+
+    def test_explicit_subset_and_unknown_task(self):
+        plan = [{"mode": "demo_clean", "task": "adjust_bottle", "seeds": [1]}]
+        validate_task_selection(plan, ["adjust_bottle"], ["demo_clean"])
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            validate_task_selection([{"mode": "demo_clean", "task": "fake", "seeds": [1]}],
+                                    ["fake"], ["demo_clean"])
+
+    def test_training_domain_is_not_inferred_from_evaluation(self):
+        plan = [{"mode": mode, "task": task, "seeds": list(range(100))}
+                for mode in ("demo_clean", "demo_randomized") for task in ROBOTWIN_TASKS]
+        clean = describe_protocol(plan, "clean", 0)
+        self.assertEqual(clean["modes"]["demo_clean"]["train_to_eval"], "clean2clean")
+        self.assertEqual(clean["modes"]["demo_randomized"]["train_to_eval"], "clean2random")
+        self.assertTrue(clean["modes"]["demo_clean"]["full_50x100_coverage"])
+        self.assertEqual(describe_protocol(plan, "randomized", 0)["modes"]["demo_randomized"]["train_to_eval"],
+                         "random2random")
+        self.assertIsNone(describe_protocol(plan, "mixed", 0)["modes"]["demo_clean"]["train_to_eval"])
+        self.assertIsNone(describe_protocol(plan, "unknown", 0)["modes"]["demo_randomized"]["train_to_eval"])
+        self.assertFalse(describe_protocol(plan[:1], "clean", 0)["modes"]["demo_clean"]["full_50x100_coverage"])
+        self.assertFalse(describe_protocol(plan, "clean", 1)["modes"]["demo_clean"]["full_50x100_coverage"])
+
+    def test_instruction_split_follows_scene_by_default_and_can_be_overridden(self):
+        plan = [{"mode": mode, "task": "adjust_bottle", "seeds": [1]}
+                for mode in ("demo_clean", "demo_randomized")]
+        defaults = describe_protocol(plan, "unknown", 0)
+        self.assertEqual(defaults["modes"]["demo_clean"]["instruction_type"], "seen")
+        self.assertEqual(defaults["modes"]["demo_randomized"]["instruction_type"], "unseen")
+        explicit = describe_protocol(plan, "unknown", 0, instruction_type="unseen",
+                                     fixed_instruction=True)
+        self.assertEqual(explicit["modes"]["demo_clean"]["instruction_type"], "unseen")
+        self.assertTrue(explicit["fixed_instruction"])
+
+    def test_driver_receives_scene_instruction_split(self):
+        plan = [{"mode": mode, "task": "adjust_bottle", "seeds": [100001]}
+                for mode in ("demo_clean", "demo_randomized")]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "runtime"
+            for name in ("script/eval_policy.py", "assets/objects/objaverse/list.json",
+                         "task_config/demo_clean.yml", "task_config/demo_randomized.yml"):
+                path = runtime / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+            seed_cache, driver = root / "seeds.json", root / "driver.py"
+            seed_cache.write_text("{}")
+            driver.write_text("")
+            args = argparse.Namespace(
+                runtime=str(runtime), result_root=str(root / "result"), modes=["demo_clean", "demo_randomized"],
+                host="localhost", port=5694, execute_horizon=16, episodes=1, seed=0, seed_offset=0,
+                max_joint_step=None, trace_actions=False, trace_physics=None, physics_summary=False,
+                experimental_self_collision_guard=False, experimental_short_path_fallback=False,
+                experimental_chunk_blend_steps=0, experimental_state_source="actual",
+                instruction=None, instruction_seed=None, instruction_type="auto", train_domain="clean",
+                skip_render_check=True, save_video=False, task_timeout=20,
+            )
+            commands = []
+
+            def finish(command, **kwargs):
+                commands.append(command)
+                kwargs["stdout"].write(
+                    "[EPISODE_START] episode=1/1 seed=100001 source=cached cache_index=0 attempt=1/1\n"
+                    "step: 1 / 100\n"
+                    "[EPISODE_DONE] episode=1/1 seed=100001 source=cached cache_index=0 attempt=1/1 success=1\n")
+
+            client = SimpleNamespace(client=SimpleNamespace(metadata={}), close=mock.Mock())
+            fake = SimpleNamespace(ModelClient=mock.Mock(return_value=client))
+            with mock.patch.dict(sys.modules, {"evaluation.simulation.benchmark.robotwin2": fake}), \
+                    mock.patch("evaluation.simulation.scripts.robotwin2_suite.subprocess.run", side_effect=finish), \
+                    mock.patch("builtins.print"):
+                run_benchmark(args, plan, seed_cache, driver)
+            self.assertEqual([cmd[cmd.index("--instruction_type") + 1] for cmd in commands], ["seen", "unseen"])
+            metrics = json.loads((root / "result/metrics.json").read_text())
+            self.assertEqual(metrics["protocol"]["modes"]["demo_clean"]["train_to_eval"], "clean2clean")
+            self.assertEqual(metrics["protocol"]["modes"]["demo_randomized"]["train_to_eval"], "clean2random")
+
+
+if __name__ == "__main__":
+    unittest.main()

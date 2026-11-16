@@ -1,4 +1,4 @@
-"""Exercise every active benchmark reader through image loading and scoring on CPU."""
+"""Exercise benchmark readers on CPU. Last modified: 2026-11-16."""
 
 import hashlib
 import io
@@ -10,11 +10,11 @@ from unittest import mock
 
 from PIL import Image
 
-from evaluation.vqa.benchmarks import BENCHMARKS
-from evaluation.vqa.build_probes import build_probe
+from evaluation.vqa.benchmark.registry import BENCHMARKS
+from evaluation.vqa.benchmark.probes import build_probe
 from evaluation.vqa.run import predict_probe
-from evaluation.vqa.score import score_files
-from evaluation.vqa.suite import summarize
+from evaluation.vqa.benchmark.score import score_files
+from evaluation.vqa.run.suite import summarize
 from juice.eval.vqa_scoring import MME_COGNITION, MME_PERCEPTION
 
 

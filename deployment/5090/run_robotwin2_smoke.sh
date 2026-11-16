@@ -40,11 +40,15 @@ episode_args=()
 if [[ "${ROBOT_EPISODES:-4}" != full ]]; then
   episode_args=(--episodes-per-source "${ROBOT_EPISODES:-4}")
 fi
+cache_args=()
+if [[ -n "${ROBOT_TASK_CACHE_DIR:-}" ]]; then
+  cache_args=(--task-cache-dir "$ROBOT_TASK_CACHE_DIR")
+fi
 timeout --signal=TERM --kill-after=60s "${ROBOT_TIMEOUT_SECONDS:-3600}s" python -m deployment.5090.train_robotwin2 \
   --dataset "${ROBOT_DATASET:-robotwin2}" --action "${ROBOT_ACTION:?}" "${state_args[@]}" \
   --stage "${ROBOT_STAGE:-posttrain}" --gpus 2 --run-name "$JUICE_RUN_NAME" \
-  "${episode_args[@]}" \
+  "${episode_args[@]}" "${cache_args[@]}" \
   --set num_steps=10 micro_batch_size=8 grad_accum_steps=8 \
-  data_preparation_ranks=2 data_preparation_threads=2 num_workers=2 prefetch=2 \
+  data_preparation_ranks=32 data_preparation_threads=16 num_workers=2 prefetch=2 \
   validation_every=5 validation_vqa_samples=20 validation_trajectory_episodes=5 \
   ckpt_every=10 save_keep=1 'ckpt_milestones=[10]' "$@"

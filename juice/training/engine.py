@@ -5,7 +5,7 @@ One optimizer step = grad_accum_steps micro-batches on every GPU:
     2. loss under bfloat16 autocast: original V/L uses micro-batch means;
        mixed trajectory targets use all-rank domain/window denominators
     3. backward (DDP synchronizes the gradients only on the last micro-batch)
-then: learning rate (linear warmup from 1e-6, then constant), gradient clipping at
+then: learning rate (linear warmup from 1e-6, then constant or cosine decay), gradient clipping at
 max_grad_norm, fused AdamW (beta1 0.9), and two EMA copies of the weights.
 
 TF32 is on for matmuls and convolutions. DDP and compilation follow the training configuration.
@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -45,6 +46,9 @@ WARMUP_START_LR = 1e-6
 def lr_at(cfg: TrainConfig, step: int) -> float:
     if step < cfg.warmup_steps:
         return WARMUP_START_LR + (step + 1) / max(cfg.warmup_steps, 1) * (cfg.learning_rate - WARMUP_START_LR)
+    if cfg.lr_schedule == "cosine":
+        progress = min((step + 1 - cfg.warmup_steps) / (cfg.num_steps - cfg.warmup_steps), 1.0)
+        return cfg.min_learning_rate + (cfg.learning_rate - cfg.min_learning_rate) * (1.0 + math.cos(math.pi * progress)) / 2.0
     return cfg.learning_rate
 
 

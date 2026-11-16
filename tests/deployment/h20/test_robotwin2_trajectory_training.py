@@ -1,3 +1,5 @@
+"""H20 trajectory and mixed recipe tests. Last modified: 2026-11-16."""
+
 import importlib
 import io
 import json
@@ -20,6 +22,34 @@ from tests.training.test_mixed_loss import LossPartitionFixture
 
 
 class RobotwinTrajectoryRecipeTests(unittest.TestCase):
+    def test_h20_mixed_recipe_keeps_all_image_text_sources(self):
+        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        with tempfile.TemporaryDirectory() as temporary:
+            argv = ["train_robotwin2", "--stage", "posttrain", "--action", "joint", "--state", "none",
+                    "--sources", "robotwin2_0", "--mixed-vqa", "--gpus", "1",
+                    "--run-name", "mixed", "--output-root", temporary, "--prepare-only",
+                    "--set", "micro_batch_size=8", "grad_accum_steps=2"]
+            with patch("sys.argv", argv), patch("sys.stdout", io.StringIO()):
+                launcher.main()
+            cfg = TrainConfig.from_yaml(Path(temporary) / "mixed/recipe/train.yaml")
+            full = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml")
+            self.assertFalse(cfg.trajectory_only_training)
+            self.assertEqual(cfg.train_datasets, full.train_datasets)
+            self.assertEqual(len(cfg.train_datasets), 21)
+            self.assertEqual(cfg.image_text_dedup_index, full.image_text_dedup_index)
+            self.assertEqual(cfg.mixed_domain_cycle, ["vqa", "trajectory"])
+            self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (8, 2, 16))
+            self.assertTrue(cfg.tensorboard)
+            self.assertGreater(cfg.validation_vqa_samples, 0)
+            self.assertGreater(cfg.validation_trajectory_episodes, 0)
+
+    def test_h20_mixed_pretrain_eef8_requires_statistics(self):
+        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        argv = ["train_robotwin2", "--stage", "pretrain", "--action", "eef8", "--state", "none",
+                "--mixed-vqa", "--run-name", "missing-stats", "--output-root", "/tmp", "--prepare-only"]
+        with patch("sys.argv", argv), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            launcher.main()
+
     def test_single_gpu_micro64_keeps_original_two_gpu_micro32_global_batch(self):
         launcher = importlib.import_module("deployment.H20.train_robotwin2")
         with tempfile.TemporaryDirectory() as temporary:
@@ -91,6 +121,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
             cfg = TrainConfig.from_yaml(Path(temporary) / "default/recipe/train.yaml")
             self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (64, 2, 256))
             self.assertEqual((cfg.num_workers, cfg.prefetch, cfg.num_steps, cfg.warmup_steps), (16, 16, 15000, 1000))
+            self.assertEqual((cfg.lr_schedule, cfg.learning_rate, cfg.min_learning_rate), ("cosine", 1e-4, 1e-6))
             self.assertTrue(cfg.compile_model)
 
     def test_h20_launcher_selects_source_and_policy(self):

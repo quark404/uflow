@@ -16,8 +16,8 @@ import uuid
 import yaml
 
 from evaluation.outputs import new_output, writable_output_path
-from evaluation.vqa.benchmarks import BENCHMARKS, select_benchmarks
-from evaluation.vqa.suite import commands, load_config, runtime_environment, summarize
+from evaluation.vqa.benchmark.registry import BENCHMARKS, select_benchmarks
+from evaluation.vqa.run.suite import commands, load_config, runtime_environment, summarize
 
 DEFAULT_PROFILE = Path(__file__).with_name("uflow.yaml")
 PROFILE_KEYS = {"version", "model", "name", "environment", "checkpoint", "benchmarks",

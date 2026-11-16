@@ -73,7 +73,7 @@
 
 复核结果：从每条抽样轨迹选一个 16 帧窗口，其训练窗口读取结果与整条轨迹转换结果一致；使用训练代码对 EEF7 归一化再反归一化，最大数值误差 `1.19e-7`。这只验证数值回环，**不证明训练和仿真的坐标系、TCP 定义或动作时间语义一致**。
 
-原始统计和样本清单：`evaluation/.result/robotwin/robotwin2_training_eef_audit_20261112_v3.json`。复用同版训练依赖与冻结源码，可用 `evaluation/simulation/scripts/analyze_robotwin_training.py` 指定训练的 `recipe/episodes.yaml`、`validation_split.json`、新输出路径，参数为 `--recipe ... --validation-split ... --output ... --per-mode 60 --seed 42`。
+原始统计和样本清单：`evaluation/.result/robotwin/robotwin2_training_eef_audit_20261112_v3.json`。当前仓库的对应脚本为 `evaluation/simulation/analysis/analyze_robotwin_training.py`，参数为 `--recipe ... --validation-split ... --output ... --per-mode 60 --seed 42`。复现历史结果须使用当时的冻结源码和依赖，其中脚本路径可能不同。
 
 ## 松爪前：训练数据与仿真
 
@@ -92,7 +92,7 @@
 
 剔除涉及新块边界第 128 步的相邻增量对后，模型输出仍有位置 **13/23**、旋转 **8/21** 次往返；实际 TCP 仍有位置 **9/24**、旋转 **11/27** 次。故块边界有跳变，但不是这一段往返变化的唯一位置。仿真实际右臂关节与命令的终点误差 P95 为 **0.0060 rad**：执行器在记录的终点基本跟随命令，不能排除两次终点之间的子步振荡。
 
-结果及轨迹清单保存在 `evaluation/.result/robotwin/robotwin2_release_comparison_20261112_v2.json`；复现脚本为 `evaluation/simulation/scripts/analyze_robotwin_release.py`。使用上文 policy 20k 冻结源码和相同依赖运行，参数为 `--recipe <policy/smoke/recipe/episodes.yaml> --selection <robotwin2_training_eef_audit_20261112_v3.json> --actions <actions.jsonl> --output <新路径>`；仅读取 bucket 数据。
+结果及轨迹清单保存在 `evaluation/.result/robotwin/robotwin2_release_comparison_20261112_v2.json`；当前对应脚本为 `evaluation/simulation/analysis/analyze_robotwin_release.py`。复现时使用上文 policy 20k 冻结源码及相同依赖，注意历史脚本路径可能不同；参数为 `--recipe <policy/smoke/recipe/episodes.yaml> --selection <robotwin2_training_eef_audit_20261112_v3.json> --actions <actions.jsonl> --output <新路径>`；仅读取 bucket 数据。
 
 ## 下一步：先核实语义
 

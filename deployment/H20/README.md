@@ -12,13 +12,19 @@
 | `install_runtime.py`＋`constraints-h20.txt` | 安装/检查固定依赖；成品镜像使用 `--check-only`，不在训练节点在线安装 |
 | `Dockerfile.h20` | 本地与网页共用的独立构建指令，不需要 `COPY` 或上传文件；依赖版本与约束文件由回归测试校验 |
 | `run_local_1b_2gpu.sh`＋`configs/local_1b_bucket.yaml` | 本机两张或四张 H20、约 1B 模型性能测试 |
-| `train_robotwin2.py`＋`run_robotwin2_local.sh` | RoboTwin 纯轨迹 pretrain/posttrain，支持 joint、eef7、eef8；说明见 [RoboTwin2 数据与训练](../../data/trajectory/robotwin.md#训练入口) |
+| `train_robotwin2.py`＋`run_robotwin2_local.sh` | RoboTwin 纯轨迹 pretrain/posttrain；`train_robotwin2.py --mixed-vqa` 额外选择完整图文配方，尚待数据及训练验收 |
 
 训练超参数放 `configs/`；提交 JSON 只管理资源、镜像、上传和启动；所有训练复用 `juice.training.engine.train`，不复制训练循环。开发机使用标准 `scripts.train.train`，不再维护旧 VQA 专用 shell 启动器。
 
 RoboTwin 使用通用 `train_robotwin2.py` / `run_robotwin2_local.sh`，通过参数选择表示、state、任务和训练预算，
 不再维护绑定某天模型路径的排队或对比脚本。依赖由 `UFLOW_RUNTIME_SITE`、`UFLOW_EEF_SITE` 指定，
 bucket 只读；具体归一化和配方见数据手册。
+
+`train_robotwin2.py --mixed-vqa` 使用 H20 模型及计算设置，并引用当前 21 个图文来源及去重配置；
+新去重索引尚未完成并发布，不能以此配方启动完整混训；
+pretrain EEF8 必须提供对应 19 来源的固定 XYZ 表。单卡 `micro64 / accum2` 的 batch 为 128，
+实际显存尚未验证。纯轨迹默认行为不变。数据缺口及验收进度见 [就绪清单](../../data/readiness.md)；
+准备未完成前不要把此入口当作全量训练通过。使用 `--prepare-only` 仅生成并校验配方，不会启动训练。
 
 本机测试入口使用 32 个 CPU 准备 rank、每 rank 16 个 I/O 线程，随后按 `UFLOW_GPU_DEVICES` 中的两张或四张 GPU 训练；默认物理 GPU 6、7。默认每卡每域 `workers16 / prefetch16`，容器共享内存上限 128 GiB，可分别通过 `UFLOW_WORKERS`、`UFLOW_PREFETCH`、`UFLOW_SHM_SIZE` 覆盖。容器打开文件软限制为 65535；输出默认位于按日期划分的 JFS 目录，可自行指定。Bucket 只读挂载，使用已有 ABC 任务索引。当前默认 `micro64 / accum4`，200 step、两卡 global batch 512、四卡 1024；启用轨迹视觉合批，不保存 checkpoint，也不触发验证：
 

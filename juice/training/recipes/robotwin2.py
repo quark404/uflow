@@ -17,6 +17,21 @@ PRETRAIN_SOURCES = stage_sources("pretrain")
 POSTTRAIN_SOURCES = stage_sources("posttrain")
 
 
+def load_xyz_statistics(path):
+    document = yaml.safe_load(Path(path).read_text())
+    if document["version"] != 3:
+        return document
+    sources = {}
+    for name, settings in document["sources"].items():
+        audit = yaml.safe_load(Path(settings["statistics"]).read_text())
+        stats = audit["sources"][name] if audit["version"] == 2 else audit
+        if (stats["source"] != name or stats["minimum"] != settings["minimum"]
+                or stats["maximum"] != settings["maximum"]):
+            raise ValueError("XYZ YAML bounds disagree with the fitted source statistics")
+        sources[name] = stats
+    return {"version": 2, "sources": sources}
+
+
 def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
                      stage="pretrain", sources=None, episodes_per_source=None, rotation_branch=None, xyz_stats=None):
     if action not in ("joint", "eef7", "eef8") or state not in (None, "joint", "eef7", "eef8"):
@@ -28,6 +43,8 @@ def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
     collection = yaml.safe_load(collection_path.read_text())
     names = ([name for name in groups[stage] if name in collection["sources"]]
              if sources is None else list(sources))
+    if sources is None and stage == "pretrain" and xyz_stats is not None:
+        names = [name for name in names if name != "horizon_grasp_anything"]
     if not names or len(set(names)) != len(names) or set(names) - set(groups[stage]):
         raise ValueError("sources must be a distinct nonempty subset of the selected stage")
     if "horizon_grasp_anything" in names and not {
@@ -52,12 +69,23 @@ def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
             raise ValueError("rotation_branch=window_continuous_v1 requires EEF7 actions")
         collection["representations"]["rotation_branch"] = rotation_branch
     if xyz_stats is not None:
-        if (action != "eef8" or state not in (None, "eef8")
-                or names != ["robotwin2_0"]):
-            raise ValueError("XYZ statistics require robotwin2_0 EEF8 action and optional EEF8 state")
-        if episodes_per_source is not None and episodes_per_source <= len(xyz_stats["validation_episodes"]):
-            raise ValueError("bounded XYZ selection must leave training episodes after the fitted holdout")
-        collection["representations"]["xyz_stats"] = xyz_stats
+        if action != "eef8" or state not in (None, "eef8"):
+            raise ValueError("XYZ statistics require EEF8 actions and optional EEF8 state")
+        if xyz_stats["version"] == 2:
+            statistics = xyz_stats["sources"]
+            if set(statistics) != set(names):
+                raise ValueError("XYZ statistics must cover exactly the selected sources")
+            if episodes_per_source is not None:
+                raise ValueError("Multisource XYZ statistics use full catalogs with the fitted fixed holdout")
+            for name in names:
+                collection["overrides"][name]["representations"] = {
+                    **collection["representations"], "xyz_stats": statistics[name]}
+        else:
+            if names != [xyz_stats["source"]]:
+                raise ValueError("Single-source XYZ statistics must match the selected source")
+            if episodes_per_source is not None and episodes_per_source <= len(xyz_stats["validation_episodes"]):
+                raise ValueError("bounded XYZ selection must leave training episodes after the fitted holdout")
+            collection["representations"]["xyz_stats"] = xyz_stats
     for name in names:
         if "normalization" in collection["overrides"][name]:
             continue

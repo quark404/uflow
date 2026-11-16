@@ -91,7 +91,7 @@ class ReferenceTest(unittest.TestCase):
                     "token_t_indep_prob", "lambda_txt", "qa_answer_window", "qa_window_tail_weight",
                     "qa_span_regimes", "qa_rows_force_i2t"):
             self.assertEqual(recipe[key], getattr(current, key), key)
-        self.assertEqual(recipe["micro_batch_size"], 4)
+        self.assertEqual(recipe["micro_batch_size"], 8)
         self.assertEqual(recipe["grad_accum_steps"], 8)
 
 

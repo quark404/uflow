@@ -27,6 +27,8 @@ class RTX5090ConfigTests(unittest.TestCase):
                 self.assertEqual(config.task_mixture, [.556, .222, .222])
                 self.assertTrue(config.qa_rows_force_i2t)
                 self.assertEqual(config.lambda_txt, .25)
+                self.assertEqual(config.micro_batch_size, 8)
+                self.assertEqual(config.trajectory_checkpoint_every, 2)
 
     def test_legacy_cluster_recipes_share_optimization_settings(self):
         directory = ROOT / "deployment/5090/configs"
@@ -68,7 +70,7 @@ class RTX5090ConfigTests(unittest.TestCase):
                 summary = training_summary(config, 1)
                 self.assertEqual(summary["parameter_count"], parameter_count)
                 self.assertEqual(summary["minimum_model_state_bytes_per_rank"], parameter_count * 24)
-                self.assertEqual((config.micro_batch_size, config.grad_accum_steps, config.batch_size), (1, 4, 4))
+                self.assertEqual((config.micro_batch_size, config.grad_accum_steps, config.batch_size), (8, 4, 32))
                 self.assertIsNone(config.init_from)
                 self.assertLess(summary["minimum_model_state_bytes_per_rank"] / 2**30, 23)
 

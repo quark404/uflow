@@ -1,6 +1,6 @@
 version: 1
 kind: collection
-inventory: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_pretrain/v1_20261107T104721Z_complete/inventory.json
+inventory: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin_beijing_partition/v2_20261115/inventory.json
 catalog_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/hwm_selected/v1_20261103_e96b0d2bddba
 sources:
   - challenge
@@ -33,8 +33,10 @@ overrides:
     index_length_policy: actual_records
   horizon_beijing:
     index_length_policy: actual_records
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin_beijing_partition/v2_20261115/horizon_beijing/catalog.sqlite
   horizon_beijing_piper_x:
     index_length_policy: actual_records
+    catalog: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin_beijing_partition/v2_20261115/horizon_beijing_piper_x/catalog.sqlite
   horizon_shanghai_fold_clothes:
     index_length_policy: actual_records
   robotwin2_0:

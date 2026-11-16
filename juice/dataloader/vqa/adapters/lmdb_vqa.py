@@ -319,7 +319,8 @@ def episode_records(name, spec, directory, reader, index, tokenizer, cfg, stats,
             sample_id = f"{uuid}:caption{question_index}"
             metadata = {"source": spec["source"], "split": spec["split"], "storage": "lmdb",
                         "sample_kind": "caption", "sample_id": sample_id, "uuid": uuid,
-                        "index": index, "image_resize": "stretch" if separate_qa else "short_side_center_crop"}
+                        "index": index, "question_index": question_index,
+                        "image_resize": "stretch" if separate_qa else "short_side_center_crop"}
             records.append(ImageCaption(name, sample_id, image, answer, metadata))
             stats["eligible_seen"] += 1
             continue

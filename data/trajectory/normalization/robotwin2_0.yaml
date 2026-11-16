@@ -1,0 +1,10 @@
+version: 3
+sources:
+  robotwin2_0:
+    minimum:
+      - [-0.2528747618198395, -0.25712835788726807, 0.6114878058433533]
+      - [-0.3306204080581665, -0.8517906665802002, 0.6123732328414917]
+    maximum:
+      - [0.9889042973518372, 0.7860004305839539, 1.6425015926361084]
+      - [0.9907578229904175, 0.359361469745636, 1.6424285173416138]
+    statistics: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/xyz_minmax/robotwin2_0/v1_20261115/statistics.json

@@ -21,7 +21,7 @@ class TensorBoard5090Tests(unittest.TestCase):
     def test_full_recipe_and_checkpoint_validation_schedule(self):
         cfg = self.recipe()
         CLUSTER.validate_recipe(cfg, tensorboard_4gpu=True)
-        self.assertEqual((cfg.batch_size, cfg.micro_batch_size, cfg.grad_accum_steps), (64, 2, 8))
+        self.assertEqual((cfg.batch_size, cfg.micro_batch_size, cfg.grad_accum_steps), (256, 8, 8))
         self.assertEqual((cfg.data_preparation_ranks, cfg.data_preparation_threads), (32, 16))
         for overrides in ({"num_steps": 100}, {"micro_batch_size": 1, "batch_size": 32},
                           {"data_preparation_ranks": 4}, {"mixed_merge_text": False},
@@ -133,7 +133,7 @@ class TensorBoard5090Tests(unittest.TestCase):
         return dict(tensorboard_4gpu=True, debug_4gpu=False, full_48gpu=False, queue=queue, cluster=cluster,
                     run_name="tb-test", training_ranks=4, num_workers=1, gpus_per_worker=4, num_steps=20000,
                     preparation_ranks=32, preparation_io_threads=16, log_every=100, checkpoint_every=5000,
-                    global_batch_size=64, micro_batch_size=2, grad_accum_steps=8, save_keep=4,
+                    global_batch_size=256, micro_batch_size=8, grad_accum_steps=8, save_keep=4,
                     learning_rate=4e-4, warmup_steps=5000,
                     ckpt_milestones=[5000, 10000, 15000, 20000], validation_every=5000,
                     validation_vqa_samples=1000, validation_trajectory_episodes=100, validation_seed=4242,
@@ -175,7 +175,7 @@ class TensorBoard5090Tests(unittest.TestCase):
             self.assertEqual(spec.env["GLOO_SOCKET_IFNAME"], "lo")
             manifest = json.loads((directory / "run_manifest.json").read_text())
             self.assertEqual((manifest["preparation_ranks"], manifest["training_ranks"],
-                              manifest["micro_batch_size"], manifest["global_batch_size"]), (32, 4, 2, 64))
+                              manifest["micro_batch_size"], manifest["global_batch_size"]), (32, 4, 8, 256))
             self.assertEqual((manifest["learning_rate"], manifest["warmup_steps"]), (4e-4, 5000))
             self.assertFalse((directory / "source/scripts/data/cambrian7m_mmu_valprobe1024.linehash").exists())
 

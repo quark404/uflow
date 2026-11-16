@@ -1,5 +1,10 @@
 {
   "version": 1,
+  "extensions": {
+    "registry": "../../../data/vqa/datasets.json",
+    "datasets": ["sat", "infovqa", "docmatix", "pixelprose", "robopoint", "visualwebinstruct", "allava",
+                 "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2", "cocotextv2_gpt4o", "okvqa", "tallyqa"]
+  },
   "datasets": {
     "bucket_vqav2_train": {
       "adapter": "lmdb_vqa",

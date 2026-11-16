@@ -1,98 +1,84 @@
-# VQA 与 Caption
+# 图文数据集
 
-此目录统一管理 QA 和图像/视频描述，不把 caption 改成问答监督。
-路径与分区在 `datasets.json`，处理收据在 `processing.json`，接入规则见 [数据入口](../README.md)。
+来源与bucket路径在 `datasets.json`，转换目标在 `conversion.yaml`，当前处理状态在
+[progress.yaml](progress.yaml)。默认配方为 `deployment/5090/configs/v0_bucket_dataset_info.json`：
+**24个训练入口；Karpathy单独保存为validation，不进入训练。注册完成不等于全量验收完成。**
 
-## 按数据集接入
+新增数据在自有JFS完整转换为LMDB，再校验、发布到自有bucket新版本。
+原生文本/图片全量保存；128文本槽、12答案窗只在reader筛选，不能提前删掉原始长文本。
 
-代码在 `juice/dataloader/vqa/<数据集>/`：`sat/source.py`、`infovqa/source.py`、
-`docmatix/source.py`、`cambrian10m/source.py` 等分别维护本源 `SOURCE`；
-BLIP3o的long/short/60k同在 `blip3o/`，身份和监督仍分开。
-Parquet字段和行转换归各来源文件；LMDB、tar解码和抽样复用共享后端。
-新增来源文件后加入 `datasets/__init__.py`，登记JSON位置/分区，再显式选入训练。
-`reader: {}`可使用来源默认reader；多图、视频、caption和review仍独立分区，不自动加入单图训练。
-格式v1的已发布catalog也按已知来源接入同一接口，保留原reader设置、别名和物理路径。
+## 按数据集登记
 
-登记表的元信息项可通过 `resolve_dataset_sources(path, dataset)` 显式解析已发布collection；
-默认只选择 `images_01`，不改变原训练来源、批准状态或采样比例。
-Cambrian优先使用登记的新版 `train_catalogs`，不回退旧collection补数量。
-
-## 当前LMDB接口
-
-| 类别 | 来源 | 接入状态 |
-|---|---|---|
-| 通用/具身VQA | VQAv2、GQA、TextVQA、A-OKVQA、RefCOCO、NLVR2、Robo2VLM、RoboSpatial、What'sUp | 沿用已登记reader；各源独立，旧图像策略不改 |
-| 扩展VQA | SAT、InfoVQA、VisualWebInstruct、Docmatix、RoboPoint | 独立LMDB接口；SAT/VWI/Docmatix多图另外选择，InfoVQA review不进训练 |
-| 通用VQA分片 | 新Cambrian10M | 复用新版train collection，不合成超级LMDB |
-| Caption | COCO2014、BLIP3o Short/Long、JourneyDB、PixelProse | 已发布collection可显式解析；不把caption改成VQA |
-| 待批准 | BLIP3o-60k子集、DALL-E 3 | 有LMDB但仅review，不作为训练ready |
-| 视频/原文件 | RoboVQA、ALLaVA | 视频独立；ALLaVA仍是原文件reader，不冒称LMDB |
-
-新增或修改来源后先执行：
-
-```bash
-python -m scripts.data.vqa.check_dataset --datasets sat infovqa docmatix
-# 全部成员检查完成标记，每来源分区默认最多8个成员各解码一条；不是全量短训。
-```
-
-单图、多图、视频分别用 `--media-group images_01|images_02|video` 验收；不复制bucket媒体。
-之后显式选入运行catalog，沿用 `check_loading` 做实际tokenizer/批次检查，再走正式入口短训。
-仅“可读取”不得写成“全量数据已验证”或“已加入训练”。
-完整成员图像检查可设 `--members-per-source 0`，仍不等于逐帧全量验收。
-
-2026-11-14验收：22个数据集、23个单图分区全部通过；检查9,131个成员的完成标记/文件大小，
-解码87条有界样本。包含review分区的读取验证，**不表示这些review数据可参与训练**；
-本次不包含多图、视频、实际tokenizer全量过滤或GPU短训。
-报告：`/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-14/dataset_categories_151522/vqa_load.json`。
-
-## 已批准 V0 选源
-
-下表是 2026-11-07 固定的十来源配方，不代表登记表中的所有数据都加入训练。
-实际接受量以运行加载统计为准；原始 QA 和图文对不是唯一图片数。
-
-| 来源 | 监督 | 已登记规模 | 领域 |
+| 数据集 | 监督 | 原生候选标注 / 已转换监督对 | 当前分区或状态 |
 |---|---|---:|---|
-| VQAv2、GQA Balanced、TextVQA、A-OKVQA、Robo2VLM train | VQA，五个独立来源 | 合计 2,116,448 QA | 自然图像、推理、OCR、具身问答 |
-| Cambrian10M train | VQA | 9,198,997 QA；65 物理分片 | 通用问答、科学、图表、文档与 OCR |
-| BLIP3o Long | Caption | 29,202,153 对 | 长图像描述 |
-| BLIP3o Short | Caption | 4,766,690 对 | 短图像描述 |
-| JourneyDB | Caption | 4,107,734 对 | 合成图像与描述 |
-| COCO train2014 | Caption | 413,986 对 | 自然图像描述 |
+| VQAv2 | QA | 443,757 | bucket train |
+| GQA Balanced | QA | 943,000 | bucket train |
+| TextVQA | QA | 34,602 | bucket train |
+| A-OKVQA | QA | 17,055 | bucket train |
+| Robo2VLM | QA | 678,034 | bucket train，非RoboVQA |
+| Cambrian10M | QA | 9,198,997 | 新版65片；排除COCO val图 |
+| SAT | QA | 151,036 | images_01/train；不混两图分区 |
+| InfoVQA | QA | 23,934 | images_01/train；不混review |
+| Docmatix | QA | 870,866 | images_01/train |
+| RoboPoint | QA | 666,578 | images_01/train |
+| VisualWebInstruct | QA | 80,092 | images_01/train |
+| BLIP3o Long | Caption | 29,202,153 | images_01/train |
+| BLIP3o Short | Caption | 4,766,690 | images_01/train |
+| JourneyDB | Caption | 4,107,734 | images_01/train |
+| COCO train2014 | Caption | 413,986 | images_01/train |
+| PixelProse | Caption | 15,054,414 | images_01/train |
+| ALLaVA LAION | Caption | 468,670原始行 | 缺图样本静默跳过，待转换 |
+| ALLaVA VFLAN | Caption | 194,976 | bucket LMDB已发布，152,521图 |
+| COCO InternVL | Caption | 108,265 | 新bucket LMDB，108,260图 |
+| COCO Karpathy | Caption | 567 | validation-only，113图 |
+| COCO REM | QA | 650,332 | 新bucket LMDB，117,305图 |
+| COCOTextV2 | QA | 16,210 | 新bucket LMDB，16,210图 |
+| COCOTextV2 GPT4o | QA | 90 | 新bucket LMDB；128/12有效5条 |
+| OK-VQA | QA | 9,007 | 新bucket LMDB，8,996图 |
+| TallyQA COCO | QA | 135,556 | 新bucket LMDB，66,935图 |
 
-六个 QA 来源合计 **11,315,445 条候选**，四个 caption 来源合计 **38,490,563 对**。
-Cambrian 64 片主集合和 1 片 COCO 增量为一个逻辑来源；旧 Cambrian7M、review、
-多图和视频不重复加入。COCO 增量排除 val2014/val2017 图像，不为补数量破坏评测隔离。
+原18入口合计67,316,574条候选（QA13,107,951、caption54,208,623），
+不是跨来源去重后的数量；新增来源按完整转换收据计数，Karpathy不计入训练。
+同图不同QA、不同描述及QA/caption保留各自监督，不把caption改成QA。
 
-SAT、InfoVQA、Docmatix、PixelProse、RoboPoint、VisualWebInstruct、ALLaVA 等扩展
-按登记的分区和批准状态选择，不默认加入上述十源。Robo2VLM 不是 RoboVQA；
-RoboVQA 的多帧数据不当单图使用。
+## 去重、固定验证与来源验收
 
-## 读取与训练
+“来源验收”不是新数据类型，是确认登记数据确实可用于训练：
 
-- V0 通过只读 LMDB 流式入口读取，有界缓冲、按需解码，不常驻千万级 Python 样本对象。
-- `mixed_streaming_image_text=true` 是保留的配置键。QA 为问题→答案；caption 使用
-  `caption_joint`、`caption_t2i`、`caption_i2t`，保留原生描述和截断策略。
-- V0 十来源等权，图文与 ABC 轨迹按 microbatch 交替；目标域比例各 50%，不是论文原始配比。
-- 该固定 V0 的 QA answer window=32、tail=0，图像224、text canvas128；
-  具体 batch、worker、prefetch 和模型规模由平台当前 YAML 决定，不在数据文档复制旧参数。
-- 固定验证先按物理图像身份留出，排除同图 QA/caption；不同库间尚未全局内容去重。
-  留出规则和 fingerprint 写运行日志，不在每次验证重新抽取。
+| 层级 | 必须完成 | 当前状态（2026-11-15） |
+|---|---|---|
+| 原生LMDB | 完整标注转换、写入图片全部解码、计数/格式核对 | 七个新增分区已发布；ALLaVA未全就绪 |
+| bucket发布 | 独占新路径、SHA256回读、保留JFS和发布收据 | 七个新增分区完成，见progress |
+| 全集隔离 | 原生监督精确去重索引、固定验证图片跨库排除 | 新24来源全集索引待生成 |
+| 联合训练 | 全图文+19轨迹，无OOM、验证/保存/TensorBoard正常 | micro8子集200步通过；全集500步未启动 |
 
-配方权威入口：`deployment/5090/configs/v0_bucket_dataset_info.json`；
-H20 正式配方见 `deployment/H20/configs/`。登记存在不等于被配方选用。
-训练只读 bucket，模型、catalog、任务缓存与媒体的物理路径不因目录归并改变。
+去重入口 `scripts/data/vqa/deduplicate.py` 以解码RGB+监督类型+原生问题/答案判重；
+不同编码但相同RGB可识别，近似图片/语义近义句不属于精确重复。Cambrian聚合源排在独立源之后。
+固定留出按图片，关联图片的全部QA/caption从训练排除；不混review/evaluation分区。
+只写独立索引，不改LMDB；新全集索引为自有bucket
+`juice_artifacts/vqa_extended/v2_lmdb_20261115/dedup.sqlite`，缺失或配方不符时不启动全量训练。
+转换/发布/索引入口集中在 `deployment/5090/prepare_image_text.sh`；已发布来源按匹配收据复用，
+失败转换不会被静默跳过。短测索引不能冒充全集索引。
 
-## 处理工具
+ALLaVA LAION的Caption/Instruct各468,670行，原桶10个ZIP共484,530个成员；
+标注引用的 `99997.jpeg`、`99998.jpeg` 在解压目录与所有ZIP均缺失，不是本次转换删除。
+官方ZIP登记大小与原桶一致，但尚未完整校验官方内容，不能据此断言官方也缺图。
+按标注原始URL定向恢复两图返回HTTP403。LLaVA格式图文LMDB转换时，对所有找不到图片的样本静默跳过，
+不使用替代图；收据记录缺图路径和对应的排除样本数。其他读取或解码错误仍报错。
+后续处理其Instruct标注时也按此规则。
+目前训练配方接入的是ALLaVA Caption，Instruct尚未转换或纳入训练；共享原桶只读。
 
-| 入口 | 职责 |
-|---|---|
-| `scripts/data/vqa/pretrain/` | 固定清单下载、JUICE LMDB 准备与加载检查 |
-| `scripts/data/vqa/convert.py`、`cambrian10m.py`、`coco_qa_train.py` | 原包转新版本 LMDB，保留 train/review 和图像隔离 |
-| `scripts/data/vqa/repack.py`、`media_groups.py` | 分片与单图/多图/视频分组 |
-| `scripts/data/vqa/transfer.py`、`parallel_transfer.py` | 经授权发布，原 bucket 不覆盖、不改名 |
-| `scripts/data/vqa/check_loading.py`、`inspect_sources.py` | 来源和加载检查；不替代完整 GPU 训练验收 |
-| `scripts/data/vqa/packing/` | 可选 WebDataset 工具，不是 LMDB 训练前置操作 |
+## 读取规则与参考缺口
 
-JUICE 覆盖和待补清单见 [pretrain.md](pretrain.md)；视频准备见 [video.md](video.md)。
-现有 collection 格式、`sample_kind: caption`、来源 ID 和日志字段仍保留原契约，
-不会因为目录改名使已发布集合或历史 TensorBoard 标签失效。
+训练只读bucket LMDB，启动加载来源/索引，媒体按需读取；不复制图片到本地临时库。
+按JUICE-Code-pre使用128/12、EOS、短边bicubic resize后center crop224；不逐源扩窗。
+来源等权、图文/轨迹microbatch交替不是原论文采样配方；空worker流报错，不静默换样本。
+只选择单图分区；多图/视频须单独任务，不能丢图后当单图。
+
+HWM参考 `starVLA/config/training/LDA_pretrain.yaml`、`dataloader/qwenvl_llavajson/qwen_data_config.py`
+及 `dataloader/vlm_datasets.py`：COCO InternVL/REM/TextV2/GPT4o、OK-VQA、TallyQA已独立适配；
+VQAv2 InternVL复用已有VQAv2，不重复注入；Karpathy全部保留validation。
+ASV2、COCO negative/poetry/REM en_zh、VSR、ShareGPT4V COCO及Toloka原别名未定位，不编造路径。
+RefCOCO/NLVR2为已登记可选QA；RoboVQA是视频，RoboSpatial/What'sUp仅评测；
+BLIP3o60k/DALL-E3为review-only，不能擅自混入pretrain。
+JUICE pretrain/SFT覆盖与缺口见 [pretrain.md](pretrain.md)，视频见 [video.md](video.md)。

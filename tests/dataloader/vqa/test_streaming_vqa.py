@@ -45,6 +45,15 @@ class StreamingImageTextTest(MixedDataTestCase):
     def stream(self, cfg=None, rank=0, world=1, resume_key=0):
         return StreamingImageText(cfg or self.cfg, rank, world, self.text_encoder.tokenizer, resume_key)
 
+    def test_new_training_sources_must_be_lmdb(self):
+        source = dict(self.vqa_fixture.spec, adapter="allava_caption")
+        path = self.root / "raw_recipe.json"
+        path.write_text(json.dumps({"version": 1, "datasets": {"qa": source}}))
+        cfg = replace(self.cfg, dataset_info_path=str(path), train_datasets=["qa"],
+                      train_dataset_samples=[0], vqa_source_weights=[1.0])
+        with self.assertRaisesRegex(ValueError, "converted to LMDB"):
+            self.stream(cfg)
+
     def test_slot_assignment_covers_shards_and_split_images_once(self):
         for shard_count, slots in ((1, 4), (3, 5), (7, 4)):
             members = [(Path(f"/shard/{index}"), None, 12, 12, None)
@@ -56,6 +65,32 @@ class StreamingImageTextTest(MixedDataTestCase):
                                    for index in range(part, member[2], parts)})
             self.assertEqual(len(set.union(*partitions)), shard_count * 12)
             self.assertEqual(sum(map(len, partitions)), shard_count * 12)
+
+    def test_slot_assignment_checks_retained_images_without_truncating_native_indices(self):
+        from juice.dataloader.vqa.deduplication import MemberSelection
+
+        member = (Path("/shard"), None, 10, 20, None)
+        selection = MemberSelection("/shard", set(), {}, set(range(8)))
+        partitions = []
+        for slot in range(2):
+            assignments = slot_members([member], slot, 2, 42, image_counts=[2])
+            partitions.append([index for native, part, parts in assignments
+                               for index in selection.image_indices(native[2], part, parts)])
+        self.assertEqual(partitions, [[8], [9]])
+        with self.assertRaisesRegex(ValueError, "fewer image episodes"):
+            slot_members([member], 0, 3, 42, image_counts=[2])
+
+    def test_small_sources_reserve_training_capacity_and_partition_after_holdout(self):
+        from juice.dataloader.vqa.deduplication import MemberSelection
+        from juice.dataloader.vqa.streaming import holdout_counts
+
+        self.assertEqual(holdout_counts([2, 100, 0], 9), [2, 7, 0])
+        with self.assertRaisesRegex(ValueError, "eligible capacity"):
+            holdout_counts([2, 1], 4)
+        selection = MemberSelection("/shard", set(), {}, {0, 1})
+        partitions = [list(selection.image_indices(8, part, 2, excluded_indices={2, 3}))
+                      for part in range(2)]
+        self.assertEqual(partitions, [[4, 6], [5, 7]])
 
     def test_full_fixture_coverage_nonoverlap_and_deterministic_resume(self):
         cfg = replace(self.cfg, train_datasets=["qa"], train_dataset_samples=[0])
@@ -106,6 +141,50 @@ class StreamingImageTextTest(MixedDataTestCase):
                     sampled = list(itertools.islice(records, 30))
                 self.assertFalse(any((str(record.image.directory.parent), record.metadata["index"])
                                      in stream.held_images for record in sampled))
+
+    def test_frozen_index_excludes_duplicate_pairs_and_cross_source_validation_images(self):
+        import io
+        from PIL import Image
+        from scripts.data.vqa.deduplicate import build_index, native_records
+        from juice.dataloader.vqa.deduplication import DedupIndex
+
+        duplicate_root = self.root / "duplicate"
+        duplicate_root.mkdir()
+        duplicate = LMDBVQAFixture(duplicate_root)
+        for fixture in (self.vqa_fixture, self.caption, duplicate):
+            for index in range(12):
+                uuid = f"fixture:train:{index}"
+                buffer = io.BytesIO()
+                Image.new("RGB", (8, 8), (index * 10, 30, 40)).save(buffer, "PNG")
+                fixture.put("image", f"{uuid}/image/0", buffer.getvalue())
+                if fixture is self.caption:
+                    fixture.put("labels", f"{uuid}/question_answer", [
+                        (0, [(f"Color {index}?", "red"), (f"Location {index}?", "left")])])
+            fixture.write_marker()
+        catalog = {"qa": self.vqa_fixture.spec, "copy": self.caption.spec, "duplicate": duplicate.spec}
+        path = self.root / "dedup_catalog.json"
+        path.write_text(json.dumps({"version": 1, "datasets": catalog}))
+        index_path = self.root / "dedup.sqlite"
+        report = build_index(index_path, native_records(catalog), catalog)
+        self.assertEqual(report["duplicate_pairs"], 36)
+        cfg = replace(self.cfg, dataset_info_path=str(path), train_datasets=list(catalog),
+                      train_dataset_samples=[0, 0, 0], vqa_source_weights=[1., 2., 3.],
+                      image_text_dedup_index=str(index_path), validation_every=10,
+                      validation_vqa_samples=1)
+        stream = self.stream(cfg)
+        self.assertEqual(list(stream.sources), ["qa", "copy"])
+        self.assertEqual(stream.weights, [1., 2.])
+        self.assertEqual(len(stream.held_content), 1)
+        with DedupIndex(index_path, catalog) as dedup:
+            for name in stream.sources:
+                with ImageReader() as reader:
+                    records = stream.records(name, stream.sources[name], 0, 1, reader, random.Random(42))
+                    sampled = list(itertools.islice(records, 33))
+                selection = dedup.member(name, str(stream.sources[name][0][0]))
+                self.assertTrue(all(selection.image_key(record.metadata["index"]) not in stream.held_content
+                                    for record in sampled))
+                if name == "copy":
+                    self.assertTrue(all(record.metadata["question_index"] == 1 for record in sampled))
 
     def test_streaming_validation_and_checkpoint_training(self):
         paths = list(self.source["paths"])

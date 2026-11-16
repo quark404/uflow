@@ -75,21 +75,21 @@ def validate_recipe(cfg, *, tensorboard_4gpu=False):
         raise ValueError("Full trajectory training must not limit episodes")
     if tensorboard_4gpu:
         if (cfg.micro_batch_size, cfg.grad_accum_steps, cfg.ckpt_every, cfg.save_keep,
-                cfg.warmup_steps, cfg.learning_rate) != (2, 8, 5000, 4, 5000, 4e-4):
-            raise ValueError("Expected micro2/accum8, checkpoint5000/keep4 and warmup5000 to 4e-4")
+                cfg.warmup_steps, cfg.learning_rate) != (8, 8, 5000, 4, 5000, 4e-4):
+            raise ValueError("Expected micro8/accum8, checkpoint5000/keep4 and warmup5000 to 4e-4")
         if (cfg.ckpt_milestones != [5000, 10000, 15000, 20000] or not cfg.tensorboard
                 or cfg.tensorboard_dir != str(TENSORBOARD_ROOT)
                 or (cfg.validation_every, cfg.validation_vqa_samples, cfg.validation_trajectory_episodes,
                     cfg.validation_seed, cfg.seed) != (5000, 1000, 100, 4242, 4242)):
             raise ValueError("Expected platform TensorBoard, fixed held-out validation and all four checkpoints")
     elif (cfg.micro_batch_size, cfg.grad_accum_steps, cfg.ckpt_every, cfg.save_keep,
-            cfg.warmup_steps, cfg.learning_rate) != (2, 8, 500, 1, 5000, 4e-4) or cfg.ckpt_milestones:
-        raise ValueError("Expected micro2/accum8, checkpoint500/keep1 and warmup5000 to 4e-4")
+            cfg.warmup_steps, cfg.learning_rate) != (8, 8, 500, 1, 5000, 4e-4) or cfg.ckpt_milestones:
+        raise ValueError("Expected micro8/accum8, checkpoint500/keep1 and warmup5000 to 4e-4")
 
 
 def debug_config(cfg, *, small_data=False):
     validate_recipe(cfg)
-    cfg = replace(cfg, batch_size=64, data_preparation_ranks=4, num_steps=100, log_every=10, ckpt_every=50)
+    cfg = replace(cfg, batch_size=256, data_preparation_ranks=4, num_steps=100, log_every=10, ckpt_every=50)
     if cfg.validation_every:
         cfg = replace(cfg, validation_every=min(cfg.validation_every, cfg.num_steps))
     if small_data:

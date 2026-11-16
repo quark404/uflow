@@ -1,0 +1,101 @@
+version: 1
+updated: '2026-11-16T03:00:00Z'
+format: grouped_image_vqa_v2
+jfs_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115
+bucket_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115
+conversion_config: data/vqa/conversion.yaml
+conversion_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/lmdb-injection-20261115/conversion.log
+storage_policy: full_native_text_and_original_images_no_token_window_filter
+eligibility_policy: reader_only_128_text_slots_12_answer_window
+deduplication:
+  status: blocked_allava_conversion_failed
+  sources: 24
+  bucket_target: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/vqa_extended/v2_lmdb_20261115/dedup.sqlite
+  queue_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-missing-skip-20261116T030847Z/dedup-queue.log
+datasets:
+  sat: {status: bucket_lmdb_ready}
+  infovqa: {status: bucket_lmdb_ready}
+  docmatix: {status: bucket_lmdb_ready}
+  pixelprose: {status: bucket_lmdb_ready}
+  robopoint: {status: bucket_lmdb_ready}
+  visualwebinstruct: {status: bucket_lmdb_ready}
+  allava_laion:
+    status: conversion_failed_corrupt_image
+    caption_rows: 468670
+    instruct_rows: 468670
+    missing_images: [allava_laion/images/99997.jpeg, allava_laion/images/99998.jpeg]
+    missing_scope: shared_bucket_loose_directory_and_all_10_archives
+    audit: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-audit-20261115T143757Z/evidence/result.json
+    recovery_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-repair-20261115T153500Z
+    recovery_status: original_annotation_image_urls_return_http403_no_substitution
+    exclusion_authorized: '2026-11-16'
+    exclusion_policy: silently_skip_all_missing_image_samples_and_record_counts
+    conversion_dataset: allava_laion_accepted_20261116
+    conversion_container: uflow-allava-skip-20261116T030847Z
+    conversion_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-missing-skip-20261116T030847Z
+    upstream_archive_content: unverified_official_metadata_sizes_match_local_archives
+  allava_vflan:
+    status: bucket_lmdb_ready
+    native_rows: 194976
+    images: 152521
+    pairs: 194976
+    progress: allava_vflan/conversion_status.json
+    publication_container: uflow-vflan-publish-20261115T154416Z
+    publication_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/vflan-publish-20261115T154416Z/evidence
+  coco_internvl: {status: bucket_lmdb_ready, images: 108260, pairs: 108265, receipt: coco_internvl/publication.json}
+  coco_karpathy: {status: validation_bucket_lmdb_ready, images: 113, pairs: 567, training_rows: 0, receipt: coco_karpathy_full/publication.json}
+  cocorem: {status: bucket_lmdb_ready, images: 117305, pairs: 650332, receipt: cocorem/publication.json}
+  cocotextv2: {status: bucket_lmdb_ready, images: 16210, pairs: 16210, receipt: cocotextv2/publication.json}
+  cocotextv2_gpt4o: {status: bucket_lmdb_ready, images: 90, pairs: 90, eligible_pairs_128_12: 5, receipt: cocotextv2_gpt4o/publication.json}
+  okvqa: {status: bucket_lmdb_ready, images: 8996, pairs: 9007, receipt: okvqa/publication.json}
+  tallyqa: {status: bucket_lmdb_ready, images: 66935, pairs: 135556, receipt: tallyqa/publication.json}
+  vqav2_internvl: {status: reuse_existing, training_source: bucket_vqav2_train}
+training_test:
+  status: retry_preparing_without_allava_robopoint_or_cross_source_dedup
+  previous_failure: rank0_20_89_gib_free_below_required_28_gib_after_data_preparation
+  trajectory_stage: pretrain
+  action: eef8
+  state: none
+  image_text_sources: 21_registered_training_sources_excluding_allava_and_robopoint
+  robopoint_exclusion: first_1000_validation_candidates_had_no_eligible_samples_under_128_12
+  trajectory_sources: all_19_corrected_pretrain_sources
+  steps: 500
+  container: uflow-full-no-allava-robopoint-w1-retry-20261116T065412Z
+  output: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-16/uflow-full-no-allava-robopoint-w1-retry-20261116T065412Z
+  physical_gpus: [0, 1]
+  validation_vqa_samples: 21
+  validation_isolation: within_source_only_cross_source_duplicates_possible
+  gpus: 2
+  micro: 8
+  accum: 8
+  global_batch: 128
+  trajectory_checkpoint_every: 2
+  num_workers: 1
+  prefetch: 4
+  worker_allocation: cocotextv2_gpt4o_has_four_train_images_only_in_two_modulo_four_slots
+  validation_every: 250
+  checkpoint_every: 250
+  launcher: deployment/5090/run_full_pretrain_smoke.sh
+micro8_checkpoint_test:
+  status: passed
+  completed_steps: 200
+  scope: diagnostic_subset_not_full_24_image_text_19_trajectory_acceptance
+  sources: [okvqa, blip3o_short_caption_single_523_image_shard, challenge_finetune]
+  container: uflow-micro8-ckpt2-2gpu-20261115T145935Z
+  run_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-15/uflow-micro8-ckpt2-2gpu-20261115T145935Z
+  physical_gpus: [2, 3]
+  micro: 8
+  accum: 8
+  global_batch: 128
+  trajectory_checkpoint_every: 2
+  implementation_origin: JUICE_Code_checkpoint_every_2_and_20261111_successful_frozen_micro8_submission
+  mean_seconds_per_step_21_200: 2.235701794756783
+  median_seconds_per_step_21_200: 1.6753243803977966
+  peak_allocated_gib: 28.910964965820312
+  peak_reserved_gib: 29.0859375
+  validation: {steps: [100, 200], losses: [2.3768006060037528, 2.2598414032577394]}
+  checkpoint_steps: [100, 200]
+  tensorboard_scalar_tags: 58
+  split_sha256: 45aacfdcaec82da5d800fb451b26e8ce0fd928e5fdf5ba1f838da7f1a1ccdc87
+  regression: {tests: 110, skipped: 1, status: passed}
+  result: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-15/uflow-micro8-ckpt2-2gpu-20261115T145935Z/output/test_result.json

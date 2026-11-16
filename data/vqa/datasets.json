@@ -45,6 +45,12 @@
     },
     "vqav2": {
       "task": "vqa",
+      "upstream_alternatives": {
+        "internvl": {
+          "annotation": "/horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco/vqav2_en.jsonl",
+          "usage": "reuse_existing_lmdb"
+        }
+      },
       "locations": {"bucket": "/horizon-bucket/robot_lab2/users/jiawei03.li-labs/external_data/open_source_vqa/lmdb/20260916/vqav2"},
       "reader": {"adapter": "lmdb_vqa", "source": "vqav2", "format": "grouped_image_vqa_v2"},
       "partitions": {"train": {"names": {"bucket": "bucket_vqav2_train"}, "reader": {"split": "train", "usage": "train"}}}
@@ -195,18 +201,93 @@
     },
     "allava": {
       "task": "caption",
-      "locations": {"bucket": "/horizon-bucket/robot_lab2/datasets/ALLaVA-4V"},
-      "reader": {"adapter": "allava_caption"},
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115"
+      },
+      "reader": {"adapter": "lmdb_caption", "source": "allava", "format": "grouped_image_vqa_v2",
+                 "split": "train", "usage": "train", "caption_overflow": "truncate"},
       "partitions": {
         "laion": {
-          "names": {"bucket": "allava_caption_laion"},
-          "reader": {"annotation": "allava_laion/ALLaVA-Caption-LAION-4V.json", "image_root": ".", "description": "Baseline: ALLaVA LAION image captions; original files are read-only."}
+          "path": "allava_laion_accepted_20261116",
+          "names": {"bucket": "allava_caption_laion", "jfs": "jfs_allava_caption_laion"}
         },
         "vflan": {
-          "names": {"bucket": "allava_caption_vflan"},
-          "reader": {"annotation": "allava_vflan/ALLaVA-Caption-VFLAN-4V.json", "image_root": "allava_vflan", "description": "Alternative: ALLaVA VFLAN captions with a different image-path base."}
+          "path": "allava_vflan",
+          "names": {"bucket": "allava_caption_vflan", "jfs": "jfs_allava_caption_vflan"}
         }
       }
+    },
+    "coco_internvl": {
+      "task": "caption",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/coco_internvl",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/coco_internvl"
+      },
+      "reader": {"adapter": "lmdb_caption", "source": "coco_internvl", "format": "grouped_image_vqa_v2", "caption_overflow": "truncate"},
+      "partitions": {"train": {"names": {"bucket": "bucket_coco_internvl_caption_train", "jfs": "jfs_coco_internvl_caption_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "coco_karpathy": {
+      "task": "caption",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/coco_karpathy_full",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/coco_karpathy_full"
+      },
+      "reader": {"adapter": "lmdb_caption", "source": "coco_karpathy", "format": "grouped_image_vqa_v2", "caption_overflow": "truncate"},
+      "partitions": {"validation": {"names": {"bucket": "bucket_coco_karpathy_caption_validation", "jfs": "jfs_coco_karpathy_caption_validation"}, "reader": {"split": "validation", "usage": "evaluation_only"}}}
+    },
+    "cocorem": {
+      "task": "vqa",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/cocorem",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/cocorem"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "cocorem", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_cocorem_vqa_train", "jfs": "jfs_cocorem_vqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "cocotextv2": {
+      "task": "vqa",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/cocotextv2",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/cocotextv2"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "cocotextv2", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_cocotextv2_vqa_train", "jfs": "jfs_cocotextv2_vqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "cocotextv2_gpt4o": {
+      "task": "vqa",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/cocotextv2_gpt4o",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/cocotextv2_gpt4o"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "cocotextv2_gpt4o", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_cocotextv2_gpt4o_vqa_train", "jfs": "jfs_cocotextv2_gpt4o_vqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "okvqa": {
+      "task": "vqa",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/okvqa",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/okvqa"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "okvqa", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_okvqa_vqa_train", "jfs": "jfs_okvqa_vqa_train"}, "reader": {"split": "train", "usage": "train"}}}
+    },
+    "tallyqa": {
+      "task": "vqa",
+      "conversion": "data/vqa/conversion.yaml",
+      "locations": {
+        "bucket": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115/tallyqa",
+        "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115/tallyqa"
+      },
+      "reader": {"adapter": "lmdb_vqa", "source": "tallyqa", "format": "grouped_image_vqa_v2"},
+      "partitions": {"train": {"names": {"bucket": "bucket_tallyqa_vqa_train", "jfs": "jfs_tallyqa_vqa_train"}, "reader": {"split": "train", "usage": "train"}}}
     },
     "cambrian10m": {
       "task": ["vqa", "caption"],

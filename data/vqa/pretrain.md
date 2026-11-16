@@ -1,6 +1,6 @@
 # JUICE 参考集合：Pretrain + SFT
 
-记录日期：2026-11-07。依据外部 JUICE-Code-pre 的 `configs/train/pretrain_siglip2.yaml`、`sft_siglip2.yaml`、数据说明和 manifest。**V0 已接入全量图文**，见 [选源与规模](README.md)；来源覆盖不等于逐样本一致，本页不跟踪后台运行状态。
+历史参考日期：2026-11-07。依据外部 JUICE-Code-pre 的 `configs/train/pretrain_siglip2.yaml`、`sft_siglip2.yaml`、数据说明和 manifest。V0十来源之外新增SAT、InfoVQA、Docmatix、PixelProse、RoboPoint、VisualWebInstruct、ALLaVA；当前选源、去重发布状态见 [数据集清单](README.md)。来源覆盖不等于逐样本一致，本页不跟踪后台运行状态。
 
 ## Pretrain（Stage 1）
 
@@ -14,7 +14,7 @@
 
 参考22个manifest的配置计数合计 **43,192,498**，部分文件展开重复，不是唯一样本数。17类QA为GQA、COCO、LNQA、VizWiz、OODVQA、Visual Genome、DVQA、OCR-VQA、CLEVR、TallyQA、hfdata、Q-Instruct、DocVQA、PathVQA、ChartQA、AI2D、ScienceQA。
 
-参考60k、batch4096、lr4e-4、warmup5000；caption三任务比例`[0.556,0.222,0.222]`，QA强制i2t、window12/tail0.1。V0加入轨迹和五个基础VQA、来源等权、window32/tail0，**不是严格复现该采样配方**。目前lr/warmup沿用4e-4/5000，但40k步和总batch不同。
+参考60k、batch4096、lr4e-4、warmup5000；caption三任务比例`[0.556,0.222,0.222]`，QA强制i2t、window12/tail0.1。当前同样128文本槽、window12/tail0.1，但加入轨迹与扩展数据、来源等权，**不是严格复现参考采样配方**。lr/warmup沿用4e-4/5000，短测步数和总batch另配。
 
 论文约38M recaptioned图文涉及CC12M、SA-1B、JourneyDB；参考训练入口是BLIP3o包：
 

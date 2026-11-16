@@ -1,0 +1,78 @@
+version: 1
+output_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115
+bucket_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115
+coco_media: &coco_media
+  - /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco/train2014_part0.zip
+  - /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco/train2014_part1.zip
+  - /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco/train2017_part0.zip
+  - /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco/train2017_part1.zip
+datasets:
+  coco_internvl:
+    source: coco_internvl
+    kind: caption
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: coco_internvl_longcap_en.jsonl
+    archives: *coco_media
+    training_prefixes: [train2014/, train2017/]
+    excluded_prefixes: [val2014/, val2017/, test2015/]
+  coco_karpathy_full:
+    source: coco_karpathy
+    kind: caption
+    split: validation
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: coco_karpathy_train_567_en.jsonl
+    archives: [/horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco/val2014.zip]
+    training_prefixes: [val2014/]
+    excluded_prefixes: []
+  cocorem:
+    source: cocorem
+    kind: vqa
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: cocorem_exist_yorn_en.jsonl
+    archives: *coco_media
+    training_prefixes: [train2014/, train2017/]
+    excluded_prefixes: [val2014/, val2017/, test2015/]
+  cocotextv2:
+    source: cocotextv2
+    kind: vqa
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: cocotextv2_en.jsonl
+    archives: *coco_media
+    training_prefixes: [train2014/, train2017/]
+    excluded_prefixes: [val2014/, val2017/, test2015/]
+  cocotextv2_gpt4o:
+    source: cocotextv2_gpt4o
+    kind: vqa
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: cocotextv2_gpt4o_en.jsonl
+    archives: *coco_media
+    training_prefixes: [train2014/, train2017/]
+    excluded_prefixes: [val2014/, val2017/, test2015/]
+  okvqa:
+    source: okvqa
+    kind: vqa
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: okvqa_en.jsonl
+    archives: *coco_media
+    training_prefixes: [train2014/, train2017/]
+    excluded_prefixes: [val2014/, val2017/, test2015/]
+  tallyqa:
+    source: tallyqa
+    kind: vqa
+    root: /horizon-bucket/robot_lab2/datasets/InternVL-Data/InternVL2_5_SFT/image_data/coco
+    annotation: tallyqa_coco_en.jsonl
+    archives: *coco_media
+    training_prefixes: [train2014/, train2017/]
+    excluded_prefixes: [val2014/, val2017/, test2015/]
+  allava_laion_accepted_20261116:
+    source: allava
+    kind: caption
+    root: /horizon-bucket/robot_lab2/datasets/ALLaVA-4V
+    annotation: allava_laion/ALLaVA-Caption-LAION-4V.json
+    image_root: .
+  allava_vflan:
+    source: allava
+    kind: caption
+    root: /horizon-bucket/robot_lab2/datasets/ALLaVA-4V
+    annotation: allava_vflan/ALLaVA-Caption-VFLAN-4V.json
+    image_root: allava_vflan

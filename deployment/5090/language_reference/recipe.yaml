@@ -27,7 +27,7 @@ text_canvas: 128
 shuffle_buffer: 8
 num_workers: 4
 prefetch: 4
-micro_batch_size: 4
+micro_batch_size: 8
 grad_accum_steps: 8
 task_mixture: [0.556, 0.222, 0.222]
 t_lognorm_mu: 0.0

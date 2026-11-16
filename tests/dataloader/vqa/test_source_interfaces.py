@@ -5,10 +5,34 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import yaml
+
 from juice.dataloader.vqa.catalog import load_catalog, resolve_dataset_sources
 
 
 class VQASourceInterfaceTests(unittest.TestCase):
+    def test_dataset_owned_lmdb_registration_and_upstream_vqav2_reuse(self):
+        registry = json.loads(Path("data/vqa/datasets.json").read_text())
+        resolved = load_catalog("data/vqa/datasets.json")
+        names = ("coco_internvl", "coco_karpathy", "cocorem", "cocotextv2",
+                 "cocotextv2_gpt4o", "okvqa", "tallyqa", "allava")
+        for name in names:
+            dataset = registry["datasets"][name]
+            self.assertIn(dataset["reader"]["adapter"], ("lmdb_vqa", "lmdb_caption"))
+            self.assertTrue(dataset["locations"]["jfs"].startswith("/jfs-public/"))
+            self.assertTrue(dataset["locations"]["bucket"].startswith("/horizon-bucket/"))
+            for partition in dataset["partitions"].values():
+                self.assertIn(resolved[partition["names"]["bucket"]]["adapter"], ("lmdb_vqa", "lmdb_caption"))
+        self.assertEqual(registry["datasets"]["vqav2"]["upstream_alternatives"]["internvl"]["usage"],
+                         "reuse_existing_lmdb")
+
+    def test_extension_readers_have_no_special_language_or_resize_defaults(self):
+        from juice.dataloader.vqa.datasets import get_source
+
+        for name in ("sat", "infovqa", "docmatix", "pixelprose", "robopoint", "visualwebinstruct", "allava"):
+            spec = get_source(name).reader_spec({})
+            self.assertFalse({"text_canvas", "qa_answer_window", "image_resize"} & spec.keys())
+
     def test_registered_datasets_have_source_owned_modules(self):
         from juice.dataloader.vqa.datasets import SOURCE_MODULES, SOURCES, get_source
 
@@ -62,16 +86,41 @@ class VQASourceInterfaceTests(unittest.TestCase):
         from juice.dataloader.vqa.datasets import BY_SOURCE
 
         path = Path("deployment/5090/configs/v0_bucket_dataset_info.json")
-        published = json.loads(path.read_text())["datasets"]
+        value = json.loads(path.read_text())
+        published = value["datasets"]
         self.assertTrue(all(spec["source"] in BY_SOURCE for spec in published.values()))
-        self.assertEqual(load_catalog(path), published)
         with tempfile.TemporaryDirectory() as temporary:
             fixture = Path(temporary) / "datasets.json"
+            fixture.write_text(json.dumps({"version": 1, "datasets": published}))
+            self.assertEqual(load_catalog(fixture), published)
             fixture.write_text(json.dumps({
                 "version": 1, "datasets": {"bucket_sat_train": {
                     "adapter": "lmdb_vqa", "source": "sat", "root": "/horizon-bucket/sat",
                     "split": "train", "usage": "train"}}}))
             self.assertEqual(load_catalog(fixture)["bucket_sat_train"]["format"], "grouped_image_vqa_v2")
+
+    def test_extensions_select_only_train_and_reject_repeated_aliases(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "train").mkdir()
+            (root / "train/COMPLETED.json").write_text(json.dumps({"image_key_layout": "uuid_v1"}))
+            sources = {
+                "train": {"adapter": "lmdb_caption", "source": "allava", "root": temporary,
+                          "split": "train", "usage": "not_selected"},
+                "review": {"adapter": "lmdb_caption", "source": "allava", "root": temporary,
+                           "split": "review", "usage": "review_only"}}
+            path = Path(temporary) / "recipe.json"
+            path.write_text(json.dumps({"version": 1, "datasets": {}, "extensions": {
+                "registry": "registry.json", "datasets": ["allava"]}}))
+            with patch("juice.dataloader.vqa.catalog.resolve_dataset_sources", return_value=sources):
+                selected = load_catalog(path)
+                self.assertEqual(list(selected), ["train"])
+                self.assertTrue(selected["train"]["training_approved"])
+                self.assertEqual(selected["train"]["usage"], "train")
+                path.write_text(json.dumps({"version": 1, "datasets": selected, "extensions": {
+                    "registry": "registry.json", "datasets": ["allava"]}}))
+                with self.assertRaisesRegex(ValueError, "repeats"):
+                    load_catalog(path)
 
     def test_parquet_normalization_is_owned_by_each_dataset(self):
         from juice.dataloader.vqa.datasets import RAW_SOURCES

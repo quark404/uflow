@@ -27,8 +27,23 @@ train_datasets:
   - bucket_blip3o_short_caption_train
   - bucket_journeydb_caption_train
   - bucket_coco2014_caption_train
-train_dataset_samples: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-vqa_source_weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  - bucket_sat_vqa_images01_train
+  - bucket_infovqa_vqa_images01_train
+  - bucket_docmatix_vqa_images_01_train
+  - bucket_pixelprose_caption_images_01_train
+  - bucket_robopoint_vqa_images_01_train
+  - bucket_visualwebinstruct_vqa_images_01_train
+  - allava_caption_laion
+  - allava_caption_vflan
+  - bucket_coco_internvl_caption_train
+  - bucket_cocorem_vqa_train
+  - bucket_cocotextv2_vqa_train
+  - bucket_cocotextv2_gpt4o_vqa_train
+  - bucket_okvqa_vqa_train
+  - bucket_tallyqa_vqa_train
+train_dataset_samples: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+vqa_source_weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+image_text_dedup_index: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/vqa_extended/v2_lmdb_20261115/dedup.sqlite
 shuffle_buffer: 8
 language_protocol: pre
 qa_answer_window: 12
@@ -58,8 +73,9 @@ vla_tasks:
 lambda_img: 1.0
 lambda_txt: 0.25
 lambda_action: 1.0
-batch_size: 64
-micro_batch_size: 2
+batch_size: 256
+micro_batch_size: 8
+trajectory_checkpoint_every: 2
 grad_accum_steps: 8
 num_workers: 4
 prefetch: 4

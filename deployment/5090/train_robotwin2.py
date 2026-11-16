@@ -11,7 +11,7 @@ import sys
 from juice.training.cli import parse_config_overrides
 from juice.training.config import TrainConfig
 from juice.training.recipes.robotwin2 import (
-    abc130k_recipe, robotwin2_recipe, select_trajectory_tasks, write_robotwin2_recipe,
+    abc130k_recipe, load_xyz_statistics, robotwin2_recipe, select_trajectory_tasks, write_robotwin2_recipe,
 )
 
 
@@ -19,7 +19,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", choices=("robotwin2", "abc130k"), default="robotwin2")
     parser.add_argument("--action", choices=("joint", "eef7", "eef8"), default="joint")
-    parser.add_argument("--state", choices=("joint", "eef7", "eef8"), default=None)
+    parser.add_argument("--state", choices=("none", "joint", "eef7", "eef8"), default="none")
+    parser.add_argument("--eef8-xyz-stats", type=Path, help="frozen per-source training-set XYZ min/max JSON or YAML")
     parser.add_argument("--stage", choices=("pretrain", "posttrain"), default="pretrain")
     parser.add_argument("--sources", nargs="+")
     parser.add_argument("--tasks", nargs="+")
@@ -31,6 +32,9 @@ def main():
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--set", nargs="*", default=[])
     args = parser.parse_args()
+    state = None if args.state == "none" else args.state
+    if args.dataset == "robotwin2" and args.stage == "pretrain" and args.action == "eef8" and not args.eef8_xyz_stats:
+        parser.error("pretrain EEF8 requires fitted per-source XYZ min/max; pass --eef8-xyz-stats")
     if args.gpus < 1 or not args.run_name or Path(args.run_name).name != args.run_name or args.run_name in (".", ".."):
         parser.error("positive GPU count and a single-component unique run name required")
     overrides = parse_config_overrides(args.set)
@@ -47,14 +51,15 @@ def main():
         parser.error(str(error))
     task_path = "deployment/5090/trajectory_tasks/abc130k_va_full.yaml"
     if args.dataset == "abc130k":
-        if args.action != "joint" or args.state is not None or args.sources is not None:
+        if args.action != "joint" or state is not None or args.sources is not None or args.eef8_xyz_stats:
             parser.error("ABC compatibility mode keeps its original actions without state or source overrides")
         cfg, collection, tasks = abc130k_recipe(base, task_path, episodes=args.episodes_per_source)
     else:
         cfg, collection, tasks = robotwin2_recipe(
             base, "data/trajectory/sources/robotwin.yaml", "data/trajectory/tasks/robotwin.yaml",
-            action=args.action, state=args.state, stage=args.stage,
-            sources=args.sources, episodes_per_source=args.episodes_per_source)
+            action=args.action, state=state, stage=args.stage,
+            sources=args.sources, episodes_per_source=args.episodes_per_source,
+            xyz_stats=load_xyz_statistics(args.eef8_xyz_stats) if args.eef8_xyz_stats else None)
     cfg, tasks = select_trajectory_tasks(cfg, tasks, args.tasks, parse_config_overrides(args.task_weights))
     cfg = replace(cfg, run_name=args.run_name, output_dir=args.output_root,
                   tensorboard_dir=(cfg.tensorboard_dir if "tensorboard_dir" in overrides
@@ -66,7 +71,7 @@ def main():
     print(json.dumps({"config": str(path), "dataset": args.dataset,
                       "stage": args.stage if collection is not None else "pretrain",
                       "sources": collection["sources"] if collection is not None else ["abc130k"],
-                      "action": args.action, "state": args.state, "gpus": args.gpus,
+                      "action": args.action, "state": state, "gpus": args.gpus,
                       "episodes_per_source": args.episodes_per_source,
                       "global_batch": cfg.batch_size}), flush=True)
     if not args.prepare_only:

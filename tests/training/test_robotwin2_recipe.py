@@ -110,7 +110,9 @@ class Robotwin2RecipeTests(unittest.TestCase):
 ]
 """
         inventory = {"data_base": "/horizon-bucket/example", "sources": {
-            "challenge": {"path_patterns": ["original"], "checked_at": "historical"}}}
+            "challenge": {"path_patterns": ["original"], "checked_at": "historical"},
+            "horizon_beijing": {"path_patterns": ["original_beijing"], "exclude_patterns": ["historical_exclusion"]},
+            "horizon_beijing_piper_x": {"path_patterns": ["original_piper_x"]}}}
         original = json.dumps(inventory, sort_keys=True)
         contracts = {
             "hwm_files": {"starVLA/config/dataset_specs.py":
@@ -122,8 +124,13 @@ class Robotwin2RecipeTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text(specification)
             result = extend_inventory(inventory, temporary, contracts)
-            self.assertEqual(set(result["sources"]), {"challenge", "horizon_pnp"})
+            self.assertEqual(set(result["sources"]), {
+                "challenge", "horizon_beijing", "horizon_beijing_piper_x", "horizon_pnp"})
             self.assertEqual(result["sources"]["challenge"], inventory["sources"]["challenge"])
+            self.assertEqual(result["sources"]["horizon_beijing"]["exclude_patterns"], [
+                "historical_exclusion", "/horizon-bucket/example/horizon_beijing/*piper_x*"])
+            self.assertEqual(result["sources"]["horizon_beijing_piper_x"]["path_patterns"], [
+                "/horizon-bucket/example/horizon_beijing/*piper_x*"])
             source = result["sources"]["horizon_pnp"]
             self.assertEqual(source["path_patterns"], ["/horizon-bucket/example/packs/*"])
             self.assertEqual(source["exclude_patterns"], ["/horizon-bucket/example/packs/excluded"])
@@ -221,7 +228,7 @@ class Robotwin2RecipeTests(unittest.TestCase):
                             Path(temporary) / f"{action}-{state}", cfg, collection, tasks)
                         self.assertEqual(TrainConfig.from_yaml(path).to_dict(), cfg.to_dict())
                         self.assertEqual(cfg.train_datasets, base.train_datasets)
-                        self.assertEqual(cfg.train_dataset_samples, [0] * 10)
+                        self.assertEqual(cfg.train_dataset_samples, [0] * len(base.train_datasets))
                         self.assertTrue(cfg.mixed_streaming_image_text)
                         self.assertEqual(cfg.vla_tasks, base.vla_tasks)
                         self.assertIsNone(cfg.trajectory_task_cache_dir)

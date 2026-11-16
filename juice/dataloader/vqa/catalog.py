@@ -44,10 +44,36 @@ def load_catalog(path: str | Path) -> dict:
         if not isinstance(entry, dict):
             raise ValueError(f"{dataset}: dataset entry must be an object")
     if catalog["version"] == 1:
-        return {
+        result = {
             name: BY_SOURCE[entry["source"]].reader_spec(entry) if entry.get("source") in BY_SOURCE else entry
             for name, entry in entries.items()
         }
+        extension = catalog.get("extensions")
+        if extension is not None:
+            registry = path if isinstance(path, Path) else Path(path)
+            registry = registry.parent / extension["registry"]
+            for dataset in extension["datasets"]:
+                selected = resolve_dataset_sources(registry, dataset)
+                for name, spec in selected.items():
+                    if spec.get("split") != "train" or spec.get("usage") in {"review_only", "evaluation_only"}:
+                        continue
+                    if name in result:
+                        raise ValueError("Training extension repeats an already selected source")
+                    spec = dict(spec, usage="train", training_approved=True)
+                    if spec["adapter"] == "lmdb_caption":
+                        spec["caption_overflow"] = "truncate"
+                    if "collection" in spec:
+                        spec["collection_sha256"] = hashlib.sha256(
+                            (Path(spec["root"]) / spec["collection"]).read_bytes()).hexdigest()
+                    else:
+                        marker = Path(spec["root"]) / spec["split"] / "COMPLETED.json"
+                        if spec["adapter"].startswith("lmdb_"):
+                            details = json.loads(marker.read_text())
+                            spec["image_key_layout"] = details.get("image_key_layout", "uuid_v1")
+                    result[name] = spec
+                if not selected:
+                    raise ValueError(f"{dataset}: extension has no registered readable sources")
+        return result
     result = {}
     for dataset, entry in entries.items():
         if "reader" not in entry:
@@ -117,7 +143,7 @@ def resolve_dataset_sources(path, dataset, *, location="bucket", media_group="im
             and (not set(partition.split("/")) & {"images_01", "images_02", "video"}
                  or media_group in partition.split("/"))
         ]
-        return {name: catalog[name] for name in names if catalog[name]["adapter"].startswith("lmdb_")}
+        return {name: catalog[name] for name in names}
     if "train_catalogs" in entry:
         catalog = load_catalog(entry["train_catalogs"][location])
         if any(spec.get("source") != profile.source for spec in catalog.values()):

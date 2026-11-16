@@ -33,9 +33,9 @@ class Cluster5090Test(unittest.TestCase):
         single = TrainConfig.from_yaml(ROOT / "deployment/5090/configs/mixed_1b_full.yaml")
         CLUSTER.validate_recipe(cfg)
         self.assertEqual(training_summary(cfg, 48)["parameter_count"], 998725536)
-        self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (2, 8, 768))
+        self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (8, 8, 3072))
         changed = {key for key, value in cfg.to_dict().items() if value != single.to_dict()[key]}
-        self.assertEqual(changed, {"run_name", "batch_size", "micro_batch_size", "num_steps", "log_every",
+        self.assertEqual(changed, {"run_name", "batch_size", "num_steps", "log_every",
                                    "data_preparation_ranks", "max_runtime_seconds", "output_dir",
                                    "compile_model", "mixed_worker_tokenize", "mixed_merge_text",
                                    "learning_rate", "warmup_steps"})
@@ -61,7 +61,7 @@ class Cluster5090Test(unittest.TestCase):
         changed = {key for key, value in full.to_dict().items() if value != debug.to_dict()[key]}
         self.assertEqual(changed, {"batch_size", "data_preparation_ranks", "num_steps", "log_every", "ckpt_every",
                                    "validation_every"})
-        self.assertEqual((debug.batch_size, debug.data_preparation_ranks, debug.data_preparation_threads), (64, 4, 16))
+        self.assertEqual((debug.batch_size, debug.data_preparation_ranks, debug.data_preparation_threads), (256, 4, 16))
         self.assertEqual((debug.num_steps, debug.log_every, debug.ckpt_every, debug.save_keep), (100, 10, 50, 1))
         debug.validate_batch_size(4)
 
@@ -285,7 +285,7 @@ class Cluster5090Test(unittest.TestCase):
                     patch.object(CLUSTER.dist, "destroy_process_group") as destroy:
                 CLUSTER.main()
                 cfg = train.call_args.args[0]
-                self.assertEqual((cfg.batch_size, cfg.num_steps, cfg.data_preparation_ranks), (768, 40000, 32))
+                self.assertEqual((cfg.batch_size, cfg.num_steps, cfg.data_preparation_ranks), (3072, 40000, 32))
                 self.assertEqual(cfg.train_dataset_samples, [0] * 5)
                 preflight.assert_called_once_with(cfg, rank, rank % 8, world_size=48, gpus_per_worker=8)
                 device.assert_called_once_with(rank % 8)
@@ -336,7 +336,7 @@ class Cluster5090Test(unittest.TestCase):
     def test_full_submission_acceptance_requires_platform_success_and_remote_pass(self):
         marker = {"event": "cluster_debug_result", "status": "PASS", "steps": 100, "training_ranks": 4,
                   "checkpoint_readback": True, "output_directory": "/job_data/juice_train/accepted",
-                  "data_scope": "bounded", "optimization_recipe": "O05CL", "micro_batch_size": 2,
+                  "data_scope": "bounded", "optimization_recipe": "O05CL", "micro_batch_size": 8,
                   "grad_accum_steps": 8, "learning_rate": 4e-4, "warmup_steps": 5000}
         for case in ("pass", "running", "wrong_queue", "wrong_gpu_count", "missing_marker", "failed_marker",
                      "short_run", "missing_checkpoint", "bucket_output", "old_recipe", "wrong_micro",
@@ -384,7 +384,7 @@ class Cluster5090Test(unittest.TestCase):
         self.assertEqual(SUBMIT.FULL_QUEUES, expected)
         valid = {"full_48gpu": True, "debug_4gpu": False, "training_ranks": 48, "num_workers": 6,
                  "gpus_per_worker": 8, "num_steps": 40000, "preparation_ranks": 32, "preparation_io_threads": 16,
-                 "log_every": 100, "checkpoint_every": 500, "global_batch_size": 768, "data_scope": "full",
+                 "log_every": 100, "checkpoint_every": 500, "global_batch_size": 3072, "data_scope": "full",
                  "learning_rate": 4e-4, "warmup_steps": 5000,
                  "vqa_samples_per_source": [0] * 5, "trajectory_max_episodes": None, "output_bucket": None,
                  "output_storage": "job_data", "acceptance_job_id": "debug-job"}

@@ -37,7 +37,7 @@ ABLATIONS = {
 OPTIMIZED = {
     "mixed_defer_metrics": False,
     "trajectory_image_read_mode": "batched",
-    "micro_batch_size": 4,
+    "micro_batch_size": 8,
     "grad_accum_steps": 4,
 }
 FULL_QUEUES = {
@@ -68,10 +68,18 @@ def verify_bucket_inputs(cfg):
     from juice.dataloader.trajectory.loader import load_training_sources
 
     catalog = load_catalog(cfg.dataset_info_path)
+    if cfg.image_text_dedup_index:
+        from juice.dataloader.vqa.deduplication import DedupIndex
+
+        with DedupIndex(bucket_input(cfg.image_text_dedup_index),
+                        {name: catalog[name] for name in cfg.train_datasets}):
+            pass
     shard_count = 0
     for name in cfg.train_datasets:
         spec = catalog[name]
         bucket_input(spec["root"])
+        if spec["adapter"] not in ("lmdb_vqa", "lmdb_caption"):
+            raise ValueError("All injected training datasets must use LMDB")
         for directory, _, _, _, _ in collection_members(spec):
             bucket_input(directory, resolve=False)
             shard_count += 1
@@ -108,7 +116,7 @@ def training_config(run_name, *, validation_2gpu=False, full_nodes=None, ablatio
             raise ValueError("TensorBoard smoke uses its own two-GPU recipe")
         overrides = dict(
             run_name=run_name, output_dir="/job_data/juice_train", tensorboard_dir="/job_tboard",
-            micro_batch_size=4, grad_accum_steps=2, batch_size=16,
+            micro_batch_size=8, grad_accum_steps=2, batch_size=32,
             ddp_bf16_compress=True, num_steps=500, validation_every=250, ckpt_every=250,
             save_checkpoints=True, save_keep=8, ckpt_milestones=[250, 500])
         cfg = TrainConfig.from_yaml(CONFIG, **overrides)
@@ -144,10 +152,10 @@ def training_config(run_name, *, validation_2gpu=False, full_nodes=None, ablatio
                          save_keep=max(8, len(milestones)), ckpt_milestones=milestones)
     changes = dict(OPTIMIZED) if optimized else ABLATIONS[ablation] if ablation is not None else {}
     if bf16_compress is not None:
-        changes.update(micro_batch_size=4, grad_accum_steps=8, ddp_bf16_compress=bf16_compress)
+        changes.update(micro_batch_size=8, grad_accum_steps=8, ddp_bf16_compress=bf16_compress)
     if optimized and full_nodes is not None:
         changes["grad_accum_steps"] = 8
-    micro = changes.get("micro_batch_size", 2)
+    micro = changes.get("micro_batch_size", 8)
     if global_batch_size is not None:
         accumulation, remainder = divmod(global_batch_size, world * micro)
         if remainder:
@@ -346,6 +354,7 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
                "micro_batch_size": cfg.micro_batch_size, "grad_accum_steps": cfg.grad_accum_steps,
                "global_batch_size": cfg.batch_size,
                "ddp_bf16_compress": cfg.ddp_bf16_compress,
+               "trajectory_checkpoint_every": cfg.trajectory_checkpoint_every,
                "validation_every": cfg.validation_every, "save_checkpoints": cfg.save_checkpoints,
                "checkpoint_every": cfg.ckpt_every, "save_keep": cfg.save_keep,
                "checkpoint_milestones": cfg.ckpt_milestones,
@@ -379,13 +388,13 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validation-2gpu", action="store_true")
     mode.add_argument("--tensorboard-2gpu", action="store_true",
-                      help="two GPUs, micro4/accum2, batch16, 500 steps, validation/save250")
+                      help="two GPUs, micro8/accum2, batch32, 500 steps, validation/save250")
     mode.add_argument("--full-nodes", type=int, choices=tuple(FULL_QUEUES))
     mode.add_argument("--ablation", choices=tuple(ABLATIONS))
     mode.add_argument("--bf16-comparison", action="store_true",
                       help="run FP32 then BF16 gradient communication, 500 steps each on four AIDC GPUs")
     parser.add_argument("--optimized", action="store_true",
-                        help="use micro4 and batched reads only; accum4 smoke / accum8 full training")
+                        help="use micro8 and batched reads only; accum4 smoke / accum8 full training")
     parser.add_argument("--full-queue", choices=tuple(FULL_QUEUE_TARGETS),
                         help="select a full-training queue matching --full-nodes")
     parser.add_argument("--tensorboard-queue", choices=(BF16_QUEUE, QUEUE),

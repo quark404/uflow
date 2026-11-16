@@ -53,7 +53,7 @@ class V0BaselineTests(unittest.TestCase):
         module = load_5090("v0_cluster_smoke")
         cfg, world, overrides = module.training_config("tensorboard-test", tensorboard_2gpu=True)
         self.assertEqual((world, cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size),
-                         (2, 4, 2, 16))
+                         (2, 8, 2, 32))
         self.assertTrue(cfg.tensorboard and cfg.ddp_bf16_compress and cfg.compile_model)
         self.assertEqual((cfg.num_steps, cfg.validation_every, cfg.ckpt_every), (500, 250, 250))
         self.assertTrue(cfg.save_checkpoints)
@@ -76,7 +76,7 @@ class V0BaselineTests(unittest.TestCase):
         self.assertIn("from torch._inductor.runtime.cache_dir_utils import cache_dir", launcher)
         self.assertIn("grep -qx ro", launcher)
         self.assertIn("--training-world-size 2", launcher)
-        self.assertIn("micro_batch_size=4 grad_accum_steps=8 batch_size=64 num_steps=500", launcher)
+        self.assertIn("micro_batch_size=8 grad_accum_steps=8 batch_size=128 num_steps=500", launcher)
         self.assertIn("validation_every=250 ckpt_every=250", launcher)
         self.assertIn("save_checkpoints=true", launcher)
         self.assertIn("'ckpt_milestones=[250,500]'", launcher)
@@ -87,15 +87,17 @@ class V0BaselineTests(unittest.TestCase):
     def test_full_data_configuration(self):
         config = TrainConfig.from_yaml(CONFIG, num_steps=500)
         config.validate_batch_size(4)
-        self.assertEqual((config.micro_batch_size, config.grad_accum_steps, config.batch_size), (2, 8, 64))
+        self.assertEqual((config.micro_batch_size, config.grad_accum_steps, config.batch_size), (8, 8, 256))
         self.assertEqual((config.data_preparation_ranks, config.data_preparation_threads), (32, 16))
         self.assertEqual((config.num_workers, config.prefetch), (4, 4))
         self.assertEqual((config.learning_rate, config.warmup_steps), (4e-4, 5000))
         self.assertTrue(config.compile_model and config.mixed_worker_tokenize and config.mixed_merge_text)
         self.assertTrue(config.ddp_bf16_compress)
+        self.assertEqual(config.trajectory_checkpoint_every, 2)
         self.assertTrue(config.mixed_streaming_image_text)
         self.assertEqual(config.mixed_domain_cycle, ["vqa", "trajectory"])
-        self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 10, [1.] * 10))
+        self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 24, [1.] * 24))
+        self.assertNotIn("bucket_coco_karpathy_caption_train", config.train_datasets)
         self.assertEqual(config.shuffle_buffer, 8)
         self.assertTrue(config.save_checkpoints)
         self.assertEqual((config.validation_every, config.ckpt_every, config.save_keep), (1000, 5000, 8))
@@ -103,9 +105,14 @@ class V0BaselineTests(unittest.TestCase):
         self.assertEqual(config.trajectory_image_read_mode, "batched")
         self.assertEqual(config.ckpt_milestones, list(range(5000, 40001, 5000)))
         self.assertTrue(config.tensorboard)
-        catalog = json.loads((ROOT / config.dataset_info_path).read_text())["datasets"]
-        self.assertEqual(set(config.train_datasets), set(catalog))
-        self.assertTrue(all(catalog[name]["root"].startswith("/horizon-bucket/") for name in config.train_datasets))
+        catalog = json.loads((ROOT / config.dataset_info_path).read_text())
+        self.assertTrue(set(catalog["datasets"]) < set(config.train_datasets))
+        self.assertTrue(all(spec["root"].startswith("/horizon-bucket/") for spec in catalog["datasets"].values()))
+        self.assertEqual(set(catalog["extensions"]["datasets"]),
+                         {"sat", "infovqa", "docmatix", "pixelprose", "robopoint", "visualwebinstruct", "allava",
+                          "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2", "cocotextv2_gpt4o",
+                          "okvqa", "tallyqa"})
+        self.assertTrue(config.image_text_dedup_index.startswith("/horizon-bucket/"))
         self.assertTrue(config.trajectory_task_cache_dir.startswith("/horizon-bucket/robot_lab/users/yaoting.huang-labs/"))
         tasks = yaml.safe_load((ROOT / config.trajectory_config).read_text())
         source = yaml.safe_load(
@@ -189,7 +196,7 @@ class V0BaselineTests(unittest.TestCase):
         module = load_5090("v0_cluster_smoke")
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(
-                CONFIG, output_dir=temporary, batch_size=32, num_steps=200, validation_every=10,
+                CONFIG, output_dir=temporary, batch_size=128, num_steps=200, validation_every=10,
                 ckpt_every=100, save_checkpoints=True, save_keep=8, ckpt_milestones=[100, 200])
             config.validate_batch_size(2)
             monitor = Mock()
@@ -205,7 +212,7 @@ class V0BaselineTests(unittest.TestCase):
             self.assertIn("--nproc_per_node=32", command)
             serialized = dict(item.split("=", 1) for item in command[command.index("--set") + 1:])
             self.assertEqual({key: json.loads(value) for key, value in serialized.items()}, overrides)
-            self.assertEqual((overrides["num_steps"], overrides["batch_size"]), (200, 32))
+            self.assertEqual((overrides["num_steps"], overrides["batch_size"]), (200, 128))
             self.assertEqual((overrides["validation_every"], overrides["ckpt_every"]), (10, 100))
             self.assertTrue(overrides["save_checkpoints"])
             self.assertEqual(overrides["ckpt_milestones"], [100, 200])
@@ -219,7 +226,7 @@ class V0BaselineTests(unittest.TestCase):
 
         module = load_5090("v0_cluster_smoke")
         baseline = TrainConfig.from_yaml(CONFIG)
-        for nodes, batch in ((4, 512), (1, 128)):
+        for nodes, batch in ((4, 2048), (1, 512)):
             with self.subTest(nodes=nodes):
                 cfg, world, overrides = module.training_config("full-test", full_nodes=nodes)
                 self.assertEqual((world, cfg.batch_size), (nodes * 8, batch))
@@ -270,7 +277,7 @@ class V0BaselineTests(unittest.TestCase):
         from juice.training.checkpoint import prune_checkpoints
 
         module = load_5090("v0_cluster_smoke")
-        for nodes, accumulation in ((1, 128), (4, 32)):
+        for nodes, accumulation in ((1, 64), (4, 16)):
             with self.subTest(nodes=nodes):
                 baseline, _, _ = module.training_config("pretrain-test", full_nodes=nodes, optimized=True)
                 config, world, overrides = module.training_config(
@@ -309,14 +316,14 @@ class V0BaselineTests(unittest.TestCase):
         compressed, compressed_world, overrides = module.training_config("compression-test", bf16_compress=True)
         self.assertEqual((world, compressed_world), (4, 4))
         self.assertEqual(compressed.to_dict(), baseline.to_dict() | {"ddp_bf16_compress": True})
-        self.assertEqual((baseline.micro_batch_size, baseline.grad_accum_steps, baseline.batch_size), (4, 8, 128))
+        self.assertEqual((baseline.micro_batch_size, baseline.grad_accum_steps, baseline.batch_size), (8, 8, 256))
         self.assertEqual((baseline.num_steps, baseline.validation_every, baseline.ckpt_every), (500, 250, 250))
         self.assertEqual(baseline.ckpt_milestones, [250, 500])
         self.assertTrue(baseline.compile_model and baseline.tensorboard)
         self.assertEqual(baseline.language_protocol, "pre")
         command = module.training_command(overrides, world)
         self.assertIn("ddp_bf16_compress=true", command)
-        self.assertIn("batch_size=128", command)
+        self.assertIn("batch_size=256", command)
         for mode in ({"optimized": True}, {"full_nodes": 1}, {"ablation": "baseline"}, {"validation_2gpu": True}):
             with self.assertRaisesRegex(ValueError, "four-GPU recipe"):
                 module.training_config("invalid", bf16_compress=True, **mode)
@@ -355,7 +362,7 @@ class V0BaselineTests(unittest.TestCase):
                 self.assertEqual(world, 4)
                 self.assertEqual(cfg.to_dict(), baseline.to_dict() | changes)
                 self.assertEqual((cfg.num_steps, cfg.batch_size, cfg.validation_every, cfg.ckpt_every),
-                                 (500, 64, 250, 250))
+                                 (500, 256, 250, 250))
                 self.assertEqual(cfg.ckpt_milestones, [250, 500])
                 command = module.training_command(overrides, world)
                 serialized = dict(item.split("=", 1) for item in command[command.index("--set") + 1:])
@@ -369,7 +376,7 @@ class V0BaselineTests(unittest.TestCase):
     def test_optimized_recipe_preserves_data_batch_and_original_baseline(self):
         module = load_5090("v0_cluster_smoke")
         expected = {
-            "micro_batch_size": 4,
+            "micro_batch_size": 8,
             "grad_accum_steps": 4,
             "mixed_defer_metrics": False,
             "trajectory_image_read_mode": "batched",
@@ -383,9 +390,9 @@ class V0BaselineTests(unittest.TestCase):
                 expected_changes = expected | ({"grad_accum_steps": 8} if nodes else {})
                 self.assertEqual(optimized_world, world)
                 self.assertEqual(cfg.to_dict(), baseline.to_dict() | expected_changes | {
-                    "batch_size": world * 4 * (8 if nodes else 4),
+                    "batch_size": world * 8 * (8 if nodes else 4),
                 })
-                self.assertEqual(cfg.batch_size, world * (32 if nodes else 16))
+                self.assertEqual(cfg.batch_size, world * (64 if nodes else 32))
                 self.assertEqual((cfg.num_workers, cfg.prefetch), (4, 4))
                 self.assertFalse(cfg.mixed_merge_vision or cfg.mixed_pin_memory or cfg.mixed_copy_stream)
                 self.assertFalse(cfg.mixed_prepare_tasks or cfg.ema_cache_parameters)
@@ -399,9 +406,9 @@ class V0BaselineTests(unittest.TestCase):
                 unchanged, _, _ = module.training_config("recipe-test", full_nodes=nodes)
                 self.assertEqual(unchanged.to_dict(), baseline.to_dict())
         batched, _, _ = module.training_config("recipe-test", ablation="batched")
-        micro4, _, _ = module.training_config("recipe-test", optimized=True)
-        self.assertEqual(micro4.to_dict(), batched.to_dict() | {
-            "micro_batch_size": 4, "grad_accum_steps": 4,
+        micro8, _, _ = module.training_config("recipe-test", optimized=True)
+        self.assertEqual(micro8.to_dict(), batched.to_dict() | {
+            "micro_batch_size": 8, "grad_accum_steps": 4, "batch_size": 128,
         })
         for kwargs in ({"ablation": "baseline"}, {"ablation": "batched"}, {"validation_2gpu": True}):
             with self.assertRaisesRegex(ValueError, "optimized recipe"):
@@ -477,7 +484,7 @@ class V0BaselineTests(unittest.TestCase):
                 self.assertEqual(receipt["optimized"], optimized)
                 expected_recipe = module.OPTIMIZED | ({"grad_accum_steps": 8} if nodes else {})
                 if mode.get("global_batch_size") is not None:
-                    expected_recipe["grad_accum_steps"] = mode["global_batch_size"] // (nodes * 8 * 4)
+                    expected_recipe["grad_accum_steps"] = mode["global_batch_size"] // (nodes * 8 * 8)
                 self.assertEqual(receipt["recipe_overrides"], expected_recipe if optimized else {})
                 self.assertEqual("--optimized" in params["python_executable"], optimized)
                 if optimized:
@@ -506,7 +513,7 @@ class V0BaselineTests(unittest.TestCase):
                     if tensorboard:
                         self.assertIn("--tensorboard-2gpu", params["python_executable"])
                         self.assertNotIn("evaluation", [Path(path).name for path in params["to_upload"]])
-                        self.assertEqual((receipt["steps"], receipt["global_batch_size"]), (500, 16))
+                        self.assertEqual((receipt["steps"], receipt["global_batch_size"]), (500, 32))
                         self.assertTrue(receipt["ddp_bf16_compress"])
                         self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (250, 250))
                         self.assertEqual(receipt["checkpoint_milestones"], [250, 500])
@@ -542,7 +549,7 @@ class V0BaselineTests(unittest.TestCase):
                 receipt = json.loads((directory / "accepted_job.json").read_text())
                 self.assertEqual((receipt["queue"], receipt["gpu"], receipt["nodes"]), (queue, nodes * 8, nodes))
                 steps = mode.get("num_steps", 40000)
-                batch = mode.get("global_batch_size", nodes * (256 if optimized else 128))
+                batch = mode.get("global_batch_size", nodes * 512)
                 self.assertEqual((receipt["steps"], receipt["global_batch_size"]),
                                  (steps, batch))
                 self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (1000, 5000))
@@ -580,7 +587,8 @@ class V0BaselineTests(unittest.TestCase):
         module = load_5090("v0_cluster_smoke")
         cfg = TrainConfig.from_yaml(CONFIG)
         root = "/horizon-bucket/robot_lab"
-        image_catalog = {name: {"root": f"{root}/images"} for name in cfg.train_datasets}
+        image_catalog = {name: {"root": f"{root}/images", "adapter": "lmdb_vqa"}
+                         for name in cfg.train_datasets}
         source = {"catalog": f"{root}/catalog.sqlite", "splits": {"train": f"{root}/train"},
                   "annotations": {"root": f"{root}/annotations"}}
         member = [(Path(f"{root}/images/train"), {}, 5, 5, None)]
@@ -588,11 +596,14 @@ class V0BaselineTests(unittest.TestCase):
         connection.__enter__.return_value.execute.return_value = [(f"{root}/train/pack",)]
         with patch.object(Path, "resolve", autospec=True, side_effect=lambda path, **kwargs: path), \
                 patch("juice.dataloader.vqa.catalog.load_catalog", return_value=image_catalog), \
+                patch("juice.dataloader.vqa.deduplication.DedupIndex") as dedup, \
                 patch("juice.dataloader.common.shard_catalog.collection_members", return_value=member) as members, \
                 patch("juice.dataloader.trajectory.loader.load_training_sources", return_value=[source]), \
                 patch("juice.dataloader.common.trajectory_cache_io.read_index_connection", return_value=connection), \
                 patch.dict(module.os.environ, JUICE_T5_DIR=f"{root}/t5", JUICE_SIGLIP2_DIR=f"{root}/siglip"):
             module.verify_bucket_inputs(cfg)
+            dedup.assert_called_once_with(Path(cfg.image_text_dedup_index), image_catalog)
+            self.assertEqual(members.call_count, len(cfg.train_datasets))
             members.return_value = [(Path("/jfs-public/images/train"), {}, 5, 5, None)]
             with self.assertRaisesRegex(ValueError, "input bucket"):
                 module.verify_bucket_inputs(cfg)

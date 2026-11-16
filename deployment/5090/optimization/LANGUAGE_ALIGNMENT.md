@@ -88,7 +88,7 @@ ABC/Robotwin action/state 表示、动作归一化及任务定义未因本次图
 
 - 清理仅收敛图文编码参数接口、移除已归档的本地readahead补丁，并更新本地验收入口；
   不修改 `evaluation/`、轨迹索引语义或历史输出。训练相关150项回归149通过，1项缺提交SDK跳过。
-- 本地新入口使用两卡micro4/accum8/batch64、500步、250/500步验证并保存；
+- 2026-11-09当时的本地入口使用两卡micro4/accum8/batch64、500步、250/500步验证并保存；
   十源图文无限额候选池及全量ABC配置，32准备rank、workers4/prefetch4、compile、两份EMA不变。
 - 当前全量启动记录：`.output/language_alignment_full_2gpu_500_20261109T074411Z/launch.json`。
   首次启动在训练前发现当前源码对应索引缺失，未进入GPU训练。

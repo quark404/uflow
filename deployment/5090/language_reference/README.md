@@ -8,8 +8,9 @@
   不是本地现成的 `JUICE-2B-SigLIP2`（15k SFT），也不是我们自己的随机初始化或 action checkpoint。
   模型约 2.1B，作为预训练参考，不是与我们 1B 模型等架构的消融。
 - 40k 指 **40,000 个采样样本**，不是 optimizer step；每 5,000 个样本输出一次窗口及累计均值，共 8 组。
-- micro=4、accum=8；4 卡完整前向组为 128 样本。无 backward、optimizer、EMA 更新和权重保存。
-  5k 边界不能整除 128，最后一组不足 8 个 micro 时直接汇总，所有 micro 始终为 4 样本。
+- 新提交micro=8、accum=8；4卡完整前向组为256样本，无backward、optimizer、EMA更新和权重保存。
+  5k边界不能整除256，最后一组不足8个micro时直接汇总，每个micro为8样本。
+  新提交需micro8验收收据，不能复用历史micro4成功记录。
 - 模型与两个编码器均 `eval + requires_grad_(False) + no_grad`。
   前后对三者全部持久化状态做 SHA256，全部 rank 检查一致且没有梯度。
 - 两模态原 forward 不变；调用现有 `joint_flow_loss`，只保存 L 指标，不记录 V/A/总 loss。

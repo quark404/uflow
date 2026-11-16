@@ -109,6 +109,7 @@ class TrainConfig(YamlConfig):
     mixed_prepare_tasks: bool = False
     vqa_compact_index: bool = False
     mixed_streaming_image_text: bool = False
+    image_text_dedup_index: str | None = None
     mixed_domain_cycle: list[str] = field(default_factory=lambda: ["vqa", "trajectory"])
     vqa_source_weights: list[float] = field(default_factory=list)
     action_adapter: str = "continuous"
@@ -151,6 +152,7 @@ class TrainConfig(YamlConfig):
     profile_gc_objects: bool = False
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
+    trajectory_checkpoint_every: int = 0
     ddp_gradient_as_bucket_view: bool = False
     ddp_bucket_cap_mb: float | None = None
     mmrit_sdpa_backend: str = "auto"
@@ -222,7 +224,7 @@ class TrainConfig(YamlConfig):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
-        for name in ("profile_steps", "data_profile_every", "validation_every"):
+        for name in ("profile_steps", "data_profile_every", "validation_every", "trajectory_checkpoint_every"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
         if type(self.profile_tail) is not bool or (self.profile_tail and self.profile_steps == 0):

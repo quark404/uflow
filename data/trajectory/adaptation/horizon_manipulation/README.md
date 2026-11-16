@@ -8,7 +8,7 @@
 | challenge | 来源自有中文任务ID→英文映射 | 本源HWM |
 | challenge_finetune | 来源自有英文任务映射 | 本源HWM |
 | challenge_self_collect | 保留原指令 | 本源HWM |
-| horizon_beijing | 固定Beijing setting | 本源HWM |
+| horizon_beijing | Piper URDF；排除Piper-X包 | 本源HWM |
 | horizon_beijing_piper_x | 固定Piper-X URDF/TCP | 本源HWM |
 | horizon_grasp_anything | 额外grasp指令；库存为Beijing别名 | 本源HWM |
 | horizon_shanghai | 固定Shanghai setting | 本源HWM |
@@ -25,7 +25,8 @@
 
 本源HWM指固定 `hwm_contracts.json` 各行的joint/gripper scale/shift，不是整个家族一张表。
 Action有master夹爪时取master，否则observed；state始终observed。
-EEF8默认XYZ米、qwxyz原样、夹爪本源affine；各来源XYZ统计和全部EEF7 norm TODO。
+EEF8/no_state新配方使用逐来源×本体×臂×XYZ的全集训练min/max；统计尚在拟合，进度见`../../normalization/progress.yaml`。
+同地区的Piper与Piper-X独立选源/URDF/上下界；旧EEF8无表视图仍用XYZ米，EEF7 XYZ统计TODO。
 Grasp别名不能独立假定一个本体，也不能重复计数；选源/包UUID去重遵守既有配方。
 必验：相机、Piper旧版/X的URDF/TCP、master缺失路径、别名去重、英文任务映射。
 按 [总流程](../README.md) 验证后再选入训练。

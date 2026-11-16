@@ -141,6 +141,17 @@ class LanguageAlignmentTest(unittest.TestCase):
         for key in ("img", "txt", "qa_cond", "spans"):
             torch.testing.assert_close(actual[key], expected[key], rtol=0, atol=0)
 
+    def test_image_text_uses_one_canvas_and_window_without_source_exceptions(self):
+        from juice.training.objectives.pre_vl import image_text_tokens
+
+        config = TrainConfig(run_name="lengths", text_canvas=128)
+        caption = {"task": "caption_i2t", "target": {"language_plan": " ".join(["red"] * 200)}}
+        qa = {"task": "vqa_answer", "condition": {"instruction": "What color?"},
+              "target": {"language_plan": "red"}, "text_canvas": 512, "qa_window": 384}
+        tokens = image_text_tokens([caption, qa], config, Tokenizer())
+        self.assertEqual(tuple(tokens["text_batch"].ids.shape), (2, 128))
+        self.assertEqual(set(tokens), {"text_batch", "spans"})
+
     def test_qa_training_encodes_joint_answer_and_question_only_condition(self):
         from juice.training.objectives.pre_vl import ImageTextCollator, prepare_batch, encode_batch
 

@@ -33,7 +33,7 @@ def submit(args):
     acceptance_config = json.loads((args.acceptance.parent / "config.json").read_text())
     model_provenance = json.loads((Path(MODEL) / "provenance.json").read_text())
     if (args.directory.exists() or evidence["status"] != "PASS" or not evidence["weights_unchanged"]
-            or evidence["micro_batch_size"] != 4 or evidence["grad_accum_steps"] != 8
+            or evidence["micro_batch_size"] != 8 or evidence["grad_accum_steps"] != 8
             or evidence["implementation_sha256"] != implementation_digest()
             or evidence["implementation_sha256"] != acceptance_config["implementation_sha256"]
             or any(evidence["source_samples"].get(name, 0) <= 0
@@ -42,7 +42,7 @@ def submit(args):
             or (Path(MODEL) / "model.safetensors").stat().st_size != 8408733256
             or args.apsw_wheel.name != APSW_WHEEL
             or hashlib.sha256(args.apsw_wheel.read_bytes()).hexdigest() != APSW_SHA256):
-        raise ValueError("submission requires a new directory and unchanged, accepted micro4/accum8 code covering every source")
+        raise ValueError("submission requires a new directory and unchanged, accepted micro8/accum8 code covering every source")
     api = manager()
     prefix = "juice_frozen_base_L_40k_"
     if any((job.job_name or "").startswith(prefix)
@@ -92,7 +92,7 @@ def submit(args):
                        TENSORBOARD_DIR="/job_tboard",
                        NCCL_IB_DISABLE="1", NCCL_SOCKET_IFNAME="lo", GLOO_SOCKET_IFNAME="lo")
     write_json(directory / "experiment.json", {
-        "samples": 40000, "window_samples": 5000, "micro": 4, "accum": 8, "gpu": 4,
+        "samples": 40000, "window_samples": 5000, "micro": 8, "accum": 8, "gpu": 4,
         "model": MODEL, "implementation_sha256": evidence["implementation_sha256"]})
     plan = AIDIJobSubmitter(JobSubmitParamForAIDI(**spec)).prepare_submission(str(directory / "submit.local.json"))
     protect_launcher(directory / "upload/ssh_launcher.py")
@@ -102,7 +102,7 @@ def submit(args):
     sdk = AIDISDKSubmitConfig.from_str((directory / "sdk_submit.local.json").read_text(), format="json")
     job = sdk.command_impl()
     receipt = {"job_id": job.job_id, "job_name": job.job_name, "queue": QUEUE, "cluster": CLUSTER,
-               "samples": 40000, "window_samples": 5000, "micro": 4, "accum": 8, "gpu": 4,
+               "samples": 40000, "window_samples": 5000, "micro": 8, "accum": 8, "gpu": 4,
                "output": f"/job_data/juice_train/{run_name}/reference",
                "tensorboard": f"/job_tboard/{run_name}", "weights_frozen": True,
                "implementation_sha256": evidence["implementation_sha256"]}

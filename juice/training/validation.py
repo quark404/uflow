@@ -50,6 +50,7 @@ class ImageTextValidationDataset(VQAValidationDataset):
     def __init__(self, selected, image_size):
         super().__init__([record for record, _, _, _ in selected], image_size)
         self.selected = [(directory, index, task) for _, directory, index, task in selected]
+        self.isolation = "physical_image_within_configured_lmdb_directories"
 
     def __getitem__(self, index):
         from juice.dataloader.vqa.streaming import image_text_task
@@ -219,7 +220,7 @@ class HeldOutValidation:
                          "anchor": anchors[0]} for episode, rule, anchors in trajectory.dataset.blocks],
         }
         if isinstance(vqa, ImageTextValidationDataset):
-            self.manifest["vqa_isolation"] = "physical_image_within_configured_lmdb_directories"
+            self.manifest["vqa_isolation"] = vqa.isolation
             self.manifest["vqa"] = [
                 {"source": record.dataset, "sample_id": record.source_id,
                  "directory": directory, "image_index": index, "task": task}

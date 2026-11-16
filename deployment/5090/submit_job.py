@@ -90,7 +90,7 @@ def verified_cluster_acceptance(job_id, api=None):
                 and report.get("training_ranks") == 4 and report.get("checkpoint_readback") is True
                 and (report.get("optimization_recipe"), report.get("micro_batch_size"),
                      report.get("grad_accum_steps"), report.get("learning_rate"),
-                     report.get("warmup_steps")) == ("O05CL", 2, 8, 4e-4, 5000)
+                     report.get("warmup_steps")) == ("O05CL", 8, 8, 4e-4, 5000)
                 and Path(report.get("output_directory", "")).parent == OUTPUT_ROOT):
             return {"job_id": job_id, "queue": job.queue_name, "status": job.status,
                     "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -181,13 +181,13 @@ def prepare(directory, evidence, regression, *, debug_4gpu=False, queue=DEBUG_QU
                 "training_ranks": 4 if debug_4gpu else 48, "preparation_ranks": 4 if debug_4gpu else 32,
                 "preparation_io_threads": 16, "num_steps": 100 if debug_4gpu else 40000,
                 "log_every": 10 if debug_4gpu else 100, "checkpoint_every": 50 if debug_4gpu else 500,
-                "global_batch_size": 64 if debug_4gpu else 768,
+                "global_batch_size": 256 if debug_4gpu else 3072,
                 "learning_rate": 4e-4, "warmup_steps": 5000, "schedule": "linear_warmup_then_constant",
                 "files_sha256": {str(path.relative_to(directory)): hashlib.sha256(path.read_bytes()).hexdigest()
                                  for path in sorted(directory.rglob("*")) if path.is_file()}}
     if tensorboard_4gpu:
         manifest.update(tensorboard_4gpu=True, training_ranks=4, preparation_ranks=32, num_steps=20000,
-                        checkpoint_every=5000, global_batch_size=64, micro_batch_size=2, grad_accum_steps=8,
+                        checkpoint_every=5000, global_batch_size=256, micro_batch_size=8, grad_accum_steps=8,
                         save_keep=4, ckpt_milestones=[5000, 10000, 15000, 20000],
                         validation_every=5000, validation_vqa_samples=1000, validation_trajectory_episodes=100,
                         validation_seed=4242, seed=4242, tensorboard=True,
@@ -209,7 +209,7 @@ def submit(directory):
             and all(manifest.get(key) == value for key, value in {
                 "training_ranks": 48, "num_workers": 6, "gpus_per_worker": 8, "num_steps": 40000,
                 "preparation_ranks": 32, "preparation_io_threads": 16, "log_every": 100,
-                "checkpoint_every": 500, "global_batch_size": 768, "learning_rate": 4e-4, "warmup_steps": 5000,
+                "checkpoint_every": 500, "global_batch_size": 3072, "learning_rate": 4e-4, "warmup_steps": 5000,
                 "data_scope": "full",
                 "vqa_samples_per_source": [0] * 5, "trajectory_max_episodes": None,
                 "output_bucket": None, "output_storage": "job_data"}.items()))
@@ -220,7 +220,7 @@ def submit(directory):
                    and all(manifest.get(key) == value for key, value in {
                        "training_ranks": 4, "num_workers": 1, "gpus_per_worker": 4, "num_steps": 20000,
                        "preparation_ranks": 32, "preparation_io_threads": 16, "log_every": 100,
-                       "checkpoint_every": 5000, "global_batch_size": 64, "micro_batch_size": 2,
+                       "checkpoint_every": 5000, "global_batch_size": 256, "micro_batch_size": 8,
                        "grad_accum_steps": 8, "learning_rate": 4e-4, "warmup_steps": 5000,
                        "save_keep": 4, "ckpt_milestones": [5000, 10000, 15000, 20000],
                        "validation_every": 5000, "validation_vqa_samples": 1000,

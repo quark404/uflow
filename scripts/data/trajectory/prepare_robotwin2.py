@@ -15,6 +15,13 @@ from juice.dataloader.trajectory.catalog import writable_output
 from juice.training.recipes.robotwin2 import PRETRAIN_SOURCES, POSTTRAIN_SOURCES
 
 
+def partition_beijing_robots(inventory):
+    root = Path(inventory["data_base"]) / "horizon_beijing"
+    piper = inventory["sources"]["horizon_beijing"]
+    piper["exclude_patterns"] = [*piper["exclude_patterns"], f"{root}/*piper_x*"]
+    inventory["sources"]["horizon_beijing_piper_x"]["path_patterns"] = [f"{root}/*piper_x*"]
+
+
 def extend_inventory(inventory, hwm_root, contracts):
     path = Path(hwm_root) / "starVLA/config/dataset_specs.py"
     payload = path.read_bytes()
@@ -52,9 +59,11 @@ def extend_inventory(inventory, hwm_root, contracts):
             "uflow_status": "catalog_scan_pending",
         }
         added.append(name)
+    partition_beijing_robots(result)
     result["extension_provenance"] = {
         "hwm_root": str(hwm_root), "dataset_specs_sha256": checksum,
-        "added_sources": added, "scope": "original_inventory_preserved_plus_pinned_robotwin_sources",
+        "added_sources": added, "scope": "pinned_robotwin_sources_with_disjoint_beijing_robot_selection",
+        "beijing_partition": "Piper-X including compound gripper names is excluded from Piper and selected under Piper-X",
     }
     return result
 
@@ -85,6 +94,7 @@ def main():
         "catalog_root": str(work / "catalogs"), "sources": names,
         "overrides": {name: {"index_length_policy": "actual_records"}
                       for name in names if name in (
+                          "horizon_beijing", "horizon_beijing_piper_x",
                           "interna1_agile_split_aloha", "horizon_shanghai_highcam",
                           "horizon_shanghai_piper_x", "horizon_wuwen_piper_x")},
     }

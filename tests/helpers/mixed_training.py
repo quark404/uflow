@@ -27,6 +27,8 @@ class Tokenizer(vqa_fixtures.Tokenizer):
             return super().__call__(texts, max_length=max_length, **kwargs)
         self.calls.append(list(texts))
         rows = [[sum(word.encode()) % 1000 + 3 for word in text.split()] + [1] for text in texts]
+        if kwargs.get("truncation"):
+            rows = [row[:-1][:max_length - 1] + [1] for row in rows]
         width = max(max_length, max(map(len, rows)))
         tokens = torch.tensor([row + [0] * (width - len(row)) for row in rows])
         return {"input_ids": tokens, "attention_mask": tokens != 0}

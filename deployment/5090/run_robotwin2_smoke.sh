@@ -44,7 +44,7 @@ timeout --signal=TERM --kill-after=60s "${ROBOT_TIMEOUT_SECONDS:-3600}s" python 
   --dataset "${ROBOT_DATASET:-robotwin2}" --action "${ROBOT_ACTION:?}" "${state_args[@]}" \
   --stage "${ROBOT_STAGE:-posttrain}" --gpus 2 --run-name "$JUICE_RUN_NAME" \
   "${episode_args[@]}" \
-  --set num_steps=10 micro_batch_size=1 grad_accum_steps=8 \
+  --set num_steps=10 micro_batch_size=8 grad_accum_steps=8 \
   data_preparation_ranks=2 data_preparation_threads=2 num_workers=2 prefetch=2 \
   validation_every=5 validation_vqa_samples=20 validation_trajectory_episodes=5 \
   ckpt_every=10 save_keep=1 'ckpt_milestones=[10]' "$@"

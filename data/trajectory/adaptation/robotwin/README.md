@@ -14,7 +14,9 @@
 
 所有来源state独立读取observed，再用同表示同参数归一化。
 EEF8默认XYZ米、单位qwxyz不缩放、夹爪本源affine。
-**仅robotwin2_0** 可显式加载训练集XYZ min-max，数值和划分见RoboTwin手册；其他源XYZ统计TODO。
+robotwin2_0已有训练集XYZ min-max；多来源pretrain也可显式加载逐源固定统计，
+采用每来源/每臂/每XYZ轴min-max，no_state不注入state token；不是每轨迹归一化。
+多来源全集统计尚待离线拟合/发布，不混用robotwin2_0的上下界。入口和依据见RoboTwin手册。
 全部EEF7 norm TODO，旧rotvec/π只保留实验兼容，不当正式依据。
 必验：v1/v2夹爪单位、各本体TCP/URDF、双臂顺序、state/action锚点、clean/noise划分。
 已有25源六类配方有界验收不等于全量媒体/仿真成功，后续走 [总流程](../README.md)。

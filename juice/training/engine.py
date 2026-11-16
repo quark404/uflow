@@ -78,7 +78,7 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         raise ValueError("action codec supplied to a continuous-action model")
     if cfg.action_representation == "x_tokenizer" and action_codec is None:
         raise ValueError("build_model requires the frozen codec to resolve its latent dimensions")
-    return MMRiT(MMRiTConfig(image_latent_dim=IMAGE_SPACES[cfg.image_space].latent_dim,
+    model = MMRiT(MMRiTConfig(image_latent_dim=IMAGE_SPACES[cfg.image_space].latent_dim,
         hidden_size=cfg.hidden_size, depth=cfg.depth, num_heads=cfg.num_heads, head_dim=cfg.head_dim,
         action_dim=action_codec.latent_dim if action_codec else cfg.action_dim, action_adapter=cfg.action_adapter, action_hidden_dim=cfg.action_hidden_dim,
         state_dim=getattr(cfg, "state_dim", 0),
@@ -87,6 +87,8 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         num_objectives=num_objectives,
         action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}),
         sdpa_backend=cfg.mmrit_sdpa_backend)
+    model.trajectory_checkpoint_every = cfg.trajectory_checkpoint_every
+    return model
 
 
 def wrap_distributed_model(model, cfg: TrainConfig, local_rank: int):

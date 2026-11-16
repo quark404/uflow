@@ -94,7 +94,7 @@ def training_representation_source(source, action, state=None, *, calibration_pr
         actual = (xyz_stats.get("method"), xyz_stats.get("source"), xyz_stats.get("frame"),
                   xyz_stats.get("representation"))
         if (action != "eef8" or state not in (None, "eef8") or actual != expected or xyz_stats.get("version") != 1
-                or xyz_stats.get("validation_seed") != 4242 or len(xyz_stats.get("validation_episodes", [])) != 100
+                or type(xyz_stats.get("validation_seed")) is not int or not xyz_stats.get("validation_episodes")
                 or xyz_stats.get("urdf_sha256") != _source_contract(source["name"])["kinematics"]["urdf_sha256"]):
             raise ValueError("XYZ statistics require the matching EEF8 source, FK and validation split")
         digest = hashlib.sha256()

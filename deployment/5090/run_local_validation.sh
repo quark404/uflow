@@ -61,6 +61,6 @@ timeout --signal=TERM --kill-after=60s 14400s \
   --config deployment/5090/configs/v0_local_4gpu_smoke.yaml \
   --training-world-size 2 --set "run_name=$JUICE_RUN_NAME" \
   output_dir=/job_data/juice_train tensorboard_dir=/job_data/tensorboard \
-  micro_batch_size=4 grad_accum_steps=8 batch_size=64 num_steps=500 \
+  micro_batch_size=8 grad_accum_steps=8 batch_size=128 num_steps=500 \
   validation_every=250 ckpt_every=250 save_checkpoints=true save_keep=8 \
   'ckpt_milestones=[250,500]' "$@"

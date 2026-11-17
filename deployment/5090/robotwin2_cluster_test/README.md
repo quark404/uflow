@@ -1,69 +1,37 @@
-# 5090 AIDC RoboTwin 评测
+# RoboTwin 2.0 集群评测
 
-本目录只维护 5090 集群评测、收据采集和汇总。通用任务定义、场景含义和评测限制见
-[仿真评测说明](../../../evaluation/simulation/README.md)。不要修改正在运行任务的冻结源码、
-历史输出或已有 bucket 对象；提交、停止或重启集群任务均需用户明确授权。
-
-## 本次评测配置
-
-- 队列：`project-5090-horizon-labs-aidc`（`hcloud`）；镜像：
-  `docker.hobot.cc/imagesys/starvla-robotwin:20260806`，提交时核对镜像摘要。
-- 8 个单卡作业，每卡 4 个仿真 worker；每卡共享一个模型，推理串行处理、各 worker
-  使用独立随机数流。启动时核对 CUDA GPU 和 SAPIEN Vulkan 渲染设备的一致性。
-- 50 个任务 × `demo_clean` / `demo_randomized` × 每组 10 个固定 seed，计划共
-  **1000 回合**。这不是通用入口默认的每任务每场景 100 回合全量协议。
-  每个 `(场景, 任务, seed)` 只安排一次；不同任务或场景允许使用相同的数字 seed。
-- 使用同一个个人 bucket checkpoint：
-  `/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-training/robotwin2-cosine15k-20261116-1938/checkpoint_015000.pt`，
-  SHA-256 为 `4601f22da5bc074809cda7624584c199f18ea933dbbf5245c7b805d807b24c90`。
-  权重 `model`、推理 20 steps、归一化键 `robotwin2_0`、执行 horizon 16、指令 `auto`；
-  不保存视频和 action trace。
-- 启用历史实验性 short-path fallback；checkpoint 的训练域未知，因此不能直接称作
-  clean2clean / clean2random，也不是完全未修改的官方协议。四路仍有 OOM 风险。
-
-当前四路续跑从旧五路批次的 **45 个已完成回合**接续，排除这些完成项，剩余 955 项
-按原计划重新分片。中断和执行错误须核对回执后才能补测，不能简单地换 seed 或重复
-已完成项。四路运行时不自动重试执行错误或替换 seed。
-
-## 查看当前批次
-
-以下路径是 2026-11-16 四路续跑的提交目录和已有采集目录；在仓库根目录执行：
+在仓库根目录运行，新模型无需修改代码：
 
 ```bash
-P=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/cluster-submissions/robotwin2-5090-aidc-resume4-20261116-220130
 PY=/home/users/yaoting.huang-labs/miniconda3/envs/juice/bin/python
-
-# 查看集群作业和 worker 状态；运行中不等于回合已完成
-"$PY" -B deployment/5090/robotwin2_cluster_test/monitor_cluster_full.py --directory "$P"
-
-# 读取现有采集目录，合并旧批次已完成回合和四路续跑收据
-"$PY" -B deployment/5090/robotwin2_cluster_test/summarize_cluster_full.py \
-  --submission "$P" --capture "$P-captured"
+"$PY" -B -m deployment.5090.robotwin2_cluster_test \
+  --checkpoint /horizon-bucket/robot_lab/users/yaoting.huang-labs/<模型目录>/<checkpoint>.pt \
+  --run-name <唯一运行名> --cluster project-5090-robot-lab-debug-bcloud-bj --gpus 10
 ```
 
-采集器约每 120 秒刷新一次，汇总可能落后于集群实时状态。输出中 `completed` 是有
-成功/失败判定的回合数，`successes` 是成功数；`execution_errors` 和 `missing` 不作为
-任务失败。进度参考可计算 `successes / completed`，但应标注为**阶段性成功率**和样本数；
-任一计划回合缺失或执行出错时，正式 `success_rate` / `overall_success_rate` 为 `null`，
-不能当作完整 benchmark 成绩。
+也可使用 `project-5090-horizon-labs-aidc`。`--gpus` 是并发上限：每张卡是一个独立集群作业，
+运行一个共享模型服务和 4 路仿真。重复相同命令续跑，改集群或卡数只影响后续提交，
+不会取消在途作业。入口持续同步收据直至完成或遇到需排查的错误；控制器需持续运行。
 
-若需为另一批次启动采集，`capture_cluster_full.py --submission <提交目录> --capture
-<新的私有JFS目录>` 要求采集目录不存在；不要对当前已有采集目录重复启动。`/job_data`
-长期保留策略尚未验证。只查看应用生成的状态、收据和必要日志，不要读取或复制可能
-包含凭据的平台自动 shell 启动日志。
+checkpoint 必须预先发布到本人 bucket 的新路径，**发布时校验源文件和目标文件的 checksum**；
+已有 bucket 对象只读。新 campaign 以该不可变路径区分模型，不再逐卡重读大文件校验。
+`--run-name` 对应独立账本和结果目录，续跑时保持模型路径和运行名不变，不能复用已有目录换模型。
+已有的运行可继续用 `--model cosine15k` 或 `--model vl2a-cosine15k` 续接。
 
-## 五路到四路续跑
+## 固定清单与统计
 
-`submit_cluster_full.py` 是针对旧五路批次的续跑入口，必须先取得用户授权，且旧作业
-全部停止、已取得停止前后的完整收据和中断回合证据。先使用 `--preflight-only` 检查：
+- 默认复用历史 **1,000 个已完成回合**的 `(场景, 任务, seed)` 及其指令，
+  50 任务 × 2 场景 × 每组 10 次；历史的模型成功和失败都可作为有效种子，旧成绩不会带入新模型。
+- 不自动筛 seed，已完成或已分配项不会重复提交。明确的初始化不稳定可从现有清单选未尝试 seed；
+  清单不足、未知执行错误或提交状态不明确时停止并报告，不把执行错误算成失败。
+- `--episodes 100` 要求每组有足够的现成清单，完整规模为 **10,000 回合**。
+  当前默认清单只有每组 10 个；需要更大清单时通过 `--cache` 和 `--screen-source` 指定，
+  不会自动补筛。默认清单和筛选来源位于 `config.py` 指定的个人 JFS 路径。
+- seed 清单导入时核验并冻结；执行使用固定 seed 和指令，不再复跑专家。源码每轮冻结；
+  保留计划/收据身份和模型服务契约检查，避免重复执行和混合结果。
+- 汇总自动写入 `evaluation/.result/robotwin2/<运行名>/summary.json` 和 `tasks.csv`；
+  包括整体、场景和任务完成数、成功数和成功率。成功率只在对应配额全部完成时给出，
+  完成但任务失败计入分母。原始收据和账本保存在个人 JFS。
 
-```bash
-"$PY" -B deployment/5090/robotwin2_cluster_test/submit_cluster_full.py \
-  --directory <新的私有JFS提交目录> --resume-submission <旧五路提交目录> \
-  --switch-capture <停止前后收据目录> --preflight-only
-```
-
-预检核对旧快照、固定 seed 清单、checkpoint、旧作业状态和执行错误日志，并拒绝有未入账
-完成标记的中断回合。经授权后去掉 `--preflight-only` 才会提交；源码复制到新冻结快照，
-不覆盖原批次。当前入口依赖旧五路批次，不是任意四路任务的通用续跑工具；提交失败或状态
-不明确时先检查活动作业和回执，不要盲目重复提交。
+同一模型、运行名和其他参数后加 `--status` 可只导出本地账本，不连接集群或提交；
+`--plan` 同步在途作业并查看待处理数量，但不提交。此实现不是 XPolicyLab 官方排行榜适配器。

@@ -10,7 +10,7 @@ import torch
 from websockets.asyncio.server import serve
 
 from deployment.model_server.protocol import dispatch, pack_message, unpack_message
-from settings import BASE_PORT, WORKERS_PER_GPU
+from .config import BASE_PORT, WORKERS_PER_GPU
 
 
 def make_generators(device, count, seed):

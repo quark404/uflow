@@ -4,6 +4,44 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 HWM_ROOT="${HWM_ROOT:-$(dirname "${ROOT}")/hwm-main}"
 IMAGE="docker.hobot.cc/imagesys/starvla-robotwin:20260806"
+if [[ "${1:-}" == "--prepare" ]]; then
+  shift
+  cd "${ROOT}"
+  for argument in "$@"; do
+    if [[ "${argument}" == "--dry-run" ]]; then
+      exec python -B -m evaluation.simulation.robotwin2.prepare "$@"
+    fi
+  done
+  cache=""
+  args=("$@")
+  for ((i=0; i<${#args[@]}; i++)); do
+    if [[ "${args[i]}" == "--cache-dir" ]]; then
+      (( i + 1 < ${#args[@]} )) || { echo '--cache-dir needs a path' >&2; exit 2; }
+      cache="${args[i+1]}"
+    fi
+  done
+  [[ -n "${cache}" ]] || { echo '--cache-dir is required' >&2; exit 2; }
+  : "${SIM_GPU:?select an idle local simulator GPU explicitly}"
+  cache="$(realpath -m "${cache}")"
+  parent="$(dirname "${cache}")"
+  mkdir -p "${parent}"
+  image_id="$(docker image inspect "${IMAGE}" --format '{{.Id}}')"
+  exec docker run --rm --user "$(id -u):$(id -g)" --gpus "device=${SIM_GPU}" \
+    --network host --shm-size=1g \
+    --mount "type=bind,src=${ROOT},dst=${ROOT},readonly" \
+    --mount "type=bind,src=${parent},dst=${parent}" \
+    --workdir "${ROOT}" --env "PYTHONPATH=${ROOT}" --env "ROBOTWIN_CLIENT_IMAGE_ID=${image_id}" \
+    --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 \
+    --env NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+    --env OMP_NUM_THREADS=2 --env OPENBLAS_NUM_THREADS=2 \
+    --entrypoint /bin/bash "${IMAGE}" -c '
+      set -euo pipefail
+      SAPIEN_DIR="$(python3 -B -c "import importlib.util,pathlib; print(pathlib.Path(importlib.util.find_spec(\"sapien\").origin).parent)")"
+      export VK_ICD_FILENAMES="${SAPIEN_DIR}/vulkan_library/nvidia_icd.json"
+      export __EGL_VENDOR_LIBRARY_FILENAMES="${SAPIEN_DIR}/vulkan_library/10_nvidia.json"
+      exec python3 -u -B -m evaluation.simulation.robotwin2.prepare "$@"
+    ' seed-preparation "$@"
+fi
 RESULT_BASE="${ROOT}/evaluation/.result/robotwin"
 RESULT_ROOT="${RESULT_ROOT:-${RESULT_BASE}/$(date -u +%Y%m%dT%H%M%SZ)}"
 MODULE=evaluation.simulation.scripts.robotwin2_suite

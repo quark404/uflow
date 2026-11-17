@@ -1,20 +1,20 @@
-"""Tests for 5090 shared-policy worker isolation. Last modified: 2026-11-16."""
+"""Tests for 5090 shared-policy worker isolation. Last modified: 2026-11-17."""
 
 import asyncio
+import importlib
 import socket
-import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from pathlib import Path
 
 import torch
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-sys.path.insert(0, str(Path(__file__).parent))
-from shared_policy import dispatch_for_worker, handler, make_generators, serve_workers
+policy_module = importlib.import_module('deployment.5090.robotwin2_cluster_test.policy')
+dispatch_for_worker, handler, make_generators, serve_workers = (
+    policy_module.dispatch_for_worker, policy_module.handler, policy_module.make_generators, policy_module.serve_workers)
 from deployment.model_server.protocol import pack_message, unpack_message
 
 

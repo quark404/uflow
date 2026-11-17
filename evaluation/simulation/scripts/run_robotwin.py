@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 from evaluation.outputs import writable_output_path
-from evaluation.simulation.benchmark import robotwin2 as robotwin
 
 
 def run_driver(runtime, entrypoint, driver_args, result_root):
@@ -33,7 +32,11 @@ def run_driver(runtime, entrypoint, driver_args, result_root):
         original = upstream.eval_function_decorator
 
         def resolve(policy_name, function_name):
-            return getattr(robotwin, function_name) if policy_name == "uflow" else original(policy_name, function_name)
+            if policy_name != "uflow":
+                return original(policy_name, function_name)
+            from evaluation.simulation.benchmark import robotwin2
+
+            return getattr(robotwin2, function_name)
 
         upstream.eval_function_decorator = resolve
         sys.argv = [str(entrypoint), *driver_args]

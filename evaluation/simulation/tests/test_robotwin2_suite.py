@@ -1,4 +1,4 @@
-"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-16."""
+"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-17."""
 
 import argparse
 import json
@@ -16,10 +16,23 @@ from evaluation.simulation.scripts.robotwin2_suite import (
     describe_protocol,
     run_benchmark,
     validate_task_selection,
+    verify_prepared_environment,
 )
 
 
 class RoboTwinProtocolTest(unittest.TestCase):
+    def test_prepared_cache_checks_simulator_environment_not_screening_source(self):
+        import os
+        from unittest.mock import patch
+        cache = {'metadata': {'image_id': 'pinned', 'runtime_hashes': {'envs/task.py': 'runtime'}}}
+        with patch.dict(os.environ, {'ROBOTWIN_CLIENT_IMAGE_ID': 'pinned'}), \
+                patch('evaluation.simulation.robotwin2.prepare.fingerprint',
+                      return_value={'envs/task.py': 'runtime'}) as fingerprint:
+            verify_prepared_environment(cache, Path('/runtime'), ['task'], ['demo_clean'])
+            fingerprint.return_value = {'envs/task.py': 'different'}
+            with self.assertRaisesRegex(ValueError, 'simulator files'):
+                verify_prepared_environment(cache, Path('/runtime'), ['task'], ['demo_clean'])
+
     def test_list_tasks_needs_no_runtime_or_seed_cache(self):
         result = subprocess.run(
             [sys.executable, "-B", "-m", "evaluation.simulation.scripts.robotwin2_suite", "--list-tasks"],
@@ -52,6 +65,16 @@ class RoboTwinProtocolTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown"):
             validate_task_selection([{"mode": "demo_clean", "task": "fake", "seeds": [1]}],
                                     ["fake"], ["demo_clean"])
+
+    def test_prepared_cache_plan_uses_screened_seeds_and_instructions(self):
+        from evaluation.simulation.scripts.robotwin2_suite import prepared_to_fixed
+        cache = {'format': 'uflow_robotwin2_prepared_seeds_v1',
+                 'metadata': {'tasks': ['adjust_bottle'], 'modes': ['demo_clean'], 'target': 2},
+                 'tasks': {'demo_clean/adjust_bottle': [
+                     {'seed': 100001, 'instruction': 'one'}, {'seed': 100003, 'instruction': 'two'}]}}
+        fixed = prepared_to_fixed(cache)
+        plan = build_plan(fixed, ['adjust_bottle'], ['demo_clean'], 1, 1)
+        self.assertEqual(plan[0]['seeds'], [100003])
 
     def test_training_domain_is_not_inferred_from_evaluation(self):
         plan = [{"mode": mode, "task": task, "seeds": list(range(100))}
@@ -120,6 +143,52 @@ class RoboTwinProtocolTest(unittest.TestCase):
             metrics = json.loads((root / "result/metrics.json").read_text())
             self.assertEqual(metrics["protocol"]["modes"]["demo_clean"]["train_to_eval"], "clean2clean")
             self.assertEqual(metrics["protocol"]["modes"]["demo_randomized"]["train_to_eval"], "clean2random")
+
+    def test_prepared_driver_does_not_inherit_experimental_flags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "runtime"
+            for name in ("script/eval_policy.py", "assets/objects/objaverse/list.json",
+                         "task_config/demo_clean.yml"):
+                path = runtime / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+            seed_cache, driver = root / "seeds.json", root / "driver.py"
+            seed_cache.write_text(json.dumps({"metadata": {"source_hashes": {"screening.py": "hash"}},
+                                             "tasks": {"demo_clean/adjust_bottle": [
+                {"seed": 100001, "instruction": "frozen"}]}}))
+            driver.write_text("")
+            args = argparse.Namespace(
+                runtime=str(runtime), result_root=str(root / "result"), modes=["demo_clean"],
+                prepared_seeds=str(seed_cache), host="localhost", port=5694, execute_horizon=16,
+                episodes=1, seed=0, seed_offset=0, max_joint_step=None, trace_actions=False,
+                trace_physics=None, physics_summary=False, experimental_self_collision_guard=False,
+                experimental_short_path_fallback=False, experimental_chunk_blend_steps=0,
+                experimental_state_source="actual", instruction=None, instruction_seed=None,
+                instruction_type="auto", train_domain="unknown", skip_render_check=True,
+                save_video=False, task_timeout=20,
+            )
+            plan = [{"mode": "demo_clean", "task": "adjust_bottle", "seeds": [100001]}]
+            def finish(command, **kwargs):
+                environment = kwargs["env"]
+                self.assertEqual(environment["ROBOTWIN_EXPERT_CHECK"], "0")
+                self.assertNotIn("UFLOW_ROBOTWIN_SHORT_PATH_FALLBACK", environment)
+                self.assertNotIn("UFLOW_ROBOTWIN_INSTRUCTION", environment)
+                self.assertEqual(json.loads(environment["UFLOW_ROBOTWIN_PREPARED_EPISODES"])[0]["instruction"],
+                                 "frozen")
+                kwargs["stdout"].write(
+                    "[EPISODE_START] episode=1/1 seed=100001 source=cached cache_index=0 attempt=1/1\n"
+                    "step: 1 / 100\n"
+                    "[EPISODE_DONE] episode=1/1 seed=100001 source=cached cache_index=0 attempt=1/1 success=1\n")
+            client = SimpleNamespace(client=SimpleNamespace(metadata={}), close=mock.Mock())
+            fake = SimpleNamespace(ModelClient=mock.Mock(return_value=client))
+            with mock.patch.dict(sys.modules, {"evaluation.simulation.benchmark.robotwin2": fake}), \
+                    mock.patch.dict("os.environ", {"UFLOW_ROBOTWIN_SHORT_PATH_FALLBACK": "1",
+                                                  "UFLOW_ROBOTWIN_INSTRUCTION": "wrong"}), \
+                    mock.patch("evaluation.simulation.scripts.robotwin2_suite.verify_prepared_environment"), \
+                    mock.patch("evaluation.simulation.scripts.robotwin2_suite.subprocess.run", side_effect=finish), \
+                    mock.patch("builtins.print"):
+                run_benchmark(args, plan, seed_cache, driver)
 
 
 if __name__ == "__main__":

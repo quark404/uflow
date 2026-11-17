@@ -61,6 +61,22 @@ def build_plan(cache, tasks, modes, episodes, offset):
     return plan
 
 
+def prepared_to_fixed(cache):
+    from evaluation.simulation.robotwin2.seeds import plan_shards
+
+    plan_shards(cache, gpus=1)
+    return {"tasks": {key: [entry["seed"] for entry in entries] for key, entries in cache["tasks"].items()}}
+
+
+def verify_prepared_environment(cache, runtime, tasks, modes):
+    from evaluation.simulation.robotwin2.prepare import fingerprint
+
+    metadata = cache["metadata"]
+    if os.environ.get("ROBOTWIN_CLIENT_IMAGE_ID") != metadata["image_id"]:
+        raise ValueError("simulator image ID differs from the seed screening image")
+    current = fingerprint(runtime, tasks, modes)
+    if any(metadata["runtime_hashes"].get(path) != value for path, value in current.items()):
+        raise ValueError("simulator files differ from seed screening")
 def validate_task_selection(plan, tasks, modes):
     canonical = set(ROBOTWIN_TASKS)
     if tasks != ["all"]:
@@ -171,26 +187,20 @@ def run_benchmark(args, plan, seed_cache, driver):
     required += [runtime / f"task_config/{mode}.yml" for mode in args.modes]
     if not all(path.is_file() for path in required):
         raise FileNotFoundError("use the HWM starvla-robotwin:20260806 runtime with installed assets")
+    prepared = json.loads(seed_cache.read_text()) if getattr(args, "prepared_seeds", None) else None
+    if prepared is not None:
+        verify_prepared_environment(prepared, runtime, sorted({job["task"] for job in plan}), args.modes)
     result_root = writable_output_path(args.result_root)
     result_root.mkdir(parents=True, exist_ok=False)
     instruction_type = getattr(args, "instruction_type", "auto")
     protocol = describe_protocol(plan, getattr(args, "train_domain", "unknown"), args.seed_offset,
                                  instruction_type=instruction_type, fixed_instruction=args.instruction is not None)
     manifest = {**vars(args), "status": "running", "plan": plan, "protocol": protocol,
-                "suite_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "seed_cache_sha256": hashlib.sha256(seed_cache.read_bytes()).hexdigest(),
-                "driver_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
-                "asset_adapter_sha256": hashlib.sha256((HERE / "robotwin2_cached_driver.py").read_bytes()).hexdigest(),
-                "policy_adapter_sha256": hashlib.sha256(
-                    (HERE.parent / "benchmark/robotwin2.py").read_bytes()).hexdigest(),
-                "eef_controller_sha256": hashlib.sha256((HERE.parent / "benchmark/robotwin_eef7.py").read_bytes()).hexdigest(),
-                "collision_guard_sha256": hashlib.sha256(
-                    (HERE.parent / "benchmark/robotwin_collision.py").read_bytes()).hexdigest(),
-                "runtime_driver_sha256": hashlib.sha256(runtime_driver.read_bytes()).hexdigest(),
-                "task_config_sha256": {
-                    mode: hashlib.sha256((runtime / f"task_config/{mode}.yml").read_bytes()).hexdigest()
-                    for mode in args.modes},
                 "client_image_id": os.environ.get("ROBOTWIN_CLIENT_IMAGE_ID")}
+    if prepared is not None:
+        manifest["screening_source_hashes"] = prepared["metadata"]["source_hashes"]
+        manifest["evaluation_protocol"] = "prepared-success-state-v1"
     write_json(result_root / "manifest.json", manifest)
     rows = []
     started = time.monotonic()
@@ -209,8 +219,9 @@ def run_benchmark(args, plan, seed_cache, driver):
         for number, job in enumerate(plan, 1):
             job_root = result_root / job["mode"] / job["task"]
             job_root.mkdir(parents=True)
+            entrypoint = HERE.parent / "robotwin2/policy.py" if prepared else HERE / "robotwin2_cached_driver.py"
             command = [sys.executable, "-u", "-B", "-m", "evaluation.simulation.scripts.run_robotwin",
-                       "--runtime", str(runtime), "--driver", str(HERE / "robotwin2_cached_driver.py"),
+                       "--runtime", str(runtime), "--driver", str(entrypoint),
                        "--result-root", str(job_root / "native"), "--",
                        "--config", str(HERE.parent / "configs/robotwin2.yaml"),
                        "--policy_ckpt_path", "served-remotely", "--overrides",
@@ -234,6 +245,17 @@ def run_benchmark(args, plan, seed_cache, driver):
                            "UFLOW_ROBOTWIN_IK_TRANSITION_PATH": str(job_root / "ik_transitions.jsonl"),
                            "UFLOW_ROBOTWIN_TOPP_FAILURE_PATH": str(job_root / "topp_failures.jsonl"),
                            "UFLOW_ROBOTWIN_STATE_SOURCE": args.experimental_state_source}
+            if prepared is not None:
+                # Do not let a parent shell silently enable experimental behavior.
+                for name in ("UFLOW_ROBOTWIN_SHORT_PATH_FALLBACK", "UFLOW_ROBOTWIN_SELF_COLLISION_GUARD",
+                             "UFLOW_ROBOTWIN_CHUNK_BLEND_STEPS", "UFLOW_ROBOTWIN_INSTRUCTION",
+                             "UFLOW_ROBOTWIN_INSTRUCTION_SEED"):
+                    environment.pop(name, None)
+                entries = prepared["tasks"][f"{job['mode']}/{job['task']}"]
+                selected = entries[args.seed_offset:args.seed_offset + args.episodes]
+                environment["UFLOW_ROBOTWIN_PREPARED_EPISODES"] = json.dumps([
+                    {**item, "offset": args.seed_offset + index} for index, item in enumerate(selected)])
+                environment["ROBOTWIN_EXPERT_CHECK"] = "0"
             if args.trace_actions:
                 environment["UFLOW_ROBOTWIN_ACTION_TRACE_PATH"] = str(job_root / "actions.jsonl")
             if args.trace_physics is not None:
@@ -282,6 +304,7 @@ def run_benchmark(args, plan, seed_cache, driver):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hwm-root", help="read-only HWM checkout; no installation into JUICE")
+    parser.add_argument("--prepared-seeds", help="screened seed/instruction cache; do not rerun expert")
     parser.add_argument("--runtime", default="/opt/RoboTwin")
     parser.add_argument("--result-root")
     parser.add_argument("--host", default="127.0.0.1")
@@ -323,8 +346,8 @@ def main():
         print(json.dumps({"benchmark": "robotwin2", "task_count": len(ROBOTWIN_TASKS),
                           "tasks": ROBOTWIN_TASKS}, indent=2))
         return
-    if not args.hwm_root or not args.result_root:
-        parser.error("--hwm-root and --result-root are required unless --list-tasks is used")
+    if (not args.hwm_root and not args.prepared_seeds) or not args.result_root:
+        parser.error("--result-root and either --hwm-root or --prepared-seeds are required")
     if (len(set(args.modes)) != len(args.modes) or args.execute_horizon <= 0
             or (args.max_joint_step is not None and not 0 < args.max_joint_step <= 0.5)
             or (args.instruction is not None and not args.instruction.strip())
@@ -333,9 +356,21 @@ def main():
             or not 0 <= args.experimental_chunk_blend_steps <= args.execute_horizon
             or args.task_timeout <= 0 or not 0 < args.port < 65536):
         parser.error("use distinct modes, a positive horizon/timeout and a valid server port")
-    common = Path(args.hwm_root).resolve() / HWM_CLIENT
-    seed_cache = common / "valid_seed_cache.json"
-    plan = build_plan(json.loads(seed_cache.read_text()), args.tasks, args.modes, args.episodes, args.seed_offset)
+    if args.prepared_seeds:
+        if args.save_video or args.instruction is not None or args.instruction_seed is not None or args.instruction_type != "auto":
+            parser.error("prepared seeds use cached instructions, auto split and no video")
+        seed_cache = Path(args.prepared_seeds).resolve()
+        cache = json.loads(seed_cache.read_text())
+        if cache["metadata"]["run_seed"] != args.seed:
+            parser.error("--seed must match the prepared cache run seed")
+        fixed = prepared_to_fixed(cache)
+        driver = HERE.parent / "robotwin2/policy.py"
+    else:
+        common = Path(args.hwm_root).resolve() / HWM_CLIENT
+        seed_cache = common / "valid_seed_cache.json"
+        fixed = json.loads(seed_cache.read_text())
+        driver = common / "eval_policy_cached.py"
+    plan = build_plan(fixed, args.tasks, args.modes, args.episodes, args.seed_offset)
     validate_task_selection(plan, args.tasks, args.modes)
     if args.dry_run:
         print(json.dumps({"simulation_started": False, "result_root": args.result_root,
@@ -346,7 +381,7 @@ def main():
                                                         fixed_instruction=args.instruction is not None),
                           "plan": plan}, indent=2))
         return
-    run_benchmark(args, plan, seed_cache, common / "eval_policy_cached.py")
+    run_benchmark(args, plan, seed_cache, driver)
 
 
 if __name__ == "__main__":

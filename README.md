@@ -33,8 +33,8 @@ examples/                        小规模任务样例，不存训练数据
 docs/                            安装、技术路线和维护说明
 ```
 
-模型、condition与各模态去噪见 [架构说明](docs/architecture.md)；
-职责分工、HWM 对照与新增代码规则见 [项目布局](docs/layout.md)。
+使用说明从 [文档入口](docs/README.md) 开始；
+模态条件与生成行为见 [架构](docs/architecture.md)，代码职责见 [工程布局](docs/layout.md)。
 
 ## 训练入口
 
@@ -81,8 +81,8 @@ make test-training
 依赖和分类测试命令见 [测试说明](tests/README.md)。新增代码先确认所属层，不再向仓库根目录、
 `data/` 或 `tests/` 根目录堆脚本；平台配置只放对应的 `deployment/<硬件>/`。
 
-安装见 [环境说明](docs/install.md)，技术路线见 [技术路线](docs/roadmap.md)，
-训练性能见 [训练性能](docs/performance.md)，加载优化见 [加载优化](docs/loading.md)。
+安装见 [环境说明](docs/install.md)，未完成事项见 [待办](docs/roadmap.md)，
+数据读取与索引复用见 [加载](docs/loading.md)。
 分析skill在 `.codex/skills/`，分为故障诊断、TensorBoard读取和结果统计；
 分析报告与图表存于Git忽略的 `docs/.report/`，使用规则见 [分析与产物](docs/layout.md#分析与产物)。
 AI 接管先读 [ai-readme.md](ai-readme.md) 和 [.agent](.agent/README.md)；计划见 [timeline.md](timeline.md)。

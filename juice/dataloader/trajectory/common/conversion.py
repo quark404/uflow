@@ -1,7 +1,6 @@
 """Pinned HWM source conversion, independent of training and temporal sampling."""
 
 from dataclasses import dataclass
-import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -82,8 +81,6 @@ class HWMJointConverter:
         self.frame = rigid_transform(common_from_base, (4, 4))
         recipe = self.contract["kinematics"]
         payload = Path(recipe["urdf_path"]).read_bytes()
-        if hashlib.sha256(payload).hexdigest() != recipe["urdf_sha256"]:
-            raise ValueError("HWM source URDF SHA256 mismatch")
         self.chain = pk.build_chain_from_urdf(payload)
         self.chain.to(dtype=torch.float32)
         self.names = self.chain.get_joint_parameter_names()

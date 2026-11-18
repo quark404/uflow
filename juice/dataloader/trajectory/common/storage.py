@@ -7,6 +7,7 @@ import pickletools
 
 import numpy as np
 
+from juice.dataloader.common.profiling import data_phase
 from juice.dataloader.trajectory.abc130k.dataset import ArrayUnpickler, ReadonlyStore
 
 
@@ -51,12 +52,14 @@ class HWMStore(ReadonlyStore):
         if transaction is None:
             with self.transaction(path) as transaction:
                 return self.get(path, key, array=array, optional=optional, transaction=transaction)
-        payload = transaction.get(key.encode())
+        with data_phase("trajectory_lmdb_get"):
+            payload = transaction.get(key.encode())
         if payload is None:
             if optional:
                 return None
             raise ValueError(f"missing trajectory key: {path}::{key}")
-        value = unpack_numeric(payload)
+        with data_phase("trajectory_deserialize"):
+            value = unpack_numeric(payload)
         if not array:
             return value
         if hasattr(value, "detach"):
@@ -65,6 +68,22 @@ class HWMStore(ReadonlyStore):
         if value.dtype.kind not in "buif" or value.nbytes > MAX_PAYLOAD:
             raise ValueError(f"expected bounded numeric data: {key}")
         return value
+
+    def get_many(self, path, keys, *, array=False, transaction=None):
+        if transaction is None:
+            with self.transaction(path) as transaction:
+                return self.get_many(path, keys, array=array, transaction=transaction)
+        keys = tuple(keys)
+        with transaction.cursor() as cursor, data_phase("trajectory_lmdb_get"):
+            payloads = dict(cursor.getmulti(sorted({key.encode() for key in keys})))
+        with data_phase("trajectory_deserialize"):
+            values = [unpack_numeric(payloads[key.encode()]) for key in keys]
+        if array:
+            values = [np.asarray(value.detach().cpu().numpy() if hasattr(value, "detach") else value)
+                      for value in values]
+            if any(value.dtype.kind not in "buif" or value.nbytes > MAX_PAYLOAD for value in values):
+                raise ValueError("expected bounded numeric data")
+        return values
 
     def sequence(self, reference, suffix, shard_size, optional=False):
         from pathlib import Path

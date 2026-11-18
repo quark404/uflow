@@ -1,3 +1,5 @@
+"""HWM trajectory contracts and batched image reads. Last modified: 2026-11-17."""
+
 import json
 from pathlib import Path
 import pickle
@@ -14,7 +16,7 @@ from juice.dataloader.trajectory import build_episode_dataset, build_task_datase
 from juice.dataloader.trajectory.catalog import discover_packs, load_source_config, scan_catalog
 from juice.dataloader.trajectory.collection import collection_sources, scan_collection
 from juice.dataloader.trajectory.tasks import TaskRule, TrajectoryTaskDataset
-from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
+from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter, PRIMARY_CAMERAS
 from juice.dataloader.trajectory.common.normalization import NORMALIZERS, register_action_normalizer
 from juice.dataloader.trajectory.common.schema import make_adapter
 from juice.dataloader.trajectory.common.storage import unpack_numeric
@@ -27,6 +29,24 @@ class HWMTrajectoryTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def test_worker_reuses_lmdb_handles_across_packs(self):
+        paths = []
+        for number in range(8):
+            for kind in ("meta", "image"):
+                path = self.root / str(number) / kind
+                path.mkdir(parents=True)
+                with lmdb.open(str(path), map_size=1024 * 1024) as environment:
+                    with environment.begin(write=True) as transaction:
+                        transaction.put(b"key", pickle.dumps(f"{number}/{kind}"))
+                paths.append((path, f"{number}/{kind}"))
+        adapter = HWMTrajectoryAdapter()
+        self.addCleanup(adapter.close)
+        with patch("lmdb.open", wraps=lmdb.open) as open_environment:
+            for _ in range(2):
+                for path, expected in paths:
+                    self.assertEqual(adapter.store.get(path, "key"), expected)
+            self.assertEqual(open_environment.call_count, len(paths))
 
     def source(self, family, name=None, shard_size=None, **kwargs):
         name = name or family
@@ -68,6 +88,45 @@ class HWMTrajectoryTest(unittest.TestCase):
                 finally:
                     tasks.close()
 
+    def test_batched_images_preserve_every_family_pixels_order_and_duplicates(self):
+        for family in PRIMARY_CAMERAS:
+            with self.subTest(family=family):
+                source, _ = self.source(family)
+                adapter, episode = self.read(source)
+                steps = (3, 0, 3)
+                expected = []
+                for step in steps:
+                    with adapter.read_image(episode.ref, step, "top") as image:
+                        expected.append(image.tobytes())
+                with patch.object(adapter.store, "transaction", wraps=adapter.store.transaction) as transaction:
+                    images = adapter.read_images(episode.ref, steps, "top")
+                try:
+                    self.assertEqual([image.tobytes() for image in images], expected)
+                    self.assertEqual(transaction.call_count, 1)
+                finally:
+                    for image in images:
+                        image.close()
+
+    def test_batched_images_close_partial_results_on_decode_failure(self):
+        source, _ = self.source("robotwin")
+        adapter, episode = self.read(source)
+        returned = []
+        original = adapter.decode_image
+
+        def decode(payload, reference, step, camera):
+            if step == 3:
+                raise ValueError("bad future image")
+            image = original(payload, reference, step, camera)
+            returned.append(image)
+            return image
+
+        with patch.object(adapter, "decode_image", side_effect=decode):
+            with self.assertRaisesRegex(ValueError, "bad future image"):
+                adapter.read_images(episode.ref, (0, 3), "top")
+        self.assertFalse(adapter.store.active)
+        with self.assertRaises(ValueError):
+            returned[0].getpixel((0, 0))
+
     def test_native_values_are_not_clipped_or_normalized(self):
         source, joints = self.source("robotwin")
         _, episode = self.read(source)
@@ -84,6 +143,21 @@ class HWMTrajectoryTest(unittest.TestCase):
         expected = joints.copy()
         expected[:, [6, 13]] += 100
         np.testing.assert_array_equal(episode.action_targets, expected)
+
+    def test_interna1_window_matches_episode_without_loading_all_shards(self):
+        from juice.dataloader.trajectory.common.schema import EpisodeWindow
+
+        source, _ = self.source("interna1", shard_size=4)
+        adapter, episode = self.read(source)
+        for steps in ((0, 3, 4, 5, -1), (2, 2, -1), ()):
+            with self.subTest(steps=steps):
+                expected = EpisodeWindow.from_episode(episode, steps)
+                with patch.object(adapter, "read_episode", side_effect=AssertionError("whole episode")):
+                    actual = adapter.read_window(episode.ref, steps)
+                np.testing.assert_array_equal(actual.action_targets, expected.action_targets)
+                np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
+                self.assertEqual(actual.action_fields, expected.action_fields)
+                self.assertEqual(actual.action_semantics, expected.action_semantics)
 
     def test_command_at_anchor_is_aligned_to_next_observation(self):
         for family in ("libero", "robocasa"):

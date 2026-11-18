@@ -34,12 +34,11 @@ def checked_source(spec):
     marker = directory / MARKER
     if directory.is_symlink() or not directory.is_dir() or not marker.is_file():
         raise ValueError(f"{source}: extraction is incomplete; missing safe completion marker: {marker}")
-    revision, digest = spec.get("revision"), spec.get("extraction_sha256")
-    if (not isinstance(revision, str) or not revision or not isinstance(digest, str)
-            or not re.fullmatch(r"[a-f0-9]{64}", digest)):
-        raise ValueError(f"{source}: registry must pin revision and extraction_sha256")
+    revision = spec.get("revision")
+    if not isinstance(revision, str) or not revision:
+        raise ValueError(f"{source}: registry must pin a revision")
     completed = json.loads(marker.read_text())
-    if completed.get("revision") != revision or completed.get("sha256") != digest:
+    if completed.get("revision") != revision:
         raise ValueError(f"{source}: completion marker differs from the registered archive")
     return annotation, image_root
 

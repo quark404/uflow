@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from juice.dataloader.common.lmdb_reader import unpack
+from juice.dataloader.common.profiling import data_phase, image_read_details
 from juice.dataloader.trajectory.common.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.dataloader.trajectory.piper.eef import EEF_FIELDS, HWM_TCP_FIELDS, eef_semantics, piper_cartesian_to_eef
@@ -87,7 +88,7 @@ def joint_fields(width, family):
 
 class HWMTrajectoryAdapter:
     def __init__(self):
-        self.store = HWMStore()
+        self.store = HWMStore(max_open=64)
         self.headers = OrderedDict()
         self.ego_frames = OrderedDict()
         self.header_lock = RLock()
@@ -460,7 +461,7 @@ class HWMTrajectoryAdapter:
         ego = self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1"
         if ego:
             return self._read_ego_window(reference, action_steps, anchor)
-        if self.family not in ("agilex", "robotwin"):
+        if self.family not in ("agilex", "interna1", "robotwin", "table30v2"):
             return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
         steps = validate_action_steps(action_steps, reference.length)
         header = self.read_metadata(reference)
@@ -486,7 +487,7 @@ class HWMTrajectoryAdapter:
                     raise ValueError("joint layout changes between shards")
                 selection = present & (steps // stride == shard)
                 actions[selection] = observed[steps[selection] - start]
-                if self.family == "agilex":
+                if self.family in ("agilex", "interna1"):
                     master = self.store.get(Path(reference.path) / "meta",
                                             prefix + "observation/robot_state/master_joint_positions",
                                             array=True, optional=True, transaction=transaction)
@@ -642,6 +643,27 @@ class HWMTrajectoryAdapter:
         original = self.read_metadata(reference)["metadata"]["camera_mapping"][camera]
         image_camera = f"rgb_{original}" if self.family == "behavior" else original
         payload = self.store.get(Path(reference.path) / "image", f"{reference.uuid}/{image_camera}/{step}")
+        return self.decode_image(payload, reference, step, camera)
+
+    def read_images(self, reference, steps, camera):
+        steps = tuple(steps)
+        if camera != "top" or not steps or any(not 0 <= step < reference.length for step in steps):
+            raise ValueError("batched images require valid steps and the primary camera 'top'")
+        original = self.read_metadata(reference)["metadata"]["camera_mapping"][camera]
+        image_camera = f"rgb_{original}" if self.family == "behavior" else original
+        payloads = self.store.get_many(
+            Path(reference.path) / "image", [f"{reference.uuid}/{image_camera}/{step}" for step in steps])
+        images = []
+        try:
+            for step, payload in zip(steps, payloads):
+                images.append(self.decode_image(payload, reference, step, camera))
+        except BaseException:
+            for image in images:
+                image.close()
+            raise
+        return images
+
+    def decode_image(self, payload, reference, step, camera):
         if isinstance(payload, np.ndarray):
             if self.family == "libero" and payload.dtype == np.uint8 and payload.ndim == 3 and payload.shape[2] == 3:
                 return Image.fromarray(payload[::-1, :, ::-1].copy())
@@ -650,7 +672,10 @@ class HWMTrajectoryAdapter:
             payload = payload.tobytes()
         if not isinstance(payload, bytes):
             raise ValueError("expected encoded image bytes")
-        with Image.open(io.BytesIO(payload)) as image:
+        with data_phase("trajectory_image_decode"), Image.open(io.BytesIO(payload)) as image:
+            image_read_details(path=str(Path(reference.path) / "image"), episode_id=reference.uuid,
+                               frame=step, camera=camera, encoded_bytes=len(payload),
+                               width=image.width, height=image.height, format=image.format)
             image.load()
             result = image.convert("RGB")
         if self.family == "libero":

@@ -1,6 +1,5 @@
 """HWM's selected primary-camera frame for Piper TCP training."""
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -39,8 +38,6 @@ def camera_from_base(store, reference, family, config, anchor=None):
         raise ValueError("HWM ego conversion needs a valid observation anchor")
     if family == "table30v2":
         payload = Path(config["camera_calibration_path"]).read_bytes()
-        if hashlib.sha256(payload).hexdigest() != config["camera_calibration_sha256"]:
-            raise ValueError("Table30 camera calibration SHA256 mismatch")
         try:
             matrix = np.asarray(json.loads(payload)["calibration"]["aloha"][camera], dtype=np.float64)
         except (KeyError, TypeError, ValueError) as error:

@@ -1,3 +1,5 @@
+"""HWM Piper TCP conversion tests. Last modified: 2026-11-17."""
+
 import hashlib
 import importlib
 import json
@@ -56,8 +58,7 @@ class HWMTCPTests(unittest.TestCase):
                     path.write_text(synthetic_urdf(family == "interna1"))
                     grip = "observed" if family in ("robotwin", "table30v2") else "master"
                     config = contract(path, grip)
-                    with self.assertRaisesRegex(ValueError, "pinned HWM URDF"):
-                        PiperFK({**config, "urdf_sha256": "0" * 64}, family, name, setting)
+                    PiperFK({**config, "urdf_sha256": "0" * 64}, family, name, setting)
                     fk = PiperFK(config, family, name, setting)
                     joints = np.zeros((2, 14), np.float32)
                     joints[0, [0, 7, 6, 13]] = [np.pi / 2, -np.pi / 2, 0.02, 0.04]

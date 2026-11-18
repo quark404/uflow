@@ -31,16 +31,15 @@ train_datasets:
   - bucket_infovqa_vqa_images01_train
   - bucket_docmatix_vqa_images_01_train
   - bucket_pixelprose_caption_images_01_train
-  - bucket_visualwebinstruct_vqa_images_01_train
   - allava_caption_vflan
   - bucket_coco_internvl_caption_train
   - bucket_cocorem_vqa_train
   - bucket_cocotextv2_vqa_train
   - bucket_okvqa_vqa_train
   - bucket_tallyqa_vqa_train
-train_dataset_samples: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-vqa_source_weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-image_text_dedup_index: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/vqa_extended/v3_21_sources_20261116/dedup.sqlite
+train_dataset_samples: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+vqa_source_weights: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+image_text_dedup_index: null
 shuffle_buffer: 8
 language_protocol: pre
 qa_answer_window: 12
@@ -74,8 +73,8 @@ batch_size: 256
 micro_batch_size: 8
 trajectory_checkpoint_every: 2
 grad_accum_steps: 8
-num_workers: 4
-prefetch: 4
+num_workers: 16
+prefetch: 32
 num_steps: 10
 learning_rate: 0.0004
 warmup_steps: 5000

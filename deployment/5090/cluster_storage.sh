@@ -28,7 +28,7 @@ fi
 mkdir -p "$output_root/$JUICE_RUN_NAME"
 printf 'Job output: %s -> %s\n' "$output_root/$JUICE_RUN_NAME" "$resolved_output"
 export HOME="/tmp/juice-$JUICE_RUN_NAME"
-export TMPDIR="$HOME/tmp"
+export TMPDIR="$(mktemp -d /tmp/juice-ipc.XXXXXXXX)"
 export HF_HOME="$HOME/huggingface"
 export XDG_CACHE_HOME="$HOME/cache"
 export TORCH_HOME="$HOME/torch"

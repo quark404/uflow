@@ -97,7 +97,7 @@ def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
     if episodes_per_source is not None:
         tasks["max_episodes_per_source"] = episodes_per_source
     tasks["image_size"] = base.image_size
-    cfg = replace(base, trajectory_task_cache_dir=None, trajectory_image_read_mode="parallel", action_dim=16,
+    cfg = replace(base, trajectory_task_cache_dir=None, action_dim=16,
                   state_dim=16 if state is not None else 0,
                   action_mode="padded", action_normalization="hwm_affine",
                   init_backbone_only=True)

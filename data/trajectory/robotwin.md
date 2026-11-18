@@ -87,7 +87,9 @@ H20本地默认`--state same`，也可用`--state none`；默认`compile_model=t
 五任务为policy、goal、world model、joint VA、无语言world model；任务权重独立于来源权重。
 固定完整轨迹先从训练排除，每可用任务取一个固定验证窗口；默认100条，每1,000步验证loss。
 TensorBoard必须开启，checkpoint全部保留；validation loss不是仿真成功率。
-新轨迹索引在启动时构建，不伪装成ABC缓存；从零训练默认，resume必须保持表示/norm/划分兼容。
+完整轨迹任务索引须离线构建并发布到bucket，训练启动时只读取兼容索引，不伪装成ABC缓存；
+`deployment/5090/run_full_pretrain_smoke.sh <run_name> <bucket任务索引目录>`显式指定索引。
+从零训练默认，resume必须保持表示/norm/划分兼容。
 EEF8配方可记录XYZ、四元数、夹爪的flow MSE和预测MAE；默认MAE为归一化量，
 四元数分量MAE不等于旋转角误差，这些诊断指标也不是任务成功率。
 

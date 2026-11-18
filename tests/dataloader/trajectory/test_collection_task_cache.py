@@ -1,6 +1,5 @@
-"""Per-source trajectory task indexes. Last modified: 2026-11-16."""
+"""Per-source trajectory task indexes. Last modified: 2026-11-17."""
 
-from collections import OrderedDict
 import contextlib
 import importlib
 import io
@@ -12,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import torch
 import torch.multiprocessing as multiprocessing
 import yaml
 
@@ -19,10 +19,11 @@ from juice.dataloader.common.preparation import collective_preparation
 from juice.dataloader.common.preparation import DataPreparation
 from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, scan_catalog
-from juice.dataloader.trajectory.collection import CollectionEpisodes
+from juice.dataloader.trajectory.collection import CollectionEpisodes, MergedCatalog
 from juice.dataloader.trajectory.loader import validate_episode
 from juice.dataloader.trajectory.tasks import TaskRule, TrajectoryTaskDataset
 from juice.training.validation import split_trajectory_holdout
+from scripts.data.trajectory.merge_catalogs import merge_catalogs
 from tests.dataloader.trajectory.test_trajectory_task_cache import tokenizer, training
 from tests.helpers.trajectories import write_pack
 
@@ -33,11 +34,11 @@ def distributed_collection_index(rank, port, source_paths, cache):
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
     sources = [yaml.safe_load(Path(path).read_text()) for path in source_paths]
     collection = CollectionEpisodes.__new__(CollectionEpisodes)
+    collection.merged_catalog = None
     collection.datasets = [CatalogEpisodes(source) for source in sources]
     collection.ends = [sum(len(item) for item in collection.datasets[:index + 1])
                        for index in range(len(sources))]
     collection.sources = {name: source for dataset in collection.datasets for name, source in dataset.sources.items()}
-    collection.active_sources = OrderedDict()
     collection.cameras = ("top",)
     cfg = training(Path(cache).parent / "tasks.yaml", cache)
     cfg.action_mode = "padded"
@@ -73,12 +74,12 @@ class CollectionTaskCacheTest(unittest.TestCase):
 
     def collection(self, count):
         collection = CollectionEpisodes.__new__(CollectionEpisodes)
+        collection.merged_catalog = None
         collection.datasets = [CatalogEpisodes(source) for source in self.sources[:count]]
         collection.ends = [sum(len(item) for item in collection.datasets[:index + 1])
                            for index in range(count)]
         collection.sources = {name: source for dataset in collection.datasets
                               for name, source in dataset.sources.items()}
-        collection.active_sources = OrderedDict()
         collection.cameras = ("top",)
         return collection
 
@@ -131,6 +132,37 @@ class CollectionTaskCacheTest(unittest.TestCase):
                 self.build(collection, False)
         finally:
             collection.close()
+
+    def test_merged_catalog_reuses_tasks_and_preserves_holdout(self):
+        baseline_collection = self.collection(2)
+        baseline = self.build(baseline_collection, True)
+        path = self.root / "merged.sqlite"
+        merge_catalogs(self.sources, path)
+        merged_collection = self.collection(2)
+        merged_collection.merged_catalog = MergedCatalog(path, self.sources)
+        for dataset in merged_collection.datasets:
+            dataset.merged_catalog = merged_collection.merged_catalog
+        merged = self.build(merged_collection, False)
+        self.assertEqual([baseline.task_reference(index) for index in range(len(baseline))],
+                         [merged.task_reference(index) for index in range(len(merged))])
+        validation = SimpleNamespace(seed=42, validation_seed=None, validation_trajectory_episodes=1)
+        baseline_held = split_trajectory_holdout(baseline, validation)
+        merged_held = split_trajectory_holdout(merged, validation)
+        self.assertEqual(baseline_held.identities, merged_held.identities)
+        self.assertEqual(baseline_held.dataset.blocks, merged_held.dataset.blocks)
+        self.assertEqual(baseline.blocks, merged.blocks)
+        baseline_sample, merged_sample = baseline[0], merged[0]
+        for key in ("source", "task", "episode_id", "anchor_step", "action_steps"):
+            self.assertEqual(baseline_sample[key], merged_sample[key])
+        for group in ("condition", "target"):
+            self.assertEqual(baseline_sample[group].keys(), merged_sample[group].keys())
+            for key, value in baseline_sample[group].items():
+                if isinstance(value, torch.Tensor):
+                    torch.testing.assert_close(value, merged_sample[group][key])
+                else:
+                    self.assertEqual(value, merged_sample[group][key])
+        baseline_collection.close()
+        merged_collection.close()
 
     def test_existing_holdout_identity_survives_source_insertion(self):
         collection = self.collection(2)

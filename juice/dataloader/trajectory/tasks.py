@@ -320,44 +320,51 @@ class TrajectoryTaskDataset(Dataset):
     def __getitem__(self, index):
         with data_phase("task_resolve"):
             reference = self.task_reference(index)
-        with data_phase("trajectory_window"):
-            if hasattr(self.episodes, "read_window"):
-                has_ego = any((source.get("action_conversion") or {}).get("type") == "hwm_piper_ego_v1"
-                              for source in self.sources.values())
-                source_episode = self.episodes.descriptor(reference.episode)[0] if has_ego else None
-                conversion = (self.sources[source_episode.source].get("action_conversion") or {}) if has_ego else {}
-                if conversion.get("type") == "hwm_piper_ego_v1":
-                    episode = self.episodes.read_window(reference.episode, reference.action_steps, anchor=reference.anchor)
+        future_vision = None
+        images = None
+        if hasattr(self.episodes, "read_window_and_images") and len(self.cameras) == 1:
+            image_steps = ((reference.anchor, reference.target_step) if reference.target_step is not None
+                           else (reference.anchor,))
+            episode, images = self.episodes.read_window_and_images(
+                reference.episode, reference.action_steps, image_steps, self.cameras[0], anchor=reference.anchor)
+        else:
+            with data_phase("trajectory_window"):
+                if hasattr(self.episodes, "read_window"):
+                    has_ego = any((source.get("action_conversion") or {}).get("type") == "hwm_piper_ego_v1"
+                                  for source in self.sources.values())
+                    source_episode = self.episodes.descriptor(reference.episode)[0] if has_ego else None
+                    conversion = (self.sources[source_episode.source].get("action_conversion") or {}) if has_ego else {}
+                    if conversion.get("type") == "hwm_piper_ego_v1":
+                        episode = self.episodes.read_window(reference.episode, reference.action_steps, anchor=reference.anchor)
+                    else:
+                        episode = self.episodes.read_window(reference.episode, reference.action_steps)
                 else:
-                    episode = self.episodes.read_window(reference.episode, reference.action_steps)
-            else:
-                source_episode = self.episodes[reference.episode]
-                conversion = self.sources[source_episode.ref.source].get("action_conversion") or {}
-                if conversion.get("type") == "hwm_piper_ego_v1":
-                    episode = self._adapter(source_episode.ref.source).read_window(
-                        source_episode.ref, reference.action_steps, anchor=reference.anchor)
-                else:
-                    episode = EpisodeWindow.from_episode(source_episode, reference.action_steps)
+                    source_episode = self.episodes[reference.episode]
+                    conversion = self.sources[source_episode.ref.source].get("action_conversion") or {}
+                    if conversion.get("type") == "hwm_piper_ego_v1":
+                        episode = self._adapter(source_episode.ref.source).read_window(
+                            source_episode.ref, reference.action_steps, anchor=reference.anchor)
+                    else:
+                        episode = EpisodeWindow.from_episode(source_episode, reference.action_steps)
         rule = self.rules[reference.rule]
         target = {}
-        if rule.name in LANGUAGE_TASKS:
-            if language_identity(episode) != self.language_identities[reference.episode]:
-                raise ValueError("language annotations changed since task construction; rebuild the loader")
-            segment = next(segment for segment in episode.language_segments
-                           if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
-            target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
-        future_vision = None
-        if reference.target_step is not None and hasattr(self.episodes, "read_images") and len(self.cameras) == 1:
-            with data_phase("trajectory_image_read_decode"):
-                images = self.episodes.read_images(reference.episode, (reference.anchor, reference.target_step), self.cameras[0])
-            try:
+        try:
+            if rule.name in LANGUAGE_TASKS:
+                if language_identity(episode) != self.language_identities[reference.episode]:
+                    raise ValueError("language annotations changed since task construction; rebuild the loader")
+                segment = next(segment for segment in episode.language_segments
+                               if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
+                target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
+            if images is None:
+                current_vision = self.vision(reference.episode, reference.anchor)
+            else:
                 current_vision = self.vision(reference.episode, reference.anchor, image=images[0])
-                future_vision = self.vision(reference.episode, reference.target_step, image=images[1])
-            finally:
+                if reference.target_step is not None:
+                    future_vision = self.vision(reference.episode, reference.target_step, image=images[1])
+        finally:
+            if images is not None:
                 for image in images:
                     image.close()
-        else:
-            current_vision = self.vision(reference.episode, reference.anchor)
         condition = {"vision": current_vision}
         source = self.sources[episode.ref.source]
         if source.get("state_normalization") is not None:

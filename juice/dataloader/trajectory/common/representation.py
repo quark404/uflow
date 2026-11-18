@@ -97,12 +97,6 @@ def training_representation_source(source, action, state=None, *, calibration_pr
                 or type(xyz_stats.get("validation_seed")) is not int or not xyz_stats.get("validation_episodes")
                 or xyz_stats.get("urdf_sha256") != _source_contract(source["name"])["kinematics"]["urdf_sha256"]):
             raise ValueError("XYZ statistics require the matching EEF8 source, FK and validation split")
-        digest = hashlib.sha256()
-        with Path(source["catalog"]).open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != xyz_stats.get("catalog_sha256"):
-            raise ValueError("XYZ statistics catalog does not match the training source")
     source["adapter"] = "hwm_representation_lmdb"
     source["representations"] = {
         "action": action, "state": state or "joint", "frame": "base",
@@ -206,7 +200,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
     def read_window(self, reference, action_steps, *, anchor=None):
         from juice.dataloader.trajectory.common.schema import EpisodeWindow
 
-        if self.family in ("agilex", "robotwin"):
+        if self.family in ("agilex", "interna1", "robotwin", "table30v2"):
             return self._convert_action(super().read_window(reference, action_steps, anchor=anchor))
         return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
 

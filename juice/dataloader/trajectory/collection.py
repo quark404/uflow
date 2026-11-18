@@ -1,9 +1,9 @@
 """One source registry for all HWM families, independent of task construction."""
 
 from bisect import bisect_right
-from collections import Counter, OrderedDict
+from collections import Counter
 from collections.abc import Sequence
-from contextlib import closing
+from contextlib import closing, nullcontext
 import hashlib
 from itertools import groupby
 import json
@@ -28,7 +28,7 @@ def instruction_stamp(directory):
 def collection_sources(config_path, selected_sources=None):
     path = Path(config_path).resolve()
     config = yaml.safe_load(path.read_text())
-    fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization", "overrides", "representations"}
+    fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization", "overrides", "representations", "merged_catalog"}
     if not isinstance(config, dict) or config.get("version") != 1 or config.get("kind") != "collection" or set(config) - fields:
         raise ValueError("invalid trajectory collection configuration")
     inventory_path = Path(config["inventory"])
@@ -141,6 +141,43 @@ def scan_collection(config_path, work_dir, workers=2, selected_sources=None):
     return report
 
 
+class MergedCatalog:
+    def __init__(self, path, sources):
+        self.path = Path(path)
+        if not self.path.is_absolute() or not self.path.is_file():
+            raise ValueError("merged catalog requires an existing absolute path")
+        self.pid = os.getpid()
+        self.connection = None
+        connection = self.get()
+        if connection.execute("SELECT value FROM manifest WHERE key='status'").fetchone()[0] != "complete":
+            raise ValueError("merged catalog is incomplete")
+        catalogs = dict(connection.execute("SELECT name,catalog FROM sources"))
+        if any(catalogs.get(source["name"]) != source["catalog"] for source in sources):
+            raise ValueError("merged catalog does not match the selected source catalogs")
+
+    def get(self):
+        if self.pid != os.getpid():
+            self.close()
+            self.pid = os.getpid()
+        if self.connection is None:
+            self.connection = connect_readonly(self.path)
+        return self.connection
+
+    def verify_report(self, source, report):
+        row = self.get().execute(
+            "SELECT value FROM metadata WHERE source=? AND key='report'", (source,)).fetchone()
+        if row is None or json.loads(row[0]) != report:
+            raise ValueError(f"merged catalog snapshot differs for source: {source}")
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+    def __getstate__(self):
+        return {**self.__dict__, "connection": None}
+
+
 class CollectionEpisodes(Sequence):
     def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,
                  selected_sources=None):
@@ -151,36 +188,52 @@ class CollectionEpisodes(Sequence):
             raise ValueError("max_episodes_per_source must be positive")
         self.datasets, self.ends, self.sources = [], [], {}
         self.cameras = ("top",)
-        self.active_sources = OrderedDict()
         self.skipped_splits = [source["name"] for source in sources if split not in source["splits"]]
         self.duplicate_alias_rows = 0
         selected = [source for source in sources if split in source["splits"]]
+        self.merged_catalog = MergedCatalog(config["merged_catalog"], selected) if config.get("merged_catalog") else None
         if (max_episodes is not None or max_episodes_per_source is not None) and any(
                 source.get("episode_manifest") is not None for source in selected):
             raise ValueError("manifest-pinned episode selection cannot be truncated")
         try:
             for source in selected:
-                self.datasets.append(CatalogEpisodes(source, split, cache_episodes=cache_episodes))
+                self.datasets.append(CatalogEpisodes(source, split, cache_episodes=cache_episodes,
+                                                     merged_catalog=self.merged_catalog))
                 self.sources.update(self.datasets[-1].sources)
             pack_counts = Counter()
             for dataset in self.datasets:
-                with closing(connect_readonly(dataset.config["catalog"])) as connection:
-                    pack_counts.update(row[0] for row in connection.execute("SELECT path FROM packs WHERE split=?", (split,)))
+                reader = (closing(connect_readonly(dataset.config["catalog"])) if self.merged_catalog is None
+                          else nullcontext(self.merged_catalog.get()))
+                with reader as connection:
+                    query, parameters = "SELECT path FROM packs WHERE split=?", [split]
+                    if self.merged_catalog is not None:
+                        query += " AND source=?"
+                        parameters.append(dataset.config["name"])
+                    pack_counts.update(row[0] for row in connection.execute(query, parameters))
             shared = {pack for pack, count in pack_counts.items() if count > 1}
             seen = set()
             total = 0
             for dataset in self.datasets:
                 drop = set()
                 eligible_ids = set(dataset.ids.tolist()) if dataset.config.get("episode_manifest") else None
-                with closing(connect_readonly(dataset.config["catalog"])) as connection:
-                    for row in connection.execute("SELECT id,pack,uuid FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key", (split,)):
-                        if (eligible_ids is not None and row["id"] not in eligible_ids) or row["pack"] not in shared:
-                            continue
-                        identity = (row["pack"], row["uuid"])
-                        if identity in seen:
-                            drop.add(row["id"])
-                        else:
-                            seen.add(identity)
+                if shared:
+                    reader = (closing(connect_readonly(dataset.config["catalog"])) if self.merged_catalog is None
+                              else nullcontext(self.merged_catalog.get()))
+                    with reader as connection:
+                        query = "SELECT id,pack,uuid FROM episodes WHERE split=? AND status='ready'"
+                        parameters = [split]
+                        if self.merged_catalog is not None:
+                            query += " AND source=?"
+                            parameters.append(dataset.config["name"])
+                        query += " ORDER BY pack,key"
+                        for row in connection.execute(query, parameters):
+                            if (eligible_ids is not None and row["id"] not in eligible_ids) or row["pack"] not in shared:
+                                continue
+                            identity = (row["pack"], row["uuid"])
+                            if identity in seen:
+                                drop.add(row["id"])
+                            else:
+                                seen.add(identity)
                 self.duplicate_alias_rows += len(drop)
                 if drop:
                     keep = np.fromiter((int(identity) not in drop for identity in dataset.ids), dtype=bool)
@@ -226,12 +279,6 @@ class CollectionEpisodes(Sequence):
         if not 0 <= index < len(self):
             raise IndexError(index)
         position = bisect_right(self.ends, index)
-        if position not in self.active_sources:
-            if len(self.active_sources) >= 4:
-                previous, _ = self.active_sources.popitem(last=False)
-                self.datasets[previous].close()
-            self.active_sources[position] = None
-        self.active_sources.move_to_end(position)
         return self.datasets[position], index - (self.ends[position - 1] if position else 0)
 
     def descriptor(self, index):
@@ -267,6 +314,10 @@ class CollectionEpisodes(Sequence):
         dataset, local = self.locate(index)
         return dataset.read_images(local, steps, camera)
 
+    def read_window_and_images(self, index, action_steps, steps, camera=None, *, anchor=None):
+        dataset, local = self.locate(index)
+        return dataset.read_window_and_images(local, action_steps, steps, camera, anchor=anchor)
+
     def set_image_read_mode(self, mode):
         for dataset in self.datasets:
             dataset.set_image_read_mode(mode)
@@ -274,4 +325,5 @@ class CollectionEpisodes(Sequence):
     def close(self):
         for dataset in self.datasets:
             dataset.close()
-        self.active_sources.clear()
+        if self.merged_catalog is not None:
+            self.merged_catalog.close()

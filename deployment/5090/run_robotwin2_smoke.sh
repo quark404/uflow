@@ -49,6 +49,6 @@ timeout --signal=TERM --kill-after=60s "${ROBOT_TIMEOUT_SECONDS:-3600}s" python 
   --stage "${ROBOT_STAGE:-posttrain}" --gpus 2 --run-name "$JUICE_RUN_NAME" \
   "${episode_args[@]}" "${cache_args[@]}" \
   --set num_steps=10 micro_batch_size=8 grad_accum_steps=8 \
-  data_preparation_ranks=32 data_preparation_threads=16 num_workers=2 prefetch=2 \
+  data_preparation_ranks=32 data_preparation_threads=16 num_workers=16 prefetch=32 \
   validation_every=5 validation_vqa_samples=20 validation_trajectory_episodes=5 \
   ckpt_every=10 save_keep=1 'ckpt_milestones=[10]' "$@"

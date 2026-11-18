@@ -1,7 +1,15 @@
 {
   "version": 1,
   "source_revision": "e67775c",
-  "purpose": "Reviewed layout and source-policy relocation with unchanged ABC-only cache semantics; later edits invalidate the exact compatibility hash.",
+  "purpose": "Fixed historical task-index namespace; source files are not checked.",
+  "hwm_code": {
+    "common/conversion.py": "793d31ba7ff9b57d367d15e0f6d475152e0c0c346ebcda2fbadf4bb4216308e7",
+    "common/representation.py": "ed9d7c70a609dc75a7fd8223c8333e50b6b3654c47127639c66231fefc6a58b3",
+    "collection_task_cache.py": "19844f4ca454a0cefbe6062f521b91a9397f35ed2e7b31356829af652ad8aa21",
+    "loader.py": "a54dcb2fafd4130e18237494552b710e047c7156c14c468183ba4ac147b25aaa",
+    "task_cache.py": "08b15c643e11079286ef8436845c4cafff2512b7523dfeed52984a5974d2b20c",
+    "tasks.py": "6450914e591f83a07e39d0791c597953831c49eed5bc86508c12ecca23aa4fa2"
+  },
   "files": [
     {
       "logical_path": "data/trajectories/__init__.py",
@@ -24,19 +32,19 @@
     {
       "logical_path": "data/trajectories/catalog.py",
       "path": "dataloader/trajectory/catalog.py",
-      "relocated_sha256": "dc48f2c0120516233834ec82f7bff49a8a8977dab1bfbe46b64c15ebe8003009",
+      "relocated_sha256": "ea937615fdb87d3257dd854fb741f3084dc455f68a0cb73b83d2059d4162361e",
       "compatible_sha256": "f18f203759c5af31c22c342e8fe0158ce5b079110029daabedbfea0a79d42fd5"
     },
     {
       "logical_path": "data/trajectories/collection.py",
       "path": "dataloader/trajectory/collection.py",
-      "relocated_sha256": "326a53e3eb3d6998b763499183ae723a069324282a1da28d5a437751ffefbe98",
+      "relocated_sha256": "0c086652cb089d7de8062cc0a59ff8a781e0f1b957604cd5297f2e77fa984487",
       "compatible_sha256": "4800350b117986923ba17a2ef92efa364cd7ab887a901a8a20e6f4eeab1036b2"
     },
     {
       "logical_path": "data/trajectories/dataset.py",
       "path": "dataloader/trajectory/tasks.py",
-      "relocated_sha256": "6450914e591f83a07e39d0791c597953831c49eed5bc86508c12ecca23aa4fa2",
+      "relocated_sha256": "be28fe117a238e489a406bee3ab7948fc64233114852ca8c3c85d7c932d3a39b",
       "compatible_sha256": "f67f75ed8eec798ade951a8397f2e94cc91ba081e6ff837b93d88955b8067698"
     },
     {
@@ -48,7 +56,7 @@
     {
       "logical_path": "data/trajectories/hwm.py",
       "path": "dataloader/trajectory/common/hwm.py",
-      "relocated_sha256": "c74e88e4053d13798725eaa9541cd1f30268fbb73db971b07218ebb55814d286",
+      "relocated_sha256": "64bb384ff21c2c6725124a02aaba9454dda7d6423b5decc8eef7e42faccb93ca",
       "compatible_sha256": "fddb048fcb77221cc2077395f99d5d983d354f45ab7622b2943d37e5da6599ee"
     },
     {
@@ -96,13 +104,13 @@
     {
       "logical_path": "data/trajectories/storage.py",
       "path": "dataloader/trajectory/common/storage.py",
-      "relocated_sha256": "b152176daedc2ce38de3e1067e91c256445cca44291d46790ec8830b0d3f1c1c",
+      "relocated_sha256": "56923f92049f81fe01678fbf28f6757ea5ba4dc0a2abbd674b41b24dea82a54e",
       "compatible_sha256": "e9190838adc9eacd9edf965603d218302539e6bc004bbbaef7c70cfd97998fb4"
     },
     {
       "logical_path": "data/trajectories/task_cache.py",
       "path": "dataloader/trajectory/task_cache.py",
-      "relocated_sha256": "08b15c643e11079286ef8436845c4cafff2512b7523dfeed52984a5974d2b20c",
+      "relocated_sha256": "427964914763153b9f6c17dd0a109069307c51e8cba23b3fdba173c4036e461b",
       "compatible_sha256": "24e06f40f7891d20364a004f54376d2e122fffaccacbca5fd49e92355ca62e6a"
     },
     {

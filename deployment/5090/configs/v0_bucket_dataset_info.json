@@ -2,7 +2,7 @@
   "version": 1,
   "extensions": {
     "registry": "../../../data/vqa/datasets.json",
-    "datasets": ["sat", "infovqa", "docmatix", "pixelprose", "visualwebinstruct",
+    "datasets": ["sat", "infovqa", "docmatix", "pixelprose",
                  "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2", "okvqa", "tallyqa"]
   },
   "datasets": {

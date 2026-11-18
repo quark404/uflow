@@ -1,76 +1,40 @@
 # 工程布局
 
-只参考 HWM 的职责划分与按来源适配，不复制品牌名称、训练框架或无用层级。
-稳定修改规则集中在 [.agent](../.agent/README.md)，本页只说明结构。
-模型条件注入、训练加噪与推理去噪见 [架构说明](architecture.md)。
+模型行为见 [架构](architecture.md)，开发约束见 [.agent/](../.agent/README.md)。
+本页只说明代码和资料放在哪里。
 
-| 层 | 目录 | 职责 |
-|---|---|---|
-| 模型 | `juice/model/` | 骨干、编码器、动作表示、采样 |
-| 数据基础设施 | `juice/dataloader/common/` | LMDB、catalog、分布式准备和计时 |
-| VQA / caption | `juice/dataloader/vqa/` | 来源adapter、catalog和流式读取；保留两种监督 |
-| 轨迹 | `juice/dataloader/trajectory/<类别>/` | 类别内按来源划分，共享Episode、LMDB、FK与归一化 |
-| 任务 | `trajectory/tasks.py`、`loader.py`、`mixed.py` | 来源无关任务构造、采样与混合批次 |
-| 训练 | `juice/training/` | 唯一引擎、目标、优化、验证和checkpoint |
-| 命令 | `scripts/{data,train,inference,eval}/` | 可复用入口，不放平台资源配置 |
-| 部署 | `deployment/{H20,5090,model_server}/` | 各硬件独立配置/提交，通用推理通信 |
-| 数据说明 | `data/{vqa,trajectory}/` | 登记、配置与数据状态，不放Python或媒体 |
-| 评测 | `evaluation/{vqa,simulation}/` | benchmark、执行与分析分开；结果写忽略的.result |
-| 回归 | `tests/{model,dataloader,training,deployment,evaluation,tools}/` | 跟随被测模块分类 |
-
-## 处理链路
-
-```text
-scripts/data/ 下载→转换→审核→发布
-  → data/ 登记和选源
-  → dataloader/ 来源适配与Episode
-  → trajectory/tasks.py 任务窗口
-  → loader.py / mixed.py 批次
-  → training/engine.py / validation.py 训练和固定验证
-```
-
-来源adapter处理字段、相机、时间和动作/state语义；任务层处理条件、目标、horizon与stride。
-每个类别一个包，类别内各数据集在独立文件声明 `SOURCE`；相同LMDB结构复用共享reader，不建立空继承类。
-collection是逻辑选源视图，不是将不同数据集打包成一个物理库；采样仍保留来源身份。
-归一化在数据边界确定、随checkpoint保存，评测复用同一契约。
+| 目录 | 职责 |
+|---|---|
+| `juice/model/` | 编码器、MM-RiT、动作表示、采样与解码 |
+| `juice/dataloader/common/` | LMDB、分布式准备和共享读取 |
+| `juice/dataloader/vqa/<dataset>/` | 按来源适配 VQA/caption；通用存储 reader 放 adapters |
+| `juice/dataloader/trajectory/<category>/` | 按类别和来源读取 episode，处理相机、时序与机器人语义 |
+| `juice/dataloader/trajectory/common/` | 共享表示转换、归一化和 FK 契约 |
+| `trajectory/tasks.py`、`loader.py`、`dataloader/mixed.py` | 任务窗口、轨迹采样、混合批次 |
+| `juice/training/` | 唯一训练引擎、loss、验证、优化器与 checkpoint |
+| `scripts/{data,train,inference,eval}/` | 可复用命令，不放硬件资源配置 |
+| `deployment/{H20,5090,model_server}/` | 平台配置与启动；模型服务 |
+| `data/{vqa,trajectory}/` | 来源登记、路径、归一化表和准备状态，不放实现或媒体 |
+| `evaluation/{vqa,simulation}/` | 独立 benchmark；回归测试不冒充评测 |
+| `tests/<subsystem>/` | 按被测模块分类 |
+| `docs/` | 用户手册；实验报告放 `.report/` |
 
 ## 新内容放置
 
-- VQA和caption按数据集放 `vqa/<dataset>/source.py`，BLIP3o的三种来源同在 `vqa/blip3o/`；
-  `vqa/datasets/`只放注册表和来源契约，`vqa/adapters/`只管通用存储格式。
-  数据集身份、原始字段和监督在来源文件维护，按来源说明在 `data/vqa/sources/`，
-  路径/分区仍在 `data/vqa/datasets.json`。
-  工具放 `scripts/data/vqa/`；
-  下载、视频和可选WDS分别在其 `pretrain/`、`video/`、`packing/`。
-- 新轨迹放 `trajectory/<类别>/<dataset>.py`，单来源类别可用 `source.py`；
-  如 `horizon_manipulation/horizon_beijing.py`、`rh20t/rh20t_ur5.py`。
-  `trajectory/sources/`只放注册表和来源契约，登记family、阶段与来源策略；
-  原生格式复用 `trajectory/common/hwm.py`，独立存储格式才增加reader。
-- joint/EEF训练视图在 `trajectory/common/representation.py`，不再误归RoboTwin专用；
-  逐来源表示、归一化与验收状态在 `data/trajectory/adaptation/<同名类别>/README.md`。
-- 新任务扩共享任务规则，不复制reader或训练循环；新平台只扩自己的deployment目录。
-- 新评测独立于回归测试；依赖真实bucket/HWM的测试明确声明条件。
+- 新图文来源：`juice/dataloader/vqa/<dataset>/source.py`，转换工具在 `scripts/data/vqa/`，来源说明在 `data/vqa/sources/`。
+- 新轨迹来源：`trajectory/<category>/<dataset>.py`，复用 Episode/reader；来源无关的任务规则放 `tasks.py`。
+- 选源、路径、归一化和任务配置：放 `data/`；collection 是逻辑来源视图，不另打包一份媒体。
+- 新训练任务：扩共享目标和路由，不为数据集复制训练器。
+- 新硬件配方：只放对应 `deployment/` 子目录；不加入通用架构文档。
 
-目录调整同步import、配置相对路径、提交上传和文档。提交直接上传完整`data/`元信息，
-不拆成扁平文件再多次mv；模型/媒体仍读bucket，不打入源码包。
-无旧目录转发层；`juice`包名、配置键、adapter ID、collection格式和checkpoint契约保留。
-旧checkpoint可加载，重新启动旧配置需显式选择新路径；冻结快照不改。
-
-ABC可选缓存的精确布局兼容映射在 `juice/dataloader/trajectory/cache_identity.json`；
-仅经审查且选源输出等价的布局/来源策略迁移复用ABC代码身份，后续算法变化正常失效，
-不绕过数据/tokenizer校验。RoboTwin不复用ABC任务缓存。
-先跑所属目录回归，再 `make test`；离线通过不等于真实多机NCCL或仿真成功率验收。
+目录调整需同步 import、配置路径、提交打包和链接，不增加旧目录转发层。
+数据路径由登记表管理，动作契约随 checkpoint 保存；历史快照不改名、不迁移。
 
 ## 分析与产物
 
-项目分析skill在 `.codex/skills/`，按职责使用，不为同一次分析重复写报告：
+[tensorboard](../.codex/skills/tensorboard/SKILL.md) 负责事件读取；
+[debug](../.codex/skills/debug/SKILL.md) 负责故障定位；
+[results-analysis](../.codex/skills/results-analysis/SKILL.md) 负责训练趋势和统计。
 
-| Skill | 用途 |
-|---|---|
-| [tensorboard](../.codex/skills/tensorboard/SKILL.md) | 事件读取、曲线展示和空dashboard排查 |
-| [debug](../.codex/skills/debug/SKILL.md) | 故障证据、候选原因和最小定位 |
-| [results-analysis](../.codex/skills/results-analysis/SKILL.md) | 全部已记录指标的趋势、统计与简短结论 |
-
-分析报告、数值表和图表放 `docs/.report/<日期>/<主题>/`，仅目录占位入Git；
-仿真视频、动作和逐条收据仍放 `evaluation/.result/`。文档使用小写短名，
-`README.md`、`AGENTS.md` 和 `SKILL.md` 保留工具约定；源码快照与历史产物不改名。
+报告与图表放 Git 忽略的 `docs/.report/`，评测收据和视频放 `evaluation/.result/`。
+数据、checkpoint、trace 和冻结提交保留在仓库外；清理文档不删除这些产物。

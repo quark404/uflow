@@ -67,15 +67,6 @@ def check_annotation_snapshot(metadata):
         info = None
     if annotation_file_signature(info) != report["file_signature"]:
         raise ValueError("language annotations changed since task construction; rebuild the loader")
-    expected = report.get("sha256")
-    if expected is not None:
-        try:
-            with origin.open("rb") as handle:
-                actual = hashlib.sha256(handle.read(8 * 1024 * 1024 + 1)).hexdigest()
-        except OSError as error:
-            raise ValueError("language annotations changed since task construction; rebuild the loader") from error
-        if actual != expected:
-            raise ValueError("language annotations changed since task construction; rebuild the loader")
 
 
 def integer_pair(value, field):

@@ -1,16 +1,22 @@
+"""Collection loading and image read modes. Last modified: 2026-11-17."""
+
 import json
 from pathlib import Path
 import pickle
 import tempfile
-from threading import Barrier, get_ident
+from threading import Barrier, Event, get_ident
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import lmdb
+import numpy as np
+import torch
 import yaml
 
 from scripts.data.trajectory.status import collection_status, main, markdown_status
 from juice.dataloader.trajectory import build_episode_dataset, build_task_dataset
+from juice.dataloader.trajectory.catalog import CatalogEpisodes
 from juice.dataloader.trajectory.collection import collection_sources, scan_collection
 from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
 from tests.helpers.trajectories import write_hwm_pack
@@ -46,6 +52,34 @@ class FullTrajectoryTest(unittest.TestCase):
 
     def scan(self, selected_sources=None):
         return scan_collection(self.collection, self.root / "work", workers=1, selected_sources=selected_sources)
+
+    def test_collection_keeps_all_sources_open_and_closes_them(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        first = episodes.datasets[0]
+        episodes.datasets.extend(CatalogEpisodes(first.config) for _ in range(19))
+        episodes.ends = [len(first) * (index + 1) for index in range(20)]
+        for index in range(19):
+            with episodes.read_image(index * len(first), 0, "top"):
+                pass
+        self.assertTrue(all(dataset.adapter is not None for dataset in episodes.datasets[:19]))
+        adapter, connection = first.adapter, first.connection
+        environments = dict(adapter.store.environments)
+        self.assertTrue(environments)
+        with episodes.read_image(0, 0, "top"):
+            pass
+        self.assertIs(first.adapter, adapter)
+        self.assertIs(first.connection, connection)
+        self.assertEqual(adapter.store.environments, environments)
+
+        with episodes.read_image(19 * len(first), 0, "top"):
+            pass
+        self.assertTrue(all(dataset.adapter is not None for dataset in episodes.datasets))
+        self.assertIs(first.adapter, adapter)
+        episodes.close()
+        self.assertTrue(all(dataset.adapter is None and dataset.connection is None for dataset in episodes.datasets))
+        self.assertFalse(adapter.store.environments)
 
     def test_native_bulk_reads_use_threads_and_preserve_duplicate_request_order(self):
         self.scan(["robotwin"])
@@ -87,6 +121,159 @@ class FullTrajectoryTest(unittest.TestCase):
             dataset, _ = episodes.locate(index)
             self.assertIsNone(dataset.image_executor)
 
+    def test_collection_batched_mode_reaches_every_selected_adapter(self):
+        self.scan()
+        episodes = build_episode_dataset(self.collection)
+        self.addCleanup(episodes.close)
+        episodes.set_image_read_mode("batched")
+        for index in (0, 3):
+            dataset, _ = episodes.locate(index)
+            self.assertEqual(dataset.image_read_mode, "batched")
+            dataset.resources()
+            with patch.object(dataset.adapter, "read_images", wraps=dataset.adapter.read_images) as batch:
+                images = episodes.read_images(index, (3, 0), "top")
+            for image in images:
+                image.close()
+            self.assertEqual(batch.call_count, 1)
+
+    def test_collection_overlaps_window_and_images_without_changing_samples(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        episodes.set_image_read_mode("batched")
+        dataset, _ = episodes.locate(0)
+        expected = episodes.read_window(0, (1, 2, -1))
+        images = episodes.read_images(0, (0, 3), "top")
+        expected_pixels = [image.tobytes() for image in images]
+        for image in images:
+            image.close()
+        barrier = Barrier(2)
+        threads = set()
+        window_read, image_read = dataset.adapter.read_window, dataset.adapter.read_images
+
+        def wait_then_read(function, *args, **kwargs):
+            threads.add(get_ident())
+            barrier.wait(timeout=5)
+            return function(*args, **kwargs)
+
+        with patch.object(dataset.adapter, "read_window",
+                          side_effect=lambda *args, **kwargs: wait_then_read(window_read, *args, **kwargs)), \
+             patch.object(dataset.adapter, "read_images",
+                          side_effect=lambda *args, **kwargs: wait_then_read(image_read, *args, **kwargs)):
+            actual, images = episodes.read_window_and_images(0, (1, 2, -1), (0, 3), "top")
+        try:
+            self.assertEqual(len(threads), 2)
+            self.assertEqual([image.tobytes() for image in images], expected_pixels)
+            self.assertEqual(actual.ref, expected.ref)
+            self.assertEqual(actual.instruction, expected.instruction)
+            self.assertEqual(actual.action_fields, expected.action_fields)
+            self.assertEqual(actual.action_semantics, expected.action_semantics)
+            self.assertEqual(actual.metadata, expected.metadata)
+            np.testing.assert_array_equal(actual.action_targets, expected.action_targets)
+            np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
+        finally:
+            for image in images:
+                image.close()
+
+    def test_overlapping_reads_close_images_when_window_fails(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        episodes.set_image_read_mode("batched")
+        dataset, _ = episodes.locate(0)
+        dataset.resources()
+        original = dataset.adapter.read_images
+        ready = Event()
+        loaded = []
+
+        def images(*args):
+            loaded.extend(original(*args))
+            ready.set()
+            return loaded
+
+        def fail(*args, **kwargs):
+            self.assertTrue(ready.wait(5))
+            raise RuntimeError("window failed")
+
+        with patch.object(dataset.adapter, "read_images", side_effect=images), \
+             patch.object(dataset.adapter, "read_window", side_effect=fail), \
+             self.assertRaisesRegex(RuntimeError, "window failed"):
+            episodes.read_window_and_images(0, (1, 2), (0, 3), "top")
+        self.assertEqual(len(loaded), 2)
+        for image in loaded:
+            with self.assertRaises(ValueError):
+                image.getpixel((0, 0))
+
+    def test_overlapping_single_image_propagates_read_failure(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        dataset, _ = episodes.locate(0)
+        dataset.resources()
+        with patch.object(dataset.adapter, "read_image", side_effect=RuntimeError("image failed")), \
+             self.assertRaisesRegex(RuntimeError, "image failed"):
+            episodes.read_window_and_images(0, (1, 2), (0,), "top")
+
+    def test_hwm_task_index_key_does_not_hash_source_code(self):
+        from juice.dataloader.trajectory.task_cache import _file_hash, snapshot_key
+
+        self.scan(["robotwin"])
+        tasks = build_task_dataset(self.tasks, selected_sources=["robotwin"])
+        self.addCleanup(tasks.close)
+        source = tasks.episodes.datasets[0]
+        config = SimpleNamespace(action_mode="padded", action_dim=14, action_normalization="none",
+                                 text_canvas=128, state_dim=0)
+        preparation = SimpleNamespace(checked=lambda fn: fn(), agree=lambda value: None, rank=0)
+        args = (source, {source.config["name"]: tasks.sources[source.config["name"]]},
+                tasks.rules, tasks.cameras, tasks.image_size, config, None, preparation)
+        actual = snapshot_key(*args)
+
+        def data_hash(path):
+            if Path(path).suffix == ".py":
+                raise AssertionError(f"source code must not be hashed: {path}")
+            return _file_hash(path)
+
+        with patch("juice.dataloader.trajectory.task_cache._file_hash", side_effect=data_hash):
+            self.assertEqual(actual, snapshot_key(*args))
+            config.state_dim = 1
+            self.assertNotEqual(actual, snapshot_key(*args))
+
+    def test_all_task_samples_match_sequential_reads(self):
+        self.scan(["robotwin"])
+        tasks = build_task_dataset(self.tasks, selected_sources=["robotwin"])
+        self.addCleanup(tasks.close)
+        tasks.episodes.set_image_read_mode("batched")
+
+        def sequential(index, action_steps, steps, camera, *, anchor):
+            episode = tasks.episodes.read_window(index, action_steps, anchor=anchor)
+            images = (tasks.episodes.read_images(index, steps, camera) if len(steps) == 2
+                      else [tasks.episodes.read_image(index, steps[0], camera)])
+            return episode, images
+
+        def equal(actual, expected):
+            if isinstance(expected, torch.Tensor):
+                self.assertTrue(torch.equal(actual, expected))
+            elif isinstance(expected, np.ndarray):
+                np.testing.assert_array_equal(actual, expected)
+            elif isinstance(expected, dict):
+                self.assertEqual(actual.keys(), expected.keys())
+                for key in expected:
+                    equal(actual[key], expected[key])
+            else:
+                self.assertEqual(actual, expected)
+
+        seen = set()
+        for index in range(len(tasks)):
+            name = tasks.rules[tasks.task_reference(index).rule].name
+            if name in seen:
+                continue
+            seen.add(name)
+            actual = tasks[index]
+            with patch.object(tasks.episodes, "read_window_and_images", side_effect=sequential):
+                expected = tasks[index]
+            equal(actual, expected)
+        self.assertEqual(seen, {rule.name for rule in tasks.rules})
+
     def test_source_switching_reuses_readers_until_the_bounded_cache_evicts(self):
         from juice.dataloader.trajectory.common.schema import make_adapter
 
@@ -127,7 +314,7 @@ class FullTrajectoryTest(unittest.TestCase):
         episodes.datasets[0].close()
         self.assertEqual(episodes[3].instruction, "Move the droid object.")
 
-    def test_source_reader_lru_remains_bounded_when_more_sources_are_loaded(self):
+    def test_source_readers_remain_open_when_more_sources_are_loaded(self):
         for number in range(4):
             pack = self.root / "train" / f"extra-{number}" / "0"
             write_hwm_pack(pack, "robotwin", identity=f"extra-{number}")
@@ -139,12 +326,11 @@ class FullTrajectoryTest(unittest.TestCase):
         self.addCleanup(episodes.close)
         for index in (0, 3, 5, 6, 7, 8):
             episodes[index]
-            self.assertLessEqual(sum(dataset.adapter is not None for dataset in episodes.datasets), 4)
-        self.assertIsNone(episodes.datasets[0].adapter)
-        self.assertIsNone(episodes.datasets[2].adapter)
+        self.assertIsNotNone(episodes.datasets[0].adapter)
+        self.assertIsNotNone(episodes.datasets[2].adapter)
         episodes[0]
         self.assertIsNotNone(episodes.datasets[0].adapter)
-        self.assertEqual(sum(dataset.adapter is not None for dataset in episodes.datasets), 4)
+        self.assertEqual(sum(dataset.adapter is not None for dataset in episodes.datasets), 6)
 
     def test_repeated_episode_context_uses_one_catalog_row_and_fresh_public_headers(self):
         self.scan(["robotwin"])
@@ -161,6 +347,33 @@ class FullTrajectoryTest(unittest.TestCase):
         with dataset.read_image(0, 0):
             pass
         self.assertEqual(sum("SELECT * FROM episodes" in query for query in queries), 1)
+
+    def test_immutable_catalog_header_does_not_replace_current_metadata(self):
+        self.scan(["robotwin"])
+        episodes = build_episode_dataset(self.collection, selected_sources=["robotwin"])
+        self.addCleanup(episodes.close)
+        dataset = episodes.datasets[0]
+        dataset.resources()
+        adapter = dataset.adapter
+        reference, expected_header = dataset.descriptor(0)
+        expected = adapter.read_window(reference, (1, 2, -1))
+        with adapter.read_image(reference, 0, "top") as image:
+            expected_image = image.tobytes()
+        adapter.headers.clear()
+        stale = {**expected_header, "instruction": "stale catalog instruction"}
+        dataset.references[int(dataset.ids[0])] = reference, json.dumps(stale)
+        with patch("juice.dataloader.trajectory.catalog.is_immutable_pack", return_value=True), \
+             patch.object(adapter.store, "get", wraps=adapter.store.get) as get:
+            actual = episodes.read_window(0, (1, 2, -1))
+            with episodes.read_image(0, 0, "top") as image:
+                self.assertEqual(image.tobytes(), expected_image)
+            self.assertEqual(dataset.descriptor(0)[1], stale)
+        np.testing.assert_array_equal(actual.action_targets, expected.action_targets)
+        np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
+        self.assertEqual(actual.action_semantics, expected.action_semantics)
+        self.assertEqual(actual.instruction, expected.instruction)
+        keys = [call.args[1] for call in get.call_args_list]
+        self.assertTrue(any(key.endswith("camera_names") for key in keys), keys)
 
     def test_full_selection_loads_every_train_episode_and_deduplicates_aliases(self):
         self.scan()

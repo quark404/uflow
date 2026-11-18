@@ -1,12 +1,13 @@
 # 图文与 RoboTwin Pretrain 就绪情况
 
-核查日期：2026-11-16。这里以现有 5090 全量配方的**单图训练入口**为口径，不把物理分片算成数据集。
-原配方有 24 个入口；当前预训练配方选 21 个：14 个 VQA、7 个 caption，约 6,710 万原生监督候选，
+核查日期：2026-11-17。这里以现有 5090 全量配方的**单图训练入口**为口径，不把物理分片算成数据集。
+原配方有 24 个入口；当前预训练配方选 20 个：13 个 VQA、7 个 caption，约 6,700 万原生监督候选，
 未经跨源去重和 128/12 训练过滤，不能当作可训练样本数。
 COCOTextV2 GPT4o 有效量过少，不用于 pretrain；RoboPoint 当前短答案协议下抽样全部被过滤，暂不用于 pretrain；
 ALLaVA LAION 尚未转换，暂不纳入。登记和原始数据均保留。
+VisualWebInstruct 按用户要求移出训练：一次 32 worker 分片中，worker 2 的 2,375 条问答全部超过 12-token 答案窗口。
 
-**当前不能称 21 源正式混训已就绪**：匹配该配方的跨源去重索引正在用 16 个进程准备，固定验证也需要跨源隔离。
+**当前不能称 20 源正式混训已就绪**：匹配该配方的跨源去重索引尚未验收发布，固定验证也需要跨源隔离。
 并行版与串行版的去重结果已用 VQA 和 caption 样本核对；首 1 万条耗时 11.8 秒，
 但对应数据已被旧任务读入缓存，不能与串行冷读的 58 分钟直接比较或据此估算全量时间。
 历史 21 图文源加 19 轨迹源已完成数据准备，但训练在第 1 步前因 `/.triton` 权限失败，不是训练通过。
@@ -28,7 +29,7 @@ ALLaVA LAION 尚未转换，暂不纳入。登记和原始数据均保留。
 | InfoVQA | VQA | 23,934 | 单图 train 已登记，review 不进入训练 |
 | Docmatix | VQA | 870,866 | 单图已登记 |
 | RoboPoint | VQA | 666,578 | 暂不进入 pretrain；128/12 随机抽样 128 图、171 对全部被过滤，待单独设计长答案方案；并非全库为零 |
-| VisualWebInstruct | VQA | 80,092 | 单图已登记 |
+| VisualWebInstruct | VQA | 80,092 | 已登记，按用户要求不再用于训练 |
 | COCO REM | VQA | 650,332 | 已发布 |
 | COCOTextV2 | VQA | 16,210 | 已发布 |
 | COCOTextV2 GPT4o | VQA | 90 | 128/12 下仅 5 条有效，过少，不用于 pretrain |
@@ -39,7 +40,7 @@ ALLaVA LAION 尚未转换，暂不纳入。登记和原始数据均保留。
 | JourneyDB | Caption | 4,107,734 | 单图已登记 |
 | COCO train2014 | Caption | 413,986 | 单图已登记 |
 | PixelProse | Caption | 15,054,414 | 单图已登记 |
-| ALLaVA LAION | Caption | 468,670 原始行 | 未完成转换：散图损坏；同源 ZIP 对应原图可解码，回源修复已单图验证，全集待继续 |
+| ALLaVA LAION | Caption | 468,670 原始行 | 全集重新转换中：缺图、坏图及其标注按新规则跳过，尚未验收或发布 |
 | ALLaVA VFLAN | Caption | 194,976 | 已发布，单图读取检查通过；与 LAION 分开统计 |
 | COCO InternVL | Caption | 108,265 | 已发布 |
 
@@ -52,10 +53,10 @@ VFLAN 分区另做单图读取通过。日志在 JFS `uflow-data/development/rea
 ### 以前的十源训练
 
 VQAv2、GQA、TextVQA、A-OKVQA、Robo2VLM、Cambrian10M、BLIP3o Long、
-BLIP3o Short、JourneyDB、COCO2014 caption 的 bucket LMDB 均仍在，当前 21 源配方继续使用。
+BLIP3o Short、JourneyDB、COCO2014 caption 的 bucket LMDB 均仍在，当前 20 源配方继续使用。
 11 月 11 日的 4 卡 1B 混训日志记录这十源并跑到 200 step；其冻结配置没有图文跨源去重索引。
 当时 bucket 里的 `trajectory_task_cache/abc130k_full_five_tasks_20261107` 是 ABC 轨迹任务缓存，
-可用于匹配的 ABC 配方，但不是图文去重结果。21 源的新索引要扫描所有选中来源，旧轨迹缓存不能代替它。
+可用于匹配的 ABC 配方，但不是图文去重结果。20 源的组合索引需覆盖所有选中来源，旧轨迹缓存不能代替它。
 十源冻结配置与日志在 JFS `uflow-training/2026-11-11/final_1b_4h20_154336_594332/results/micro64_accum4_200_bucket/`。
 
 ## 轨迹逐源
@@ -89,11 +90,11 @@ goal 245,670,645、world model 240,448,781、joint VA 240,448,781、
 
 ## 6 号 H20 准备
 
-- 2026-11-16：19 源全量短训在任务准备阶段按要求停止，未完成训练验收。现使用 32 CPU rank × 16 I/O 线程离线构造逐来源任务索引，输出和日志在 `/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory/task_indexes/robotwin_pretrain_eef8_20261116T193623/`；完成后仍需验证并发布到 bucket。
+- 2026-11-17：历史19源索引的缓存键与当前5090镜像不匹配。单I/O线程重试生成的19份索引已通过当前代码校验并发布到bucket；两卡混训已启动数据准备，训练结果尚待验证。详见 `trajectory/normalization/progress.yaml`。
 - 物理 GPU 6 曾检查为空闲，是否能运行 1B 全量混训、以及 micro 上限，必须实际测试；不能把 5090 结果当 H20 结论。
-- H20 `train_robotwin2.py --mixed-vqa` 接入当前 21 源图文配置和 RoboTwin 配方；纯轨迹默认不变。旧 H20 ABC 配方为 10 个图文来源。
-- 2026-11-16 原 24 源单卡配方 `--prepare-only` 通过：19 轨迹源 catalog 哈希及统计与契约核对通过，配置为 EEF8/no-state、micro64/accum2、global batch 128；未加载图文全量、未起训、未测显存。调整为 21 源后需重新验收。
-- 当前 21 源索引先写 JFS，完成并校验后才可按规范发布到新 bucket 版本；在此之前不能视为全量混训就绪。LAION 转换后若重新加入，需生成匹配新配方的索引。
+- H20 `train_robotwin2.py --mixed-vqa` 接入当前 20 源图文配置和 RoboTwin 配方；纯轨迹默认不变。旧 H20 ABC 配方为 10 个图文来源。
+- 2026-11-16 原 24 源单卡配方 `--prepare-only` 通过：19 轨迹源 catalog 哈希及统计与契约核对通过，配置为 EEF8/no-state、micro64/accum2、global batch 128；未加载图文全量、未起训、未测显存。调整为 20 源后需重新验收。
+- 当前 20 源跨源去重索引尚未完成发布；在此之前不能视为正式全量混训就绪。LAION 转换后若重新加入，需生成匹配新配方的索引。
 - RoboPoint 待长答案方案验证后再评估是否引入；GPT4o 因可用数据过少不用于 pretrain。
 - 保持 TensorBoard、固定验证、可写 Triton 缓存和输出目录；先小步检查有限 loss、验证及 checkpoint，再确认全量运行。
 - 准备 rank 是 CPU 进程，不是 GPU 数；具体 rank×I/O、batch、显存和启动耗时由本机资源与实际测试决定。

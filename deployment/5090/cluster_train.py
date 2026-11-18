@@ -59,12 +59,12 @@ def validate_recipe(cfg, *, tensorboard_4gpu=False):
         raise ValueError("Expected full-data mixed training")
     if not (cfg.compile_model and cfg.mixed_worker_tokenize and cfg.mixed_merge_text):
         raise ValueError("Expected O05CL compile, worker tokenization and text merging")
-    if (cfg.num_workers, cfg.prefetch) != (4, 4) or any((
+    if (cfg.num_workers, cfg.prefetch) != (16, 32) or any((
             cfg.mixed_non_blocking, cfg.mixed_pin_memory, cfg.mixed_copy_stream, cfg.mixed_merge_vision,
             cfg.mixed_defer_metrics, cfg.mixed_prepare_tasks, cfg.vqa_compact_index,
             cfg.ema_cache_parameters, cfg.profile_tail, cfg.profile_gc_objects, cfg.profile_image_io,
             cfg.profile_trace_steps, cfg.gc_after_first_step != "off", cfg.trajectory_image_read_mode != "parallel")):
-        raise ValueError("Expected O05CL workers4/prefetch4 without experimental options")
+        raise ValueError("Expected workers16/prefetch32 without experimental options")
     if cfg.train_datasets != ["bucket_vqav2_train", "bucket_gqa_train", "bucket_textvqa_train",
                               "bucket_aokvqa_train", "bucket_robo2vlm_train"]:
         raise ValueError("Expected all five bucket VQA sources")

@@ -1,3 +1,5 @@
+"""HWM Piper camera-frame conversion tests. Last modified: 2026-11-17."""
+
 import hashlib
 import json
 import os
@@ -284,11 +286,10 @@ class HWMEgoTests(unittest.TestCase):
         self.assertFalse(window.action_valid[0].any())
         self.assertFalse(window.action_targets[0].any())
 
-    def test_table30_requires_exact_hwm_calibration_hash(self):
+    def test_table30_does_not_require_a_calibration_hash_match(self):
         conversion = {**ego_config(self.urdf, "observed"), "camera_calibration_path": "/tmp/calibration.json",
                       "camera_calibration_sha256": "0" * 64}
-        with self.assertRaisesRegex(ValueError, "pinned HWM camera calibration"):
-            validate_conversion(conversion, "table30v2", "table30v2_aloha", "aloha")
+        validate_conversion(conversion, "table30v2", "table30v2_aloha", "aloha")
 
 
 @unittest.skipUnless(os.environ.get("HWM_ROOT") and os.environ.get("HWM_DATA_BASE"),

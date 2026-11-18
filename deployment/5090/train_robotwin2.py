@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--output-root", default="/job_data/juice_train")
     parser.add_argument("--episodes-per-source", type=int)
     parser.add_argument("--task-cache-dir", type=Path, help="directory containing per-source task indexes")
+    parser.add_argument("--merged-catalog", type=Path, help="optional merged trajectory catalog for runtime reads")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--set", nargs="*", default=[])
     args = parser.parse_args()
@@ -55,7 +56,7 @@ def main():
         parser.error(str(error))
     task_path = "deployment/5090/trajectory_tasks/abc130k_va_full.yaml"
     if args.dataset == "abc130k":
-        if args.action != "joint" or state is not None or args.sources is not None or args.eef8_xyz_stats:
+        if args.action != "joint" or state is not None or args.sources is not None or args.eef8_xyz_stats or args.merged_catalog:
             parser.error("ABC compatibility mode keeps its original actions without state or source overrides")
         cfg, collection, tasks = abc130k_recipe(base, task_path, episodes=args.episodes_per_source)
     else:
@@ -64,6 +65,8 @@ def main():
             action=args.action, state=state, stage=args.stage,
             sources=args.sources, episodes_per_source=args.episodes_per_source,
             xyz_stats=load_xyz_statistics(args.eef8_xyz_stats) if args.eef8_xyz_stats else None)
+        if args.merged_catalog:
+            collection["merged_catalog"] = str(args.merged_catalog)
     cfg, tasks = select_trajectory_tasks(cfg, tasks, args.tasks, parse_config_overrides(args.task_weights))
     cfg = replace(cfg, trajectory_task_cache_dir=str(args.task_cache_dir) if args.task_cache_dir else None,
                   run_name=args.run_name, output_dir=args.output_root,

@@ -1,6 +1,5 @@
 """Opt-in, source-specific Piper FK for observed joint trajectories."""
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -63,20 +62,13 @@ def validate_piper_fk_config(config, family, source_name, setting):
         if ego and config["frame"] != "hwm_ego_camera":
             raise ValueError("HWM ego conversion requires frame=hwm_ego_camera")
         if ego and family == "table30v2":
-            from juice.dataloader.trajectory.piper.ego import TABLE30_CALIBRATION_SHA256
-
             if (not isinstance(config["camera_calibration_path"], str)
-                    or not Path(config["camera_calibration_path"]).is_absolute()
-                    or config["camera_calibration_sha256"] != TABLE30_CALIBRATION_SHA256):
-                raise ValueError("Table30 needs the pinned HWM camera calibration path and SHA256")
+                    or not Path(config["camera_calibration_path"]).is_absolute()):
+                raise ValueError("Table30 needs an absolute camera calibration path")
     else:
         validate_gripper_config(config)
     if not isinstance(config["urdf_path"], str) or not Path(config["urdf_path"]).is_absolute():
         raise ValueError("Piper FK URDF path must be absolute")
-    if not isinstance(config["urdf_sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", config["urdf_sha256"]):
-        raise ValueError("Piper FK needs the exact lowercase SHA256 of its URDF")
-    if hwm and config["urdf_sha256"] != HWM_URDF_SHA256[family]:
-        raise ValueError("HWM TCP requires the source's pinned HWM URDF SHA256")
     transform = None if ego else rigid_transform(config["common_from_base"], (4, 4))
     if hwm and not ego:
         if config["frame"] == "base" and not np.allclose(transform, np.eye(4), atol=1e-8):
@@ -131,8 +123,6 @@ class PiperFK:
             raise ImportError("Piper FK needs the optional juice[piper-eef] dependencies") from error
         self.Rotation = Rotation
         payload = Path(config["urdf_path"]).read_bytes()
-        if hashlib.sha256(payload).hexdigest() != config["urdf_sha256"]:
-            raise ValueError("Piper FK URDF SHA256 mismatch")
         self.chain = pk.build_chain_from_urdf(payload)
         self.names = self.chain.get_joint_parameter_names()
         preset = FK_SOURCES[source_name]

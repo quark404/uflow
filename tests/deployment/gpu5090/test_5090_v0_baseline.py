@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-16."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-17."""
 
 import json
 import os
@@ -84,22 +84,32 @@ class V0BaselineTests(unittest.TestCase):
         self.assertNotIn("trajectory_config=", launcher)
         self.assertNotIn("trajectory_task_cache_dir=null", launcher)
 
+    def test_robotwin_training_scripts_use_5090_loader_baseline(self):
+        for name in ("run_full_pretrain_smoke.sh", "run_robotwin2_smoke.sh"):
+            with self.subTest(script=name):
+                launcher = (SUBMIT_DIR / name).read_text()
+                self.assertIn("num_workers=16 prefetch=32", launcher)
+        full_launcher = (SUBMIT_DIR / "run_full_pretrain_smoke.sh").read_text()
+        self.assertIn("micro_batch_size=8 grad_accum_steps=16", full_launcher)
+        self.assertIn("--merged-catalog /horizon-bucket/", full_launcher)
+
     def test_full_data_configuration(self):
         config = TrainConfig.from_yaml(CONFIG, num_steps=500)
         config.validate_batch_size(4)
         self.assertEqual((config.micro_batch_size, config.grad_accum_steps, config.batch_size), (8, 8, 256))
         self.assertEqual((config.data_preparation_ranks, config.data_preparation_threads), (32, 16))
-        self.assertEqual((config.num_workers, config.prefetch), (4, 4))
+        self.assertEqual((config.num_workers, config.prefetch), (16, 32))
         self.assertEqual((config.learning_rate, config.warmup_steps), (4e-4, 5000))
         self.assertTrue(config.compile_model and config.mixed_worker_tokenize and config.mixed_merge_text)
         self.assertTrue(config.ddp_bf16_compress)
         self.assertEqual(config.trajectory_checkpoint_every, 2)
         self.assertTrue(config.mixed_streaming_image_text)
         self.assertEqual(config.mixed_domain_cycle, ["vqa", "trajectory"])
-        self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 21, [1.] * 21))
+        self.assertEqual((config.train_dataset_samples, config.vqa_source_weights), ([0] * 20, [1.] * 20))
         self.assertNotIn("bucket_coco_karpathy_caption_train", config.train_datasets)
         self.assertNotIn("bucket_cocotextv2_gpt4o_vqa_train", config.train_datasets)
         self.assertNotIn("bucket_robopoint_vqa_images_01_train", config.train_datasets)
+        self.assertNotIn("bucket_visualwebinstruct_vqa_images_01_train", config.train_datasets)
         self.assertNotIn("allava_caption_laion", config.train_datasets)
         self.assertIn("allava_caption_vflan", config.train_datasets)
         self.assertEqual(config.shuffle_buffer, 8)
@@ -113,10 +123,10 @@ class V0BaselineTests(unittest.TestCase):
         self.assertTrue(set(catalog["datasets"]) < set(config.train_datasets))
         self.assertTrue(all(spec["root"].startswith("/horizon-bucket/") for spec in catalog["datasets"].values()))
         self.assertEqual(set(catalog["extensions"]["datasets"]),
-                         {"sat", "infovqa", "docmatix", "pixelprose", "visualwebinstruct",
+                         {"sat", "infovqa", "docmatix", "pixelprose",
                           "coco_internvl", "coco_karpathy", "cocorem", "cocotextv2",
                           "okvqa", "tallyqa"})
-        self.assertTrue(config.image_text_dedup_index.startswith("/horizon-bucket/"))
+        self.assertIsNone(config.image_text_dedup_index)
         self.assertTrue(config.trajectory_task_cache_dir.startswith("/horizon-bucket/robot_lab/users/yaoting.huang-labs/"))
         tasks = yaml.safe_load((ROOT / config.trajectory_config).read_text())
         source = yaml.safe_load(
@@ -346,9 +356,6 @@ class V0BaselineTests(unittest.TestCase):
         module = load_5090("v0_cluster_smoke")
         expected = {
             "baseline": {},
-            "w8": {"num_workers": 8},
-            "p8": {"prefetch": 8},
-            "w8p8": {"num_workers": 8, "prefetch": 8},
             "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
             "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
             "ema": {"ema_cache_parameters": True},
@@ -397,7 +404,7 @@ class V0BaselineTests(unittest.TestCase):
                     "batch_size": world * 8 * (8 if nodes else 4),
                 })
                 self.assertEqual(cfg.batch_size, world * (64 if nodes else 32))
-                self.assertEqual((cfg.num_workers, cfg.prefetch), (4, 4))
+                self.assertEqual((cfg.num_workers, cfg.prefetch), (16, 32))
                 self.assertFalse(cfg.mixed_merge_vision or cfg.mixed_pin_memory or cfg.mixed_copy_stream)
                 self.assertFalse(cfg.mixed_prepare_tasks or cfg.ema_cache_parameters)
                 command = module.training_command(
@@ -589,8 +596,8 @@ class V0BaselineTests(unittest.TestCase):
 
     def test_bucket_preflight_checks_nested_members_and_catalog_packs(self):
         module = load_5090("v0_cluster_smoke")
-        cfg = TrainConfig.from_yaml(CONFIG)
         root = "/horizon-bucket/robot_lab"
+        cfg = TrainConfig.from_yaml(CONFIG, image_text_dedup_index=f"{root}/dedup.sqlite")
         image_catalog = {name: {"root": f"{root}/images", "adapter": "lmdb_vqa"}
                          for name in cfg.train_datasets}
         source = {"catalog": f"{root}/catalog.sqlite", "splits": {"train": f"{root}/train"},

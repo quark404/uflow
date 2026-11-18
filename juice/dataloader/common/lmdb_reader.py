@@ -44,10 +44,10 @@ class LMDBImage:
 
 
 class ImageReader:
-    """Own a bounded set of environments in one process, for one loading iterator."""
+    """Own LMDB environments in one process, for one loading iterator."""
 
     def __init__(self, max_open=16):
-        if max_open < 1:
+        if max_open is not None and max_open < 1:
             raise ValueError("max_open must be positive")
         self.max_open = max_open
         self.environments = OrderedDict()
@@ -62,7 +62,7 @@ class ImageReader:
         if directory not in self.environments:
             import lmdb
 
-            if len(self.environments) >= self.max_open:
+            if self.max_open is not None and len(self.environments) >= self.max_open:
                 _, previous = self.environments.popitem(last=False)
                 previous.close()
             with data_phase("lmdb_open"):

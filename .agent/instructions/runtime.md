@@ -46,6 +46,7 @@ Strictly route files to their designated storage tiers:
 - **Live Job Isolation:**
   - **NEVER** modify a running job's frozen source snapshot, historical outputs, or mounted paths.
   - Always launch new jobs from a frozen source snapshot; check for active jobs before editing shared working-tree files.
+- Rebuild affected trajectory task indexes manually after changes to task-window or filtering logic, since source changes are not checked automatically.
 
 ---
 
@@ -54,12 +55,16 @@ Strictly route files to their designated storage tiers:
 ### A. Hardware & Training Defaults (H20 / 5090)
 - **Deployment Ownership:** H20 and 5090 configs live in `deployment/H20/` and `deployment/5090/`.
 - Use `mmrit_sdpa_backend=cudnn` on 5090.
+- On 5090, use `trajectory_checkpoint_every=2` for trajectory activation checkpointing.
+- For every 5090 training run and training test, use `num_workers=16` and `prefetch=32` per DataLoader; check CPU, shared memory, and file-descriptor capacity before launch.
 - **Global Batch Formula:** $\text{Global Batch} = \text{GPUs} \times \text{micro} \times \text{accumulation}$.
   - **5090 Defaults:** `micro = 8`, retaining the selected `accumulation` (e.g., for Global Batch `4096`: use `accum = 16` on 32 GPUs, or `accum = 64` on 8 GPUs).
   - Always record Global Batch changes whenever modifying `micro` or `accumulation`.
 - **Mandatory Observability:** Every new training run (including short smoke tests) must enable **TensorBoard** and a **fixed validation set** (excluded from training, typically evaluated every `1,000` steps).
+- During debugging, stop the test run as soon as the issue is confirmed; investigate and fix it before starting another run.
 
 ### B. Submission & Health Verification
+- Reuse a working launcher's environment and mounts, changing only the experiment variables; verify local model/tokenizer loading before reserving GPUs.
 1. **Pre-Flight Checks:**
    - Use the matching platform entry point, a unique run name, and a private submission directory.
    - Check for existing/pending jobs before retrying an ambiguous submission.

@@ -1,3 +1,5 @@
+"""Trajectory task cache tests. Last modified: 2026-11-17."""
+
 import hashlib
 import json
 import os
@@ -78,17 +80,19 @@ def distributed_cache(rank, port, path, cache):
 
 
 def distributed_catalog_mismatch(rank, port, path, cache):
-    from juice.dataloader.trajectory.task_cache import _file_hash
+    from juice.dataloader.trajectory.catalog import CatalogEpisodes
 
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
     torch.set_num_threads(1)
     cfg = training(path, cache)
+    original_init = CatalogEpisodes.__init__
 
-    def altered_hash(filename):
-        digest = _file_hash(filename)
-        return digest + "different" if rank == 1 and str(filename).endswith("catalog.sqlite") else digest
+    def altered_report(episodes, *args, **kwargs):
+        original_init(episodes, *args, **kwargs)
+        if rank == 1:
+            episodes.report = {**episodes.report, "source": "different"}
 
-    with patch("juice.dataloader.trajectory.task_cache._file_hash", side_effect=altered_hash):
+    with patch.object(CatalogEpisodes, "__init__", new=altered_report):
         with collective_preparation(rank, 2, io_threads=2) as preparation:
             try:
                 TrajectoryStream(cfg, rank, 2, 0, tokenizer(), preparation)
@@ -99,19 +103,15 @@ def distributed_catalog_mismatch(rank, port, path, cache):
 
 
 class TrajectoryTaskCacheTest(unittest.TestCase):
-    def test_only_reviewed_reader_updates_keep_existing_cache_identity(self):
-        from juice.dataloader.common.trajectory_cache_io import compatible_code_hash
+    def test_cache_identity_does_not_read_source_code(self):
         from juice.dataloader.trajectory.task_cache import task_code_identity
 
         root = Path(__file__).resolve().parents[3] / "juice"
         manifest = json.loads((root / "dataloader/trajectory/cache_identity.json").read_text())
         expected = {entry["logical_path"]: entry["compatible_sha256"] for entry in manifest["files"]}
-        self.assertEqual(task_code_identity(), expected)
-        for entry in manifest["files"]:
-            changed = hashlib.sha256((root / entry["path"]).read_bytes() + b"\nchanged semantics").hexdigest()
-            with patch("juice.dataloader.trajectory.task_cache._file_hash", return_value=changed):
-                self.assertEqual(task_code_identity()[entry["logical_path"]], compatible_code_hash(changed))
-            self.assertNotEqual(changed, entry["relocated_sha256"])
+        with patch("juice.dataloader.trajectory.task_cache._file_hash",
+                   side_effect=AssertionError("source code must not be hashed")):
+            self.assertEqual(task_code_identity(), expected)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -222,6 +222,13 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
                                            indices, random.Random(12))
                 samples.append([sampler.sample() for _ in range(100)])
             self.assertEqual(*samples)
+        with sqlite3.connect(files[0]) as connection:
+            self.assertEqual(len(connection.execute(
+                "SELECT value FROM metadata WHERE key='sha256'").fetchone()[0]), 64)
+            connection.execute("INSERT OR REPLACE INTO metadata VALUES ('sha256', 'not-checked')")
+        unchecked = TrajectoryStream(cached_cfg, 0, 1, 0, tokenizer())
+        self.addCleanup(unchecked.dataset.close)
+        self.assertEqual(unchecked.dataset.task_reference(0), loaded.dataset.task_reference(0))
         holdout = SimpleNamespace(seed=19, validation_seed=None, validation_trajectory_episodes=1)
         left = split_trajectory_holdout(baseline.dataset, holdout)
         right = split_trajectory_holdout(loaded.dataset, holdout)
@@ -231,7 +238,7 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
         self.assertEqual(baseline.dataset.blocks, loaded.dataset.blocks)
         built.dataset.close()
         with sqlite3.connect(files[0]) as connection:
-            connection.execute("UPDATE blocks SET start=start+1 WHERE position=0")
+            connection.execute("UPDATE blocks SET start=-1 WHERE position=0")
         with self.assertRaisesRegex(RuntimeError, "missing or invalid"):
             TrajectoryStream(cached_cfg, 0, 1, 0, tokenizer())
         rebuilt = TrajectoryStream(cached_cfg, 0, 1, 0, tokenizer(), build_task_cache=True)

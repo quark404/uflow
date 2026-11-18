@@ -1,3 +1,5 @@
+"""Source-specific XYZ normalization. Last modified: 2026-11-17."""
+
 from copy import deepcopy
 import hashlib
 import fnmatch
@@ -83,8 +85,16 @@ class MultisourceXYZTests(unittest.TestCase):
                     "normalization": get_source(name).native_normalization(),
                     "options": {"family": "agilex", "setting_type": contracts[name]["setting"]}}
             for name in names:
-                source = training_representation_source(
-                    sources[name], "eef8", calibration_provenance="test", xyz_stats=statistics[name])
+                original_open = Path.open
+
+                def no_catalog_read(path, *args, **kwargs):
+                    if path == catalog:
+                        raise AssertionError("startup read the entire source catalog")
+                    return original_open(path, *args, **kwargs)
+
+                with patch.object(Path, "open", new=no_catalog_read):
+                    source = training_representation_source(
+                        sources[name], "eef8", calibration_provenance="test", xyz_stats=statistics[name])
                 self.assertNotIn("state_normalization", source)
                 bounds = source["normalization"]
                 self.assertEqual(bounds["provenance"]["source"], name)

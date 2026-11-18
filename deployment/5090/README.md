@@ -7,11 +7,11 @@
 
 | 项目 | 5090 V0配置 |
 |---|---|
-| 数据 | 当前21个图文训练LMDB入口，Karpathy另存validation；默认ABC-130K，独立RoboTwin pretrain入口 |
+| 数据 | 当前20个图文训练LMDB入口，Karpathy另存validation；默认ABC-130K，独立RoboTwin pretrain入口 |
 | 图文协议 | 所有来源统一`pre`、128槽/12答案窗、干净问题前缀；PAD-tail权重0.1 |
 | 轨迹任务 | policy、goal、world model、joint VA、无语言world model，权重均1 |
-| 读取 | bucket只读；所有图文（含ALLaVA）只读LMDB+冻结去重索引；ABC离线任务索引 |
-| 准备 / loader | 32准备rank×16I/O；每GPU每域workers4、prefetch4 |
+| 读取 | bucket只读；图文读取LMDB，不启用跨源去重索引；轨迹读取离线任务索引 |
+| 准备 / loader | 32准备rank×16I/O；每GPU每个DataLoader workers16、prefetch32 |
 | 优化 | compile、worker tokenize、文本合批、轨迹批量图片读取；轨迹重计算`trajectory_checkpoint_every=2` |
 | 通信 / 分配 | BF16梯度压缩；`expandable_segments:True` |
 | 默认micro | 8；修改当前入口，不改历史配置、输出或正在运行的快照 |
@@ -26,7 +26,8 @@
 catalog和任务索引只读入内存查询，不生成或修改bucket索引；缺失或不匹配在入口报错。
 micro8沿用JUICE-Code于2026-11-11跑通的轨迹重计算：每两块重算一块，不改图文前向、验证、参数结构或loss。
 重构时该实现遗漏导致micro8第二步OOM；现已迁移，5090混合配方固定启用，通用/H20默认0保持不变。
-当前图文入口均走已登记的bucket LMDB；匹配21源的索引尚在JFS构建，完成并发布前不能启动该混训配方。
+当前图文入口均走已登记的bucket LMDB；VisualWebInstruct已移出训练。
+当前配方沿用无跨源去重索引的读取方式，不保证跨来源图片去重或验证隔离。
 超限QA按JUICE-Code-pre规则过滤，不扩窗或逐源改resize；有效来源规模以过滤后结果为准。
 当前镜像缺SQLite deserialize，提交附件包含已校验APSW3.46.1.0 wheel，任务内离线安装。
 编译缓存写节点`/tmp`，模型/媒体仍读bucket，源码提交直接带完整`data/`元信息。
@@ -75,14 +76,14 @@ Pretrain EEF8需`--eef8-xyz-stats`提供每源/每臂/每轴的固定训练集mi
 两者共同复用训练器。来源、表示与归一化见 [RoboTwin](../../data/trajectory/robotwin.md)。
 5090 AIDC 仿真评测、收据和续跑规则见 [RoboTwin 评测](robotwin2_cluster_test/README.md)。
 `prepare_image_text.sh <JFS输出目录> <持久化JFS数据集索引目录> [--datasets 来源名...]` 构造所选来源的去重索引，复用已准备的数据集；不自动发布。128/12筛选只在reader做。
-`run_full_pretrain_smoke.sh <唯一run名>`为全图文+19源pretrain EEF8/no_state，两卡micro8/accum8/batch128，
-500步、250/500验证保存；此全源测试暂设workers2；
+`run_full_pretrain_smoke.sh <唯一run名> <bucket任务索引目录>`为全图文+19源pretrain EEF8/no_state，两卡micro8/accum16/batch256，
+500步、250/500验证保存，workers16/prefetch32，使用bucket合并catalog；
 依赖完整LMDB、全集索引及pretrain XYZ表，不自动换小数据或旧表，当前尚未完成GPU验收。
 
 ## 验证与保留
 
 固定留出1,000图文样本、100完整轨迹；先隔离再构造窗口，不每次验证换集。
-冻结去重索引以RGB内容关联跨库图片；训练排除验证图片的全部QA/caption，未发布不冒称完成。
+图文验证按LMDB内物理图片留出，训练排除同一物理图片的全部QA/caption；跨来源的相同图片可能重叠。
 流式worker游标不保存，不保证逐样本精确续训；loss不是VQA准确率或仿真成功率。
 历史提交、事件、checkpoint和输出保持原路径，文档只保留使用规则与选定设置，
 不再复制每轮失败过程。当前资源、排队与完成状态以平台回执和运行日志为准。

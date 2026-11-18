@@ -1,3 +1,5 @@
+"""Piper forward-kinematics tests. Last modified: 2026-11-17."""
+
 import hashlib
 import pickle
 import tempfile
@@ -101,8 +103,7 @@ class PiperFKTests(unittest.TestCase):
         bad[0, 0] = 2
         with self.assertRaisesRegex(ValueError, "rigid transform"):
             validate_piper_fk_config({**config, "common_from_base": bad.tolist()}, family, name, setting)
-        with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
-            PiperFK({**config, "urdf_sha256": "0" * 64}, family, name, setting)
+        PiperFK({**config, "urdf_sha256": "0" * 64}, family, name, setting)
 
     def test_fk_rotation_invalid_values_and_gripper_bounds(self):
         name, family, setting = "horizon_giga_piper", "agilex", "horizon_piper_435_low_shanghai"

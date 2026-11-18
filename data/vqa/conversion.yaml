@@ -66,6 +66,7 @@ datasets:
     excluded_prefixes: [val2014/, val2017/, test2015/]
   allava_laion_accepted_20261116:
     source: allava
+    variant: laion
     kind: caption
     root: /horizon-bucket/robot_lab2/datasets/ALLaVA-4V
     annotation: allava_laion/ALLaVA-Caption-LAION-4V.json

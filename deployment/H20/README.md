@@ -20,7 +20,7 @@ RoboTwin 使用通用 `train_robotwin2.py` / `run_robotwin2_local.sh`，通过�
 不再维护绑定某天模型路径的排队或对比脚本。依赖由 `UFLOW_RUNTIME_SITE`、`UFLOW_EEF_SITE` 指定，
 bucket 只读；具体归一化和配方见数据手册。
 
-`train_robotwin2.py --mixed-vqa` 使用 H20 模型及计算设置，并引用当前 21 个图文来源及去重配置；
+`train_robotwin2.py --mixed-vqa` 使用 H20 模型及计算设置，并引用当前 20 个图文来源及去重配置；
 新去重索引尚未完成并发布，不能以此配方启动完整混训；
 pretrain EEF8 必须提供对应 19 来源的固定 XYZ 表。单卡 `micro64 / accum2` 的 batch 为 128，
 实际显存尚未验证。纯轨迹默认行为不变。数据缺口及验收进度见 [就绪清单](../../data/readiness.md)；
@@ -44,7 +44,7 @@ bash deployment/H20/run_local_1b_2gpu.sh /path/to/jfs/run
 
 镜像与构建方法见[容器环境](../../docs/install.md#集群镜像)。现用 `uflow-h20-20261030-1` 镜像不含 TensorBoard；新 1B 提交入口随源码上传已验证的离线 APSW 和 TensorBoard 依赖，启动前检查导入，不在线安装。旧 3B 模板未携带该附件，不能直接运行启用 TensorBoard 的配方。不要覆盖已有镜像标签。
 
-其他开发机（包括 5090）使用 `scripts.train.train`，先 `--dry-run` 再实机短测；不要删除 `mixed_h20.py` 的 H20/24或32-rank 门槛冒充通用启动器。新机器的显存与分片限制见 [训练手册](../../docs/train.md#启动规则)。
+其他开发机（包括 5090）使用 `scripts.train.train`，先 `--dry-run` 再实机短测；不要删除 `mixed_h20.py` 的 H20/24或32-rank 门槛冒充通用启动器。启动前检查见 [训练手册](../../docs/train.md#启动前)。
 
 ## 历史 3B 混训流程
 
@@ -53,7 +53,7 @@ bash deployment/H20/run_local_1b_2gpu.sh /path/to/jfs/run
 3. **直接训练**：完整 V/L/A、AdamW、双 EMA，micro4 / accum4，global batch 为 **384 / 512**。只调用一次训练器，从零开始；不跑独立 smoke、不在第 100 步验收或退出、不加载 checkpoint 续训。全量数据在本次启动时只准备一次，不保存过滤索引。
 4. **固定预算**：默认 `--num-steps 21900 --hours 24`，训练预算含全量准备、初始化与保存，不含前置环境检查及排队；平台上限 25 小时。每 900 步滚动保存，只保留最新一份；预留最后 600 秒保存。达到步数或时间预算即结束，计划写 `training_plan.json`。不自动重提任务或改变模型规模。
 
-每节点 CPU/内存以平台实际返回为准，不由 GPU 数推断。加载性能见[数据加载报告](../../docs/loading.md)，GPU 性能见[训练性能报告](../../docs/performance.md)；单机短测不替代四节点验收。
+每节点 CPU/内存以平台实际返回为准，不由 GPU 数推断。读取机制见[数据加载](../../docs/loading.md)，H20 性能见[优化结论](optimization/README.md)；单机短测不替代四节点验收。
 
 预检、数据准备与训练使用 `juice.utils.distributed.init_process_group`，以独立 `PrefixStore` 隔离每次建组，避免读取持久 store 中已关闭的旧端口。
 
@@ -105,4 +105,4 @@ env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u AL
 
 混训模板设置 `TENSORBOARD_DIR=/job_tboard`，训练配方启用 `tensorboard: true`；仅全局 rank 0 将训练 / 固定验证集 loss、学习率、吞吐和显存写入 `/job_tboard/<run_name>/events.out.tfevents.*`。参考 HWM 使用这一容器入口，网页 `/cpfs/plat_gpu/platform/tensorboard/<job_id>` 的实际挂载对应仍须在集群核实，不把具体 job ID 写死。
 
-新 1B 入口通过随提交上传的离线依赖补充 TensorBoard；导入检查不等于集群网页已验证。旧 3B 模板仍需解决镜像依赖。完整配置、曲线和排查说明见[训练手册](../../docs/train.md#日志与保存)。
+新 1B 入口通过随提交上传的离线依赖补充 TensorBoard；导入检查不等于集群网页已验证。旧 3B 模板仍需解决镜像依赖。保存与面板排查见[训练手册](../../docs/train.md#保存与-tensorboard)。

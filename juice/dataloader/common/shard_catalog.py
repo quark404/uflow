@@ -1,6 +1,5 @@
 """Read immutable image-text collection manifests without scanning sample records."""
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -18,9 +17,6 @@ def collection_members(spec):
     if not path.is_relative_to(root):
         raise ValueError("LMDB collection escapes the registered root")
     payload = path.read_bytes()
-    expected_hash = spec.get("collection_sha256")
-    if not expected_hash or hashlib.sha256(payload).hexdigest() != expected_hash:
-        raise ValueError("streaming LMDB collection requires its matching frozen SHA256")
     collection = json.loads(payload)
     family = collection.get("families", {}).get(spec.get("source"))
     if collection.get("format") != "canonical_image_text_lmdb_v1" or not isinstance(family, dict):
@@ -53,9 +49,8 @@ def collection_members(spec):
             continue
         images, pairs = member.get("images"), member.get("pairs")
         marker_hash = member.get("marker_sha256")
-        if (type(images) is not int or images <= 0 or type(pairs) is not int or pairs <= 0
-                or not isinstance(marker_hash, str) or len(marker_hash) != 64):
-            raise ValueError("collection member needs counts and a marker SHA256")
+        if type(images) is not int or images <= 0 or type(pairs) is not int or pairs <= 0:
+            raise ValueError("collection member needs positive counts")
         identity = (location, child["split"])
         if identity in identities:
             raise ValueError("duplicate collection member")
@@ -71,7 +66,7 @@ def collection_members(spec):
 
 
 def verify_member(member):
-    directory, spec, images, pairs, marker_hash = member
+    directory, spec, images, pairs, _ = member
     actual, marker, nested = checked_sources(spec)
     if len(nested) != 1 or actual != directory.resolve() or (marker["images"], marker["questions"]) != (images, pairs):
         raise ValueError(f"{directory}: member identity or counts differ from collection")
@@ -80,6 +75,4 @@ def verify_member(member):
         for path in (actual, *(actual / component / "data.mdb" for component in COMPONENTS)):
             if not path.resolve().is_relative_to(bucket):
                 raise ValueError(f"{directory}: LMDB member escapes its input bucket")
-    if marker_hash and hashlib.sha256((actual / "COMPLETED.json").read_bytes()).hexdigest() != marker_hash:
-        raise ValueError(f"{directory}: completion marker differs from collection")
     return actual

@@ -12,6 +12,8 @@ task. Adapt HWM's routing style, not its project-specific names or interfaces.
   [data](instructions/data.md).
 - Tests, integration checks, or performance measurements:
   [testing](instructions/testing.md).
+- VL2V or VA2V image generation: [trajectory-vision](instructions/trajectory-vision.md);
+  save generated examples under `examples/.vision/`.
 - Git operations: [git](instructions/git.md).
 - Architecture and ownership: [project layout](../docs/layout.md);
   use [architecture](../docs/architecture.md) for model and training behavior.

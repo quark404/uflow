@@ -1,4 +1,4 @@
-"""CPU-only checks for isolated RTX 5090 mixed-training recipes."""
+"""CPU-only checks for isolated RTX 5090 mixed-training recipes. Last modified: 2026-11-17."""
 
 from pathlib import Path
 import unittest
@@ -29,6 +29,7 @@ class RTX5090ConfigTests(unittest.TestCase):
                 self.assertEqual(config.lambda_txt, .25)
                 self.assertEqual(config.micro_batch_size, 8)
                 self.assertEqual(config.trajectory_checkpoint_every, 2)
+                self.assertEqual((config.num_workers, config.prefetch), (16, 32))
 
     def test_legacy_cluster_recipes_share_optimization_settings(self):
         directory = ROOT / "deployment/5090/configs"
@@ -39,7 +40,7 @@ class RTX5090ConfigTests(unittest.TestCase):
                 self.assertTrue(config.compile_model)
                 self.assertTrue(config.mixed_worker_tokenize)
                 self.assertTrue(config.mixed_merge_text)
-                self.assertEqual((config.num_workers, config.prefetch), (4, 4))
+                self.assertEqual((config.num_workers, config.prefetch), (16, 32))
         current = TrainConfig.from_yaml(directory / "mixed_1b_48gpu_40k.yaml").to_dict()
         baseline = baseline.to_dict()
         self.assertEqual({key for key in baseline if baseline[key] != current[key]},
@@ -61,7 +62,11 @@ class RTX5090ConfigTests(unittest.TestCase):
         for filename in ("mixed_1b_full.yaml", "mixed_1b_4gpu_20k.yaml", "mixed_1b_48gpu_40k.yaml"):
             with self.subTest(recipe=filename):
                 config = TrainConfig.from_yaml(ROOT / "deployment/5090/configs" / filename)
-                self.assertEqual((config.num_workers, config.prefetch), (4, 4))
+                self.assertEqual((config.num_workers, config.prefetch), (16, 32))
+
+    def test_language_reference_uses_5090_loader_baseline(self):
+        recipe = yaml.safe_load((ROOT / "deployment/5090/language_reference/recipe.yaml").read_text())
+        self.assertEqual((recipe["num_workers"], recipe["prefetch"]), (16, 32))
 
     def test_sizes_and_single_card_batch(self):
         for filename, parameter_count in RECIPES.items():

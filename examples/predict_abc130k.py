@@ -80,10 +80,15 @@ def run(args):
     status = checkpoint.stat()
     payload = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=True)
     config = SimpleNamespace(**payload["config"])
-    split_path = checkpoint.parent.parent / "validation_split.json"
+    split_path = Path(args.validation_split)
     split_bytes = split_path.read_bytes()
     split = json.loads(split_bytes)
-    if (split["split_sha256"] != payload["validation_split_sha256"]
+    split_fingerprint = hashlib.sha256(json.dumps(
+        {key: value for key, value in split.items() if key != "split_sha256"},
+        sort_keys=True,
+    ).encode()).hexdigest()
+    if (split_fingerprint != split["split_sha256"]
+            or split_fingerprint != payload["validation_split_sha256"]
             or payload["objective_names"] != list(TASKS)[:payload["architecture"]["num_objectives"]]
             or not set(TASK_NAMES.values()) <= set(config.vla_tasks)
             or not 1 <= args.count <= len(split["trajectory"])):
@@ -241,6 +246,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--validation-split", required=True)
     parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="model")
     parser.add_argument("--source", default="data/trajectory/sources/abc130k_subtasks.yaml")
     parser.add_argument("--count", type=int, default=10)

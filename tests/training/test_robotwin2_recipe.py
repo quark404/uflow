@@ -1,3 +1,5 @@
+"""Robot recipes preserve base training settings. Last modified: 2026-11-17."""
+
 import hashlib
 import importlib
 import io
@@ -232,7 +234,7 @@ class Robotwin2RecipeTests(unittest.TestCase):
                         self.assertTrue(cfg.mixed_streaming_image_text)
                         self.assertEqual(cfg.vla_tasks, base.vla_tasks)
                         self.assertIsNone(cfg.trajectory_task_cache_dir)
-                        self.assertEqual(cfg.trajectory_image_read_mode, "parallel")
+                        self.assertEqual(cfg.trajectory_image_read_mode, base.trajectory_image_read_mode)
                         self.assertEqual(cfg.action_dim, 16)
                         self.assertEqual(cfg.state_dim, 16 if state else 0)
                         self.assertNotIn("max_episodes_per_source", tasks)

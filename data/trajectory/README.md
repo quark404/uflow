@@ -75,7 +75,8 @@ RoboTwin的20个pretrain和5个posttrain来源共用一份选源配置与一份�
 实现为同目录的 `conversion.py`；
 历史数值回归在 `tests/fixtures/kinematics/`，动作/state契约及训练入口见 [robotwin.md](robotwin.md)。
 catalog在自有bucket的 `catalog/`，媒体和URDF保留原位置；实际路径以来源配置和inventory为准。
-ABC旧任务缓存继续只读复用。多来源轨迹可按来源持久化任务索引：新增来源只需生成新索引，
+19 源合并 catalog 位于 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/trajectory_catalog/merged_20261117T125000Z/catalog.sqlite`，可用 `--merged-catalog` 指定。
+无 XYZ 来源身份的旧任务缓存可能需要离线重新准备，详见 [数据加载](../../docs/loading.md)。多来源轨迹可按来源持久化任务索引：新增来源只需生成新索引，
 已有索引在配置、数据和代码兼容时复用；训练期间仍按完整轨迹划分固定验证集。
 
 ```bash

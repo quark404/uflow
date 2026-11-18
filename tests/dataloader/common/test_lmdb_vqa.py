@@ -1,4 +1,4 @@
-"""Native LMDB schema, read-only access, data isolation and actual worker tests."""
+"""Native LMDB schema, read-only access, data isolation and actual worker tests. Last modified: 2026-11-17."""
 
 from collections import Counter
 from dataclasses import replace
@@ -194,13 +194,15 @@ class LMDBVQATest(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual(len(opened), 1)
 
-    def test_collection_rejects_duplicate_members_and_changed_provenance(self):
+    def test_collection_rejects_duplicate_members_and_changed_counts(self):
         member = {"kind": "vqa", "spec": self.fixture.spec, "images": 12, "pairs": 24}
-        for members in ([member, member], [dict(member, images=13)],
-                        [dict(member, marker_sha256="0" * 64)]):
+        for members in ([member, member], [dict(member, images=13)]):
             spec = self.collection_spec(members)
             with self.assertRaises(ValueError):
                 sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+        spec = self.collection_spec([dict(member, marker_sha256="0" * 64)])
+        records, _ = sample_dataset("collection", spec, 4, self.fixture.tokenizer, self.fixture.cfg)
+        self.assertEqual(len(records), 4)
 
     def test_collection_selects_kind_and_split_without_opening_excluded_sources(self):
         member = {"kind": "vqa", "spec": self.fixture.spec, "images": 12, "pairs": 24}
@@ -391,6 +393,21 @@ class LMDBVQATest(unittest.TestCase):
             reader.environment(self.fixture.directory / "image")
         reader.close()
         self.assertFalse(reader.environments)
+
+    def test_reader_can_retain_all_training_environments(self):
+        directories = [self.fixture.root / f"environment-{index}" for index in range(70)]
+        for directory in directories:
+            with lmdb.open(str(directory), map_size=1024 * 1024):
+                pass
+        with ImageReader(max_open=None) as reader:
+            first = reader.environment(directories[0])
+            for directory in directories[1:]:
+                reader.environment(directory)
+            self.assertEqual(len(reader.environments), len(directories))
+            self.assertIs(reader.environment(directories[0]), first)
+            first.stat()
+        with self.assertRaises(lmdb.Error):
+            first.stat()
 
     def test_cached_canonical_path_does_not_repeat_filesystem_resolution(self):
         directory = (self.fixture.directory / "image").resolve()

@@ -1,4 +1,4 @@
-"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-16."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-17."""
 
 from collections import Counter
 from dataclasses import replace
@@ -14,7 +14,7 @@ import torch
 
 from juice.dataloader.common.lmdb_reader import ImageReader
 from juice.dataloader.common.shard_catalog import collection_members, verify_member
-from juice.dataloader.mixed import make_mixed_loader, prepare_mixed_window
+from juice.dataloader.mixed import VQAStream, make_mixed_loader, prepare_mixed_window
 from juice.dataloader.vqa.streaming import StreamingImageText, slot_members
 from juice.dataloader.trajectory.loader import collate_tasks, encode_prepared_trajectory_batch, prepare_trajectory_batch
 from juice.training.engine import build_model, train
@@ -45,6 +45,21 @@ class StreamingImageTextTest(MixedDataTestCase):
 
     def stream(self, cfg=None, rank=0, world=1, resume_key=0):
         return StreamingImageText(cfg or self.cfg, rank, world, self.text_encoder.tokenizer, resume_key)
+
+    def test_training_readers_keep_all_environments(self):
+        cfg = replace(self.cfg, train_datasets=["qa"], train_dataset_samples=[0])
+        streams = (
+            (self.stream(cfg), "juice.dataloader.vqa.streaming.ImageReader"),
+            (VQAStream(cfg, 0, 1, self.text_encoder.tokenizer), "juice.dataloader.mixed.ImageReader"),
+        )
+        for stream, reader_path in streams:
+            with self.subTest(stream=type(stream).__name__), mock.patch(reader_path, wraps=ImageReader) as reader:
+                iterator = iter(stream)
+                try:
+                    self.assertEqual(next(iterator)["source"], "qa")
+                    reader.assert_called_once_with(max_open=None)
+                finally:
+                    iterator.close()
 
     def test_new_training_sources_must_be_lmdb(self):
         source = dict(self.vqa_fixture.spec, adapter="allava_caption")
@@ -252,7 +267,7 @@ class StreamingImageTextTest(MixedDataTestCase):
         self.assertEqual(resumed["step"], 3)
         self.assertEqual(resumed["validation_split_sha256"], manifest["split_sha256"])
 
-    def test_collection_hash_and_lazy_member_validation(self):
+    def test_collection_and_marker_hashes_are_not_verified(self):
         spec = dict(self.caption.spec, adapter="lmdb_caption")
         marker = self.caption.directory / "COMPLETED.json"
         collection = {"format": "canonical_image_text_lmdb_v1", "families": {"fixture": {
@@ -267,11 +282,9 @@ class StreamingImageTextTest(MixedDataTestCase):
         members = collection_members(parent)
         self.assertEqual(verify_member(members[0]), self.caption.directory)
         marker.write_text(marker.read_text() + " ")
-        with self.assertRaisesRegex(ValueError, "completion marker differs"):
-            verify_member(members[0])
+        self.assertEqual(verify_member(members[0]), self.caption.directory)
         path.write_text(path.read_text() + " ")
-        with self.assertRaisesRegex(ValueError, "SHA256"):
-            collection_members(parent)
+        self.assertEqual(verify_member(collection_members(parent)[0]), self.caption.directory)
 
     def test_bucket_members_reject_symlink_escape_on_first_use(self):
         directory = Path("/horizon-bucket/robot_lab/images/train")

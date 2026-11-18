@@ -1,3 +1,5 @@
+"""Trajectory state and representations. Last modified: 2026-11-17."""
+
 import copy
 from itertools import product
 from pathlib import Path
@@ -106,6 +108,37 @@ class StateConditionTests(unittest.TestCase):
 @unittest.skipUnless(Path("/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814").is_dir(),
                      "pinned URDF assets unavailable")
 class TrajectoryStateIntegrationTests(unittest.TestCase):
+    def test_sharded_representation_windows_match_full_episode(self):
+        from juice.dataloader.trajectory.common.schema import EpisodeWindow, make_adapter
+        from juice.dataloader.trajectory.sources import get_source
+
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, family, setting in (("interna1_agile_split_aloha", "interna1", "interna1_agile_split_aloha"),
+                                          ("table30v2_aloha", "table30v2", "aloha")):
+                pack = Path(temporary) / "train" / name
+                write_hwm_pack(pack, family, shard_size=4)
+                native = {"name": name, "adapter": "hwm_lmdb", "split": "train", "paths": [str(pack)],
+                          "max_episodes": 1, "options": {"family": family, "setting_type": setting},
+                          "normalization": get_source(name).native_normalization()}
+                for mode in ("joint", "eef7", "eef8"):
+                    with self.subTest(source=name, mode=mode):
+                        source = training_representation_source(native, mode, calibration_provenance="test")
+                        adapter = make_adapter(source["adapter"], source)
+                        try:
+                            reference = adapter.discover(source)[0]
+                            episode = adapter.read_episode(reference)
+                            for steps in ((0, 3, 4, 5, -1), (2, 2, -1), ()):
+                                expected = EpisodeWindow.from_episode(episode, steps)
+                                with patch.object(adapter, "read_episode", side_effect=AssertionError("whole episode")):
+                                    actual = adapter.read_window(reference, steps)
+                                np.testing.assert_allclose(actual.action_targets, expected.action_targets,
+                                                           rtol=1e-6, atol=1e-6)
+                                np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
+                                self.assertEqual(actual.action_fields, expected.action_fields)
+                                self.assertEqual(actual.action_semantics, expected.action_semantics)
+                        finally:
+                            adapter.close()
+
     def test_native_catalog_is_reused_for_converted_windows_and_anchor_state(self):
         from juice.dataloader.trajectory.catalog import CatalogEpisodes, scan_catalog, signature
 

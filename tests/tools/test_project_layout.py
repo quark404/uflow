@@ -1,4 +1,4 @@
-"""Project layout regression. Last modified: 2026-11-16."""
+"""Project layout regression. Last modified: 2026-11-17."""
 
 import ast
 import json
@@ -60,7 +60,8 @@ class ProjectLayoutTests(unittest.TestCase):
             self.assertIn("validation.jsonl", content, name)
 
     def test_maintained_document_names_are_short_and_lowercase(self):
-        for name in ("architecture", "layout", "roadmap", "install", "loading", "performance", "train", "loss", "actions"):
+        self.assertTrue((ROOT / "docs/README.md").is_file())
+        for name in ("architecture", "layout", "roadmap", "install", "loading", "train", "loss", "actions"):
             self.assertTrue((ROOT / f"docs/{name}.md").is_file(), name)
         for directory in ("docs", "evaluation"):
             for path in (ROOT / directory).rglob("*.md"):

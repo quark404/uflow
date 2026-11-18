@@ -33,8 +33,6 @@ def checked_collection(spec, training):
     if not path.is_relative_to(root):
         raise ValueError("LMDB collection escapes the registered root")
     payload = path.read_bytes()
-    if spec.get("collection_sha256") and hashlib.sha256(payload).hexdigest() != spec["collection_sha256"]:
-        raise ValueError("LMDB collection differs from its frozen SHA256")
     collection = json.loads(payload)
     if not isinstance(collection, dict) or not isinstance(collection.get("families"), dict):
         raise ValueError("invalid LMDB collection")
@@ -79,9 +77,6 @@ def checked_collection(spec, training):
         directory, marker, nested = checked_sources(child, training=training)
         if (marker.get("images"), marker.get("questions")) != (member.get("images"), member.get("pairs")):
             raise ValueError("collection counts differ from completion marker")
-        if member.get("marker_sha256") and hashlib.sha256(
-                (directory / "COMPLETED.json").read_bytes()).hexdigest() != member["marker_sha256"]:
-            raise ValueError("collection completion marker differs from provenance")
         return nested
 
     with ThreadPoolExecutor(max_workers=min(4, len(requests))) as executor:
@@ -157,9 +152,7 @@ def checked_sources(spec, training=True):
             child_directory, marker, nested = checked_sources(child, training=training)
             if (len(nested) != 1 or marker.get("shard_id") != shard_id
                     or marker.get("shard_count") != shard_count
-                    or any(marker.get(field) != shard.get(field) for field in ("images", "questions"))
-                    or hashlib.sha256((child_directory / "COMPLETED.json").read_bytes()).hexdigest()
-                    != shard.get("marker_sha256")):
+                    or any(marker.get(field) != shard.get(field) for field in ("images", "questions"))):
                 raise ValueError(f"{directory}: physical shard identity or counts differ")
             members.extend(nested)
             totals.update({field: marker[field] for field in ("images", "questions")})

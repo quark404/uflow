@@ -1,4 +1,4 @@
-"""Four-GPU cluster acceptance and the full-data training recipe."""
+"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-17."""
 
 from dataclasses import replace
 import json
@@ -591,6 +591,7 @@ class Cluster5090Test(unittest.TestCase):
         self.assertIn("[[ ! -d /job_data ]]", text)
         self.assertIn("mountpoint -q /horizon-bucket/robot_lab", text)
         self.assertIn('export HOME="/tmp/juice-$JUICE_RUN_NAME"', text)
+        self.assertIn('export TMPDIR="$(mktemp -d /tmp/juice-ipc.XXXXXXXX)"', text)
         self.assertIn("output_root=/job_data/juice_train", text)
         self.assertIn('mkdir -p "$output_root/$JUICE_RUN_NAME"', text)
         self.assertNotIn("storage_origin", text)

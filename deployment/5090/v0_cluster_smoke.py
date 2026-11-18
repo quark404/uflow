@@ -22,9 +22,6 @@ CONFIG = "deployment/5090/configs/v0_local_4gpu_smoke.yaml"
 STEPS = 500
 ABLATIONS = {
     "baseline": {},
-    "w8": {"num_workers": 8},
-    "p8": {"prefetch": 8},
-    "w8p8": {"num_workers": 8, "prefetch": 8},
     "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
     "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
     "ema": {"ema_cache_parameters": True},

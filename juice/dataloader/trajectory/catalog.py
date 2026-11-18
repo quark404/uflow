@@ -3,7 +3,7 @@
 from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import closing
+from contextlib import closing, nullcontext
 from contextvars import copy_context
 from datetime import datetime
 import fcntl
@@ -18,7 +18,7 @@ import numpy as np
 import yaml
 
 from juice.dataloader.common.lmdb_reader import unpack
-from juice.dataloader.common.profiling import captured_data_call, merge_data_timings
+from juice.dataloader.common.profiling import captured_data_call, data_phase, merge_data_timings
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
 from juice.dataloader.trajectory.abc130k import dataset as abc130k
 from juice.dataloader.trajectory.common import hwm
@@ -335,25 +335,37 @@ def scan_catalog(config_path, work_dir, workers=4):
 class CatalogEpisodes(Sequence):
     """Lazy, bounded episode access with source-only catalog selection."""
 
-    def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2):
+    def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2, merged_catalog=None):
         self.config = load_source_config(config_path)
+        self.merged_catalog = merged_catalog
         if split not in self.config["splits"]:
             raise ValueError("requested split is not in the source config")
         if type(cache_episodes) is not int or cache_episodes < 1:
             raise ValueError("cache_episodes must be positive")
         if max_episodes is not None and (type(max_episodes) is not int or max_episodes < 1):
             raise ValueError("max_episodes must be positive or omitted for the full split")
-        if not Path(self.config["catalog"]).is_file():
+        if self.merged_catalog is None and not Path(self.config["catalog"]).is_file():
             raise ValueError("published catalog is not ready; run source preparation and wait for completion")
-        with read_index_connection(self.config["catalog"], named_rows=True) as connection:
-            report = connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
+        reader = (read_index_connection(self.config["catalog"], named_rows=True) if self.merged_catalog is None
+                  else nullcontext(self.merged_catalog.get()))
+        with reader as connection:
+            if self.merged_catalog is None:
+                report = connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
+            else:
+                report = connection.execute("SELECT value FROM metadata WHERE source=? AND key='report'",
+                                            (self.config["name"],)).fetchone()
             if not report:
                 raise ValueError("catalog has not completed scanning")
             self.report = json.loads(report["value"])
             if self.report["signature"] != signature(self.config) or self.report["pack_failures"] or self.report.get("status") != "complete":
                 raise ValueError("catalog is stale or has failed packs; rescan before loading")
-            query = "SELECT id,length,pack,uuid FROM episodes WHERE split=? AND status='ready' ORDER BY pack,key"
-            parameters = [split]
+            query = "SELECT id,length,pack,uuid FROM episodes WHERE "
+            parameters = []
+            if self.merged_catalog is not None:
+                query += "source=? AND "
+                parameters.append(self.config["name"])
+            query += "split=? AND status='ready' ORDER BY pack,key"
+            parameters.append(split)
             manifest_path = self.config.get("episode_manifest")
             manifest_hash = None
             if manifest_path is not None:
@@ -421,8 +433,14 @@ class CatalogEpisodes(Sequence):
             self.close()
             self.pid = os.getpid()
         if self.connection is None:
-            self.connection = connect_readonly(self.config["catalog"])
-            current = json.loads(self.connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()[0])
+            if self.merged_catalog is None:
+                self.connection = connect_readonly(self.config["catalog"])
+                row = self.connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
+            else:
+                self.connection = self.merged_catalog.get()
+                row = self.connection.execute(
+                    "SELECT value FROM metadata WHERE source=? AND key='report'", (self.config["name"],)).fetchone()
+            current = json.loads(row[0])
             if current != self.report:
                 self.close()
                 raise ValueError("catalog snapshot changed since dataset construction; rebuild the loader")
@@ -434,7 +452,11 @@ class CatalogEpisodes(Sequence):
         self.resources()
         identity = int(self.ids[index])
         if identity not in self.references:
-            row = self.connection.execute("SELECT * FROM episodes WHERE id=?", (identity,)).fetchone()
+            if self.merged_catalog is None:
+                row = self.connection.execute("SELECT * FROM episodes WHERE id=?", (identity,)).fetchone()
+            else:
+                row = self.connection.execute("SELECT * FROM episodes WHERE source=? AND id=?",
+                                              (self.config["name"], identity)).fetchone()
             reference = EpisodeRef(self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
             self.references[identity] = reference, row["header"]
             while len(self.references) > self.cache_episodes:
@@ -448,7 +470,12 @@ class CatalogEpisodes(Sequence):
 
     def check_pack(self, reference):
         if reference.path not in self.checked_packs and reference.path not in self.prepared_packs:
-            expected = self.connection.execute("SELECT fingerprint FROM packs WHERE path=?", (reference.path,)).fetchone()[0]
+            if self.merged_catalog is None:
+                row = self.connection.execute("SELECT fingerprint FROM packs WHERE path=?", (reference.path,)).fetchone()
+            else:
+                row = self.connection.execute("SELECT fingerprint FROM packs WHERE source=? AND path=?",
+                                              (self.config["name"], reference.path)).fetchone()
+            expected = row[0]
             if fingerprint(reference.path) != expected:
                 raise ValueError("source pack changed since inventory; rescan before reading")
             self.checked_packs.add(reference.path)
@@ -528,8 +555,6 @@ class CatalogEpisodes(Sequence):
     def set_image_read_mode(self, mode):
         if mode not in ("parallel", "serial", "batched"):
             raise ValueError("invalid trajectory image read mode")
-        if self.config["adapter"] != "abc130k_lmdb":
-            raise ValueError("image read experiments require the ABC LMDB adapter")
         self.image_read_mode = mode
 
     def read_images(self, index, steps, camera=None):
@@ -540,6 +565,9 @@ class CatalogEpisodes(Sequence):
             raise ValueError("only the configured primary camera may be read")
         reference, _ = self.reference_data(index)
         self.check_pack(reference)
+        return self._read_images(reference, steps)
+
+    def _read_images(self, reference, steps):
         if self.image_read_mode == "batched":
             return self.adapter.read_images(reference, steps, self.cameras[0])
         if self.image_read_mode == "serial" or self.config["adapter"] != "abc130k_lmdb":
@@ -577,6 +605,40 @@ class CatalogEpisodes(Sequence):
             raise failure
         return images
 
+    def read_window_and_images(self, index, action_steps, steps, camera=None, *, anchor=None):
+        steps = tuple(steps)
+        reference, _ = self.reference_data(index)
+        self.check_pack(reference)
+        if camera is not None and camera != self.cameras[0]:
+            raise ValueError("only the configured primary camera may be read")
+
+        def read_images():
+            with data_phase("trajectory_image_read_decode"):
+                return (self._read_images(reference, steps) if len(steps) == 2
+                        else [self.adapter.read_image(reference, steps[0], self.cameras[0])])
+
+        if self.config["adapter"] == "abc130k_lmdb":
+            with data_phase("trajectory_window"):
+                window = self.read_window(index, action_steps, anchor=anchor)
+            return window, read_images()
+
+        self.adapter.read_metadata(reference)
+        if self.image_executor is None:
+            self.image_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="trajectory-image")
+        future = self.image_executor.submit(copy_context().run, captured_data_call, read_images)
+        try:
+            with data_phase("trajectory_window"):
+                window = self.read_window(index, action_steps, anchor=anchor)
+        except BaseException:
+            wait((future,))
+            if future.exception() is None:
+                for image in future.result()[0]:
+                    image.close()
+            raise
+        images, timings = future.result()
+        merge_data_timings(timings)
+        return window, images
+
     def close(self):
         if self.image_executor is not None:
             if self.pid == os.getpid():
@@ -584,7 +646,7 @@ class CatalogEpisodes(Sequence):
             self.image_executor = None
         if self.adapter is not None:
             self.adapter.close()
-        if self.connection is not None:
+        if self.connection is not None and self.merged_catalog is None:
             self.connection.close()
         self.connection, self.adapter = None, None
         self.cache.clear()

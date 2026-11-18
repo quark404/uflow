@@ -1,5 +1,5 @@
 version: 1
-updated: '2026-11-16'
+updated: '2026-11-17'
 format: grouped_image_vqa_v2
 jfs_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v2_20261115
 bucket_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/images_01/image_text_lmdb_v2_20261115
@@ -8,7 +8,7 @@ conversion_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/develo
 storage_policy: full_native_text_and_original_images_no_token_window_filter
 eligibility_policy: reader_only_128_text_slots_12_answer_window
 deduplication:
-  status: building_21_source_index_on_jfs
+  status: stopped_incomplete
   sources: 21
   excluded: [cocotextv2_gpt4o, robopoint, allava_laion]
   bucket_target: /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/vqa_extended/v3_21_sources_20261116/dedup.sqlite
@@ -29,9 +29,12 @@ datasets:
     status: bucket_lmdb_ready_excluded_from_current_pretrain_pending_long_answer_protocol
     random_sample_20261116: {seed: 4242, images: 128, pairs: 171, answer_window_filtered: 167, text_canvas_filtered: 4}
     sample_log: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/readiness-20261116-h20-gpu6/robopoint-filter.log
-  visualwebinstruct: {status: bucket_lmdb_ready}
+  visualwebinstruct:
+    status: bucket_lmdb_ready_excluded_from_training
+    exclusion: user_requested_after_worker_slot_2_all_2375_pairs_exceeded_12_token_answer_window
+    exclusion_date: '2026-11-17'
   allava_laion:
-    status: conversion_failed_corrupt_image
+    status: full_caption_conversion_running_skip_missing_and_corrupt
     caption_rows: 468670
     instruct_rows: 468670
     missing_images: [allava_laion/images/99997.jpeg, allava_laion/images/99998.jpeg]
@@ -40,14 +43,15 @@ datasets:
     recovery_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-repair-20261115T153500Z
     recovery_status: original_annotation_image_urls_return_http403_no_substitution
     exclusion_authorized: '2026-11-16'
-    exclusion_policy: silently_skip_all_missing_image_samples_and_record_counts
+    exclusion_policy: silently_skip_missing_or_corrupt_image_rows_and_all_pairs_record_counts
     conversion_dataset: allava_laion_accepted_20261116
-    conversion_container: uflow-allava-skip-20261116T030847Z
-    conversion_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-missing-skip-20261116T030847Z
+    previous_conversion_evidence: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/development/allava-missing-skip-20261116T030847Z
+    conversion_container: uflow-allava-laion-20261117T031057Z
+    conversion_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_allava_laion_20261117T031057Z
+    publication: pending_conversion_and_acceptance
     upstream_archive_content: unverified_official_metadata_sizes_match_local_archives
     corrupt_image: allava_laion/images/40965063.jpeg
-    recovery: same_name_original_images_6_zip_real_single_image_conversion_passed
-    recovery_scope: explicit_single_image_only_full_conversion_not_restarted
+    conversion_policy: no_archive_repair_or_image_substitution
   allava_vflan:
     status: bucket_lmdb_ready
     native_rows: 194976

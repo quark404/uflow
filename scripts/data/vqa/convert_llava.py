@@ -20,23 +20,29 @@ from juice.dataloader.common.lmdb_reader import ImageReader
 from juice.dataloader.common.lmdb_writer import Writer
 from juice.dataloader.vqa.adapters.lmdb_vqa import COMPONENTS, checked_source, read_episode
 from juice.dataloader.vqa.catalog import source_path
-from juice.dataloader.vqa.datasets import get_source
+from scripts.data.vqa import allava_laion
 from scripts.data.vqa.pretrain.download import write_json
 from scripts.data.vqa.readers import member_name
 
 
-def prepared_row(row, definition):
-    profile = get_source(definition["source"])
+def prepared_image(row, definition):
     image = member_name(row["image"])
     if definition.get("archives"):
         if any(image.startswith(prefix) for prefix in definition["excluded_prefixes"]):
             return None
         if not any(image.startswith(prefix) for prefix in definition["training_prefixes"]):
-            raise ValueError(f"{profile.name}: unclassified image split: {image}")
+            raise ValueError(f"{definition['source']}: unclassified image split: {image}")
+    return image
+
+
+def prepared_row(row, definition):
+    image = prepared_image(row, definition)
+    if image is None:
+        return None
     turns = row["conversations"]
     if len(turns) % 2 or any(turn["from"] != ("human" if index % 2 == 0 else "gpt")
                             for index, turn in enumerate(turns)):
-        raise ValueError(f"{profile.name}: expected paired human/gpt supervision")
+        raise ValueError(f"{definition['source']}: expected paired human/gpt supervision")
     pairs = [(turns[index]["value"].replace("<image>", "").strip(), turns[index + 1]["value"].strip())
              for index in range(0, len(turns), 2)]
     if definition["kind"] == "caption":
@@ -54,13 +60,13 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
     output = parent / split
     annotation = source_path(Path(definition["root"]), definition["annotation"])
     source_stat = annotation.stat()
-    counts, excluded_counts, recovered_images, started = Counter(), Counter(), {}, time.monotonic()
+    counts, excluded_counts, started = Counter(), Counter(), time.monotonic()
     status_path = parent / "conversion_status.json"
 
     def progress(state, **details):
         report = {"state": state, "dataset": name, "source": definition["source"],
                   "annotation": str(annotation), "output": str(output), "counts": dict(counts),
-                  "recovered_images": recovered_images, "seconds": time.monotonic() - started, **details}
+                  "seconds": time.monotonic() - started, **details}
         write_json(status_path, report)
         print(json.dumps(report), flush=True)
 
@@ -71,11 +77,6 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
     try:
         with ExitStack() as stack:
             archives = [stack.enter_context(zipfile.ZipFile(path)) for path in definition.get("archives", [])]
-            repairs = definition.get("repair_images", {})
-            repair_archives = {
-                path: stack.enter_context(zipfile.ZipFile(path))
-                for path in {item["archive"] for item in repairs.values()}
-            }
             locations = {}
             for archive in archives:
                 for member in archive.namelist():
@@ -84,42 +85,44 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
                             raise ValueError(f"duplicate image member across upstream archives: {member}")
                         locations[member] = archive
 
+            laion = definition["source"] == "allava" and definition.get("variant") == "laion"
+
             def read(row):
-                prepared = prepared_row(row, definition)
-                if prepared is None:
-                    return None
-                image, pairs, identity = prepared
+                if laion:
+                    image = prepared_image(row, definition)
+                    if image is None:
+                        return None
+                    pairs = len(row["conversations"]) // 2
+                else:
+                    prepared = prepared_row(row, definition)
+                    if prepared is None:
+                        return None
+                    image, pairs, identity = prepared
                 if archives:
                     archive = locations.get(image)
                     if archive is None:
-                        return None, None, None, image, None
+                        return None, None, pairs if laion else len(pairs), image, "missing"
                     payload = archive.read(image)
                 else:
                     image_path = source_path(Path(definition["root"]) / definition["image_root"], image)
                     try:
                         payload = image_path.read_bytes()
                     except FileNotFoundError:
-                        return None, None, None, image, None
-                recovery = None
-                try:
-                    with Image.open(io.BytesIO(payload)) as decoded:
-                        decoded.load()
-                        shape = [decoded.height, decoded.width, 3]
-                except OSError as error:
-                    repair = repairs.get(image)
-                    if repair is None or archives:
-                        error.args = (f"{image}: {error}", *error.args[1:])
-                        raise
-                    payload = repair_archives[repair["archive"]].read(repair["member"])
+                        return None, None, pairs if laion else len(pairs), image, "missing"
+                if laion:
+                    shape = allava_laion.image_shape(payload)
+                    if shape is None:
+                        return None, None, pairs, image, "corrupt"
+                    _, pairs, identity = prepared_row(row, definition)
+                else:
                     try:
                         with Image.open(io.BytesIO(payload)) as decoded:
                             decoded.load()
                             shape = [decoded.height, decoded.width, 3]
                     except OSError as error:
-                        error.args = (f"{image} ({repair['archive']}:{repair['member']}): {error}", *error.args[1:])
+                        error.args = (f"{image}: {error}", *error.args[1:])
                         raise
-                    recovery = (image, repair)
-                return payload, shape, pairs, identity, recovery
+                return payload, shape, pairs, identity, None
 
             with ThreadPoolExecutor(max_workers=io_threads) as executor:
                 rows = iter(iter_annotations(annotation))
@@ -132,15 +135,12 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
                         if result is None:
                             counts["excluded_split"] += 1
                             continue
-                        payload, shape, pairs, identity, recovery = result
+                        payload, shape, pairs, identity, exclusion = result
                         if payload is None:
-                            counts["excluded_missing_images"] += 1
+                            counts[f"excluded_{exclusion}_images"] += 1
+                            counts[f"excluded_{exclusion}_pairs"] += pairs
                             excluded_counts[identity] += 1
                             continue
-                        if recovery is not None:
-                            image, repair = recovery
-                            counts["recovered_image_rows"] += 1
-                            recovered_images[image] = repair
                         counts["input_pairs"] += len(pairs)
                         uuid = hashlib.sha256(payload).hexdigest()
                         previous = writer.get("labels", f"{uuid}/question_answer")
@@ -190,7 +190,7 @@ def convert_dataset(name, definition, root, *, io_threads=8, split="train"):
     marker = {"status": "complete", "format": spec["format"], "sample_kind": definition["kind"],
               "dataset": definition["source"], "split": split, "usage": usage,
               "images": counts["images"], "questions": counts["questions"], "counts": dict(counts),
-              "excluded_images": dict(excluded_counts), "recovered_images": recovered_images,
+              "excluded_images": dict(excluded_counts),
               "annotation": str(annotation), "all_written_images_decoded": True,
               "deduplication": "encoded_image_and_native_pairs_within_dataset",
               "files": {f"{component}/data.mdb": {"bytes": (output / component / "data.mdb").stat().st_size}

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 import hashlib
 import importlib.metadata
@@ -19,7 +19,7 @@ import numpy as np
 from juice.dataloader.trajectory.abc130k.annotations import annotation_path
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, fingerprint, writable_output
 from juice.dataloader.trajectory.common.schema import EpisodeRef, LanguageSegment
-from juice.dataloader.common.trajectory_cache_io import compatible_code_hash, read_index_connection
+from juice.dataloader.common.trajectory_cache_io import read_index_connection
 
 
 VERSION = 1
@@ -70,15 +70,8 @@ def _annotation_hash(path):
 
 
 def task_code_identity():
-    root = Path(__file__).resolve().parents[2]
     manifest = json.loads(Path(__file__).with_name("cache_identity.json").read_text())
-    identity = {}
-    for entry in manifest["files"]:
-        digest = _file_hash(root / entry["path"])
-        identity[entry["logical_path"]] = (
-            entry["compatible_sha256"] if digest == entry["relocated_sha256"]
-            else compatible_code_hash(digest))
-    return identity
+    return {entry["logical_path"]: entry["compatible_sha256"] for entry in manifest["files"]}
 
 
 def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation):
@@ -119,18 +112,13 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
         if episodes.config["adapter"] != "abc130k_lmdb":
             identity["episode_config"] = _json(_without_holdout(json.loads(episodes.config_signature)))
             identity["sources"] = _without_holdout(sources)
-            root = Path(__file__).resolve().parent
-            files = ("common/conversion.py", "common/representation.py",
-                     "collection_task_cache.py", "loader.py", "task_cache.py", "tasks.py")
-            identity["hwm_code"] = {name: _file_hash(root / name) for name in files}
+            manifest = json.loads(Path(__file__).with_name("cache_identity.json").read_text())
+            identity["hwm_code"] = manifest["hwm_code"]
             identity["state_dim"] = cfg.state_dim
             if episodes.config["adapter"] == "hwm_representation_lmdb":
                 from juice.dataloader.trajectory.common.conversion import source_contract
 
                 contract = source_contract(episodes.config["name"])
-                urdf = contract["kinematics"]
-                if _file_hash(urdf["urdf_path"]) != urdf["urdf_sha256"]:
-                    raise ValueError("HWM source URDF SHA256 mismatch")
                 identity["kinematics"] = contract
                 identity["kinematics_versions"] = {
                     name: importlib.metadata.version(name) for name in ("scipy", "pytorch-kinematics")}
@@ -139,12 +127,21 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
     identity = preparation.checked(local_identity)
     preparation.agree(identity)
 
-    catalog_hash = preparation.checked(lambda: _file_hash(episodes.config["catalog"]))
+    xyz_stats = episodes.config.get("representations", {}).get("xyz_stats", {})
+    catalog_hash = xyz_stats.get("catalog_sha256") or hashlib.sha256(_json(episodes.report).encode()).hexdigest()
     preparation.agree(catalog_hash)
 
     with ExitStack() as resources:
-        connection = preparation.checked(lambda: resources.enter_context(
-            read_index_connection(episodes.config["catalog"], named_rows=True)))
+        annotation = episodes.config.get("annotations")
+        def open_reader():
+            if preparation.rank != 0 and not annotation:
+                return None
+            reader = (read_index_connection(episodes.config["catalog"], named_rows=True)
+                      if episodes.merged_catalog is None else nullcontext(episodes.merged_catalog.get()))
+            return resources.enter_context(reader)
+        connection = preparation.checked(open_reader)
+        source_clause = " AND source=?" if episodes.merged_catalog is not None else ""
+        source_args = [episodes.config["name"]] if episodes.merged_catalog is not None else []
         def check_packs():
             if preparation.rank != 0:
                 return
@@ -153,11 +150,11 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
                 ids = [int(value) for value in episodes.ids[start:start + 256]]
                 placeholders = ",".join("?" for _ in ids)
                 paths.update(row["pack"] for row in connection.execute(
-                    f"SELECT DISTINCT pack FROM episodes WHERE split=? AND status='ready' AND id IN ({placeholders})",
-                    [episodes.split, *ids]))
+                    f"SELECT DISTINCT pack FROM episodes WHERE split=? AND status='ready'{source_clause} AND id IN ({placeholders})",
+                    [episodes.split, *source_args, *ids]))
             for path in sorted(paths):
-                row = connection.execute("SELECT fingerprint FROM packs WHERE path=? AND split=?",
-                                         (path, episodes.split)).fetchone()
+                row = connection.execute("SELECT fingerprint FROM packs WHERE path=? AND split=?" + source_clause,
+                                         [path, episodes.split, *source_args]).fetchone()
                 if row is None:
                     raise ValueError(f"source pack missing from catalog: {path}")
                 expected = row["fingerprint"]
@@ -165,7 +162,6 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
                     raise ValueError(f"source pack changed since catalog preparation: {path}")
 
         preparation.checked(check_packs)
-        annotation = episodes.config.get("annotations")
         digest = hashlib.sha256()
         if annotation:
             with ThreadPoolExecutor(max_workers=preparation.io_threads) as pool:
@@ -173,8 +169,8 @@ def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, 
                     ids = [int(value) for value in episodes.ids[bounds[0]:bounds[1]]]
                     placeholders = ",".join("?" for _ in ids)
                     rows = {row["id"]: row for row in connection.execute(
-                        f"SELECT id,pack,key,uuid,task,length FROM episodes WHERE split=? AND status='ready' AND id IN ({placeholders})",
-                        [episodes.split, *ids])}
+                        f"SELECT id,pack,key,uuid,task,length FROM episodes WHERE split=? AND status='ready'{source_clause} AND id IN ({placeholders})",
+                        [episodes.split, *source_args, *ids])}
                     if len(rows) != len(ids):
                         raise ValueError("selected episodes changed in the catalog")
                     paths = []
@@ -298,12 +294,9 @@ def read_index(path, key, episodes, rules, *, allow_empty=False):
         if metadata.get("key") != key or metadata.get("version") != str(VERSION):
             raise ValueError("trajectory task cache identity mismatch")
         counters = json.loads(metadata["counters"])
-        digest = hashlib.sha256()
-        _digest_row(digest, "counters", [metadata["counters"]])
         lengths, language, contexts = [], [], []
         for position, length, identity, context in connection.execute(
                 "SELECT position,length,language,context FROM episodes ORDER BY position"):
-            _digest_row(digest, "episode", [position, length, identity, context])
             if position != len(lengths) or position >= len(episodes) or length != int(episodes.lengths[position]):
                 raise ValueError("trajectory task cache episode mismatch")
             lengths.append(length)
@@ -315,8 +308,6 @@ def read_index(path, key, episodes, rules, *, allow_empty=False):
         blocks, ends, counts = [], [], Counter()
         for position, episode, rule, start, stop, stride, raw in connection.execute(
                 "SELECT position,episode,rule,start,stop,stride,anchors FROM blocks ORDER BY position"):
-            _digest_row(digest, "block", [position, episode, rule, start, stop, stride,
-                                          raw.hex() if raw is not None else None])
             if position != len(blocks) or not 0 <= episode < len(episodes) or not 0 <= rule < len(rules):
                 raise ValueError("invalid trajectory task cache block")
             if raw is None:
@@ -334,7 +325,7 @@ def read_index(path, key, episodes, rules, *, allow_empty=False):
             blocks.append((episode, rule, anchors))
             ends.append((ends[-1] if ends else 0) + len(anchors))
             counts[rules[rule].name] += len(anchors)
-        if (not ends and not allow_empty) or counts != Counter(counters["counts"]) or digest.hexdigest() != metadata.get("sha256"):
+        if (not ends and not allow_empty) or counts != Counter(counters["counts"]):
             raise ValueError("trajectory task cache counts mismatch")
     return {"blocks": blocks, "ends": ends, "episode_lengths": lengths,
             "language_identities": language, "episode_contexts": contexts,

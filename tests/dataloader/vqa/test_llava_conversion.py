@@ -1,4 +1,4 @@
-"""LLaVA conversion regression tests. Last modified: 2026-11-16."""
+"""LLaVA conversion regression tests. Last modified: 2026-11-17."""
 
 import io
 import json
@@ -150,57 +150,63 @@ class LlavaConversionTests(unittest.TestCase):
             self.assertEqual(marker["counts"]["excluded_missing_images"], 1)
             self.assertEqual(marker["excluded_images"], {"train/missing.png": 1})
 
-    def test_corrupt_image_is_not_treated_as_missing(self):
+    def test_laion_skips_missing_and_corrupt_images_with_all_their_pairs(self):
+        from juice.dataloader.vqa.adapters.lmdb_vqa import read_episode
+
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "image.png").write_bytes(b"not an image")
-            (root / "caption.json").write_text(json.dumps([{
-                "id": "bad", "image": "image.png", "conversations": [
-                    {"from": "human", "value": "Describe."},
-                    {"from": "gpt", "value": "An image."}]}]))
+            Image.new("RGB", (24, 12), "blue").save(root / "good.png")
+            (root / "bad.png").write_bytes(b"not an image")
+            turns = [{"from": "human", "value": "Describe."},
+                     {"from": "gpt", "value": "A blue image."},
+                     {"from": "human", "value": "Describe again."},
+                     {"from": "gpt", "value": "Another caption."}]
+            rows = [
+                {"id": name, "image": name, "conversations": turns}
+                for name in ("good.png", "missing.png", "bad.png", "bad.png")]
+            rows.append({"id": "bad-label", "image": "bad.png", "conversations": [
+                {"from": "invalid"}, {"from": "invalid"}]})
+            (root / "caption.json").write_text(json.dumps(rows))
             definition = {"source": "allava", "kind": "caption", "root": str(root),
-                          "annotation": "caption.json", "image_root": "."}
-            with self.assertRaisesRegex(UnidentifiedImageError, "image.png"):
-                convert_dataset("allava_bad", definition, root / "converted")
+                          "annotation": "caption.json", "image_root": ".", "variant": "laion"}
+            marker = convert_dataset("allava_laion", definition, root / "converted")
+            self.assertEqual((marker["images"], marker["questions"]), (1, 2))
+            self.assertEqual(marker["counts"]["excluded_missing_images"], 1)
+            self.assertEqual(marker["counts"]["excluded_missing_pairs"], 2)
+            self.assertEqual(marker["counts"]["excluded_corrupt_images"], 3)
+            self.assertEqual(marker["counts"]["excluded_corrupt_pairs"], 5)
+            self.assertEqual(marker["excluded_images"], {"missing.png": 1, "bad.png": 3})
+            spec = get_source("allava").reader_spec({"root": str(root / "converted/allava_laion"),
+                                                    "split": "train", "usage": "train"})
+            with ImageReader() as reader:
+                _, pairs, _, _ = read_episode(reader, Path(spec["root"]) / "train", 0, spec)
+            self.assertEqual([pair[1][1] for pair in pairs], ["A blue image.", "Another caption."])
 
-    def test_explicit_archive_recovery_is_recorded_and_decoded(self):
+    def test_other_sources_still_fail_on_corrupt_image(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "image.png").write_bytes(b"corrupt")
-            payload = io.BytesIO()
-            Image.new("RGB", (24, 12), "blue").save(payload, "PNG")
-            archive = root / "original.zip"
-            with zipfile.ZipFile(archive, "w") as images:
-                images.writestr("images/image.png", payload.getvalue())
             (root / "caption.json").write_text(json.dumps([{
                 "id": "native", "image": "image.png", "conversations": [
                     {"from": "human", "value": "Describe."},
                     {"from": "gpt", "value": "A blue image."}]}]))
-            repair = {"archive": str(archive), "member": "images/image.png"}
-            definition = {"source": "allava", "kind": "caption", "root": str(root),
-                          "annotation": "caption.json", "image_root": ".",
-                          "repair_images": {"image.png": repair}}
-            marker = convert_dataset("allava_repaired", definition, root / "converted")
-            self.assertEqual(marker["counts"]["recovered_image_rows"], 1)
-            self.assertEqual(marker["recovered_images"], {"image.png": repair})
-            self.assertEqual(marker["questions"], 1)
+            definition = {"source": "okvqa", "kind": "vqa", "root": str(root),
+                          "annotation": "caption.json", "image_root": "."}
+            with self.assertRaisesRegex(UnidentifiedImageError, "image.png"):
+                convert_dataset("okvqa_bad", definition, root / "converted")
 
-    def test_invalid_archive_recovery_fails(self):
+    def test_laion_does_not_hide_storage_permission_errors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "image.png").write_bytes(b"corrupt")
-            archive = root / "original.zip"
-            with zipfile.ZipFile(archive, "w") as images:
-                images.writestr("images/image.png", b"also corrupt")
             (root / "caption.json").write_text(json.dumps([{
-                "id": "bad", "image": "image.png", "conversations": [
+                "id": "native", "image": "image.png", "conversations": [
                     {"from": "human", "value": "Describe."},
-                    {"from": "gpt", "value": "An image."}]}]))
+                    {"from": "gpt", "value": "A blue image."}]}]))
             definition = {"source": "allava", "kind": "caption", "root": str(root),
-                          "annotation": "caption.json", "image_root": ".",
-                          "repair_images": {"image.png": {"archive": str(archive), "member": "images/image.png"}}}
-            with self.assertRaisesRegex(UnidentifiedImageError, "images/image.png"):
-                convert_dataset("allava_bad_repair", definition, root / "converted")
+                          "annotation": "caption.json", "image_root": ".", "variant": "laion"}
+            with patch.object(Path, "read_bytes", side_effect=PermissionError("bucket unavailable")):
+                with self.assertRaisesRegex(PermissionError, "bucket unavailable"):
+                    convert_dataset("allava_laion", definition, root / "converted")
 
     def test_validation_only_annotations_are_saved_full_but_not_promoted_to_training(self):
         with tempfile.TemporaryDirectory() as temporary:

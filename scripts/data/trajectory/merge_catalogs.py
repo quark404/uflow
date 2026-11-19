@@ -8,7 +8,7 @@ import sqlite3
 import time
 
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
-from juice.dataloader.trajectory.catalog import signature, writable_output
+from juice.dataloader.trajectory.catalog import writable_output
 
 
 TABLES = {
@@ -47,7 +47,8 @@ def merge_catalogs(sources, output):
             with read_index_connection(path) as original:
                 report = json.loads(original.execute(
                     "SELECT value FROM metadata WHERE key='report'").fetchone()[0])
-                if (report["source"] != name or report["signature"] != signature(source)
+                if (report["source"] != name
+                        or report.get("primary_camera", source["primary_camera"]) != source["primary_camera"]
                         or report["status"] != "complete" or report["pack_failures"]):
                     raise ValueError(f"catalog is incomplete or does not match source: {name}")
                 destination.execute("INSERT INTO sources VALUES (?,?,?)", (position, name, str(path)))

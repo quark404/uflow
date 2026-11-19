@@ -20,7 +20,7 @@ from juice.dataloader.trajectory.rh20t import (
 )
 from juice.dataloader.trajectory.robocasa import robocasa_pretrain, robocasa_pretrain_mg, robocasa_target
 from juice.dataloader.trajectory.robotwin import (
-    robotwin1_0, robotwin2_0, robotwin2_0_arx_x5a, robotwin2_0_franka_panda,
+    robotwin1_0, robotwin2_0, robotwin2_clean_2500, robotwin2_0_arx_x5a, robotwin2_0_franka_panda,
     robotwin2_0_piper, robotwin2_0_ur5_wsg,
 )
 from juice.dataloader.trajectory.table30 import (
@@ -38,6 +38,7 @@ MODULES = (
     horizon_giga_piper_x, horizon_agilex_piper, horizon_wuwen_piper_x,
     robotwin2_0, robotwin2_0_piper, robotwin2_0_ur5_wsg,
     robotwin2_0_arx_x5a, robotwin2_0_franka_panda,
+    robotwin2_clean_2500,
     abc130k, agibot, droid, egodex, interna1_arx_lift2,
     libero_goal, libero_object, libero_spatial, libero_10,
     table30v2_ur5, table30v2_arx5, table30v2_dos_w1,

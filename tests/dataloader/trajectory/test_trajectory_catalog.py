@@ -1,3 +1,5 @@
+"""Trajectory catalog and reader tests. Last modified: 2026-11-18."""
+
 import json
 import os
 from pathlib import Path
@@ -20,7 +22,7 @@ from juice.dataloader.trajectory import build_episode_dataset, build_task_datase
 from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter
 from juice.dataloader.common.preparation import DataPreparation, collective_preparation
 from juice.dataloader.common.profiling import sample_timings
-from juice.dataloader.trajectory.catalog import fingerprint, is_immutable_pack, scan_catalog
+from juice.dataloader.trajectory.catalog import is_immutable_pack, scan_catalog
 from juice.dataloader.trajectory.common.schema import EpisodeWindow
 from scripts.data.trajectory.inspect import inspect
 from juice.training.config import TrainConfig
@@ -39,9 +41,8 @@ def distributed_immutable_pack_check(rank, world, port, task_path):
             try:
                 if len(dataset.episodes.prepared_packs) != 3:
                     raise AssertionError("each rank needs all pack checks from every preparation rank")
-                with patch("juice.dataloader.trajectory.catalog.fingerprint", side_effect=AssertionError("repeat pack check")):
-                    for index in range(len(dataset.ends)):
-                        dataset[dataset.ends[index] - 1]
+                for index in range(len(dataset.ends)):
+                    dataset[dataset.ends[index] - 1]
             finally:
                 dataset.close()
 
@@ -265,11 +266,10 @@ class TrajectoryCatalogTest(unittest.TestCase):
         self.addCleanup(dataset.close)
         self.assertTrue(callable(getattr(dataset.episodes, "read_images", None)))
         index = dataset.ends[0]
-        with patch.object(dataset.episodes, "read_images",
-                          side_effect=lambda episode, steps, camera=None:
-                          [dataset.episodes.read_image(episode, step, camera) for step in steps]):
-            expected = dataset[index]
-        with patch.object(dataset.episodes, "read_images", wraps=dataset.episodes.read_images) as pair:
+        dataset.episodes.set_image_read_mode("serial")
+        expected = dataset[index]
+        dataset.episodes.set_image_read_mode("batched")
+        with patch.object(dataset.episodes, "_read_images", wraps=dataset.episodes._read_images) as pair:
             actual = dataset[index]
             self.assertEqual(pair.call_count, 1)
             dataset[0]
@@ -310,7 +310,16 @@ class TrajectoryCatalogTest(unittest.TestCase):
         self.assertEqual(resumed["episode_issues"], 0)
         self.assertEqual(resumed["pack_failures"], 0)
 
-    def test_runtime_window_bypasses_full_episode_cache_and_keeps_pack_check(self):
+    def test_resume_reuses_pack_without_stat_fingerprint(self):
+        self.scan()
+        data_file = self.pack / "meta" / "data.mdb"
+        timestamp = data_file.stat().st_mtime_ns
+        os.utime(data_file, ns=(timestamp, timestamp + 1_000_000_000))
+        with patch.object(ABC130KAdapter, "read_metadata", side_effect=AssertionError("unexpected rescan")):
+            report = self.scan()
+        self.assertEqual(report["splits"]["train"]["eligible_episodes"], 1)
+
+    def test_runtime_window_bypasses_full_episode_cache_and_pack_fingerprint(self):
         self.scan()
         dataset = build_episode_dataset(self.path, cache_episodes=1)
         self.addCleanup(dataset.close)
@@ -321,11 +330,14 @@ class TrajectoryCatalogTest(unittest.TestCase):
         np.testing.assert_array_equal(actual.action_targets, expected.action_targets)
         np.testing.assert_array_equal(actual.action_valid, expected.action_valid)
         self.assertFalse(dataset.cache)
-        self.assertIn(str(self.pack), dataset.checked_packs)
         dataset.close()
-        with patch("juice.dataloader.trajectory.catalog.fingerprint", return_value="changed"):
-            with self.assertRaisesRegex(ValueError, "source pack changed"):
-                dataset.read_window(0, ())
+        original_stat = Path.stat
+        def guarded_stat(path, *args, **kwargs):
+            if path.name == "data.mdb":
+                raise AssertionError("runtime pack fingerprint")
+            return original_stat(path, *args, **kwargs)
+        with patch.object(Path, "stat", new=guarded_stat):
+            dataset.read_window(0, ())
 
     def test_lazy_primary_camera_access_split_and_bounded_cache(self):
         write_pack(self.root / "train" / "task" / "chunk_001", identity="train-2")
@@ -378,25 +390,22 @@ class TrajectoryCatalogTest(unittest.TestCase):
         self.assertEqual(repaired["pack_failures"], 0)
         self.assertEqual(repaired["episode_issues"], 1)
 
-    def test_stale_pack_and_changed_config_are_rejected(self):
+    def test_source_data_read_and_changed_config_are_handled_separately(self):
         self.scan()
         dataset = build_episode_dataset(self.path)
         self.addCleanup(dataset.close)
         with lmdb.open(str(self.pack / "meta")) as environment:
             with environment.begin(write=True) as transaction:
                 transaction.put(b"new-key", pickle.dumps(True))
-        with self.assertRaisesRegex(ValueError, "changed since inventory"):
-            dataset[0]
+        self.assertEqual(dataset[0].ref.uuid, "train-1")
         dataset.close()
         self.scan()
         self.config["primary_camera"] = "left"
         self.save_config()
-        with self.assertRaisesRegex(ValueError, "stale"):
+        with self.assertRaisesRegex(ValueError, "catalog camera differs"):
             build_episode_dataset(self.path)
-        with self.assertRaisesRegex(ValueError, "configuration changed"):
-            self.scan()
 
-    def test_immutable_packs_checked_during_preparation_are_reused_after_close(self):
+    def test_prepared_packs_are_reused_after_close_without_runtime_checks(self):
         for number in range(1, 3):
             write_pack(self.root / "train" / "task" / f"chunk_{number:03}", identity=f"train-{number + 1}")
         self.scan()
@@ -404,28 +413,19 @@ class TrajectoryCatalogTest(unittest.TestCase):
         task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml",
                                              "cameras": ["top"], "image_size": 8,
                                              "tasks": [{"name": "joint_va", "horizon": 2}]}))
-        with patch("juice.dataloader.trajectory.catalog.is_immutable_pack", return_value=True, create=True), \
-             patch("juice.dataloader.trajectory.catalog.fingerprint", wraps=fingerprint) as checked:
+        with patch("juice.dataloader.trajectory.catalog.is_immutable_pack", return_value=True):
             dataset = build_task_dataset(task_path, preparation=DataPreparation(io_threads=2))
             self.addCleanup(dataset.close)
-            self.assertEqual(checked.call_count, 3)
-            checked.reset_mock()
             for episode in range(3):
                 reference = dataset.task_reference(dataset.ends[episode] - 1)
                 self.assertEqual(reference.episode, episode)
                 dataset[dataset.ends[episode] - 1]
-            self.assertEqual(checked.call_count, 0)
             dataset.close()
             restored = pickle.loads(pickle.dumps(dataset))
             self.addCleanup(restored.close)
             restored[0]
-            self.assertEqual(checked.call_count, 0)
 
-        with patch("juice.dataloader.trajectory.catalog.fingerprint", return_value="changed"):
-            with self.assertRaisesRegex(ValueError, "source pack changed"):
-                build_task_dataset(task_path, preparation=DataPreparation(io_threads=2))
-
-    def test_mutable_packs_are_rechecked_after_preparation(self):
+    def test_mutable_packs_are_not_rechecked_after_preparation(self):
         self.scan()
         task_path = self.root / "tasks.yaml"
         task_path.write_text(yaml.safe_dump({"version": 1, "episode_config": "source.yaml",
@@ -433,9 +433,7 @@ class TrajectoryCatalogTest(unittest.TestCase):
                                              "tasks": [{"name": "joint_va", "horizon": 2}]}))
         dataset = build_task_dataset(task_path, preparation=DataPreparation(io_threads=2))
         self.addCleanup(dataset.close)
-        with patch("juice.dataloader.trajectory.catalog.fingerprint", return_value="changed"):
-            with self.assertRaisesRegex(ValueError, "source pack changed"):
-                dataset[0]
+        self.assertEqual(dataset[0]["source"], "abc")
 
     def test_distributed_preparation_shares_only_checked_immutable_pack_set(self):
         for number in range(1, 3):

@@ -1,194 +1,30 @@
-"""Opt-in persisted trajectory task indexes for catalog-backed sources."""
+"""Persist trajectory task indexes without runtime-dependent fingerprints."""
 
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
-import hashlib
-import importlib.metadata
 import json
 import os
 from pathlib import Path
 import sqlite3
-import stat
-import sys
 import tempfile
 
 import numpy as np
 
-from juice.dataloader.trajectory.abc130k.annotations import annotation_path
-from juice.dataloader.trajectory.catalog import CatalogEpisodes, fingerprint, writable_output
-from juice.dataloader.trajectory.common.schema import EpisodeRef, LanguageSegment
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
-
-
-VERSION = 1
+from juice.dataloader.trajectory.catalog import writable_output
+from juice.dataloader.trajectory.common.schema import EpisodeRef, LanguageSegment
 
 
 def _json(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
-def _without_holdout(value):
-    if isinstance(value, dict):
-        return {key: _without_holdout(item) for key, item in value.items()
-                if key not in ("validation_episodes", "validation_seed", "xyz_statistics_sha256")}
-    if isinstance(value, list):
-        return [_without_holdout(item) for item in value]
-    return value
-
-
-def _file_hash(path):
-    before = Path(path).stat()
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    after = Path(path).stat()
-    if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
-        raise ValueError(f"file changed while hashing: {path}")
-    return digest.hexdigest()
-
-
-def _annotation_hash(path):
-    if path is None:
-        return "invalid-identity"
-    try:
-        before = path.stat()
-        signature = [before.st_mode, before.st_size, before.st_mtime_ns, before.st_ino]
-        if not stat.S_ISREG(before.st_mode):
-            return ["not-a-file", signature]
-        if before.st_size > 8 * 1024 * 1024:
-            return ["oversized", signature]
-        result = _file_hash(path)
-        after = path.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        return "missing"
-    if signature != [after.st_mode, after.st_size, after.st_mtime_ns, after.st_ino]:
-        raise ValueError(f"annotation changed while hashing: {path}")
-    return [signature, result]
-
-
-def task_code_identity():
-    manifest = json.loads(Path(__file__).with_name("cache_identity.json").read_text())
-    return {entry["logical_path"]: entry["compatible_sha256"] for entry in manifest["files"]}
-
-
-def snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation):
-    def local_identity():
-        if not isinstance(episodes, CatalogEpisodes):
-            raise ValueError("trajectory task cache requires a catalog-backed source")
-        token_identity = None
-        if tokenizer is not None:
-            backend = getattr(tokenizer, "backend_tokenizer", None)
-            if backend is None or not callable(getattr(backend, "to_str", None)):
-                raise ValueError("trajectory task cache requires a serializable fast tokenizer")
-            token_identity = {
-                "type": [type(tokenizer).__module__, type(tokenizer).__qualname__],
-                "backend": backend.to_str(),
-                "special_tokens": tokenizer.special_tokens_map,
-                "unk_token_id": getattr(tokenizer, "unk_token_id", None),
-                "add_bos_token": getattr(tokenizer, "add_bos_token", None),
-                "add_eos_token": getattr(tokenizer, "add_eos_token", None),
-                "legacy": getattr(tokenizer, "legacy", None),
-            }
-        identity = {
-            "version": VERSION,
-            "episode_config": episodes.config_signature,
-            "ids": hashlib.sha256(episodes.ids.tobytes()).hexdigest(),
-            "lengths": hashlib.sha256(episodes.lengths.tobytes()).hexdigest(),
-            "sources": sources,
-            "rules": [asdict(rule) for rule in rules],
-            "cameras": cameras,
-            "image_size": image_size,
-            "validation": {name: getattr(cfg, name) for name in
-                           ("action_mode", "action_dim", "action_normalization", "text_canvas")},
-            "tokenizer": token_identity,
-            "versions": {name: importlib.metadata.version(name) for name in
-                         ("numpy", "torch", "transformers", "tokenizers", "lmdb")},
-            "python": list(sys.version_info[:3]),
-            "code": task_code_identity(),
-        }
-        if episodes.config["adapter"] != "abc130k_lmdb":
-            identity["episode_config"] = _json(_without_holdout(json.loads(episodes.config_signature)))
-            identity["sources"] = _without_holdout(sources)
-            manifest = json.loads(Path(__file__).with_name("cache_identity.json").read_text())
-            identity["hwm_code"] = manifest["hwm_code"]
-            identity["state_dim"] = cfg.state_dim
-            if episodes.config["adapter"] == "hwm_representation_lmdb":
-                from juice.dataloader.trajectory.common.conversion import source_contract
-
-                contract = source_contract(episodes.config["name"])
-                identity["kinematics"] = contract
-                identity["kinematics_versions"] = {
-                    name: importlib.metadata.version(name) for name in ("scipy", "pytorch-kinematics")}
-        return identity
-
-    identity = preparation.checked(local_identity)
-    preparation.agree(identity)
-
-    xyz_stats = episodes.config.get("representations", {}).get("xyz_stats", {})
-    catalog_hash = xyz_stats.get("catalog_sha256") or hashlib.sha256(_json(episodes.report).encode()).hexdigest()
-    preparation.agree(catalog_hash)
-
-    with ExitStack() as resources:
-        annotation = episodes.config.get("annotations")
-        def open_reader():
-            if preparation.rank != 0 and not annotation:
-                return None
-            reader = (read_index_connection(episodes.config["catalog"], named_rows=True)
-                      if episodes.merged_catalog is None else nullcontext(episodes.merged_catalog.get()))
-            return resources.enter_context(reader)
-        connection = preparation.checked(open_reader)
-        source_clause = " AND source=?" if episodes.merged_catalog is not None else ""
-        source_args = [episodes.config["name"]] if episodes.merged_catalog is not None else []
-        def check_packs():
-            if preparation.rank != 0:
-                return
-            paths = set()
-            for start in range(0, len(episodes), 256):
-                ids = [int(value) for value in episodes.ids[start:start + 256]]
-                placeholders = ",".join("?" for _ in ids)
-                paths.update(row["pack"] for row in connection.execute(
-                    f"SELECT DISTINCT pack FROM episodes WHERE split=? AND status='ready'{source_clause} AND id IN ({placeholders})",
-                    [episodes.split, *source_args, *ids]))
-            for path in sorted(paths):
-                row = connection.execute("SELECT fingerprint FROM packs WHERE path=? AND split=?" + source_clause,
-                                         [path, episodes.split, *source_args]).fetchone()
-                if row is None:
-                    raise ValueError(f"source pack missing from catalog: {path}")
-                expected = row["fingerprint"]
-                if fingerprint(path) != expected:
-                    raise ValueError(f"source pack changed since catalog preparation: {path}")
-
-        preparation.checked(check_packs)
-        digest = hashlib.sha256()
-        if annotation:
-            with ThreadPoolExecutor(max_workers=preparation.io_threads) as pool:
-                def chunk(bounds):
-                    ids = [int(value) for value in episodes.ids[bounds[0]:bounds[1]]]
-                    placeholders = ",".join("?" for _ in ids)
-                    rows = {row["id"]: row for row in connection.execute(
-                        f"SELECT id,pack,key,uuid,task,length FROM episodes WHERE split=? AND status='ready'{source_clause} AND id IN ({placeholders})",
-                        [episodes.split, *source_args, *ids])}
-                    if len(rows) != len(ids):
-                        raise ValueError("selected episodes changed in the catalog")
-                    paths = []
-                    for identity in ids:
-                        row = rows[identity]
-                        reference = EpisodeRef(episodes.config["name"], episodes.split, row["pack"], row["key"],
-                                               row["uuid"], row["task"], row["length"])
-                        try:
-                            paths.append(annotation_path(annotation["root"], reference))
-                        except ValueError:
-                            paths.append(None)
-                    return list(pool.map(_annotation_hash, paths))
-
-                jobs = ((start, min(start + 256, len(episodes))) for start in range(0, len(episodes), 256))
-                for _, hashes in preparation.map(chunk, jobs):
-                    digest.update(_json(hashes).encode())
-    identity.update(catalog_sha256=catalog_hash, annotations_sha256=digest.hexdigest())
-    return hashlib.sha256(_json(identity).encode()).hexdigest()
+def index_path(directory, prefix="tasks"):
+    directory = Path(directory)
+    paths = sorted(directory.glob(f"{prefix}.sqlite")) + sorted(directory.glob(f"{prefix}-*.sqlite"))
+    if len(paths) > 1:
+        raise ValueError(f"multiple trajectory task indexes in {directory}; select a single index directory")
+    return paths[0] if paths else directory / f"{prefix}.sqlite"
 
 
 def _pack(value):
@@ -236,11 +72,7 @@ def _decode_context(value):
     return context
 
 
-def _digest_row(digest, kind, values):
-    digest.update((_json([kind, *values]) + "\n").encode())
-
-
-def write_index(path, key, dataset):
+def write_index(path, dataset):
     path = writable_output(path)
     descriptor, temporary = tempfile.mkstemp(prefix=".trajectory-index-", suffix=".tmp", dir=path.parent)
     os.close(descriptor)
@@ -256,28 +88,20 @@ def write_index(path, key, dataset):
             counters = {"counts": dict(dataset.counts), "filtered": dict(dataset.filtered_counts),
                         "sources": dict(dataset.source_counts),
                         "packs": {source: sorted(paths) for source, paths in dataset.prepared_packs.items()}}
-            counters_json = _json(counters)
-            digest = hashlib.sha256()
-            _digest_row(digest, "counters", [counters_json])
-            def episode_rows():
+            connection.executemany("INSERT INTO episodes VALUES (?,?,?,?)", (
+                (position, length, _json(language), _encode_context(context))
                 for position, (length, language, context) in enumerate(
-                        zip(dataset.episode_lengths, dataset.language_identities, dataset.episode_contexts)):
-                    row = (position, length, _json(language), _encode_context(context))
-                    _digest_row(digest, "episode", row)
-                    yield row
-            connection.executemany("INSERT INTO episodes VALUES (?,?,?,?)", episode_rows())
+                    zip(dataset.episode_lengths, dataset.language_identities, dataset.episode_contexts))))
             def blocks():
                 for position, (episode, rule, anchors) in enumerate(dataset.blocks):
                     if isinstance(anchors, range):
-                        row = (position, episode, rule, anchors.start, anchors.stop, anchors.step, None)
+                        yield position, episode, rule, anchors.start, anchors.stop, anchors.step, None
                     else:
-                        row = (position, episode, rule, None, None, None, np.asarray(anchors, dtype="<i8").tobytes())
-                    _digest_row(digest, "block", [*row[:-1], row[-1].hex() if row[-1] is not None else None])
-                    yield row
+                        yield position, episode, rule, None, None, None, np.asarray(anchors, dtype="<i8").tobytes()
             connection.executemany("INSERT INTO blocks VALUES (?,?,?,?,?,?,?)", blocks())
-            connection.executemany("INSERT INTO metadata VALUES (?,?)",
-                                   [("key", key), ("version", str(VERSION)), ("counters", counters_json),
-                                    ("sha256", digest.hexdigest())])
+            connection.executemany("INSERT INTO metadata VALUES (?,?)", [
+                ("counters", _json(counters)), ("rules", _json([asdict(rule) for rule in dataset.rules])),
+            ])
         with open(temporary, "rb") as stream:
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -286,13 +110,11 @@ def write_index(path, key, dataset):
             os.unlink(temporary)
 
 
-def read_index(path, key, episodes, rules, *, allow_empty=False):
+def read_index(path, episodes, rules, *, allow_empty=False):
     with read_index_connection(path) as connection:
-        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-            raise ValueError("trajectory task cache failed integrity check")
         metadata = dict(connection.execute("SELECT key,value FROM metadata"))
-        if metadata.get("key") != key or metadata.get("version") != str(VERSION):
-            raise ValueError("trajectory task cache identity mismatch")
+        if "rules" in metadata and json.loads(metadata["rules"]) != [asdict(rule) for rule in rules]:
+            raise ValueError("trajectory task rules differ; prepare a separate index")
         counters = json.loads(metadata["counters"])
         lengths, language, contexts = [], [], []
         for position, length, identity, context in connection.execute(

@@ -99,18 +99,6 @@ def discover_packs(config):
     return paths
 
 
-def fingerprint(path):
-    result = {}
-    for component in ("index", "meta", "image"):
-        file = Path(path) / component / "data.mdb"
-        if file.is_file():
-            stat = file.stat()
-            result[component] = [stat.st_size, stat.st_mtime_ns]
-        else:
-            result[component] = None
-    return json.dumps(result, sort_keys=True)
-
-
 def is_immutable_pack(path):
     normalized = Path(os.path.normpath(path))
     return normalized.is_absolute() and normalized.is_relative_to("/horizon-bucket")
@@ -144,16 +132,14 @@ def initialize(connection, config):
         CREATE INDEX IF NOT EXISTS episode_selection ON episodes(split, status);
         CREATE TABLE IF NOT EXISTS issues (pack TEXT NOT NULL, key TEXT, reason TEXT NOT NULL);
     """)
-    existing = connection.execute("SELECT value FROM metadata WHERE key='signature'").fetchone()
-    if existing and existing[0] != signature(config):
-        raise ValueError("source configuration changed; use a new work directory/catalog version")
     connection.execute("INSERT OR REPLACE INTO metadata VALUES ('signature', ?)", (signature(config),))
     connection.commit()
 
 
-def scan_pack(connection, config, split, path, stamp):
+def scan_pack(connection, config, split, path):
     adapter = make_adapter(config["adapter"], config)
     total, declared = 0, None
+    has_image_store = (path / "image" / "data.mdb").is_file()
     actual_records = config["adapter"] != "abc130k_lmdb" and config.get("options", {}).get("index_length_policy") == "actual_records"
     try:
         with adapter.store.environment(path / "index").begin() as transaction:
@@ -189,7 +175,7 @@ def scan_pack(connection, config, split, path, stamp):
                     task = task or header["metadata"].get("task_name", "")
                     if config["primary_camera"] not in header["cameras"]:
                         raise ValueError("missing_primary_camera")
-                    if json.loads(stamp)["image"] is None:
+                    if not has_image_store:
                         raise ValueError("missing_image_store")
                     connection.execute("""INSERT INTO episodes
                         (pack, split, key, uuid, task, length, header, status) VALUES (?,?,?,?,?,?,?, 'ready')""",
@@ -198,8 +184,6 @@ def scan_pack(connection, config, split, path, stamp):
                     connection.execute("INSERT INTO issues VALUES (?,?,?)", (str(path), key_text, str(error)[:2000]))
         if not actual_records and (type(declared) is not int or declared != total):
             raise ValueError(f"index length mismatch: declared={declared!r}, actual={total}")
-        if fingerprint(path) != stamp:
-            raise ValueError("source pack changed during scan")
         return "empty" if not total else "scanned", total, declared, None
     finally:
         adapter.close()
@@ -231,11 +215,11 @@ def catalog_report(connection):
             "duplicate_policy": "exclude_all_repeated_uuid_rows_across_and_within_splits_not_content_dedup"}
 
 
-def scan_job(config, split, path, stamp):
+def scan_job(config, split, path):
     with closing(sqlite3.connect(":memory:")) as connection:
         initialize(connection, config)
         try:
-            status, total, declared, error = scan_pack(connection, config, split, path, stamp)
+            status, total, declared, error = scan_pack(connection, config, split, path)
         except Exception as failure:
             return "failed", 0, None, str(failure)[:2000], [], [(str(path), None, str(failure)[:2000])]
         rows = connection.execute("SELECT pack,split,key,uuid,task,length,header,status FROM episodes").fetchall()
@@ -278,17 +262,16 @@ def scan_catalog(config_path, work_dir, workers=4):
                             exhausted = True
                             break
                         split, path = selection
-                        stamp = fingerprint(path)
-                        previous = connection.execute("SELECT fingerprint,status FROM packs WHERE path=?", (str(path),)).fetchone()
-                        if previous is not None and previous[0] == stamp and previous[1] in ("scanned", "empty"):
+                        previous = connection.execute("SELECT split,status FROM packs WHERE path=?", (str(path),)).fetchone()
+                        if previous is not None and previous[0] == split and previous[1] in ("scanned", "empty"):
                             completed += 1
                             reused += 1
                         else:
-                            pending[pool.submit(scan_job, config, split, path, stamp)] = (split, path, stamp)
+                            pending[pool.submit(scan_job, config, split, path)] = (split, path)
                     if pending:
                         done, _ = wait(pending, return_when=FIRST_COMPLETED)
                         for future in done:
-                            split, path, stamp = pending.pop(future)
+                            split, path = pending.pop(future)
                             status, total, declared, error, rows, issues = future.result()
                             for table in ("episodes", "issues"):
                                 connection.execute(f"DELETE FROM {table} WHERE pack=?", (str(path),))
@@ -296,7 +279,7 @@ def scan_catalog(config_path, work_dir, workers=4):
                                 (pack,split,key,uuid,task,length,header,status) VALUES (?,?,?,?,?,?,?,?)""", rows)
                             connection.executemany("INSERT INTO issues VALUES (?,?,?)", issues)
                             connection.execute("INSERT OR REPLACE INTO packs VALUES (?,?,?,?,?,?,?)",
-                                               (str(path), split, stamp, status, total, declared, error))
+                                               (str(path), split, "", status, total, declared, error))
                             connection.commit()
                             completed += 1
                     progress = {"stage": "scanning_metadata", "packs_done": completed, "packs_total": len(paths), "reused_packs": reused, "workers": workers}
@@ -357,8 +340,12 @@ class CatalogEpisodes(Sequence):
             if not report:
                 raise ValueError("catalog has not completed scanning")
             self.report = json.loads(report["value"])
-            if self.report["signature"] != signature(self.config) or self.report["pack_failures"] or self.report.get("status") != "complete":
-                raise ValueError("catalog is stale or has failed packs; rescan before loading")
+            if self.report.get("source") != self.config["name"]:
+                raise ValueError("catalog source differs from the selected dataset")
+            if self.report.get("primary_camera", self.config["primary_camera"]) != self.config["primary_camera"]:
+                raise ValueError("catalog camera differs from the selected dataset")
+            if self.report["pack_failures"] or self.report.get("status") != "complete":
+                raise ValueError("catalog has failed packs or is incomplete; rescan before loading")
             query = "SELECT id,length,pack,uuid FROM episodes WHERE "
             parameters = []
             if self.merged_catalog is not None:
@@ -409,7 +396,7 @@ class CatalogEpisodes(Sequence):
         self.config_signature = json.dumps({"source": self.config, "catalog_signature": self.report, "episode_manifest_sha256": manifest_hash,
                                             "split": split, "max_episodes": max_episodes}, sort_keys=True)
         self.connection, self.adapter = None, None
-        self.cache, self.checked_packs = OrderedDict(), set()
+        self.cache = OrderedDict()
         self.references = OrderedDict()
         self.contexts = None
         self.prepared_packs = set()
@@ -468,25 +455,12 @@ class CatalogEpisodes(Sequence):
         reference, header = self.reference_data(index)
         return reference, json.loads(header)
 
-    def check_pack(self, reference):
-        if reference.path not in self.checked_packs and reference.path not in self.prepared_packs:
-            if self.merged_catalog is None:
-                row = self.connection.execute("SELECT fingerprint FROM packs WHERE path=?", (reference.path,)).fetchone()
-            else:
-                row = self.connection.execute("SELECT fingerprint FROM packs WHERE source=? AND path=?",
-                                              (self.config["name"], reference.path)).fetchone()
-            expected = row[0]
-            if fingerprint(reference.path) != expected:
-                raise ValueError("source pack changed since inventory; rescan before reading")
-            self.checked_packs.add(reference.path)
-
     def __getitem__(self, index):
         if not 0 <= index < len(self):
             raise IndexError(index)
         self.resources()
         if index not in self.cache:
             reference, _ = self.reference_data(index)
-            self.check_pack(reference)
             episode = self.adapter.read_episode(reference)
             self.cache[index] = episode
             while len(self.cache) > self.cache_episodes:
@@ -496,7 +470,6 @@ class CatalogEpisodes(Sequence):
 
     def read_window(self, index, action_steps, *, anchor=None):
         reference, _ = self.reference_data(index)
-        self.check_pack(reference)
         if hasattr(self.adapter, "read_window"):
             if (self.config.get("action_conversion") or {}).get("type") == "hwm_piper_ego_v1":
                 return self.adapter.read_window(reference, action_steps, anchor=anchor)
@@ -507,7 +480,6 @@ class CatalogEpisodes(Sequence):
 
     def read_state(self, index, anchor):
         reference, _ = self.reference_data(index)
-        self.check_pack(reference)
         if not hasattr(self.adapter, "read_state"):
             raise ValueError("state conditioning requires a representation-aware adapter")
         return self.adapter.read_state(reference, anchor)
@@ -531,7 +503,6 @@ class CatalogEpisodes(Sequence):
                 loaded[index] = self.cache[index]
             elif index not in pending:
                 reference, _ = self.reference_data(index)
-                self.check_pack(reference)
                 pending[index] = reference
         if pending:
             ordered = sorted(pending, key=lambda index: (pending[index].path, -pending[index].length))
@@ -549,7 +520,6 @@ class CatalogEpisodes(Sequence):
         if camera is not None and camera != self.cameras[0]:
             raise ValueError("only the configured primary camera may be read")
         reference, _ = self.reference_data(index)
-        self.check_pack(reference)
         return self.adapter.read_image(reference, step, self.cameras[0])
 
     def set_image_read_mode(self, mode):
@@ -564,7 +534,6 @@ class CatalogEpisodes(Sequence):
         if camera is not None and camera != self.cameras[0]:
             raise ValueError("only the configured primary camera may be read")
         reference, _ = self.reference_data(index)
-        self.check_pack(reference)
         return self._read_images(reference, steps)
 
     def _read_images(self, reference, steps):
@@ -608,7 +577,6 @@ class CatalogEpisodes(Sequence):
     def read_window_and_images(self, index, action_steps, steps, camera=None, *, anchor=None):
         steps = tuple(steps)
         reference, _ = self.reference_data(index)
-        self.check_pack(reference)
         if camera is not None and camera != self.cameras[0]:
             raise ValueError("only the configured primary camera may be read")
 
@@ -650,12 +618,11 @@ class CatalogEpisodes(Sequence):
             self.connection.close()
         self.connection, self.adapter = None, None
         self.cache.clear()
-        self.checked_packs.clear()
         self.references.clear()
 
     def __getstate__(self):
         return {**self.__dict__, "connection": None, "adapter": None, "cache": OrderedDict(),
-                "checked_packs": set(), "references": OrderedDict(), "image_executor": None}
+                "references": OrderedDict(), "image_executor": None}
 
 
 def build_episode_dataset(config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,

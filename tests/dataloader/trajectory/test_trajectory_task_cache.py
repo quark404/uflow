@@ -1,7 +1,6 @@
-"""Trajectory task cache tests. Last modified: 2026-11-17."""
+"""Trajectory task cache tests. Last modified: 2026-11-18."""
 
 import hashlib
-import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -79,40 +78,7 @@ def distributed_cache(rank, port, path, cache):
         assert read_once(preparation, lambda: {"reader": rank}) == {"reader": 0}
 
 
-def distributed_catalog_mismatch(rank, port, path, cache):
-    from juice.dataloader.trajectory.catalog import CatalogEpisodes
-
-    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
-    torch.set_num_threads(1)
-    cfg = training(path, cache)
-    original_init = CatalogEpisodes.__init__
-
-    def altered_report(episodes, *args, **kwargs):
-        original_init(episodes, *args, **kwargs)
-        if rank == 1:
-            episodes.report = {**episodes.report, "source": "different"}
-
-    with patch.object(CatalogEpisodes, "__init__", new=altered_report):
-        with collective_preparation(rank, 2, io_threads=2) as preparation:
-            try:
-                TrajectoryStream(cfg, rank, 2, 0, tokenizer(), preparation)
-            except ValueError as error:
-                assert "inputs differ across ranks" in str(error)
-            else:
-                raise AssertionError("different rank catalog snapshots were accepted")
-
-
 class TrajectoryTaskCacheTest(unittest.TestCase):
-    def test_cache_identity_does_not_read_source_code(self):
-        from juice.dataloader.trajectory.task_cache import task_code_identity
-
-        root = Path(__file__).resolve().parents[3] / "juice"
-        manifest = json.loads((root / "dataloader/trajectory/cache_identity.json").read_text())
-        expected = {entry["logical_path"]: entry["compatible_sha256"] for entry in manifest["files"]}
-        with patch("juice.dataloader.trajectory.task_cache._file_hash",
-                   side_effect=AssertionError("source code must not be hashed")):
-            self.assertEqual(task_code_identity(), expected)
-
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -149,6 +115,19 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
                 self.assert_value_equal(left, right)
         else:
             self.assertEqual(actual, expected)
+
+    def test_catalog_reuse_checks_data_source_not_config_hash(self):
+        from juice.dataloader.trajectory.catalog import CatalogEpisodes
+
+        source = yaml.safe_load(self.source.read_text())
+        changed = {**source, "options": {"adapter_version": 2}}
+        with patch("juice.dataloader.trajectory.catalog.signature",
+                   side_effect=AssertionError("runtime config must not be hashed")):
+            episodes = CatalogEpisodes(changed)
+            self.addCleanup(episodes.close)
+            self.assertEqual(len(episodes), 4)
+            with self.assertRaisesRegex(ValueError, "source"):
+                CatalogEpisodes({**changed, "name": "another_dataset"})
 
     def test_five_tasks_require_new_cache_and_keep_holdout_disjoint(self):
         old = TrajectoryStream(training(self.task, self.cache), 0, 1, 0, tokenizer(), build_task_cache=True)
@@ -223,8 +202,8 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
                 samples.append([sampler.sample() for _ in range(100)])
             self.assertEqual(*samples)
         with sqlite3.connect(files[0]) as connection:
-            self.assertEqual(len(connection.execute(
-                "SELECT value FROM metadata WHERE key='sha256'").fetchone()[0]), 64)
+            self.assertIsNone(connection.execute(
+                "SELECT value FROM metadata WHERE key='sha256'").fetchone())
             connection.execute("INSERT OR REPLACE INTO metadata VALUES ('sha256', 'not-checked')")
         unchecked = TrajectoryStream(cached_cfg, 0, 1, 0, tokenizer())
         self.addCleanup(unchecked.dataset.close)
@@ -253,11 +232,9 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
         self.addCleanup(built.dataset.close)
         path, = Path(self.cache).glob("*.sqlite")
         before = hashlib.sha256(path.read_bytes()).hexdigest()
-        with sqlite3.connect(path) as connection:
-            key = connection.execute("SELECT value FROM metadata WHERE key='key'").fetchone()[0]
         with patch("juice.dataloader.trajectory.catalog.connect_readonly",
                    side_effect=AssertionError("SQLite is still reading storage in small pages")):
-            result = read_index(path, key, built.dataset.episodes, built.dataset.rules)
+            result = read_index(path, built.dataset.episodes, built.dataset.rules)
         self.assert_value_equal(result["blocks"], built.dataset.blocks)
         self.assertEqual(result["counts"], built.dataset.counts)
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
@@ -287,7 +264,7 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
             with read_index_connection(path) as connection:
                 connection.execute("PRAGMA quick_check").fetchone()
 
-    def test_rule_and_annotation_changes_invalidate_cache(self):
+    def test_annotation_changes_do_not_rebuild_index_automatically(self):
         source = yaml.safe_load(self.source.read_text())
         annotations = self.root / "annotations"
         annotations.mkdir()
@@ -299,17 +276,16 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
         annotation = annotations / "test task" / "chunk_000" / "episode_0" / "episode_annotation.json"
         annotation.parent.mkdir(parents=True)
         annotation.write_text("{invalid")
-        with self.assertRaisesRegex(RuntimeError, "prepare it offline"):
-            TrajectoryStream(cfg, 0, 1, 0, tokenizer())
-        updated = TrajectoryStream(cfg, 0, 1, 0, tokenizer(), build_task_cache=True)
+        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")):
+            updated = TrajectoryStream(cfg, 0, 1, 0, tokenizer())
         updated.dataset.close()
-        self.assertEqual(len(list(Path(self.cache).glob("*.sqlite"))), 2)
+        self.assertEqual(len(list(Path(self.cache).glob("*.sqlite"))), 1)
         task = yaml.safe_load(self.task.read_text())
         task["tasks"][0]["horizon"] = 3
         self.task.write_text(yaml.safe_dump(task))
         with self.assertRaisesRegex(ValueError, "action_horizon"):
             TrajectoryStream(cfg, 0, 1, 0, tokenizer(), build_task_cache=True)
-        self.assertEqual(len(list(Path(self.cache).glob("*.sqlite"))), 2)
+        self.assertEqual(len(list(Path(self.cache).glob("*.sqlite"))), 1)
 
     def test_cpu_preparation_cli_populates_training_cache(self):
         tokenizer_dir = self.root / "tokenizer"
@@ -333,27 +309,22 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
             port = listener.getsockname()[1]
         multiprocessing.spawn(distributed_cache, args=(port, str(self.task), self.cache), nprocs=2, join=True)
 
-    def test_two_rank_catalog_mismatch_is_rejected(self):
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
-        multiprocessing.spawn(distributed_catalog_mismatch, args=(port, str(self.task), self.cache), nprocs=2, join=True)
-        self.assertFalse(list(Path(self.cache).glob("*.sqlite")))
-
-    def test_tokenizer_change_rebuilds_and_stale_pack_is_rejected(self):
+    def test_tokenizer_change_reuses_index_without_pack_fingerprint(self):
         cfg = training(self.task, self.cache)
         first = TrajectoryStream(cfg, 0, 1, 0, tokenizer(), build_task_cache=True)
         first.dataset.close()
         changed = tokenizer()
         changed.add_tokens(["new-token"])
-        second = TrajectoryStream(cfg, 0, 1, 0, changed, build_task_cache=True)
+        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")):
+            second = TrajectoryStream(cfg, 0, 1, 0, changed)
         second.dataset.close()
-        self.assertEqual(len(list(Path(self.cache).glob("*.sqlite"))), 2)
+        self.assertEqual(len(list(Path(self.cache).glob("*.sqlite"))), 1)
         data_file = self.root / "train" / "test task" / "chunk_000" / "meta" / "data.mdb"
         stamp = data_file.stat().st_mtime_ns
         os.utime(data_file, ns=(stamp, stamp + 1_000_000_000))
-        with self.assertRaisesRegex(ValueError, "source pack changed"):
-            TrajectoryStream(cfg, 0, 1, 0, tokenizer())
+        stream = TrajectoryStream(cfg, 0, 1, 0, tokenizer())
+        self.addCleanup(stream.dataset.close)
+        self.assertEqual(stream.dataset[0]["source"], "abc")
 
     def test_config_rejects_nonabsolute_or_missing_trajectory(self):
         with self.assertRaisesRegex(ValueError, "absolute path"):

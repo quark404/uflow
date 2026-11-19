@@ -9,6 +9,9 @@ image_space: siglip2
 image_size: 224
 text_canvas: 128
 mixed_training: true
+mixed_worker_tokenize: true
+mixed_compact_features: true
+mixed_worker_prepare: true
 mixed_domain_cycle: [vqa, trajectory]
 dataset_info_path: data/vqa/datasets.json
 train_datasets:

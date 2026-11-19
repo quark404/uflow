@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-repo="$(cd "$(dirname "$0")/../.." && pwd)"
+repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$repo/deployment/H20/optimization/run_paths.sh"
 root=${1:-$(h20_experiment_output robotwin2_trajectory)}
 runtime_site=${UFLOW_RUNTIME_SITE:?Set UFLOW_RUNTIME_SITE to the APSW and TensorBoard dependencies}

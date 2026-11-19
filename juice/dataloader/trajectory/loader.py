@@ -166,6 +166,8 @@ def validate_episode(episode, cfg, sources, layouts):
                                     episode.action_fields, episode.action_semantics)
     normalize_action(torch.from_numpy(episode.action_targets.copy()), torch.from_numpy(episode.action_valid.copy()), bounds)
     if getattr(cfg, "state_dim", 0):
+        from juice.dataloader.trajectory.common.representation import state_semantics
+
         state = episode.observations.get("robot/state")
         state_mask = episode.observations.get("robot/state_valid")
         if (state is None or state_mask is None or state.ndim != 2
@@ -173,7 +175,7 @@ def validate_episode(episode, cfg, sources, layouts):
             raise ValueError("State-enabled training requires actual observed states within state_dim")
         state_bounds = sources[episode.ref.source].get("state_normalization")
         validate_normalization_contract(state_bounds, "hwm_affine", episode.metadata["state_fields"],
-                                        "actual_observed_state_at_t_not_master_or_command")
+                                        state_semantics(episode.ref.source))
         normalize_action(torch.from_numpy(state), torch.from_numpy(state_mask), state_bounds)
 
 
@@ -319,7 +321,7 @@ class TrajectoryStream(IterableDataset):
             return "text_canvas" if len(tokens) > cfg.text_canvas else None
 
         def factory(episodes, sources, rules, cameras, image_size):
-            cache_path = cache_key = None
+            cache_path = None
             cache_preparation = preparation
             if getattr(cfg, "trajectory_task_cache_dir", None) is not None and hasattr(episodes, "datasets"):
                 from juice.dataloader.common.preparation import DataPreparation
@@ -332,20 +334,19 @@ class TrajectoryStream(IterableDataset):
             if getattr(cfg, "trajectory_task_cache_dir", None) is not None:
                 from juice.dataloader.common.preparation import DataPreparation
                 from juice.dataloader.trajectory.catalog import writable_output
-                from juice.dataloader.trajectory.task_cache import read_index, snapshot_key, write_index
+                from juice.dataloader.trajectory.task_cache import index_path, read_index, write_index
                 from juice.dataloader.common.trajectory_cache_io import read_once
 
                 cache_preparation = preparation or DataPreparation()
                 started = time.monotonic()
-                cache_key = snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
-                                         cache_preparation)
-                cache_path = Path(cfg.trajectory_task_cache_dir) / f"abc-tasks-{cache_key}.sqlite"
+                cache_path = Path(read_once(cache_preparation, lambda: str(
+                    index_path(cfg.trajectory_task_cache_dir, "abc-tasks"))))
 
                 def load_cache():
                     if not cache_path.is_file():
                         return None, "missing"
                     try:
-                        return read_index(cache_path, cache_key, episodes, rules), None
+                        return read_index(cache_path, episodes, rules), None
                     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError,
                             OverflowError, AttributeError) as error:
                         return None, f"{type(error).__name__}: {error}"
@@ -382,12 +383,8 @@ class TrajectoryStream(IterableDataset):
                             raise ValueError("native action layouts/semantics differ across preparation ranks")
             if cache_path is not None:
                 cache_preparation.checked(lambda: validate_dataset(dataset, cfg, check_episodes=False))
-                current = snapshot_key(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
-                                       cache_preparation)
-                if current != cache_key:
-                    raise ValueError("trajectory source changed during task preparation; refusing to publish cache")
                 cache_preparation.checked(
-                    lambda: write_index(cache_path, cache_key, dataset) if cache_preparation.rank == 0 else None)
+                    lambda: write_index(cache_path, dataset) if cache_preparation.rank == 0 else None)
                 if cache_preparation.rank == 0:
                     print(json.dumps({"event": "trajectory_task_cache", "status": "written",
                                       "seconds": time.monotonic() - started, "path": str(cache_path)}), flush=True)
@@ -482,7 +479,11 @@ class TokenizedTaskCollator:
         self.cfg, self.tokenizer = cfg, tokenizer
 
     def __call__(self, items):
-        return {"items": items, "tokens": prepare_task_tokens(items, self.cfg, self.tokenizer)}
+        tokens = prepare_task_tokens(items, self.cfg, self.tokenizer)
+        result = {"items": items, "tokens": tokens}
+        if self.cfg.mixed_worker_prepare:
+            result["prepared"] = prepare_trajectory_batch(items, self.cfg, self.tokenizer, tokens, defer_pixels=True)
+        return result
 
 
 def make_trajectory_loader(cfg, rank, world, resume_key=0, tokenizer=None, preparation=None):
@@ -539,7 +540,7 @@ def prepare_task_tokens(items, cfg, tokenizer):
 
 
 @torch.no_grad()
-def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None):
+def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None, *, defer_pixels=False):
     tokens = prepare_task_tokens(items, cfg, tokenizer) if tokens is None else tokens
     text_batch, plan_batch, plan_rows = tokens["text_batch"], tokens["plan_batch"], tokens["plan_rows"]
     if (text_batch.ids.shape != (len(items), cfg.text_canvas)
@@ -550,20 +551,25 @@ def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None):
     plan_positions = {row: position for position, row in enumerate(plan_rows)}
     image_placeholder = torch.zeros(256, IMAGE_SPACES[cfg.image_space].latent_dim)
     text_placeholder = torch.zeros(cfg.text_canvas, 512)
+    compact = getattr(cfg, "mixed_compact_features", False)
+    zero_features = {"V": image_placeholder, "L": text_placeholder} if compact else None
     records, current_pixels, future_pixels, future_rows, goal_rows = [], [], [], [], []
     for row, item in enumerate(items):
         name = item["task"]
         if name not in cfg.vla_tasks or cfg.vla_tasks[name] <= 0:
             raise ValueError("unconfigured explicit trajectory objective")
-        current_pixels.append(tile_views(item["condition"]["vision"]))
+        current_views = item["condition"]["vision"]
+        current_pixels.append(current_views if defer_pixels else tile_views(current_views))
         record = {"current_vision": image_placeholder, "instruction": text_placeholder,
                   "instruction_mask": text_batch.valid[row], "action_native_dim": len(item["action_fields"])}
         if getattr(cfg, "state_dim", 0) and "state" in item["condition"]:
+            from juice.dataloader.trajectory.common.representation import state_semantics
+
             state = item["condition"]["state"]
             state_mask = item["condition"]["state_mask"]
             state_bounds = item.get("state_normalization")
             validate_normalization_contract(state_bounds, "hwm_affine",
-                                            semantics="actual_observed_state_at_t_not_master_or_command")
+                                            semantics=state_semantics(item["source"]))
             if not state_mask.any():
                 raise ValueError("Trajectory anchor has no valid observed state")
             record.update(state=normalize_action(state[None], state_mask[None], state_bounds)[0],
@@ -588,18 +594,29 @@ def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None):
         if "future_vision" in visual_group:
             is_goal = name == "goal_prediction"
             record["goal_vision" if is_goal else "future_vision"] = image_placeholder
-            future_pixels.append(tile_views(visual_group["future_vision"]))
+            future_views = visual_group["future_vision"]
+            future_pixels.append(future_views if defer_pixels else tile_views(future_views))
             future_rows.append(row)
             goal_rows.append(is_goal)
-        prepared = prepare_record(record, cfg, _known_finite=(image_placeholder, text_placeholder))
+        prepared = prepare_record(record, cfg, _known_finite=(image_placeholder, text_placeholder),
+                                  _zero_features=zero_features)
         if name in ("caption_joint", "caption_t2i"):
             prepared["current_vision_mask"].zero_()
         prepared["task_ids"] = torch.tensor(list(TASKS).index(name), dtype=torch.long)
+        if compact:
+            for key in ("current_vision", "instruction", "V", "L", "goal_vision"):
+                prepared.pop(key)
         records.append(prepared)
-    return {"encoded": default_collate(records), "text_batch": text_batch, "plan_batch": plan_batch,
-            "plan_rows": plan_rows, "current_pixels": torch.stack(current_pixels),
-            "future_pixels": torch.stack(future_pixels) if future_pixels else None,
-            "future_rows": future_rows, "goal_rows": goal_rows}
+    result = {"encoded": default_collate(records), "text_batch": text_batch, "plan_batch": plan_batch,
+              "plan_rows": plan_rows, "future_rows": future_rows, "goal_rows": goal_rows}
+    if defer_pixels:
+        result["current_views"], result["future_views"] = current_pixels, future_pixels
+    else:
+        result["current_pixels"] = torch.stack(current_pixels)
+        result["future_pixels"] = torch.stack(future_pixels) if future_pixels else None
+    if compact:
+        result["feature_shapes"] = ((len(items), *image_placeholder.shape), (len(items), *text_placeholder.shape))
+    return result
 
 
 @torch.no_grad()
@@ -609,6 +626,11 @@ def encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encod
     def move(value):
         return {key: move(item) for key, item in value.items()} if isinstance(value, dict) else value.to(device, non_blocking=non_blocking)
     encoded = move(prepared["encoded"])
+    if "feature_shapes" in prepared:
+        image_shape, text_shape = prepared["feature_shapes"]
+        encoded["V"] = torch.zeros(image_shape, device=device)
+        encoded["L"] = torch.zeros(text_shape, device=device)
+        encoded["goal_vision"] = torch.zeros(image_shape, device=device)
     with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
         current_pixels = prepared["current_pixels"].to(device, non_blocking=non_blocking)
         future_features = None

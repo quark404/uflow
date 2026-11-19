@@ -1,4 +1,4 @@
-"""Per-source trajectory task indexes. Last modified: 2026-11-17."""
+"""Per-source trajectory task indexes. Last modified: 2026-11-18."""
 
 import contextlib
 import importlib
@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import socket
+import sqlite3
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -124,6 +125,33 @@ class CollectionTaskCacheTest(unittest.TestCase):
                          & {block[0] for block in actual.blocks})
         combined.close()
         self.assertGreater(len(built), 0)
+
+    def test_existing_source_index_does_not_depend_on_runtime_fingerprint(self):
+        first = self.collection(1)
+        built = self.build(first, True)
+        expected = [built.task_reference(index) for index in range(len(built))]
+        first.close()
+        directory = self.root / "cache" / "first"
+        index = directory / "tasks.sqlite"
+        with sqlite3.connect(index) as connection:
+            connection.execute("DELETE FROM metadata WHERE key='rules'")
+            connection.execute("INSERT INTO metadata VALUES ('sha256', 'old-runtime-hash')")
+        index.rename(directory / "tasks-legacy-runtime-hash.sqlite")
+        collection = self.collection(1)
+        self.addCleanup(collection.close)
+        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")):
+            actual = self.build(collection, False)
+        self.assertEqual(expected, [actual.task_reference(index) for index in range(len(actual))])
+
+    def test_multiple_source_indexes_require_explicit_directory(self):
+        from juice.dataloader.trajectory.task_cache import index_path
+
+        directory = self.root / "indexes"
+        directory.mkdir()
+        (directory / "tasks-one.sqlite").touch()
+        (directory / "tasks-two.sqlite").touch()
+        with self.assertRaisesRegex(ValueError, "multiple trajectory task indexes"):
+            index_path(directory)
 
     def test_training_requires_prepared_sources(self):
         collection = self.collection(2)

@@ -22,7 +22,6 @@ def digest(path):
 
 
 def fit(manifest, config_paths, max_frames_per_episode):
-    # CatalogEpisodes verifies the snapshot signature and pack fingerprints on read.
     if not isinstance(manifest, dict) or not isinstance(manifest.get("episodes"), list):
         raise ValueError("invalid manifest")
     with ExitStack() as stack:

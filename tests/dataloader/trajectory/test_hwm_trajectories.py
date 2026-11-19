@@ -1,4 +1,4 @@
-"""HWM trajectory contracts and batched image reads. Last modified: 2026-11-17."""
+"""HWM trajectory contracts and batched image reads. Last modified: 2026-11-18."""
 
 import json
 from pathlib import Path
@@ -342,8 +342,7 @@ class HWMTrajectoryTest(unittest.TestCase):
         self.assertEqual(adapter.read_episode(reference).instruction, "known_task")
 
     def test_real_registry_covers_all_41_configs_and_keeps_test_separate(self):
-        with patch("juice.dataloader.trajectory.collection.instruction_stamp", return_value=[0, 0]):
-            _, sources, _ = collection_sources("data/trajectory/sources/hwm.yaml")
+        _, sources, _ = collection_sources("data/trajectory/sources/hwm.yaml")
         self.assertEqual(len(sources), 41)
         self.assertEqual({source["options"]["family"] for source in sources}, set(PRIMARY_CAMERAS))
         egodex = next(source for source in sources if source["name"] == "egodex")

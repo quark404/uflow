@@ -11,7 +11,7 @@ question-only条件及PAD-tail监督；caption保留三任务。
 | micro | 新启动统一8；accum按目标batch配置，global batch=GPU×micro×accum |
 | batch4096 | 32卡×micro8×accum16 |
 | 轨迹显存 | `trajectory_checkpoint_every=2`，仅重算每第二个轨迹联合块 |
-| 计算 / 通信 | 主模型compile、BF16梯度通信、gradient bucket view、auto SDPA |
+| 计算 / 通信 | 主模型compile、BF16梯度通信、gradient bucket view；新运行需显式设为cuDNN SDPA |
 | 数据 | 图文worker tokenize与文本合批；ABC及HWM轨迹batched，两帧共用一次图像LMDB事务 |
 | 初始化 | 32 preparation ranks×16 I/O；训练媒体按需从bucket读取 |
 | 常规loader | 每GPU每个DataLoader workers16/prefetch32 |
@@ -20,6 +20,7 @@ question-only条件及PAD-tail监督；caption保留三任务。
 轨迹重计算从旧JUICE-Code已验证实现迁移，模型参数、loss、QA编码、动作归一化不变；
 图文分支、验证/no-grad不重算。BF16仅压缩通信缓冲，有舍入误差，不改变优化器状态精度。
 不默认开启延后指标归约、额外copy stream、EMA缓存或GC freeze。
+现有部分 YAML 未指定 `mmrit_sdpa_backend`，会使用代码默认的 `auto`，提交时需显式覆盖为 `cudnn`。
 
 ## 预取观察
 

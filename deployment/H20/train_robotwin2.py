@@ -19,7 +19,8 @@ from juice.training.recipes.robotwin2 import (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=("pretrain", "posttrain"), required=True)
+    parser.add_argument("--stage", choices=("pretrain", "posttrain", "posttrain_clean"), required=True)
+    parser.add_argument("--collection", default="data/trajectory/sources/robotwin.yaml")
     parser.add_argument("--action", choices=("joint", "eef7", "eef8"), required=True)
     parser.add_argument("--state", choices=("same", "joint", "eef7", "eef8", "none"), default="same")
     parser.add_argument("--eef7-unwrap", action="store_true", help="use continuous rotvec branches within each action window")
@@ -30,6 +31,7 @@ def main():
     parser.add_argument("--task-weights", nargs="+", default=[], metavar="TASK=WEIGHT")
     parser.add_argument("--episodes-per-source", type=int)
     parser.add_argument("--task-cache-dir", type=Path, help="directory containing per-source task indexes")
+    parser.add_argument("--merged-catalog", type=Path, help="optional merged trajectory catalog for runtime reads")
     parser.add_argument("--mixed-vqa", action="store_true", help="use the registered full image-text training mixture")
     parser.add_argument("--gpus", type=int, default=2)
     parser.add_argument("--run-name", required=True)
@@ -79,12 +81,14 @@ def main():
         parser.error(str(error))
     recipe = robotwin2_recipe if args.mixed_vqa else robotwin2_trajectory_recipe
     cfg, collection, tasks = recipe(
-        base, "data/trajectory/sources/robotwin.yaml",
+        base, args.collection,
         "data/trajectory/tasks/robotwin.yaml",
         action=args.action, state=state,
         stage=args.stage, sources=args.sources, episodes_per_source=args.episodes_per_source,
         rotation_branch="window_continuous_v1" if args.eef7_unwrap else None,
         xyz_stats=load_xyz_statistics(args.eef8_xyz_stats) if args.eef8_xyz_stats else None)
+    if args.merged_catalog:
+        collection["merged_catalog"] = str(args.merged_catalog)
     cfg, tasks = select_trajectory_tasks(cfg, tasks, args.tasks, parse_config_overrides(args.task_weights))
     cfg = replace(cfg, trajectory_task_cache_dir=str(args.task_cache_dir) if args.task_cache_dir else None,
                   run_name=args.run_name, output_dir=args.output_root,

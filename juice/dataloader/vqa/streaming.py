@@ -132,11 +132,12 @@ class StreamingImageText(IterableDataset):
             entries = {name: catalog[name] for name in cfg.train_datasets}
             if any(spec["adapter"] not in ("lmdb_vqa", "lmdb_caption") for spec in entries.values()):
                 raise ValueError("Training sources must be converted to LMDB before injection")
+            members = {name: collection_members(spec) for name, spec in entries.items()}
             member_counts = {}
             if cfg.image_text_dedup_index:
-                with DedupIndex(cfg.image_text_dedup_index, entries) as dedup:
+                with DedupIndex(cfg.image_text_dedup_index) as dedup:
+                    dedup.require_members(members)
                     member_counts = dedup.counts
-            members = {name: collection_members(spec) for name, spec in entries.items()}
             identities = [(str(member[0]), child["split"], child["adapter"])
                           for group in members.values() for member in group for child in (member[1],)]
             if len(identities) != len(set(identities)):
@@ -172,7 +173,7 @@ class StreamingImageText(IterableDataset):
             def select(job):
                 name, count = job
                 if cfg.image_text_dedup_index:
-                    with DedupIndex(cfg.image_text_dedup_index, self.catalog) as dedup:
+                    with DedupIndex(cfg.image_text_dedup_index) as dedup:
                         return select_holdout(name, self.sources[name], count, tokenizer, cfg, dedup)
                 return select_holdout(name, self.sources[name], count, tokenizer, cfg)
 
@@ -180,7 +181,7 @@ class StreamingImageText(IterableDataset):
                         if preparation is not None else [entry for job in jobs for entry in select(job)])
             self.held_images = {(directory, index) for _, directory, index, _ in selected}
             if cfg.image_text_dedup_index:
-                with DedupIndex(cfg.image_text_dedup_index, self.catalog) as dedup:
+                with DedupIndex(cfg.image_text_dedup_index) as dedup:
                     self.held_content = {dedup.member(record.dataset, directory).image_key(index)
                                          for record, directory, index, _ in selected}
             self.validation = ImageTextValidationDataset(selected, cfg.image_size)
@@ -202,7 +203,7 @@ class StreamingImageText(IterableDataset):
         from contextlib import ExitStack
 
         with ExitStack() as stack:
-            dedup = (stack.enter_context(DedupIndex(self.cfg.image_text_dedup_index, self.catalog))
+            dedup = (stack.enter_context(DedupIndex(self.cfg.image_text_dedup_index))
                      if self.cfg.image_text_dedup_index else None)
             yield from self._records(name, members, slot, slots, reader, rng, dedup)
 

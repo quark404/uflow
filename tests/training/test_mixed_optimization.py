@@ -1,3 +1,5 @@
+"""Mixed-training optimization regressions. Last modified: 2026-11-18."""
+
 import copy
 from dataclasses import replace
 import importlib.util
@@ -8,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import torch
+import yaml
 
 from juice.model.representations import SigLIP2Encoder, T5TextEncoder
 from juice.training.config import TrainConfig
@@ -20,6 +23,35 @@ from tests.helpers.mixed_training import MixedDataTestCase, cpu_training
 
 
 class MixedOptimizationTests(MixedDataTestCase):
+    def test_mixed_recipes_enable_batch_preparation_and_can_revert(self):
+        root = Path(__file__).resolve().parents[2]
+        paths = list((root / "deployment/H20/configs").glob("*.yaml"))
+        paths += list((root / "deployment/5090/configs").glob("*.yaml"))
+        paths += list((root / "configs/vla").glob("*.yaml"))
+        recipes = []
+        for path in paths:
+            data = yaml.safe_load(path.read_text())
+            if not isinstance(data, dict) or not data.get("mixed_training"):
+                continue
+            with self.subTest(recipe=path):
+                cfg = TrainConfig.from_yaml(path)
+                self.assertTrue(cfg.mixed_worker_tokenize)
+                self.assertTrue(cfg.mixed_compact_features)
+                self.assertTrue(cfg.mixed_worker_prepare)
+                old = TrainConfig.from_yaml(path, mixed_compact_features=False, mixed_worker_prepare=False)
+                self.assertFalse(old.mixed_compact_features)
+                self.assertFalse(old.mixed_worker_prepare)
+            recipes.append(path)
+        self.assertTrue(recipes)
+
+        data = self.cfg.to_dict()
+        for name in ("mixed_worker_tokenize", "mixed_compact_features", "mixed_worker_prepare"):
+            del data[name]
+        cfg = TrainConfig(**data)
+        self.assertTrue(cfg.mixed_worker_tokenize and cfg.mixed_compact_features and cfg.mixed_worker_prepare)
+        old = TrainConfig(**{**data, "mixed_compact_features": False})
+        self.assertFalse(old.mixed_compact_features or old.mixed_worker_prepare)
+
     def window(self, cfg=None):
         cfg = replace(cfg or self.cfg, grad_accum_steps=8, batch_size=16)
         iterator = iter(make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer))
@@ -30,7 +62,8 @@ class MixedOptimizationTests(MixedDataTestCase):
         return prepare_mixed_window(batches, cfg, self.text_encoder.tokenizer, "cpu")
 
     def test_new_switches_are_default_off_and_strict(self):
-        for name in ("mixed_merge_vision", "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks"):
+        for name in ("mixed_merge_vision", "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks",
+                     "mixed_compact_features"):
             self.assertFalse(getattr(TrainConfig(run_name="legacy"), name))
             self.assertTrue(getattr(replace(self.cfg, **{name: True}), name))
             for value in (True, 1, "true"):
@@ -67,16 +100,59 @@ class MixedOptimizationTests(MixedDataTestCase):
         self.assertTrue(seen_future)
         self.assertTrue(seen_plan)
 
+    def test_compact_features_preserve_encoded_values_and_window_normalization(self):
+        baseline = self.window()
+        candidate = self.window(replace(self.cfg, mixed_compact_features=True))
+        for (expected, expected_normalization), (actual, actual_normalization) in zip(baseline, candidate):
+            for name in ("current_vision", "instruction", "V", "L", "goal_vision"):
+                self.assertNotIn(name, actual["encoded"])
+            torch.testing.assert_close(expected_normalization, actual_normalization, rtol=0, atol=0)
+            rng = torch.random.get_rng_state()
+            expected_encoded = encode_prepared_trajectory_batch(
+                copy.deepcopy(expected), "cpu", self.image_encoder, self.text_encoder, merge_vision=True, merge_text=True)
+            actual_encoded = encode_prepared_trajectory_batch(
+                copy.deepcopy(actual), "cpu", self.image_encoder, self.text_encoder, merge_vision=True, merge_text=True)
+            torch.testing.assert_close(expected_encoded, actual_encoded, rtol=0, atol=0)
+            self.assertTrue(torch.equal(rng, torch.random.get_rng_state()))
+
+    def test_compact_features_preserve_normalized_state(self):
+        iterator = iter(make_mixed_loader(self.cfg, 0, 1, self.text_encoder.tokenizer))
+        try:
+            next(iterator)
+            items = next(iterator)["items"]
+        finally:
+            iterator.close()
+        for item in items:
+            item["condition"]["state"] = torch.tensor([2., 4., 6., 8.])
+            item["condition"]["state_mask"] = torch.tensor([True, True, False, True])
+            item["state_normalization"] = {
+                "mode": "hwm_affine", "fields": ["a", "b", "c", "d"],
+                "scale": [2., 2., 2., 2.], "shift": [1., 1., 1., 1.],
+                "semantics": "actual_observed_state_at_t_not_master_or_command",
+                "provenance": {"fixture": True},
+            }
+        cfg = replace(self.cfg, state_dim=4)
+        expected = prepare_trajectory_batch(items, cfg, self.text_encoder.tokenizer)
+        actual = prepare_trajectory_batch(items, replace(cfg, mixed_compact_features=True), self.text_encoder.tokenizer)
+        expected = encode_prepared_trajectory_batch(expected, "cpu", self.image_encoder, self.text_encoder)
+        actual = encode_prepared_trajectory_batch(actual, "cpu", self.image_encoder, self.text_encoder)
+        torch.testing.assert_close(expected, actual, rtol=0, atol=0)
+        torch.testing.assert_close(actual["state"][0], torch.tensor([.5, 1.5, 0., 3.5]))
+
     @unittest.skipUnless(importlib.util.find_spec("tensorboard") is not None, "TensorBoard required")
     def test_logging_candidates_keep_all_json_records_and_identical_updates(self):
         snapshots = []
-        for mode in ("baseline", "console", "no_tb", "merge_vision", "merge_text", "defer", "prepare_tasks"):
+        for mode in ("baseline", "console", "no_tb", "merge_vision", "merge_text", "defer", "prepare_tasks",
+                     "compact", "compact_worker"):
             cfg = replace(self.cfg, run_name=mode, output_dir=str(self.root / "runs"),
                           num_steps=4, log_every=1, console_every=3 if mode == "console" else 1,
                           tensorboard=mode != "no_tb", tensorboard_dir=str(self.root / "events"),
                           mixed_merge_vision=mode == "merge_vision", mixed_merge_text=mode == "merge_text",
                           mixed_defer_metrics=mode == "defer",
                           mixed_prepare_tasks=mode == "prepare_tasks",
+                          mixed_compact_features=mode in ("compact", "compact_worker"),
+                          mixed_worker_tokenize=mode == "compact_worker",
+                          mixed_worker_prepare=mode == "compact_worker",
                           compile_model=False, ckpt_every=4, seed=4242)
             console = io.StringIO()
             with cpu_training(self.image_encoder, self.text_encoder), \
@@ -191,9 +267,12 @@ class MixedWorkerTokenizeTests(MixedDataTestCase):
 
     def test_opt_in_requires_mixed_training_and_boolean(self):
         self.assertFalse(TrainConfig(run_name="legacy").mixed_worker_tokenize)
+        self.assertFalse(TrainConfig(run_name="legacy").mixed_worker_prepare)
         for value in (True, 1, "true"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 TrainConfig(run_name="legacy", mixed_worker_tokenize=value)
+        with self.assertRaisesRegex(ValueError, "requires worker tokenization and compact features"):
+            replace(self.cfg, mixed_worker_prepare=True)
 
     def batches(self, cfg, resume_key):
         iterator = iter(make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer, resume_key))
@@ -220,6 +299,31 @@ class MixedWorkerTokenizeTests(MixedDataTestCase):
                             after = prepare_mixed_window(candidate[position:position + cfg.grad_accum_steps],
                                                          candidate_cfg, self.text_encoder.tokenizer, "cpu")
                         torch.testing.assert_close(before, after, rtol=0, atol=0)
+
+    def test_worker_preparation_preserves_mixed_batches_and_encoded_values(self):
+        from juice.training.objectives.pre_vl import encode_batch
+
+        for protocol in ("pre", "separate_v1"):
+            cfg = replace(self.cfg, num_workers=2, prefetch=2, train_dataset_samples=[0],
+                          language_protocol=protocol, mixed_worker_tokenize=True, mixed_compact_features=True)
+            worker_cfg = replace(cfg, mixed_worker_prepare=True)
+            baseline, candidate = self.batches(cfg, 0), self.batches(worker_cfg, 0)
+            for before, after in zip(baseline, candidate):
+                self.assertEqual(before["domain"], after["domain"])
+                self.assert_items_equal(before["items"], after["items"])
+                if after["domain"] == "trajectory":
+                    self.assertIn("prepared", after)
+                    self.assertNotIn("current_pixels", after["prepared"])
+            for position in range(0, 8, cfg.grad_accum_steps):
+                expected = prepare_mixed_window(baseline[position:position + cfg.grad_accum_steps],
+                                                cfg, self.text_encoder.tokenizer, "cpu")
+                actual = prepare_mixed_window(candidate[position:position + cfg.grad_accum_steps],
+                                              worker_cfg, self.text_encoder.tokenizer, "cpu")
+                torch.testing.assert_close(expected, actual, rtol=0, atol=0)
+                for (left, unused), (right, unused) in zip(expected, actual):
+                    left = encode_batch(left, "cpu", self.image_encoder, self.text_encoder)
+                    right = encode_batch(right, "cpu", self.image_encoder, self.text_encoder)
+                    torch.testing.assert_close(left, right, rtol=0, atol=0)
 
     def test_token_cache_covers_joint_va_and_mixed_goal_future_rows(self):
         batches = self.batches(self.cfg, 0)

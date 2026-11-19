@@ -1,11 +1,11 @@
-"""Collection loading and image read modes. Last modified: 2026-11-17."""
+"""Collection loading and image read modes. Last modified: 2026-11-18."""
 
 import json
 from pathlib import Path
 import pickle
+import sqlite3
 import tempfile
 from threading import Barrier, Event, get_ident
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -213,30 +213,6 @@ class FullTrajectoryTest(unittest.TestCase):
         with patch.object(dataset.adapter, "read_image", side_effect=RuntimeError("image failed")), \
              self.assertRaisesRegex(RuntimeError, "image failed"):
             episodes.read_window_and_images(0, (1, 2), (0,), "top")
-
-    def test_hwm_task_index_key_does_not_hash_source_code(self):
-        from juice.dataloader.trajectory.task_cache import _file_hash, snapshot_key
-
-        self.scan(["robotwin"])
-        tasks = build_task_dataset(self.tasks, selected_sources=["robotwin"])
-        self.addCleanup(tasks.close)
-        source = tasks.episodes.datasets[0]
-        config = SimpleNamespace(action_mode="padded", action_dim=14, action_normalization="none",
-                                 text_canvas=128, state_dim=0)
-        preparation = SimpleNamespace(checked=lambda fn: fn(), agree=lambda value: None, rank=0)
-        args = (source, {source.config["name"]: tasks.sources[source.config["name"]]},
-                tasks.rules, tasks.cameras, tasks.image_size, config, None, preparation)
-        actual = snapshot_key(*args)
-
-        def data_hash(path):
-            if Path(path).suffix == ".py":
-                raise AssertionError(f"source code must not be hashed: {path}")
-            return _file_hash(path)
-
-        with patch("juice.dataloader.trajectory.task_cache._file_hash", side_effect=data_hash):
-            self.assertEqual(actual, snapshot_key(*args))
-            config.state_dim = 1
-            self.assertNotEqual(actual, snapshot_key(*args))
 
     def test_all_task_samples_match_sequential_reads(self):
         self.scan(["robotwin"])
@@ -464,8 +440,11 @@ class FullTrajectoryTest(unittest.TestCase):
             with environment.begin(write=True) as transaction:
                 transaction.put(b"__len__", pickle.dumps(99))
         self.scan()
-        self.config["overrides"] = {"robotwin": {"camera": "other"}}
-        self.collection.write_text(yaml.safe_dump(self.config))
+        catalog = self.root / "catalogs/robotwin/catalog.sqlite"
+        with sqlite3.connect(catalog) as connection:
+            row = connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
+            payload = {**json.loads(row[0]), "source": "different"}
+            connection.execute("UPDATE metadata SET value=? WHERE key='report'", (json.dumps(payload),))
         (self.root / "catalogs/robotwin_alias/catalog.sqlite").write_bytes(b"broken")
         report = collection_status(self.collection)
         self.assertEqual(report["catalog_states"], {"stale": 1, "unreadable": 1, "failed": 1})
@@ -498,8 +477,7 @@ class FullTrajectoryTest(unittest.TestCase):
         self.assertEqual({rule["name"] for rule in full["tasks"]},
                          {"action_policy", "goal_prediction", "world_model", "joint_va"})
         source_config = root / "data/trajectory/tasks" / full["episode_config"]
-        with patch("juice.dataloader.trajectory.collection.instruction_stamp", return_value=[1, 1]):
-            _, sources, _ = collection_sources(source_config)
+        _, sources, _ = collection_sources(source_config)
         self.assertEqual(len(sources), 41)
         self.assertEqual(len({source["options"]["family"] for source in sources}), 12)
         self.assertTrue(all(source["normalization"] == {"mode": "deferred"} for source in sources))

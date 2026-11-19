@@ -23,6 +23,12 @@ def target_joint_semantics(source, native_semantics="absolute_observed_joint_tar
     return native_semantics
 
 
+def state_semantics(source):
+    if source == "robotwin2_clean_2500":
+        return "source_observation_state_at_t_physical_provenance_unknown"
+    return "actual_observed_state_at_t_not_master_or_command"
+
+
 def representation_normalization(source, representation, native_semantics, *, observed=False, xyz_stats=None):
     from juice.dataloader.trajectory.common.hwm import joint_fields
 
@@ -61,7 +67,7 @@ def representation_normalization(source, representation, native_semantics, *, ob
     else:
         raise ValueError("Representation must be joint, eef7 or eef8")
     result = {"mode": "hwm_affine", "fields": list(fields), "scale": scale, "shift": shift,
-            "semantics": ("actual_observed_state_at_t_not_master_or_command" if observed else
+            "semantics": (state_semantics(source) if observed else
                           f"hwm_joint_target:{representation}:{target_joint_semantics(source, native_semantics)}"),
             "provenance": {"method": "hwm_joint_or_tcp_gripper_affine_rotvec_pi_v1",
                            "source": source, "representation": representation,
@@ -175,7 +181,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
             state_units=(list(native_units) if config["state"] == "joint" else
                          (["meter"] * 3 + (["rotation_vector_radian"] * 3 if config["state"] == "eef7"
                                           else ["unit_quaternion"] * 4) + ["native_gripper_coordinate"]) * arms),
-            state_semantics="actual_observed_state_at_t_not_master_or_command",
+            state_semantics=state_semantics(self.config["name"]),
             coordinate_frame=config["frame"], raw_action_width=len(episode.action_fields),
             urdf_sha256=self.representation_fk.contract["kinematics"]["urdf_sha256"])
         return episode
@@ -192,6 +198,8 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
     def _observed_keys(self):
         if self.family == "behavior":
             return ("observation/robot_state/joint_position", "observation/robot_state/mobile_traj")
+        if self.config["name"] == "robotwin2_clean_2500":
+            return ("observation/robot_state/observed_joint_positions",)
         keys = ("observation/robot_state/joint_positions",)
         if self.family == "droid":
             keys += ("observation/robot_state/gripper_position",)

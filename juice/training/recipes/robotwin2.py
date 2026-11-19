@@ -15,6 +15,7 @@ from juice.dataloader.trajectory.sources import get_source, stage_sources
 
 PRETRAIN_SOURCES = stage_sources("pretrain")
 POSTTRAIN_SOURCES = stage_sources("posttrain")
+CLEAN_POSTTRAIN_SOURCES = stage_sources("posttrain_clean")
 
 
 def load_xyz_statistics(path):
@@ -36,9 +37,12 @@ def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
                      stage="pretrain", sources=None, episodes_per_source=None, rotation_branch=None, xyz_stats=None):
     if action not in ("joint", "eef7", "eef8") or state not in (None, "joint", "eef7", "eef8"):
         raise ValueError("action/state must be joint, eef7 or eef8; state may be disabled")
-    groups = {"pretrain": PRETRAIN_SOURCES, "posttrain": POSTTRAIN_SOURCES}
+    groups = {"pretrain": PRETRAIN_SOURCES, "posttrain": POSTTRAIN_SOURCES,
+              "posttrain_clean": CLEAN_POSTTRAIN_SOURCES}
     if stage not in groups:
-        raise ValueError("stage must be pretrain or posttrain")
+        raise ValueError("stage must be pretrain, posttrain or posttrain_clean")
+    if stage == "posttrain_clean" and action == "eef8" and xyz_stats is None:
+        raise ValueError("Clean 2500 EEF8 training requires its own train-only XYZ statistics")
     collection_path = Path(collection_path).resolve()
     collection = yaml.safe_load(collection_path.read_text())
     names = ([name for name in groups[stage] if name in collection["sources"]]

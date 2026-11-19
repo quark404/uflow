@@ -13,6 +13,8 @@ from juice.dataloader.trajectory.piper.eef import rigid_transform
 @lru_cache(maxsize=49)
 def _source_contract(name):
     contracts = json.loads(Path(__file__).with_name("hwm_contracts.json").read_text())
+    if name == "robotwin2_clean_2500":
+        name = "robotwin2_0"
     if name not in contracts["sources"]:
         raise ValueError(f"Unknown HWM source: {name}")
     return contracts["sources"][name]

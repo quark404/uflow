@@ -6,7 +6,7 @@ from juice.model.representations import TextBatch
 from juice.tasks.planning import answer_span
 from juice.training.objectives.loss import joint_flow_loss
 from juice.dataloader.trajectory.loader import (
-    encode_prepared_trajectory_batch, prepare_task_tokens, prepare_trajectory_batch,
+    encode_prepared_trajectory_batch, prepare_task_tokens, prepare_trajectory_batch, tile_views,
 )
 from juice.training.objectives.vla import CAPTION_TASKS, TASKS
 
@@ -40,9 +40,21 @@ class ImageTextCollator:
         return {"items": items, "tokens": tokenize(items, self.cfg, self.tokenizer)}
 
 
+def finish_trajectory_batch(prepared, cfg):
+    if "current_views" in prepared:
+        prepared = dict(prepared)
+        prepared["current_pixels"] = torch.stack([tile_views(views) for views in prepared.pop("current_views")])
+        future_views = prepared.pop("future_views")
+        prepared["future_pixels"] = torch.stack([tile_views(views) for views in future_views]) if future_views else None
+    if cfg.language_protocol == "pre":
+        prepared["current_pixels"].mul_(2).sub_(1)
+        if prepared["future_pixels"] is not None:
+            prepared["future_pixels"].mul_(2).sub_(1)
+    return prepared
+
+
 def prepare_batch(items, cfg, tokenizer, tokens=None):
-    aligned = cfg.language_protocol == "pre"
-    image_text = aligned and all(item["task"] in ("vqa_answer", *CAPTION_TASKS) for item in items)
+    image_text = cfg.language_protocol == "pre" and all(item["task"] in ("vqa_answer", *CAPTION_TASKS) for item in items)
     if image_text:
         tokens = image_text_tokens(items, cfg, tokenizer) if tokens is None else tokens
         return {
@@ -51,12 +63,7 @@ def prepare_batch(items, cfg, tokenizer, tokens=None):
             "pixel_values": torch.stack([item["condition"]["vision"][0] for item in items]),
             "text_batch": tokens["text_batch"], "spans": tokens["spans"],
         }
-    prepared = prepare_trajectory_batch(items, cfg, tokenizer, tokens=tokens)
-    if aligned:
-        prepared["current_pixels"].mul_(2).sub_(1)
-        if prepared["future_pixels"] is not None:
-            prepared["future_pixels"].mul_(2).sub_(1)
-    return prepared
+    return finish_trajectory_batch(prepare_trajectory_batch(items, cfg, tokenizer, tokens=tokens), cfg)
 
 
 def encode_batch(prepared, device, image_encoder, text_encoder, *,

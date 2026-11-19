@@ -22,3 +22,5 @@ robotwin2_0已有训练集XYZ min-max；多来源pretrain也可显式加载逐�
 已有25源六类配方有界验收不等于全量媒体/仿真成功，后续走 [总流程](../README.md)。
 
 当前验收：本类别6源各1条bucket实样的三表示、独立state、归一化反向和五任务通过。
+
+独立接入中：[robotwin2_clean_2500](robotwin2_clean_2500.md) 正在转换 LMDB，尚未完成索引、归一化统计和发布。

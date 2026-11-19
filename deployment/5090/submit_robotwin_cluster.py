@@ -91,7 +91,7 @@ def submit(directory, mode):
         if any((job.job_name or "").startswith(name) for job in
                api.list_jobs(cluster="bcloud-bj-zone1", queue=queue, history=False, limit=200)):
             raise RuntimeError(f"An active job already has this run name: {name}")
-        spec = json.loads((ROOT / "deployment/5090/submit_48gpu_40k.json").read_text())
+        spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
         spec["cmd"] = [
             "set -e", "unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY",
             "ulimit -Sn 65536", 'cd "${WORKING_PATH}"',

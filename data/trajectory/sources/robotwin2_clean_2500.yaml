@@ -1,0 +1,6 @@
+version: 1
+kind: collection
+inventory: robotwin2_clean_2500.json
+catalog_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_clean_2500/v1_20261117T201054
+sources:
+  - robotwin2_clean_2500

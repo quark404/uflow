@@ -3,6 +3,20 @@
 入口为 [v0_cluster_smoke.py](v0_cluster_smoke.py)，基础配方
 `configs/v0_local_4gpu_smoke.yaml`；H20设置独立维护，不互相覆盖。
 
+## 目录
+
+| 位置 | 用途 |
+|---|---|
+| `v0_cluster_smoke.py`、`train_robotwin2.py` | 当前混训及 RoboTwin 配方入口 |
+| `submit_job.py`、`submit_robotwin_cluster.py` | AIDI 提交及 RoboTwin 训练提交 |
+| `cluster_train.py`、`robotwin_cluster.py` | 集群内训练启动 |
+| `cluster_storage.sh` | 集群运行时环境与存储设置 |
+| `configs/`、`trajectory_tasks/` | 训练、提交及轨迹任务配置 |
+| `scripts/`、`tools/` | 本地启动脚本、预检及性能分析 |
+| `robotwin2_cluster_test/` | RoboTwin 自动评测与续跑 |
+| `language_reference/`、`optimization/` | 语言参考实验与性能结论 |
+| `TENSORBOARD_METRICS.md` | 指标与面板说明 |
+
 ## 选定设置
 
 | 项目 | 5090 V0配置 |
@@ -23,6 +37,7 @@
 有效消融结论见 [optimization](optimization/README.md)，可视化见
 [TensorBoard指标](TENSORBOARD_METRICS.md)。图文数据版本在 [数据手册](../../data/vqa/README.md)，
 不要将历史小范围测试秒/步当作当前全量性能。
+集群训练报告使用 `.codex/skills/results-analysis/` 中的通用采集与分析流程。
 catalog和任务索引只读入内存查询，不生成或修改bucket索引；缺失或不匹配在入口报错。
 micro8沿用JUICE-Code于2026-11-11跑通的轨迹重计算：每两块重算一块，不改图文前向、验证、参数结构或loss。
 重构时该实现遗漏导致micro8第二步OOM；现已迁移，5090混合配方固定启用，通用/H20默认0保持不变。
@@ -63,7 +78,7 @@ python -m scripts.train.train --config deployment/5090/configs/v0_local_4gpu_smo
 
 ## 本地与轨迹接口
 
-`bash deployment/5090/run_local_validation.sh`使用独立快照、两块空闲GPU、
+`bash deployment/5090/scripts/run_local_validation.sh`使用独立快照、两块空闲GPU、
 只读bucket和可写`/job_data`，不挂JFS；设置唯一run名并备好离线依赖。
 默认micro8/accum8/batch128、500步、250/500验证保存，不限制来源候选或ABC episode。
 该测试不等于遍历全库，也不替代32卡或大batch验收。
@@ -75,8 +90,8 @@ Pretrain EEF8需`--eef8-xyz-stats`提供每源/每臂/每轴的固定训练集mi
 `--dataset abc130k`保留原ABC配方，不套新任务缓存；H20纯轨迹入口是另一条明确配方，
 两者共同复用训练器。来源、表示与归一化见 [RoboTwin](../../data/trajectory/robotwin.md)。
 5090 AIDC 仿真评测、收据和续跑规则见 [RoboTwin 评测](robotwin2_cluster_test/README.md)。
-`prepare_image_text.sh <JFS输出目录> <持久化JFS数据集索引目录> [--datasets 来源名...]` 构造所选来源的去重索引，复用已准备的数据集；不自动发布。128/12筛选只在reader做。
-`run_full_pretrain_smoke.sh <唯一run名> <bucket任务索引目录>`为全图文+19源pretrain EEF8/no_state，两卡micro8/accum16/batch256，
+`scripts/prepare_image_text.sh <JFS输出目录> <持久化JFS数据集索引目录> [--datasets 来源名...]` 构造所选来源的去重索引，复用已准备的数据集；不自动发布。128/12筛选只在reader做。
+`scripts/run_full_pretrain_smoke.sh <唯一run名> <bucket任务索引目录>`为全图文+19源pretrain EEF8/no_state，两卡micro8/accum16/batch256，
 500步、250/500验证保存，workers16/prefetch32，使用bucket合并catalog；
 依赖完整LMDB、全集索引及pretrain XYZ表，不自动换小数据或旧表，当前尚未完成GPU验收。
 

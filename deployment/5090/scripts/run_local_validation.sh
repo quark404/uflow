@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 for bucket in robot_lab robot_lab2; do
   if ! findmnt -n -o OPTIONS --mountpoint "/horizon-bucket/$bucket" | tr ',' '\n' | grep -qx ro; then
     echo "The $bucket input mount must be read-only." >&2

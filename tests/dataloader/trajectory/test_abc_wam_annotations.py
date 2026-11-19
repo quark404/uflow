@@ -1,3 +1,5 @@
+"""ABC language annotation tests. Last modified: 2026-11-18."""
+
 from copy import deepcopy
 from dataclasses import asdict
 import json
@@ -17,7 +19,7 @@ import yaml
 from juice.dataloader.common.preparation import DataPreparation
 from juice.dataloader.trajectory import build_task_dataset
 from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter
-from juice.dataloader.trajectory.abc130k.annotations import align_annotation, annotation_config, annotation_path, attach_annotations, check_annotation_snapshot
+from juice.dataloader.trajectory.abc130k.annotations import align_annotation, annotation_config, annotation_path, attach_annotations
 from juice.dataloader.trajectory.catalog import scan_catalog, signature
 from juice.dataloader.trajectory.tasks import LANGUAGE_TASKS, TaskRule, TrajectoryTaskDataset
 from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
@@ -108,52 +110,55 @@ class WAMAnnotationTests(unittest.TestCase):
                 self.assertEqual(item["condition"]["instruction"], "test task")
                 if item["task"] in LANGUAGE_TASKS:
                     self.assertEqual(item["target"]["language_plan"], "Pick up the towel.")
-            item["action_metadata"]["language_annotation"]["sha256"] = "modified by consumer"
-            self.assertNotEqual(restored[0]["action_metadata"]["language_annotation"]["sha256"], "modified by consumer")
+            item["action_metadata"]["language_annotation"]["status"] = "modified by consumer"
+            self.assertNotEqual(restored[0]["action_metadata"]["language_annotation"]["status"], "modified by consumer")
         self.assertEqual(seen, set(dataset.counts))
 
-    def test_prepared_context_rejects_changed_annotation_even_for_action_only(self):
+    def test_legacy_task_index_with_language_hash_preserves_language_targets(self):
+        from juice.dataloader.trajectory.task_cache import read_index, write_index
+
+        dataset = self.catalog_dataset()
+        path = self.root / "tasks.sqlite"
+        write_index(path, dataset)
+        with sqlite3.connect(path) as connection:
+            connection.execute("UPDATE episodes SET language=?", (json.dumps("legacy-language-hash"),))
+        index = read_index(path, dataset.episodes, dataset.rules)
+        restored = TrajectoryTaskDataset(dataset.episodes, dataset.sources, dataset.rules,
+                                         dataset.cameras, dataset.image_size, _prepared_index=index)
+        restored.episodes.set_contexts(restored.episode_contexts)
+        self.addCleanup(restored.close)
+        for position, end in enumerate(dataset.ends):
+            index = end - 1
+            if dataset.rules[dataset.blocks[position][1]].name in LANGUAGE_TASKS:
+                self.assertEqual(restored.task_reference(index), dataset.task_reference(index))
+                self.assertEqual(restored[index]["target"]["language_plan"], dataset[index]["target"]["language_plan"])
+
+    def test_prepared_context_reuses_annotation_without_rechecking_the_file(self):
         dataset = self.catalog_dataset()
         self.assertEqual(dataset.task_reference(0).rule, 0)
         self.document["episode_records"][0]["subtask_segments"][0]["instruction_variants"]["en"] = ["Move the towel."]
         self.path.write_text(json.dumps(self.document))
-        with patch.object(dataset, "vision", side_effect=AssertionError("images read before stale annotation check")):
-            with self.assertRaisesRegex(ValueError, "annotations changed"):
-                dataset[0]
+        original_stat = Path.stat
+        def guarded_stat(path, *args, **kwargs):
+            if path == self.path:
+                raise AssertionError("repeated annotation stat")
+            return original_stat(path, *args, **kwargs)
+        with patch.object(Path, "stat", new=guarded_stat):
+            self.assertEqual(dataset[0]["condition"]["instruction"], "test task")
 
-    def test_mutable_annotation_change_with_preserved_size_and_mtime_is_rejected(self):
+    def test_same_size_and_mtime_annotation_change_is_not_rechecked_by_hash(self):
         dataset = self.catalog_dataset()
         original = self.path.read_text()
         info = self.path.stat()
+        original_item = dataset[0]
         changed = original.replace("Pick up the towel.", "Lift up the towel.")
         self.assertNotEqual(changed, original)
         self.assertEqual(len(changed.encode()), len(original.encode()))
         self.path.write_text(changed)
         os.utime(self.path, ns=(info.st_atime_ns, info.st_mtime_ns))
-        with patch.object(dataset, "vision", side_effect=AssertionError("stale annotation accepted")):
-            with self.assertRaisesRegex(ValueError, "annotations changed"):
-                dataset[0]
-
-    def test_immutable_bucket_annotation_snapshot_needs_no_per_sample_stat(self):
-        metadata = {"language_annotation": {"origin": "/horizon-bucket/robot_lab/example/episode_annotation.json",
-                                             "status": "aligned", "file_signature": [33188, 32, 1234, 42],
-                                             "immutable_origin": True}}
-        with patch.object(Path, "stat", side_effect=AssertionError("repeated annotation stat")):
-            check_annotation_snapshot(metadata)
-
-    def test_normalized_bucket_path_does_not_trust_escaped_mutable_annotation(self):
-        metadata = {"language_annotation": {"origin": "/horizon-bucket/../tmp/example",
-                                             "status": "aligned", "file_signature": [33188, 32, 1234, 42],
-                                             "immutable_origin": True}}
-        with patch.object(Path, "stat", side_effect=FileNotFoundError):
-            with self.assertRaisesRegex(ValueError, "annotations changed"):
-                check_annotation_snapshot(metadata)
-
-    def test_bucket_alias_to_mutable_path_does_not_get_immutable_trust(self):
-        from juice.dataloader.trajectory.abc130k.annotations import immutable_annotation_path
-
-        with patch.object(Path, "resolve", return_value=self.root / "mutable.json"):
-            self.assertFalse(immutable_annotation_path(Path("/horizon-bucket/robot_lab/alias.json")))
+        item = dataset[0]
+        self.assertEqual(item["action_metadata"]["language_annotation"],
+                         original_item["action_metadata"]["language_annotation"])
 
     def test_half_open_retained_timestamps_survive_nonuniform_static_filter(self):
         segments, report = self.align()
@@ -167,7 +172,7 @@ class WAMAnnotationTests(unittest.TestCase):
         self.assertNotRegex(serialized, "[\u4e00-\u9fff]")
         self.assertNotIn('"zh"', serialized)
 
-    def test_window_preserves_annotation_alignment_and_detects_mutation(self):
+    def test_window_preserves_annotation_alignment(self):
         self.path.write_text(json.dumps(self.document))
         self.adapter.configure({"annotations": self.config})
         expected = EpisodeWindow.from_episode(self.adapter.read_episode(self.reference), (1, 4))
@@ -178,7 +183,6 @@ class WAMAnnotationTests(unittest.TestCase):
         self.document["episode_records"][0]["subtask_segments"][0]["instruction_variants"]["en"] = ["Move the towel."]
         self.path.write_text(json.dumps(self.document))
         updated = self.adapter.read_window(self.reference, ())
-        self.assertNotEqual(updated.metadata, actual.metadata)
         self.assertEqual(updated.language_segments[0].text, "Move the towel.")
 
     def test_equal_pack_paths_need_no_resolution_but_aliases_still_checked(self):
@@ -250,7 +254,7 @@ class WAMAnnotationTests(unittest.TestCase):
         self.assertEqual(transactions.call_count, 1)
         self.assertEqual(episode.instruction, "test task")
         self.assertEqual(len(episode.language_segments), 2)
-        self.assertEqual(len(episode.metadata["language_annotation"]["sha256"]), 64)
+        self.assertEqual(episode.metadata["language_annotation"]["status"], "aligned")
         self.adapter.close()
         hwm = HWMTrajectoryAdapter()
         self.addCleanup(hwm.close)
@@ -368,19 +372,11 @@ class WAMTaskTests(unittest.TestCase):
         self.assertEqual(dict(dataset.counts), {"joint_lv": 2})
         self.assertEqual([dataset.task_reference(index).anchor for index in range(len(dataset))], [0, 2])
 
-    def test_schema_overlap_and_annotation_mutation_are_rejected(self):
+    def test_schema_overlap_is_rejected(self):
         episode = toy_episode()
         episode.language_segments = (language_segment(0, 4), language_segment(3, 6))
         with self.assertRaises(ValueError):
             episode.validate()
-        episode.language_segments = (language_segment(0, 6),)
-        dataset = task_dataset(episode, ["joint_la"])
-        self.addCleanup(dataset.close)
-        episode.language_segments = (language_segment(0, 6, "A different target."),)
-        with patch.object(dataset, "vision") as vision:
-            with self.assertRaisesRegex(ValueError, "changed"):
-                dataset[0]
-            vision.assert_not_called()
 
     def test_unknown_tokens_still_fail_before_encoding(self):
         class UnknownTokenizer:

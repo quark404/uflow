@@ -20,11 +20,6 @@ from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
 
 
-def instruction_stamp(directory):
-    stat = (Path(directory) / "data.mdb").stat()
-    return [stat.st_size, stat.st_mtime_ns]
-
-
 def collection_sources(config_path, selected_sources=None):
     path = Path(config_path).resolve()
     config = yaml.safe_load(path.read_text())
@@ -72,10 +67,6 @@ def collection_sources(config_path, selected_sources=None):
         profile = SOURCES.get(name)
         options = (profile.options(entry, inventory.get("data_base")) if profile is not None else
                    native_options(entry, inventory.get("data_base")))
-        instruction_paths = options.get("instruction_paths", [])
-        if instruction_paths:
-            options["instruction_paths"] = instruction_paths
-            options["instruction_fingerprints"] = [instruction_stamp(directory) for directory in instruction_paths]
         override = config.get("overrides", {}).get(name, {})
         if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy", "identity_policy", "action_conversion", "episode_manifest", "representations"}:
             raise ValueError("unsupported source override; paths/splits live in the inventory")

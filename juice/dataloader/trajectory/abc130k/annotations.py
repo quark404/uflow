@@ -1,8 +1,6 @@
 """Read-only WAM sidecars; no frame-ratio rescaling or instruction replacement."""
 
-import hashlib
 import json
-import os
 from pathlib import Path
 import stat
 
@@ -40,33 +38,6 @@ def annotation_path(root, reference):
             or pack.parent.name != reference.task or not pack.name.startswith("chunk_")):
         raise ValueError("ABC annotation task/chunk identity disagrees with the pack")
     return Path(root).joinpath(*components, "episode_annotation.json")
-
-
-def annotation_file_signature(info):
-    return [info.st_mode, info.st_size, info.st_mtime_ns, info.st_ino] if info is not None else None
-
-
-def immutable_annotation_path(path):
-    normalized = Path(os.path.normpath(path))
-    if not normalized.is_absolute() or not normalized.is_relative_to("/horizon-bucket"):
-        return False
-    return normalized.resolve().is_relative_to("/horizon-bucket")
-
-
-def check_annotation_snapshot(metadata):
-    report = metadata.get("language_annotation", {})
-    if "file_signature" not in report:
-        return
-    origin = Path(os.path.normpath(report["origin"]))
-    if (report.get("immutable_origin") is True and origin.is_absolute()
-            and origin.is_relative_to("/horizon-bucket")):
-        return
-    try:
-        info = origin.stat()
-    except (FileNotFoundError, NotADirectoryError):
-        info = None
-    if annotation_file_signature(info) != report["file_signature"]:
-        raise ValueError("language annotations changed since task construction; rebuild the loader")
 
 
 def integer_pair(value, field):
@@ -160,9 +131,7 @@ def attach_annotations(episode, config, read_timestamps):
         except (FileNotFoundError, NotADirectoryError):
             info = None
         if info is None or not stat.S_ISREG(info.st_mode):
-            episode.metadata["language_annotation"] = {"status": "missing", "origin": str(path),
-                                                       "file_signature": annotation_file_signature(info),
-                                                       "immutable_origin": immutable_annotation_path(path)}
+            episode.metadata["language_annotation"] = {"status": "missing", "origin": str(path)}
             return
         limit = 8 * 1024 * 1024
         if info.st_size > limit:
@@ -173,9 +142,6 @@ def attach_annotations(episode, config, read_timestamps):
             raise ValueError("oversized annotation JSON")
         document = json.loads(payload)
         segments, report = align_annotation(document, episode.ref, read_timestamps(), str(path))
-        report["sha256"] = hashlib.sha256(payload).hexdigest()
-        report["file_signature"] = annotation_file_signature(info)
-        report["immutable_origin"] = immutable_annotation_path(path)
         episode.language_segments = segments
         episode.metadata["language_annotation"] = report
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as error:

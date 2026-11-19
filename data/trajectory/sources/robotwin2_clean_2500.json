@@ -1,0 +1,15 @@
+{
+  "data_base": "/horizon-bucket/robot_lab/users/yaoting.huang-labs",
+  "sources": {
+    "robotwin2_clean_2500": {
+      "dataset_type": "robotwin",
+      "setting_type": "aloha_v2",
+      "path_patterns": [
+        "/horizon-bucket/robot_lab/users/yaoting.huang-labs/robotwin2_clean_2500/v1_20261117T201054/packs/*"
+      ],
+      "exclude_patterns": [],
+      "instruction_paths": [],
+      "uflow_status": "conversion_in_progress_not_yet_published"
+    }
+  }
+}

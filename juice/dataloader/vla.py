@@ -12,7 +12,8 @@ from juice.model.representations import IMAGE_SPACES
 from juice.dataloader.vqa.webdataset import read_manifest, balanced_slot_assignment
 
 
-def prepare_record(record, cfg, *, _known_finite=()):
+def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
+    zero_features = _zero_features or {}
     dims = {"V": (256, IMAGE_SPACES[cfg.image_space].latent_dim),
             "L": (cfg.text_canvas, 512), "A": (cfg.action_horizon, cfg.action_dim)}
     out = {}
@@ -71,7 +72,8 @@ def prepare_record(record, cfg, *, _known_finite=()):
         present = key in record
         if key == "language_plan" and present and "language_plan_mask" not in record:
             raise ValueError("language_plan requires language_plan_mask")
-        x = torch.as_tensor(record[key], dtype=torch.float32) if present else torch.zeros(dims[m])
+        x = (torch.as_tensor(record[key], dtype=torch.float32) if present
+             else zero_features[m] if m in zero_features else torch.zeros(dims[m]))
         if m == "A" and heterogeneous:
             x = packed_action
         elif m == "A" and padded:
@@ -104,7 +106,8 @@ def prepare_record(record, cfg, *, _known_finite=()):
             raise ValueError("codec_obs_state requires x_tokenizer_use_anchor=true")
     goal = record.get("goal_vision")
     out["goal_present"] = torch.tensor(goal is not None)
-    out["goal_vision"] = torch.zeros(dims["V"]) if goal is None else torch.as_tensor(goal, dtype=torch.float32)
+    out["goal_vision"] = (torch.as_tensor(goal, dtype=torch.float32) if goal is not None
+                          else zero_features["V"] if "V" in zero_features else torch.zeros(dims["V"]))
     out["goal_valid"] = torch.full(dims["V"][:1], goal is not None, dtype=torch.bool)
     if (out["goal_vision"].shape != dims["V"]
             or (goal is not None and not any(out["goal_vision"] is known for known in _known_finite)

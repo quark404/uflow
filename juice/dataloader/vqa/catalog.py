@@ -62,10 +62,7 @@ def load_catalog(path: str | Path) -> dict:
                     spec = dict(spec, usage="train", training_approved=True)
                     if spec["adapter"] == "lmdb_caption":
                         spec["caption_overflow"] = "truncate"
-                    if "collection" in spec:
-                        spec["collection_sha256"] = hashlib.sha256(
-                            (Path(spec["root"]) / spec["collection"]).read_bytes()).hexdigest()
-                    else:
+                    if "collection" not in spec:
                         marker = Path(spec["root"]) / spec["split"] / "COMPLETED.json"
                         if spec["adapter"].startswith("lmdb_"):
                             details = json.loads(marker.read_text())

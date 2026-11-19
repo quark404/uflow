@@ -99,7 +99,8 @@ class TrainConfig(YamlConfig):
     data_preparation_readahead: bool = True
     mixed_training: bool = False
     trajectory_only_training: bool = False
-    mixed_worker_tokenize: bool = False
+    mixed_worker_tokenize: bool | None = None
+    mixed_worker_prepare: bool | None = None
     mixed_non_blocking: bool = False
     mixed_pin_memory: bool = False
     mixed_copy_stream: bool = False
@@ -107,6 +108,7 @@ class TrainConfig(YamlConfig):
     mixed_merge_text: bool = False
     mixed_defer_metrics: bool = False
     mixed_prepare_tasks: bool = False
+    mixed_compact_features: bool | None = None
     vqa_compact_index: bool = False
     mixed_streaming_image_text: bool = False
     image_text_dedup_index: str | None = None
@@ -176,6 +178,14 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if self.mixed_worker_tokenize is None:
+            self.mixed_worker_tokenize = self.mixed_training
+        if self.mixed_compact_features is None:
+            self.mixed_compact_features = self.mixed_training
+        if self.mixed_worker_prepare is None:
+            self.mixed_worker_prepare = (
+                self.mixed_training and self.mixed_worker_tokenize and self.mixed_compact_features
+            )
         if (self.lr_schedule not in ("constant", "cosine")
                 or (self.lr_schedule == "cosine" and (
                     type(self.warmup_steps) is not int or not 0 <= self.warmup_steps < self.num_steps
@@ -202,15 +212,18 @@ class TrainConfig(YamlConfig):
                     or not Path(self.trajectory_task_cache_dir).is_absolute()
                     or not self.trajectory_config):
                 raise ValueError("trajectory_task_cache_dir requires an absolute path and trajectory_config")
-        for name in ("mixed_worker_tokenize", "mixed_non_blocking", "mixed_pin_memory",
+        for name in ("mixed_worker_tokenize", "mixed_worker_prepare", "mixed_non_blocking", "mixed_pin_memory",
                      "mixed_copy_stream", "mixed_merge_vision",
-                     "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks", "vqa_compact_index",
+                     "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks", "mixed_compact_features",
+                     "vqa_compact_index",
                      "mixed_streaming_image_text"):
             value = getattr(self, name)
             if type(value) is not bool or (value and not self.mixed_training):
                 raise ValueError(f"{name} requires boolean opt-in mixed_training")
         if self.mixed_copy_stream and not (self.mixed_pin_memory and self.mixed_non_blocking):
             raise ValueError("mixed_copy_stream requires mixed_pin_memory and mixed_non_blocking")
+        if self.mixed_worker_prepare and not (self.mixed_worker_tokenize and self.mixed_compact_features):
+            raise ValueError("mixed_worker_prepare requires worker tokenization and compact features")
         if self.mixed_streaming_image_text:
             if self.vqa_compact_index or any(self.train_dataset_samples):
                 raise ValueError("streaming image-text requires unlimited sources without compact indexing")

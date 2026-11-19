@@ -17,7 +17,7 @@ from PIL import Image
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import data_phase, image_read_details
 from juice.dataloader.trajectory.common.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
-from juice.dataloader.trajectory.abc130k.annotations import annotation_config, attach_annotations, check_annotation_snapshot
+from juice.dataloader.trajectory.abc130k.annotations import annotation_config, attach_annotations
 
 
 class ArrayUnpickler(pickle.Unpickler):
@@ -296,7 +296,6 @@ class ABC130KAdapter:
         if context is not None:
             if context["reference"] != reference:
                 raise ValueError("prepared context belongs to a different episode")
-            check_annotation_snapshot(context["metadata"])
         meta = Path(reference.path) / "meta"
         transaction_scope = self.store.transaction(meta) if context is None or (steps >= 0).any() else nullcontext(None)
         with transaction_scope as transaction:

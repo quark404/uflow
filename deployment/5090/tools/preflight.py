@@ -1,4 +1,4 @@
-"""Verify the container, read-only mounts and frozen encoders before full preparation."""
+"""Verify container, read-only mounts and frozen encoders before full preparation."""
 
 import importlib.metadata
 import hashlib

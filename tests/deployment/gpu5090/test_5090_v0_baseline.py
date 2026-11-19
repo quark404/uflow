@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-17."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-18."""
 
 import json
 import os
@@ -67,7 +67,7 @@ class V0BaselineTests(unittest.TestCase):
             module.training_config("invalid", tensorboard_2gpu=True, full_nodes=1)
 
     def test_local_validation_launcher_keeps_inputs_read_only_and_compile_cache(self):
-        launcher = (SUBMIT_DIR / "run_local_validation.sh").read_text()
+        launcher = (SUBMIT_DIR / "scripts/run_local_validation.sh").read_text()
         storage = (SUBMIT_DIR / "cluster_storage.sh").read_text()
         self.assertIn("source deployment/5090/cluster_storage.sh", launcher)
         self.assertIn('export USER="${USER:-juice}" LOGNAME="${LOGNAME:-juice}"', launcher)
@@ -87,9 +87,9 @@ class V0BaselineTests(unittest.TestCase):
     def test_robotwin_training_scripts_use_5090_loader_baseline(self):
         for name in ("run_full_pretrain_smoke.sh", "run_robotwin2_smoke.sh"):
             with self.subTest(script=name):
-                launcher = (SUBMIT_DIR / name).read_text()
+                launcher = (SUBMIT_DIR / "scripts" / name).read_text()
                 self.assertIn("num_workers=16 prefetch=32", launcher)
-        full_launcher = (SUBMIT_DIR / "run_full_pretrain_smoke.sh").read_text()
+        full_launcher = (SUBMIT_DIR / "scripts/run_full_pretrain_smoke.sh").read_text()
         self.assertIn("micro_batch_size=8 grad_accum_steps=16", full_launcher)
         self.assertIn("--merged-catalog /horizon-bucket/", full_launcher)
 
@@ -501,7 +501,7 @@ class V0BaselineTests(unittest.TestCase):
                 if optimized:
                     self.assertTrue(params["job_name"].startswith("juice_v0_optimized_"))
                     self.assertEqual((receipt["micro_batch_size"], receipt["grad_accum_steps"]),
-                                     (4, expected_recipe["grad_accum_steps"]))
+                                     (8, expected_recipe["grad_accum_steps"]))
                     frozen = json.loads((directory / "training_config.json").read_text())
                     self.assertFalse(frozen["mixed_defer_metrics"])
                     self.assertEqual(frozen["trajectory_image_read_mode"], "batched")
@@ -530,7 +530,7 @@ class V0BaselineTests(unittest.TestCase):
                         self.assertEqual(receipt["checkpoint_milestones"], [250, 500])
                         continue
                     self.assertEqual((receipt["steps"], receipt["global_batch_size"]),
-                                     (500, 128 if comparison else 64))
+                                     (500, 128 if optimized else 256))
                     self.assertEqual((receipt["validation_every"], receipt["checkpoint_every"]), (250, 250))
                     self.assertEqual(receipt["checkpoint_milestones"], [250, 500])
                     self.assertEqual(receipt["ablation_overrides"], module.ABLATIONS[name] if name else {})
@@ -613,7 +613,9 @@ class V0BaselineTests(unittest.TestCase):
                 patch("juice.dataloader.common.trajectory_cache_io.read_index_connection", return_value=connection), \
                 patch.dict(module.os.environ, JUICE_T5_DIR=f"{root}/t5", JUICE_SIGLIP2_DIR=f"{root}/siglip"):
             module.verify_bucket_inputs(cfg)
-            dedup.assert_called_once_with(Path(cfg.image_text_dedup_index), image_catalog)
+            dedup.assert_called_once_with(Path(cfg.image_text_dedup_index))
+            dedup.return_value.__enter__.return_value.require_members.assert_called_once_with(
+                {name: member for name in cfg.train_datasets})
             self.assertEqual(members.call_count, len(cfg.train_datasets))
             members.return_value = [(Path("/jfs-public/images/train"), {}, 5, 5, None)]
             with self.assertRaisesRegex(ValueError, "input bucket"):

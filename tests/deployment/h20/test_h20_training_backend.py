@@ -1,3 +1,5 @@
+"""H20 training backend configuration checks. Last modified: 2026-11-18."""
+
 import contextlib
 import copy
 import os
@@ -16,6 +18,11 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class TrainingBackendTest(unittest.TestCase):
+    def test_local_h20_launcher_defaults_to_accum2(self):
+        script = (ROOT / "deployment/H20/scripts/run_local_1b_2gpu.sh").read_text()
+        self.assertIn("accum=${UFLOW_ACCUM:-2}", script)
+        self.assertIn('batch_size=$((micro * accum * training_gpus))', script)
+
     def test_h20_configs_and_generic_defaults(self):
         generic = TrainConfig(run_name="generic")
         self.assertEqual((generic.mmrit_sdpa_backend, generic.ddp_bucket_cap_mb), ("auto", None))

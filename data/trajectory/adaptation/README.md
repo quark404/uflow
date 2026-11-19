@@ -1,5 +1,6 @@
 # 轨迹适配与验收
 
+
 文件夹名称与 `juice/dataloader/trajectory/<类别>/` 一致。类别内逐来源记录，
 来源ID、路径和版本仍以inventory/来源配置为准，不另建媒体副本。
 
@@ -7,7 +8,7 @@
 |---|---:|---|---|
 | ABC/YAM | 1 | joint/EEF7/EEF8；旧ABC reader保留 | [abc130k](abc130k/README.md) |
 | Horizon/Piper | 17 | joint/EEF7/EEF8 | [horizon_manipulation](horizon_manipulation/README.md) |
-| RoboTwin | 6 | joint/EEF7/EEF8 | [robotwin](robotwin/README.md) |
+| RoboTwin | 7（含1源接入中） | joint/EEF7/EEF8 | [robotwin](robotwin/README.md) |
 | Table30 | 4 | joint/EEF7/EEF8 | [table30](table30/README.md) |
 | InternData | 2 | joint/EEF7/EEF8；Lift2库存不完整 | [interna1](interna1/README.md) |
 | DROID | 1 | 单臂joint/EEF7/EEF8 | [droid](droid/README.md) |
@@ -17,7 +18,7 @@
 | LIBERO | 4 | native控制读取、EEF转换审计；不猜joint | [libero](libero/README.md) |
 | RoboCasa | 3 | native控制读取、EEF转换审计；不猜joint | [robocasa](robocasa/README.md) |
 
-共48个机器人action来源；EgoDex仅保留历史登记，不进入 `action_sources()`。
+共49个机器人action来源，其中 Clean 2500 仍在接入；EgoDex仅保留历史登记，不进入 `action_sources()`。
 “接口支持”不等于已验收全量/实体标定/仿真成功，更不等于自动加入训练。
 RoboTwin既有20源pretrain、5源posttrain和VQA+ABC选源不改。
 

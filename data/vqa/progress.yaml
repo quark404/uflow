@@ -94,7 +94,7 @@ training_test:
   worker_allocation: cocotextv2_gpt4o_has_four_train_images_only_in_two_modulo_four_slots
   validation_every: 250
   checkpoint_every: 250
-  launcher: deployment/5090/run_full_pretrain_smoke.sh
+  launcher: deployment/5090/scripts/run_full_pretrain_smoke.sh
 micro8_checkpoint_test:
   status: passed
   completed_steps: 200

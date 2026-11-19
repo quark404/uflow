@@ -1,65 +1,64 @@
-# 训练使用
+# 训练使用指南
 
-图文＋轨迹混训和纯轨迹训练都复用 `scripts.train.train → juice.training.engine.train`。
-使用 [H20](../deployment/H20/README.md) 或 [5090](../deployment/5090/README.md) 的配方和启动器，不复制训练循环。
+图文＋轨迹混训与纯轨迹训练统一复用 `scripts.train.train → juice.training.engine.train`。
+使用 [H20](../deployment/H20/README.md) 或 [5090](../deployment/5090/README.md) 的平台配方与启动器，**禁止按数据集复制训练循环**。环境准备见 [安装](install.md)，数据读取与索引见 [加载](loading.md)。
 
-## 启动前
+## 1. 启动前检查（Pre-Flight）
 
-1. 在运行配置选择数据源、动作表示、固定归一化和已发布任务索引。
-2. 确认输入均为集群可读的 bucket 路径，输出和 TensorBoard 目录可写。
-3. 用独立源码快照启动，开发仓库后续修改不更新运行中的训练。
-4. 先预检配置，再做有实际训练、验证和保存的短测；预检不加载媒体或启动 CUDA。
+1. **锁定配方与输入：** 在配置文件中明确数据源、动作表示（`joint` / `EEF7` / `EEF8`）、固定归一化统计与已发布的离线任务索引。
+2. **校验路径权限：** 确认所有输入均为集群可读的 `/horizon-bucket/` 路径，输出目录与 TensorBoard 目录具备写权限。
+3. **冻结源码快照：** 使用私有独立源码快照（`~/uflow-operations/`）启动训练，确保开发仓库的后续修改不会影响运行中的任务。
+4. **先预检、再短测：** 先执行 `--dry-run` 校验配置（不加载媒体、不启动 CUDA），再进行包含实际训练、固定验证与保存的短训烟雾测试（Smoke Test）：
 
 ```bash
 python -m scripts.train.train \
   --config deployment/H20/configs/local_1b_bucket.yaml --dry-run --world-size 2
 ```
 
-实际训练用平台启动器或 `torchrun -m scripts.train.train`。
-`--set KEY=VALUE` 覆盖 YAML 字段，`--max-steps` 限制 optimizer 更新次数。
-环境准备见 [安装](install.md)，数据读取见 [加载](loading.md)。
+- 正式多卡/多机启动使用对应平台提交器（见 `.agent/instructions/cluster.md`）或 `torchrun -m scripts.train.train`。
+- 支持通过 `--set KEY=VALUE` 覆盖 YAML 字段，通过 `--max-steps` 限制 optimizer 更新次数。
 
-## Batch 和采样
+## 2. Batch 与多域采样
 
-`global batch = GPU 数 × micro_batch_size × grad_accum_steps`。
-一个 step 是一次 optimizer 更新；准备 rank、I/O 线程、DataLoader worker 不是同一个参数。
+- **Global Batch 公式：** $\text{Global Batch} = \text{GPU 数} \times \text{micro\_batch\_size} \times \text{grad\_accum\_steps}$。
+- **步数定义：** 1 个 `step` 对应一次 optimizer 参数更新；数据准备 rank、I/O 线程数与 DataLoader `num_workers` 属于独立并发参数，切勿与 GPU 数混淆（硬件默认配置见 `.agent/instructions/runtime.md`）。
 
-| 配置 | 控制 |
-|---|---|
-| `mixed_domain_cycle` | 图文/轨迹 microbatch 比例；周期长度须整除 accum |
-| `train_datasets`、`vqa_source_weights` | 图文来源及其抽样比例 |
-| `task_mixture` | Caption 联合生成 / 文生图 / 图生文比例 |
-| `vla_tasks` | 轨迹域内任务及抽样权重 |
+| 配置项 | 控制范围 |
+| :--- | :--- |
+| `mixed_domain_cycle` | 图文 / 轨迹 microbatch 交替周期与比例（周期长度必须整除 `grad_accum_steps`） |
+| `train_datasets`、`vqa_source_weights` | 图文数据源列表及其抽样权重 |
+| `task_mixture` | Caption 联合生成 / 文生图 / 图生文任务比例 |
+| `vla_tasks` | 轨迹域内各任务及抽样权重 |
 
-这些采样参数不替代模态 loss 系数。模型角色见 [架构](architecture.md)，目标和指标见 [损失](loss.md)。
-优化器、EMA、精度、编译及硬件并发直接以冻结配置为准。
+> **契约隔离：** 上述采样权重仅控制数据进入批次的概率，**不替代**模态 loss 权重（V/L/A 固定为 `1 / 0.25 / 1`）。模型结构见 [架构](architecture.md)，目标函数见 [损失](loss.md)；优化器（AdamW）、EMA、精度、编译及硬件并发参数均以冻结配置为准。
 
-## 固定验证集
+## 3. 固定验证集（Fixed Holdout Validation）
 
-启动按 `validation_seed` 选择留出，单次训练中不重复随机划分。
-轨迹按完整 episode 隔离，再为可用任务选验证窗口；这些 episode 的所有训练窗口都排除。
-流式图文按图像隔离；匹配去重索引可扩展到跨来源内容隔离，无索引的边界见 [加载](loading.md)。
-旧内存 QA 路径按 QA 身份隔离。实际模式、身份和数量查看 `validation_split.json`，不能只凭种子推断。
+- **启动时静态隔离：** 启动时依据 `validation_seed` 确定性划分留出集，单次训练过程中不重复随机重划：
+  - **轨迹数据：** 按完整 `episode` 隔离后再构造验证窗口，留出 episode 的所有训练窗口均被严格排除。
+  - **流式图文：** 按图像隔离；配备匹配去重索引时可扩展至跨来源内容隔离（无索引边界见 [加载](loading.md)）。
+  - **旧内存 QA 路径：** 按 QA 身份隔离。
+  - 实际留出模式、样本身份与数量以生成的 `validation_split.json` 为准，**不可仅凭随机种子推断**。
+- **执行与指标：**
+  - 正式训练与短测均要求启用 `tensorboard=true` 且 `validation_every > 0`（默认 `validation_every=1000`，短测需设在总步数以内）。
+  - 验证阶段不更新模型、优化器或 EMA，结束后自动恢复训练模式与 RNG 状态，结果记录于 `validation.jsonl`。
+  - **指标区分：** 验证 loss 不等同于独立 VQA 准确率或机器人任务成功率，正式评测请使用 [evaluation/](../evaluation/README.md)。
 
-正式入口要求 `tensorboard=true`、`validation_every>0`。
-`validation_every=1000` 表示每 1,000 次更新验证；短测应设到总步数以内。
-验证不更新模型、优化器或 EMA，会恢复训练模式与 RNG，记录于 `validation.jsonl`。
-验证 loss 与独立 VQA 准确率、机器人成功率不同，benchmark 入口在 [evaluation/](../evaluation/README.md)。
+## 4. Checkpoint 保存与 TensorBoard 监控
 
-## 保存与 TensorBoard
+| 配置 / 产物 | 用途与说明 |
+| :--- | :--- |
+| `ckpt_every`、`save_checkpoints` | 保存间隔步数 / 是否开启保存（训练结束时默认保存一次） |
+| `save_keep`、`ckpt_milestones` | 滚动保留的最近 checkpoint 数量 / 永久保留不参与滚动删除的里程碑步数 |
+| `config.json`、`log.jsonl` | 冻结后的实际运行参数与逐步训练日志 |
+| `validation_split.json`、`validation.jsonl` | 固定验证集样本清单与验证集评估记录 |
+| `checkpoints/checkpoint_*.pt` | 完整状态快照（模型权重、AdamW 优化器状态、双 EMA、step 与动作/数据契约） |
 
-| 配置 / 产物 | 用途 |
-|---|---|
-| `ckpt_every`、`save_checkpoints` | 保存频率 / 是否保存；结束时也保存 |
-| `save_keep`、`ckpt_milestones` | 滚动保留数量 / 不参与滚动删除的步数 |
-| `config.json`、`log.jsonl` | 实际参数与训练记录 |
-| `validation_split.json`、`validation.jsonl` | 留出身份与验证记录 |
-| `checkpoints/checkpoint_*.pt` | 模型、优化器、双 EMA、step 和数据契约 |
-
-需要一直保留 checkpoint 时，将 `save_keep` 设为覆盖本次全部保存次数，或明确登记所有保存里程碑。
-`--resume` 恢复完整训练状态，`init_from` 只初始化权重；协议或动作契约不同不能直接续训。
-
-只有全局 rank 0 写事件和 checkpoint。TensorBoard 目录依次取显式 `tensorboard_dir`、
-`TENSORBOARD_DIR`、运行目录；集群启动器使用平台 `/job_tboard` 挂载，不硬编码网页物理路径。
-空面板先检查 `tensorboard_ready` 的真实目录、事件文件和首条 scalar，再检查平台读取路径。
-`sec_per_step` 不包含验证和 checkpoint 保存，预计总时长需另加两项。
+- **保存与续训边界：**
+  - 仅全局 `rank 0` 负责写入 TensorBoard 事件与 checkpoint。
+  - 需长期保留特定节点时，优先使用 `ckpt_milestones` 登记关键步数（或在存储允许时调大 `save_keep`）。
+  - `--resume` 恢复完整训练状态（含优化器与步数），`init_from` 仅加载初始化权重；**模型协议或动作/归一化契约不一致时禁止直接续训**。
+- **TensorBoard 排查与耗时估算：**
+  - 事件目录优先级：显式 `tensorboard_dir` → 环境变量 `TENSORBOARD_DIR` → 运行输出目录；集群提交器自动挂载至 `/job_tboard/<run_name>`，禁止在配置中硬编码平台内部物理路径。
+  - **空面板排查：** 依次核对日志中的 `tensorboard_ready` 真实路径、事件文件是否生成、首条 scalar 是否写入，最后检查平台看板的挂载映射。
+  - **耗时估算：** 日志中的 `sec_per_step` 仅统计纯训练步耗时，**不包含**验证与 checkpoint 保存开销，估算总时长需额外计入这两项。

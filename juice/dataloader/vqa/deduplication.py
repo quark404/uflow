@@ -1,15 +1,10 @@
 """Read a frozen global pair exclusion index; never change input data during training."""
 
-import hashlib
 import json
 import sqlite3
 from itertools import islice
 from dataclasses import dataclass
 from pathlib import Path
-
-
-def recipe_sha256(recipe):
-    return hashlib.sha256(json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 @dataclass
@@ -34,19 +29,24 @@ class MemberSelection:
 
 
 class DedupIndex:
-    def __init__(self, path, recipe):
+    def __init__(self, path):
         self.connection = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1", uri=True)
         report = json.loads(self.connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()[0])
-        if (report["status"] != "complete" or report["recipe_sha256"] != recipe_sha256(recipe)
+        if (report["status"] != "complete"
                 or report["identity"] != "decoded_rgb_sha256+supervision+native_question_answer"):
             self.close()
-            raise ValueError("Dedup index does not match the complete selected recipe")
+            raise ValueError("Dedup index is incomplete or has an unsupported identity")
         if "filtering" in report:
             self.close()
             raise ValueError("Use a native-pair dedup index; language filtering belongs in the reader")
         self.report = report
         self.counts = {(name, directory): (seen, images, pairs) for name, directory, seen, images, pairs
                        in self.connection.execute("SELECT * FROM members")}
+
+    def require_members(self, members):
+        selected = {(name, str(member[0])) for name, group in members.items() for member in group}
+        if selected != set(self.counts):
+            raise ValueError("Dedup index does not match the selected dataset directories")
 
     def member(self, name, directory):
         excluded = set(self.connection.execute(

@@ -6,7 +6,7 @@ VQA 与 caption 统一归入 `vqa/`，但保留独立监督类型；轨迹归入
 | 内容 | 入口 |
 |---|---|
 | VQA / caption 来源、规模和选源 | [vqa/README.md](vqa/README.md) |
-| 图文与 RoboTwin pretrain 逐源训练就绪情况 | [readiness.md](readiness.md) |
+| 大规模训练的数据版本清单 | [readiness.md](readiness.md) |
 | 按数据集查看图文来源及适配器 | [vqa/sources/](vqa/sources/README.md) |
 | 来源路径、单图/多图/视频、train/review 分区 | `vqa/datasets.json` |
 | 下载、转换和发布收据 | `vqa/processing.json` |

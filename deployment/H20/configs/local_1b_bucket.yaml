@@ -10,6 +10,8 @@ image_size: 224
 text_canvas: 128
 mixed_training: true
 mixed_worker_tokenize: true
+mixed_compact_features: true
+mixed_worker_prepare: true
 mixed_merge_text: true
 mixed_merge_vision: true
 mixed_defer_metrics: false

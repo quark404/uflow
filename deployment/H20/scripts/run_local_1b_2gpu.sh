@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-experiment_dir="$(cd "$(dirname "$0")" && pwd)/optimization"
+experiment_dir="$(cd "$(dirname "$0")/.." && pwd)/optimization"
 source "$experiment_dir/run_paths.sh"
-source_dir=${UFLOW_SOURCE_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}
+source_dir=${UFLOW_SOURCE_DIR:-$(cd "$(dirname "$0")/../../.." && pwd)}
 image=${UFLOW_H20_IMAGE:-docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1}
 gpu_devices=${UFLOW_GPU_DEVICES:-6,7}
 IFS=, read -r -a devices <<< "$gpu_devices"
@@ -16,7 +16,7 @@ root=${1:-$(h20_experiment_output "local_1b_${training_gpus}gpu")}
 if (( $# )); then shift; fi
 printf 'Experiment output: %s\n' "$root"
 steps=${UFLOW_STEPS:-200}
-accum=${UFLOW_ACCUM:-4}
+accum=${UFLOW_ACCUM:-2}
 profile_steps=${UFLOW_PROFILE_STEPS:-0}
 data_profile_every=${UFLOW_DATA_PROFILE_EVERY:-0}
 runtime_site=${UFLOW_RUNTIME_SITE:-$root/apsw}

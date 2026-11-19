@@ -42,6 +42,13 @@ def checked_report(source, path):
             ).fetchone()
             if count != expected["eligible_episodes"] or steps != expected["timesteps"]:
                 raise ValueError(f"catalog counts differ from report: {path}, {split}")
+        camera = source.get("options", {}).get("camera")
+        if camera is not None and connection.execute(
+            "SELECT 1 FROM episodes WHERE status='ready' "
+            "AND json_extract(header, '$.metadata.camera_mapping.top') IS NOT ? LIMIT 1",
+            (camera,),
+        ).fetchone():
+            raise ValueError(f"catalog camera is stale for the selected source: {path}")
     dataset = CatalogEpisodes({**source, "catalog": str(path)}, split="train")
     dataset.close()
     return report

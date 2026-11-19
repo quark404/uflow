@@ -1,4 +1,4 @@
-"""Validate the continuous full-data cluster recipe without GPUs or submission."""
+"""Validate the continuous cluster recipe without GPUs. Last modified: 2026-11-18."""
 
 import json
 import tempfile
@@ -77,7 +77,7 @@ class MixedClusterTests(unittest.TestCase):
                 continuous_plan(21900, elapsed, budget)
 
     def test_submission_template_is_safe_and_full(self):
-        config = json.loads((ROOT / "deployment/H20/submit_cfg_mixed_h20_32gpu.json").read_text())
+        config = json.loads((ROOT / "deployment/H20/configs/submit_cfg_mixed_h20_32gpu.json").read_text())
         self.assertFalse(config["execute"])
         self.assertEqual(config["num_workers"], 4)
         self.assertEqual(config["gpu_per_worker"], 8)
@@ -112,8 +112,8 @@ class MixedClusterTests(unittest.TestCase):
             self.assertFalse(path.with_suffix(".tmp").exists())
 
     def test_24_gpu_template_only_changes_allocation_and_names(self):
-        original = json.loads((ROOT / "deployment/H20/submit_cfg_mixed_h20_32gpu.json").read_text())
-        current = json.loads((ROOT / "deployment/H20/submit_cfg_mixed_h20_24gpu.json").read_text())
+        original = json.loads((ROOT / "deployment/H20/configs/submit_cfg_mixed_h20_32gpu.json").read_text())
+        current = json.loads((ROOT / "deployment/H20/configs/submit_cfg_mixed_h20_24gpu.json").read_text())
         self.assertEqual((current["num_workers"], current["gpu_per_worker"]), (3, 8))
         for key in original.keys() | current.keys():
             if key not in ("num_workers", "job_name", "workspace_folder", "python_executable"):

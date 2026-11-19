@@ -1,4 +1,4 @@
-"""Physical image-count stores, whole-family merging and source preservation."""
+"""Physical image-count stores, merging and preservation. Last modified: 2026-11-18."""
 
 import json
 import hashlib
@@ -162,9 +162,9 @@ class VQARepackTest(unittest.TestCase):
         part = report["partitions"][0]
         path = Path(part["spec"]["root"]) / "train/COMPLETED.json"
         marker = json.loads(path.read_text())
-        marker["policy"] = "changed"
+        marker["shard_id"] = spec["shard_count"]
         path.write_text(json.dumps(marker))
-        with self.assertRaisesRegex(ValueError, "physical shard identity or counts"):
+        with self.assertRaisesRegex(ValueError, "physical shard identity"):
             checked_source(spec, training=False)
 
     def test_standard_loader_reads_single_image_answers_and_aliases(self):

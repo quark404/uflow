@@ -4,7 +4,6 @@ from collections import Counter, defaultdict
 from bisect import bisect_right
 from copy import deepcopy
 from dataclasses import dataclass
-import hashlib
 import json
 import os
 import time
@@ -28,12 +27,6 @@ LANGUAGE_TASKS = frozenset(("joint_la", "joint_lv", "joint_lva"))
 NO_INSTRUCTION_TASKS = frozenset(("world_model_no_language",))
 WORLD_MODEL_TASKS = frozenset(("world_model", "world_model_no_language"))
 SUPPORTED_TASKS = frozenset(("action_policy", "goal_prediction", "inverse_dynamics", "joint_va")) | LANGUAGE_TASKS | WORLD_MODEL_TASKS
-
-
-def language_identity(episode):
-    identity = [(segment.start_step, segment.end_step_exclusive, segment.text, segment.origin, segment.language)
-                for segment in episode.language_segments]
-    return hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode()).hexdigest()
 
 
 def segment_anchors(anchors, segments, horizon):
@@ -125,7 +118,6 @@ class TrajectoryTaskDataset(Dataset):
             if not self.ends and not _allow_empty:
                 raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
             return
-        has_language_tasks = any(rule.name in LANGUAGE_TASKS for rule in rules)
         has_instruction_tasks = any(rule.name not in NO_INSTRUCTION_TASKS for rule in rules)
         seen = set()
         for episode_number, episode in enumerate(episodes):
@@ -143,7 +135,7 @@ class TrajectoryTaskDataset(Dataset):
             self.source_counts[episode.ref.source] += 1
             self.prepared_packs[episode.ref.source].add(episode.ref.path)
             self.episode_lengths.append(episode.ref.length)
-            self.language_identities.append(language_identity(episode) if has_language_tasks else ())
+            self.language_identities.append(())
             report = episode.metadata.get("language_annotation", {})
             context = None
             if sources[episode.ref.source]["adapter"] == "abc130k_lmdb" and report.get("status") != "rejected":
@@ -350,8 +342,6 @@ class TrajectoryTaskDataset(Dataset):
         target = {}
         try:
             if rule.name in LANGUAGE_TASKS:
-                if language_identity(episode) != self.language_identities[reference.episode]:
-                    raise ValueError("language annotations changed since task construction; rebuild the loader")
                 segment = next(segment for segment in episode.language_segments
                                if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
                 target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
@@ -407,11 +397,6 @@ class TrajectoryTaskDataset(Dataset):
                 "generation": getattr(self, "_index_generation", "rebuilt_in_memory_at_loader_construction_no_persisted_windows"),
                 "media_validation": "lazy_decode_on_access_not_full_media_validation"}
 
-    def language_signature(self):
-        if not any(rule.name in LANGUAGE_TASKS for rule in self.rules):
-            return ""
-        return hashlib.sha256("".join(self.language_identities).encode()).hexdigest()
-
     def close(self):
         for adapter in self.adapters.values():
             adapter.close()
@@ -459,7 +444,7 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
             if any(tuple(config["cameras"]) != value for value in cameras):
                 raise ValueError("task cameras must match the source primary camera")
             dataset = dataset_factory(episodes, episodes.sources, rules, config["cameras"], config.get("image_size", 224))
-            dataset.config_signature = json.dumps(config, sort_keys=True) + episodes.config_signature + dataset.language_signature()
+            dataset.config_signature = json.dumps(config, sort_keys=True) + episodes.config_signature
             episodes.set_contexts(dataset.episode_contexts)
             if hasattr(episodes, "datasets"):
                 episodes.set_prepared_packs(dataset.prepared_packs)
@@ -496,5 +481,5 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
         finally:
             adapter.close()
     dataset = dataset_factory(episodes, sources, rules, config["cameras"], config.get("image_size", 224))
-    dataset.config_signature = json.dumps(config, sort_keys=True) + dataset.language_signature()
+    dataset.config_signature = json.dumps(config, sort_keys=True)
     return dataset

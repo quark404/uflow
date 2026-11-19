@@ -1,4 +1,4 @@
-"""Static cluster configuration and launcher guards; no torch or GPU execution."""
+"""Static cluster configuration and launcher guards. Last modified: 2026-11-18."""
 
 from __future__ import annotations
 
@@ -149,7 +149,7 @@ class ClusterSmokeTests(unittest.TestCase):
                 self.assertEqual(cfg[key], original[key], key)
 
     def test_four_gpu_submission_uses_langfang_queue(self):
-        spec = json.loads((ROOT / 'deployment/H20/submit_cfg_smoke_4gpu.json').read_text())
+        spec = json.loads((ROOT / 'deployment/H20/configs/submit_cfg_smoke_4gpu.json').read_text())
         self.assertEqual((spec['num_workers'], spec['gpu_per_worker']), (1, 4))
         self.assertEqual(spec['queue_name'], 'project-h20-robot-lab-acloud-langfang')
         self.assertEqual(spec['project_id'], 'horizon-labs')
@@ -160,7 +160,7 @@ class ClusterSmokeTests(unittest.TestCase):
         self.assertEqual(spec['wall_time'], 60)
         self.assertEqual(spec['max_retries'], 0)
         self.assertIsNone(spec['output_bucket'])
-        original = json.loads((ROOT / 'deployment/H20/submit_cfg_smoke_8gpu.json').read_text())
+        original = json.loads((ROOT / 'deployment/H20/configs/submit_cfg_smoke_8gpu.json').read_text())
         self.assertEqual(spec['to_upload'], original['to_upload'])
         self.assertTrue((ROOT / 'deployment/H20/smoke.py').is_file())
 
@@ -171,14 +171,14 @@ class ClusterSmokeTests(unittest.TestCase):
             self.assertTrue((platform / filename).is_file())
             self.assertFalse((platform.parent / filename).exists())
         self.assertFalse(list(platform.parent.glob('submit_cfg_*.json')))
-        for path in platform.glob('submit_cfg_*.json'):
+        for path in (platform / 'configs').glob('submit_cfg_*.json'):
             specification = json.loads(path.read_text())
             executable = specification['python_executable'].split()[0]
             self.assertTrue((ROOT / executable).is_file())
             self.assertEqual((ROOT / executable).parent, platform)
 
     def test_h20_templates_share_the_published_image(self):
-        specifications = [json.loads(path.read_text()) for path in (ROOT / 'deployment/H20').glob('submit_cfg_*.json')]
+        specifications = [json.loads(path.read_text()) for path in (ROOT / 'deployment/H20/configs').glob('submit_cfg_*.json')]
         self.assertEqual(len(specifications), 4)
         images = {specification['docker_image'] for specification in specifications}
         self.assertEqual(len(images), 1)
@@ -240,21 +240,24 @@ class ClusterSmokeTests(unittest.TestCase):
                        and node.name == 'build_model')
         module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0),
                                   builder], type_ignores=[])
-        namespace = {'MMRiT': lambda cfg, **kwargs: cfg, 'MMRiTConfig': lambda **values: values,
+        namespace = {'MMRiT': lambda cfg, **kwargs: SimpleNamespace(config=cfg), 'MMRiTConfig': lambda **values: values,
                      'IMAGE_SPACES': {'siglip2': SimpleNamespace(latent_dim=1152)}}
         exec(compile(ast.fix_missing_locations(module), '<model-builder-wiring>', 'exec'), namespace)
         cfg = SimpleNamespace(hidden_size=768, depth=8, num_heads=12, head_dim=64,
                               image_space='siglip2', action_representation='continuous', action_dim=0,
                               action_adapter='continuous', action_hidden_dim=256, action_mode='fixed',
-                              action_fields=[], action_layouts={}, mmrit_sdpa_backend='auto')
-        result = namespace['build_model'](cfg)
+                              action_fields=[], action_layouts={}, mmrit_sdpa_backend='auto',
+                              trajectory_checkpoint_every=2)
+        model = namespace['build_model'](cfg)
+        result = model.config
         self.assertEqual({name: result[name] for name in names}, {name: getattr(cfg, name) for name in names})
         self.assertEqual(result['image_latent_dim'], 1152)
         self.assertEqual(result['action_dim'], 0)
         self.assertEqual(result['state_dim'], 0)
+        self.assertEqual(model.trajectory_checkpoint_every, 2)
 
     def test_h20_submissions_share_runtime_setup(self):
-        for path in (ROOT / 'deployment/H20').glob('submit_cfg_*.json'):
+        for path in (ROOT / 'deployment/H20/configs').glob('submit_cfg_*.json'):
             spec = json.loads(path.read_text())
             self.assertIn('export PYTHONUSERBASE=/opt/uflow-runtime', spec['cmd'])
             expected = 'python3 deployment/H20/install_runtime.py --check-only'
@@ -268,7 +271,8 @@ class ClusterSmokeTests(unittest.TestCase):
 
     def test_cluster_installer_uses_project_dependencies_and_rejects_local_execution(self):
         requirements = runtime_requirements(ROOT / 'pyproject.toml')
-        self.assertIn('torch>=2.5', requirements)
+        self.assertIn('torch>=2.8', requirements)
+        self.assertIn('torchvision>=0.23', requirements)
         self.assertIn('webdataset>=0.2.100,<1', requirements)
         self.assertIn('tensorboard>=2.21,<2.22', requirements)
         self.assertIn('transformers>=4.46,<5.14', requirements)
@@ -460,7 +464,7 @@ class ClusterSmokeTests(unittest.TestCase):
                     group.destroy_process_group.assert_called_once()
 
     def test_submission_only_uploads_code_and_metadata(self):
-        spec = json.loads((ROOT / 'deployment/H20/submit_cfg_smoke_8gpu.json').read_text(encoding='utf-8'))
+        spec = json.loads((ROOT / 'deployment/H20/configs/submit_cfg_smoke_8gpu.json').read_text(encoding='utf-8'))
         self.assertEqual((spec['num_workers'], spec['gpu_per_worker']), (1, 8))
         self.assertIsNone(spec['output_bucket'])
         self.assertFalse(spec['execute'])

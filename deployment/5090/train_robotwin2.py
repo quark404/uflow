@@ -21,7 +21,8 @@ def main():
     parser.add_argument("--action", choices=("joint", "eef7", "eef8"), default="joint")
     parser.add_argument("--state", choices=("none", "joint", "eef7", "eef8"), default="none")
     parser.add_argument("--eef8-xyz-stats", type=Path, help="frozen per-source training-set XYZ min/max JSON or YAML")
-    parser.add_argument("--stage", choices=("pretrain", "posttrain"), default="pretrain")
+    parser.add_argument("--stage", choices=("pretrain", "posttrain", "posttrain_clean"), default="pretrain")
+    parser.add_argument("--collection", default="data/trajectory/sources/robotwin.yaml")
     parser.add_argument("--sources", nargs="+")
     parser.add_argument("--tasks", nargs="+")
     parser.add_argument("--task-weights", nargs="+", default=[], metavar="TASK=WEIGHT")
@@ -61,7 +62,7 @@ def main():
         cfg, collection, tasks = abc130k_recipe(base, task_path, episodes=args.episodes_per_source)
     else:
         cfg, collection, tasks = robotwin2_recipe(
-            base, "data/trajectory/sources/robotwin.yaml", "data/trajectory/tasks/robotwin.yaml",
+            base, args.collection, "data/trajectory/tasks/robotwin.yaml",
             action=args.action, state=state, stage=args.stage,
             sources=args.sources, episodes_per_source=args.episodes_per_source,
             xyz_stats=load_xyz_statistics(args.eef8_xyz_stats) if args.eef8_xyz_stats else None)

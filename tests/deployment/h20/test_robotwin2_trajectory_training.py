@@ -1,4 +1,4 @@
-"""H20 trajectory and mixed recipe tests. Last modified: 2026-11-16."""
+"""H20 trajectory and mixed recipe tests. Last modified: 2026-11-18."""
 
 import importlib
 import io
@@ -35,7 +35,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
             full = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml")
             self.assertFalse(cfg.trajectory_only_training)
             self.assertEqual(cfg.train_datasets, full.train_datasets)
-            self.assertEqual(len(cfg.train_datasets), 21)
+            self.assertEqual(len(cfg.train_datasets), 20)
             self.assertEqual(cfg.image_text_dedup_index, full.image_text_dedup_index)
             self.assertEqual(cfg.mixed_domain_cycle, ["vqa", "trajectory"])
             self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (8, 2, 16))
@@ -49,6 +49,19 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
                 "--mixed-vqa", "--run-name", "missing-stats", "--output-root", "/tmp", "--prepare-only"]
         with patch("sys.argv", argv), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
             launcher.main()
+
+    def test_h20_mixed_recipe_accepts_merged_catalog(self):
+        import yaml
+
+        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        with tempfile.TemporaryDirectory() as temporary:
+            argv = ["train_robotwin2", "--stage", "pretrain", "--action", "joint", "--state", "none",
+                    "--mixed-vqa", "--run-name", "mixed", "--output-root", temporary, "--prepare-only",
+                    "--merged-catalog", "/bucket/merged.sqlite"]
+            with patch("sys.argv", argv), patch("sys.stdout", io.StringIO()):
+                launcher.main()
+            collection = yaml.safe_load((Path(temporary) / "mixed/recipe/episodes.yaml").read_text())
+            self.assertEqual(collection["merged_catalog"], "/bucket/merged.sqlite")
 
     def test_single_gpu_micro64_keeps_original_two_gpu_micro32_global_batch(self):
         launcher = importlib.import_module("deployment.H20.train_robotwin2")

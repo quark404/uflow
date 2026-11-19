@@ -135,7 +135,7 @@ def prepare(directory, evidence, regression, *, debug_4gpu=False, queue=DEBUG_QU
         prefix = "juice_999m_4x5090_tb20k_" + queue.removeprefix("project-5090-robot-lab-").replace("-", "_") + "_"
     run_name = prefix + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_dir = OUTPUT_ROOT / run_name
-    spec = json.loads((ROOT / "deployment/5090/submit_48gpu_40k.json").read_text())
+    spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
     spec.update(queue_name=queue, num_workers=6 if full_48gpu else 1,
                 gpu_per_worker=8 if full_48gpu else 4,
                 wall_time=TENSORBOARD_WALL_TIMES[queue] if tensorboard_4gpu else 120 if debug_4gpu else 10080)

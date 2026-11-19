@@ -1,4 +1,4 @@
-"""Bucket-only Docker smoke contracts without accessing real data or GPUs."""
+"""Bucket-only Docker smoke contracts without real data or GPUs. Last modified: 2026-11-18."""
 
 from pathlib import Path
 import subprocess
@@ -62,7 +62,7 @@ class Bucket5090Tests(unittest.TestCase):
         self.assertNotIn("cambrian10m", catalog)
 
     def test_launcher_requires_explicit_output_mount_and_rejects_jfs(self):
-        script = ROOT / "deployment/5090/run_bucket_smoke.sh"
+        script = ROOT / "deployment/5090/scripts/run_bucket_smoke.sh"
         subprocess.run(["bash", "-n", str(script)], check=True)
         text = script.read_text()
         self.assertIn("[[ -e /jfs-public ]]", text)

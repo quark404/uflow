@@ -65,21 +65,22 @@ def verify_bucket_inputs(cfg):
     from juice.dataloader.trajectory.loader import load_training_sources
 
     catalog = load_catalog(cfg.dataset_info_path)
-    if cfg.image_text_dedup_index:
-        from juice.dataloader.vqa.deduplication import DedupIndex
-
-        with DedupIndex(bucket_input(cfg.image_text_dedup_index),
-                        {name: catalog[name] for name in cfg.train_datasets}):
-            pass
     shard_count = 0
+    selected_members = {}
     for name in cfg.train_datasets:
         spec = catalog[name]
         bucket_input(spec["root"])
         if spec["adapter"] not in ("lmdb_vqa", "lmdb_caption"):
             raise ValueError("All injected training datasets must use LMDB")
-        for directory, _, _, _, _ in collection_members(spec):
+        selected_members[name] = collection_members(spec)
+        for directory, _, _, _, _ in selected_members[name]:
             bucket_input(directory, resolve=False)
             shard_count += 1
+    if cfg.image_text_dedup_index:
+        from juice.dataloader.vqa.deduplication import DedupIndex
+
+        with DedupIndex(bucket_input(cfg.image_text_dedup_index)) as dedup:
+            dedup.require_members(selected_members)
     pack_count = 0
     for source in load_training_sources(cfg.trajectory_config):
         catalog_path = bucket_input(source["catalog"])
@@ -279,7 +280,7 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
         raise RuntimeError("an active V0 job of this test type already exists")
     directory.mkdir(parents=True, mode=0o700)
     source = directory / "source"
-    spec = json.loads((ROOT / "deployment/5090/submit_48gpu_40k.json").read_text())
+    spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
     paths = list(spec["to_upload"])
     if bf16_comparison or tensorboard_2gpu:
         paths.remove("evaluation")

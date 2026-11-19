@@ -1,3 +1,5 @@
+"""Training runtime checks. Last modified: 2026-11-18."""
+
 import contextlib
 import copy
 import io
@@ -18,6 +20,24 @@ from tests.helpers import vla as flow_fixtures
 
 
 class TrainRuntimeTests(unittest.TestCase):
+    def test_compiled_cudnn_rejects_torch_27_before_data_preparation(self):
+        cfg = TrainConfig(run_name="runtime-check", batch_size=512,
+                          compile_model=True, mmrit_sdpa_backend="cudnn")
+        for version, compile_model, backend, blocked in (
+            ("2.7.1+cu128", True, "cudnn", True),
+            ("2.8.0+cu128", True, "cudnn", False),
+            ("2.7.1+cu128", False, "cudnn", False),
+            ("2.7.1+cu128", True, "auto", False),
+        ):
+            cfg.compile_model, cfg.mmrit_sdpa_backend = compile_model, backend
+            with self.subTest(version=version, compile_model=compile_model, backend=backend), \
+                    patch.dict(os.environ, {}, clear=True), \
+                    patch("juice.training.engine.torch.__version__", version), \
+                    patch("juice.training.engine.check_tensorboard_available", side_effect=ValueError("reached setup")):
+                message = "PyTorch 2.7" if blocked else "reached setup"
+                with self.assertRaisesRegex((RuntimeError, ValueError), message):
+                    train(cfg)
+
     def test_deferred_metrics_dispatch_requires_window_and_preserves_default(self):
         cfg = flow_fixtures.config("action_policy")
         cfg.action_dim, cfg.mixed_training, cfg.mixed_defer_metrics = 3, True, True

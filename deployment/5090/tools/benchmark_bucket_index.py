@@ -1,4 +1,4 @@
-"""Measure complete, cooperative bucket index loading without starting GPUs."""
+"""Measure cooperative bucket index loading without starting GPUs."""
 
 import argparse
 import json
@@ -37,7 +37,7 @@ def full_index(args, preparation):
         episodes = Selection()
         episodes.lengths = lengths
         rules = [TaskRule(**rule) for rule in tasks["tasks"]]
-        return read_index(args.index, args.index.stem.removeprefix("abc-tasks-"), episodes, rules)
+        return read_index(args.index, episodes, rules)
 
     started = time.monotonic()
     result = read_once(preparation, load)

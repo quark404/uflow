@@ -1,4 +1,4 @@
-"""Merged trajectory catalog. Last modified: 2026-11-17."""
+"""Merged trajectory catalog. Last modified: 2026-11-18."""
 
 import json
 import hashlib
@@ -7,13 +7,11 @@ import pickle
 from pathlib import Path
 import sqlite3
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, initialize, signature
 from juice.dataloader.trajectory.collection import CollectionEpisodes, MergedCatalog
-from juice.dataloader.trajectory.task_cache import snapshot_key
 from scripts.data.trajectory.merge_catalogs import TABLES, merge_catalogs
 
 
@@ -47,7 +45,7 @@ class MergedCatalogTest(unittest.TestCase):
                     "catalog_sha256": hashlib.sha256(Path(source["catalog"]).read_bytes()).hexdigest()}}
                 sources.append(source)
             output = root / "merged.sqlite"
-            merge_catalogs(sources, output)
+            merge_catalogs([{**source, "options": {"adapter_version": 2}} for source in sources], output)
             configuration = {"kind": "collection", "merged_catalog": str(output)}
             with patch("juice.dataloader.trajectory.collection.collection_sources",
                        return_value=({}, sources, "inventory")):
@@ -67,19 +65,9 @@ class MergedCatalogTest(unittest.TestCase):
                                      [dataset.ids.tolist() for dataset in baseline.datasets])
                     self.assertEqual(merged.lengths.tolist(), baseline.lengths.tolist())
                     self.assertEqual(merged.ends, baseline.ends)
-                    cfg = SimpleNamespace(action_mode="padded", action_dim=16, action_normalization="hwm_affine",
-                                          text_canvas=128, state_dim=0)
-                    preparation = SimpleNamespace(checked=lambda fn: fn(), agree=lambda value: None, rank=1)
-                    arguments = ({}, [], ("top",), 8, cfg, None, preparation)
-                    expected = snapshot_key(baseline.datasets[0], *arguments)
-                    with patch("juice.dataloader.trajectory.task_cache.read_index_connection",
-                               side_effect=AssertionError("source catalog read")), \
-                         patch("juice.dataloader.trajectory.task_cache._file_hash",
-                               side_effect=AssertionError("source catalog hash")), \
-                         patch("juice.dataloader.trajectory.task_cache.fingerprint", return_value="{}"):
-                        self.assertEqual(snapshot_key(merged.datasets[0], *arguments), expected)
-                        preparation.rank = 0
-                        self.assertEqual(snapshot_key(merged.datasets[0], *arguments), expected)
+                    for actual, expected in zip(merged.datasets, baseline.datasets):
+                        self.assertEqual(actual.ids.tolist(), expected.ids.tolist())
+                        self.assertEqual(actual.lengths.tolist(), expected.lengths.tolist())
                 finally:
                     merged.close()
             finally:

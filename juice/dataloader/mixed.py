@@ -271,14 +271,17 @@ def mixed_window_normalizations(encodings, domains, cfg, device):
 
 
 def prepare_mixed_window(batches, cfg, tokenizer, device):
-    from juice.training.objectives.pre_vl import prepare_batch
+    from juice.training.objectives.pre_vl import finish_trajectory_batch, prepare_batch
 
     prepared = []
     for batch in batches:
         validate_mixed_batch(batch, allow_caption=cfg.mixed_streaming_image_text)
         if cfg.mixed_worker_tokenize and "tokens" not in batch:
             raise ValueError("mixed worker tokenization requires tokens from both domain loaders")
-        prepared.append(prepare_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens")))
+        if "prepared" in batch:
+            prepared.append(finish_trajectory_batch(batch["prepared"], cfg))
+        else:
+            prepared.append(prepare_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens")))
     if cfg.mixed_prepare_tasks:
         from juice.training.objectives.vla import prepare_task_sampling
 

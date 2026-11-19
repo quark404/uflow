@@ -1,4 +1,4 @@
-"""CPU checks for the isolated frozen language-reference experiment."""
+"""Frozen language-reference checks. Last modified: 2026-11-18."""
 
 from collections import Counter
 import importlib
@@ -79,12 +79,16 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(len(seen), 9)
         verify.assert_called_once_with(member)
 
-    def test_recipe_matches_current_training_language_objective_and_sources(self):
+    def test_recipe_preserves_frozen_sources_and_current_language_objective(self):
         from juice.training.config import TrainConfig
 
         recipe = yaml.safe_load((reference.HERE / "recipe.yaml").read_text())
         current = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml")
-        for key in ("train_datasets", "dataset_info_path", "seed", "validation_seed",
+        self.assertEqual(len(recipe["train_datasets"]), 10)
+        self.assertEqual(len(set(recipe["train_datasets"])), 10)
+        self.assertTrue(set(recipe["train_datasets"]) <= set(current.train_datasets))
+        self.assertEqual(recipe["vqa_source_weights"], [1] * 10)
+        for key in ("dataset_info_path", "seed", "validation_seed",
                     "validation_vqa_samples", "task_mixture", "language_protocol", "image_size", "text_canvas",
                     "t_lognorm_mu", "t_lognorm_sigma", "t_shift", "text_t_mu", "text_t_sigma",
                     "text_t_shift", "noise_scale", "text_noise_scale", "token_t_span_prob",

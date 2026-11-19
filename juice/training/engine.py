@@ -211,6 +211,8 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
 
 def _train(cfg, resume, max_steps, resources, training_world_size=None):
     run_started = time.monotonic()
+    if cfg.compile_model and cfg.mmrit_sdpa_backend == "cudnn" and torch.__version__.startswith("2.7."):
+        raise RuntimeError("PyTorch 2.7 with compiled cuDNN attention fails on the local H20 stack; use the tested 2.8 runtime")
     preparation_world = dist.get_world_size() if dist.is_initialized() else int(os.environ.get("WORLD_SIZE", "1"))
     world = preparation_world if training_world_size is None else training_world_size
     if type(world) is not int or not 1 <= world <= preparation_world:

@@ -1,4 +1,4 @@
-name: juice
+name: uflow-h20
 channels:
   - conda-forge
   - nodefaults
@@ -8,8 +8,10 @@ dependencies:
   - pip:
       - --index-url https://pypi.org/simple
       - --extra-index-url https://download.pytorch.org/whl/cu128
-      - torch==2.7.1+cu128
-      - torchvision==0.22.1+cu128
+      - torch==2.8.0+cu128
+      - torchvision==0.23.0+cu128
+      - nvidia-cudnn-cu12==9.10.2.21
+      - nvidia-nccl-cu12==2.27.3
       - transformers==5.13.1
       - webdataset==0.2.111
       - lmdb==2.3.0

@@ -10,9 +10,9 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
-    "torch>=2.5",
-    "torchvision>=0.20",
-    # transformers 5.19 calls torch.accelerator (PyTorch 2.6+); 5.13 is the tested version.
+    "torch>=2.8",
+    "torchvision>=0.23",
+    # 5.13 is the tested transformers version.
     "transformers>=4.46,<5.14",
     "huggingface_hub>=0.26",
     "safetensors>=0.4",
@@ -33,7 +33,6 @@ include = ["juice*", "deployment*", "evaluation*", "scripts*", "examples*"]
 
 [tool.setuptools.package-data]
 "juice.dataloader.trajectory.common" = ["hwm_contracts.json"]
-"juice.dataloader.trajectory" = ["cache_identity.json"]
 "deployment.H20" = ["configs/*.yaml", "configs/*.json", "trajectory_tasks/*.yaml"]
 "deployment" = ["5090/configs/*.yaml", "5090/configs/*.json", "5090/trajectory_tasks/*.yaml"]
 "evaluation.simulation" = ["configs/*.yaml"]

@@ -1,3 +1,5 @@
+"""Selected HWM trajectory source contracts. Last modified: 2026-11-18."""
+
 import json
 from pathlib import Path
 import pickle
@@ -50,7 +52,7 @@ class SelectedHWMTest(unittest.TestCase):
 
     def test_actual_record_policy_retains_valid_episodes_and_reports_stale_lengths(self):
         source, pack = self.source()
-        for payload, declared in ((pickle.dumps(99), 99), (b"1", 1), (None, None)):
+        for index, (payload, declared) in enumerate(((pickle.dumps(99), 99), (b"1", 1), (None, None))):
             with self.subTest(payload=payload):
                 with lmdb.open(str(pack / "index")) as environment:
                     with environment.begin(write=True) as transaction:
@@ -58,7 +60,7 @@ class SelectedHWMTest(unittest.TestCase):
                             transaction.delete(b"__len__")
                         else:
                             transaction.put(b"__len__", payload)
-                report = scan_catalog(source, self.root / "scan", workers=1)
+                report = scan_catalog(source, self.root / f"scan-{index}", workers=1)
                 self.assertEqual(report["pack_failures"], 0)
                 self.assertEqual(report["splits"]["train"]["eligible_episodes"], 1)
                 self.assertEqual(report["index_length_policy"], "actual_records")

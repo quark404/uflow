@@ -22,7 +22,7 @@ from juice.dataloader.common.lmdb_reader import ImageReader
 from juice.dataloader.common.shard_catalog import collection_members, verify_member
 from juice.dataloader.vqa.adapters.lmdb_vqa import read_episode
 from juice.dataloader.vqa.catalog import ImageCaption, load_catalog
-from juice.dataloader.vqa.deduplication import DedupIndex, recipe_sha256
+from juice.dataloader.vqa.deduplication import DedupIndex
 
 
 def image_digest(reader, source):
@@ -124,17 +124,6 @@ def pair_signature(image_hash, record):
     return hashlib.sha256(json.dumps(
         [image_hash, kind, *(unicodedata.normalize("NFC", text.strip()) for text in texts)],
         ensure_ascii=False, separators=(",", ":")).encode()).digest()
-
-
-def dataset_cache_key(name, spec):
-    members = collection_members(spec)
-    identities = []
-    for directory, child, images, pairs, marker_hash in members:
-        actual_hash = hashlib.sha256((directory / "COMPLETED.json").read_bytes()).hexdigest()
-        if marker_hash and actual_hash != marker_hash:
-            raise ValueError(f"{directory}: completion marker differs from collection")
-        identities.append((str(directory), child, images, pairs, actual_hash))
-    return recipe_sha256({"version": 1, "name": name, "spec": spec, "members": identities})
 
 
 class _ThreadedImageReader(ImageReader):
@@ -247,14 +236,19 @@ def prepare_dataset_cache(name, spec, cache_dir, workers=1, chunk_size=32, *, ra
     cache_dir = Path(cache_dir).resolve()
     if cache_dir.is_relative_to("/horizon-bucket"):
         raise ValueError("Build dataset indexes outside the bucket")
-    key = dataset_cache_key(name, spec)
     directory = cache_dir / name
-    path = directory / f"{key}.sqlite"
+    members = sorted(str(member[0]) for member in collection_members(spec))
+    paths = sorted(path for path in directory.glob("*.sqlite") if not path.name.startswith("."))
+    if len(paths) > 1:
+        raise ValueError(f"multiple dataset indexes in {directory}; select a single index directory")
+    path = paths[0] if paths else directory / "records.sqlite"
     if path.exists():
         with sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True) as connection:
             metadata = dict(connection.execute("SELECT key, value FROM metadata"))
-            if metadata != {"status": "complete", "key": key}:
+            if metadata.get("status") != "complete":
                 raise ValueError(f"invalid dataset index: {path}")
+            if "members" in metadata and json.loads(metadata["members"]) != members:
+                raise ValueError(f"{name}: dataset index points to different data")
         print(json.dumps({"event": "dataset_cache_reuse", "dataset": name, "path": str(path)}), flush=True)
         return path
     directory.mkdir(parents=True, exist_ok=True)
@@ -267,11 +261,9 @@ def prepare_dataset_cache(name, spec, cache_dir, workers=1, chunk_size=32, *, ra
             count = _build_parallel_cache(name, spec, temporary, ranks, io_threads, chunk_size)
         else:
             count = _build_serial_cache(name, spec, temporary, workers, chunk_size)
-        if dataset_cache_key(name, spec) != key:
-            raise ValueError(f"{name}: source changed while constructing the dataset index")
         with sqlite3.connect(temporary) as connection:
             connection.executemany("INSERT INTO metadata VALUES (?,?)",
-                                   (("status", "complete"), ("key", key)))
+                                   (("status", "complete"), ("members", json.dumps(members))))
         try:
             os.link(temporary, path)
         except FileExistsError:
@@ -413,7 +405,7 @@ def build_index(output, records, recipe, *, working_directory=None):
         """)
         report = {"version": 1, "status": "complete",
                   "identity": "decoded_rgb_sha256+supervision+native_question_answer",
-                  "recipe_sha256": recipe_sha256(recipe), **counts,
+                  "datasets": list(recipe), **counts,
                   "unique_pairs": counts["pairs_seen"] - counts["duplicate_pairs"],
                   "seconds": time.monotonic() - started}
         connection.execute("INSERT INTO metadata VALUES ('report',?)", (json.dumps(report),))
@@ -433,12 +425,12 @@ def build_index(output, records, recipe, *, working_directory=None):
         work.unlink(missing_ok=True)
 
 
-def publish_index(path, destination, recipe):
+def publish_index(path, destination):
     from scripts.data.trajectory.publish import copy_file, digest
     from scripts.data.vqa.transfer import BUCKET_ROOT, create_json, within
 
     target = within(destination, BUCKET_ROOT / "juice_artifacts" / "vqa_extended", exists=False)
-    with DedupIndex(path, recipe) as index:
+    with DedupIndex(path) as index:
         if index.connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("Dedup index failed SQLite integrity verification")
         report = index.report
@@ -448,7 +440,7 @@ def publish_index(path, destination, recipe):
     copy_file(Path(path), copied)
     if digest(copied) != checksum:
         raise ValueError("Published dedup index failed SHA256 readback")
-    with DedupIndex(copied, recipe):
+    with DedupIndex(copied):
         pass
     create_json(target / "PUBLISHED.json", {"status": "complete", "sha256": checksum, "report": report})
     return copied
@@ -486,7 +478,8 @@ def main():
     if not args.output:
         parser.error("--output is required unless --prepare-only is set")
     if Path(args.output).exists():
-        with DedupIndex(args.output, catalog) as index:
+        with DedupIndex(args.output) as index:
+            index.require_members({name: collection_members(spec) for name, spec in catalog.items()})
             print(json.dumps({"event": "combined_index_reuse", "path": args.output,
                               "report": index.report}), flush=True)
     else:
@@ -500,7 +493,7 @@ def main():
             working_directory=args.working_directory)), flush=True)
     if args.publish_root:
         print(json.dumps({"event": "dedup_published",
-                          "path": str(publish_index(args.output, args.publish_root, catalog))}), flush=True)
+                          "path": str(publish_index(args.output, args.publish_root))}), flush=True)
 
 
 if __name__ == "__main__":

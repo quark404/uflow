@@ -1,4 +1,4 @@
-"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-17."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-18."""
 
 from collections import Counter
 from dataclasses import replace
@@ -201,7 +201,7 @@ class StreamingImageTextTest(MixedDataTestCase):
         self.assertEqual(list(stream.sources), ["qa", "copy"])
         self.assertEqual(stream.weights, [1., 2.])
         self.assertEqual(len(stream.held_content), 1)
-        with DedupIndex(index_path, catalog) as dedup:
+        with DedupIndex(index_path) as dedup:
             for name in stream.sources:
                 with ImageReader() as reader:
                     records = stream.records(name, stream.sources[name], 0, 1, reader, random.Random(42))

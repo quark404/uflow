@@ -1,3 +1,5 @@
+"""Trajectory catalog publication checks. Last modified: 2026-11-18."""
+
 import json
 from pathlib import Path
 import pickle
@@ -126,7 +128,7 @@ class TrajectoryPublicationTest(unittest.TestCase):
         with lmdb.open(str(self.root / "train/pack/index")) as environment:
             with environment.begin(write=True) as transaction:
                 transaction.put(b"__len__", pickle.dumps(99))
-        scan_collection(self.path, self.root / "work", workers=1)
+        scan_collection(self.path, self.root / "changed-source-work", workers=1)
         with self.assertRaisesRegex(ValueError, "failed"):
             publication.publish(self.path, self.target)
         self.assertFalse(self.target.exists())

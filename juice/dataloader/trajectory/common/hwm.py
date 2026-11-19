@@ -336,6 +336,9 @@ class HWMTrajectoryAdapter:
         else:
             suffix = "observation/robot_state/joint_position" if self.family == "behavior" else "observation/robot_state/joint_positions"
             actions = read(suffix).astype(np.float32, copy=True)
+            if reference.source == "robotwin2_clean_2500":
+                read("observation/robot_state/observed_joint_positions")
+                semantics = "lerobot_action_from_previous_observation"
             if self.family == "droid":
                 grip = read("observation/robot_state/gripper_position").reshape(reference.length, 1)
                 actions = np.concatenate((actions, grip), axis=1)
@@ -385,7 +388,9 @@ class HWMTrajectoryAdapter:
             fields = HWM_TCP_FIELDS if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1") else EEF_FIELDS
             semantics = eef_semantics(self.action_conversion)
             grippers = (0, 8) if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1") else (6, 13)
-        metadata.update(action_alignment="command_t_minus_1_to_observation_t" if command else "observed_target_at_t",
+        metadata.update(action_alignment=("command_t_minus_1_to_observation_t"
+                                          if command or reference.source == "robotwin2_clean_2500"
+                                          else "observed_target_at_t"),
                         gripper_indices=list(grippers), raw_action_width=len(fields),
                         media_validation="decode_on_access_not_all_frames_verified")
         metadata["coordinate_frame"] = metadata.get("coordinate_frame", "source_native")
@@ -472,6 +477,8 @@ class HWMTrajectoryAdapter:
         shards = sorted(set((steps[present] // stride).tolist())) or [0]
         actions, cartesian, master_present = None, None, None
         semantics = "absolute_observed_joint_target"
+        if reference.source == "robotwin2_clean_2500":
+            semantics = "lerobot_action_from_previous_observation"
         with self.store.transaction(Path(reference.path) / "meta") as transaction:
             for shard in shards:
                 start = shard * stride
@@ -520,7 +527,9 @@ class HWMTrajectoryAdapter:
             fields = HWM_TCP_FIELDS if self.action_conversion["type"] == "hwm_piper_tcp_v1" else EEF_FIELDS
             semantics = eef_semantics(self.action_conversion)
             grippers = (0, 8) if self.action_conversion["type"] == "hwm_piper_tcp_v1" else (6, 13)
-        metadata.update(action_alignment="observed_target_at_t", gripper_indices=list(grippers),
+        metadata.update(action_alignment=("command_t_minus_1_to_observation_t"
+                                          if reference.source == "robotwin2_clean_2500" else "observed_target_at_t"),
+                        gripper_indices=list(grippers),
                         raw_action_width=len(fields), coordinate_frame="source_native",
                         media_validation="decode_on_access_not_all_frames_verified")
         metadata["action_units"] = ["native_gripper_coordinate" if column in grippers else "radian"

@@ -63,7 +63,7 @@ def submit(args):
     (target / "runtime").mkdir()
     shutil.copy2(args.apsw_wheel, target / "runtime")
     shutil.copy2(args.acceptance, directory / "local_acceptance.json")
-    spec = json.loads((ROOT / "deployment/5090/submit_48gpu_40k.json").read_text())
+    spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
     spec.update(job_name=run_name, workspace_folder=str(directory / "upload"),
                 queue_name=QUEUE, num_workers=1, gpu_per_worker=4, cpu_per_worker=24,
                 cpu_mem_ratio=8, wall_time=240, max_retries=0, execute=False,

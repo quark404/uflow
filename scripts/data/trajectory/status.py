@@ -7,7 +7,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 
-from juice.dataloader.trajectory.catalog import connect_readonly, signature, writable_output
+from juice.dataloader.trajectory.catalog import connect_readonly, writable_output
 from juice.dataloader.trajectory.collection import collection_sources, write_report
 
 
@@ -26,7 +26,8 @@ def collection_status(config_path, selected_sources=None):
                         raise ValueError("published catalog has no completion report")
                     report = json.loads(row[0])
                     state = "ready" if report["status"] == "complete" and not report["pack_failures"] else "failed"
-                    if report["signature"] != signature(source):
+                    if (report.get("source") != source["name"]
+                            or report.get("primary_camera") != source["primary_camera"]):
                         state = "stale"
                     result.update(catalog_state=state, checked_at=report["checked_at"],
                                   pack_failures=report["pack_failures"], episode_issues=report["episode_issues"],

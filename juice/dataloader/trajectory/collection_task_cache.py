@@ -8,7 +8,7 @@ import time
 
 from juice.dataloader.common.trajectory_cache_io import read_once
 from juice.dataloader.trajectory.catalog import writable_output
-from juice.dataloader.trajectory.task_cache import read_index, snapshot_key, write_index
+from juice.dataloader.trajectory.task_cache import index_path, read_index, write_index
 from juice.dataloader.trajectory.tasks import TrajectoryTaskDataset
 
 
@@ -26,14 +26,13 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
         name = source_episodes.config["name"]
         source = {name: sources[name]}
         started = time.monotonic()
-        key = snapshot_key(source_episodes, source, rules, cameras, image_size, cfg, tokenizer, preparation)
-        path = Path(cfg.trajectory_task_cache_dir) / name / f"tasks-{key}.sqlite"
+        path = Path(read_once(preparation, lambda: str(index_path(Path(cfg.trajectory_task_cache_dir) / name))))
 
         def load():
             if not path.is_file():
                 return None, "missing"
             try:
-                return read_index(path, key, source_episodes, rules, allow_empty=True), None
+                return read_index(path, source_episodes, rules, allow_empty=True), None
             except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, IndexError,
                     OverflowError, AttributeError) as error:
                 return None, f"{type(error).__name__}: {error}"
@@ -51,10 +50,7 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
                     for layout_name, layout in peer.items():
                         if layouts.setdefault(layout_name, layout) != layout:
                             raise ValueError("native action layouts/semantics differ across preparation ranks")
-            current = snapshot_key(source_episodes, source, rules, cameras, image_size, cfg, tokenizer, preparation)
-            if current != key:
-                raise ValueError("trajectory source changed during task preparation")
-            preparation.checked(lambda: write_index(path, key, part) if preparation.rank == 0 else None)
+            preparation.checked(lambda: write_index(path, part) if preparation.rank == 0 else None)
             cached = {field: getattr(part, field) for field in combined}
             status = "written"
         else:

@@ -1,4 +1,4 @@
-"""Project layout regression. Last modified: 2026-11-17."""
+"""Project layout regression. Last modified: 2026-11-18."""
 
 import ast
 import json
@@ -32,7 +32,8 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertEqual(list((ROOT / "data").glob("*.json")), [])
 
     def test_agent_guidance_has_one_entry_point(self):
-        self.assertIn(".agent/README.md", (ROOT / "AGENTS.md").read_text())
+        self.assertIn(".agent/instructions/engineering.md", (ROOT / "AGENTS.md").read_text())
+        self.assertIn(".agent/instructions/testing.md", (ROOT / "AGENTS.md").read_text())
         for relative in (".agent/README.md", ".agent/instructions/engineering.md",
                          ".agent/instructions/runtime.md", ".agent/instructions/data.md",
                          ".agent/instructions/testing.md", ".agent/instructions/git.md"):
@@ -44,7 +45,13 @@ class ProjectLayoutTests(unittest.TestCase):
         paths += list((ROOT / ".codex/skills").glob("*/SKILL.md"))
         for path in paths:
             with self.subTest(path=path):
-                self.assertFalse(any("\u4e00" <= char <= "\u9fff" for char in path.read_text()))
+                lines = path.read_text().splitlines()
+                if path == ROOT / ".codex/skills/debug/SKILL.md":
+                    content = "\n".join(lines)
+                    start = content.index("- **Chinese Diagnosis Report:**")
+                    end = content.index("- **Authorization Boundary:**", start)
+                    lines = (content[:start] + content[end:]).splitlines()
+                self.assertFalse(any("\u4e00" <= char <= "\u9fff" for line in lines for char in line))
 
     def test_analysis_skills_replace_the_legacy_report_bundle(self):
         self.assertFalse((ROOT / ".codex/skill/training-report").exists())

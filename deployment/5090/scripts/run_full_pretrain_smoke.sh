@@ -3,7 +3,7 @@ set -euo pipefail
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
 export USER="${USER:-juice}" LOGNAME="${LOGNAME:-juice}"
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
 run_name="${1:?Provide a unique run name}"
 task_cache_dir="${2:?Provide the published bucket trajectory task index directory}"
 [[ "$task_cache_dir" == /horizon-bucket/* ]] || { echo "Trajectory task indexes must be read from bucket" >&2; exit 1; }

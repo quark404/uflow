@@ -4,7 +4,42 @@
 
 当前约 1B 混训配方使用 bucket 全量图文数据和 ABC-130K，保留完整三模态、AdamW 和双 EMA。
 选用 `micro64`、`workers16 / prefetch16`、cuDNN SDPA、DDP 100 MiB bucket，以及轨迹当前帧和未来帧视觉合批编码。
-完整配置见 `deployment/H20/configs/local_1b_bucket.yaml`；新提交的 1B 多机任务也采用这些设置。
+完整配置见 `deployment/H20/configs/local_1b_bucket.yaml`；该历史 ABC 多机配方沿用 prefetch16，
+新图文＋RoboTwin 多来源任务设置 prefetch32，两者数据不同，不能直接比较性能。
+
+## Batch 准备
+
+混训默认启用 `mixed_compact_features` 和 `mixed_worker_prepare`：减少视觉、文本占位的 CPU 整理和传输，
+并在 DataLoader worker 提前整理轨迹 action/state 和 mask，图像仍以 uint8 预取。worker 整理依赖
+`mixed_worker_tokenize`；将两个新开关同时设为 `false` 可回退。非混训默认关闭。
+
+真实 bucket 图文＋RoboTwin 多来源混训，双 H20、micro64 / accum2、workers16 / prefetch32，
+三组串行各 200 步，训练及固定验证均完成：
+
+| 配置 | 11–199 步均值 | 中位数 | P95 |
+|---|---:|---:|---:|
+| 原始基线 | 3.623 s | 2.989 s | 4.932 s |
+| 精简占位 | 3.031 s | 2.484 s | 4.771 s |
+| 精简占位 + worker 整理 | 2.453 s | 2.278 s | 3.808 s |
+
+合并方案平均步耗比基线低约 32%；显存峰值均约 69.69 GiB。统计不含启动、编译、验证及日志写入，
+三次串行单次测试可能受到共享负载和缓存影响；5090、多机及长期收敛尚未用此方案验证。
+结果位于 JFS `uflow-training/2026-11-18/prefetch-ab-1725/`。
+
+### 双优化后的串行消融
+
+相同源码、数据、训练配置和固定验证集，双卡串行各 200 步，只更改一项方案：
+
+| 配置 | 11–199 步均值 | 中位数 / P95 | 样本/秒 | 相对基线步时 |
+|---|---:|---:|---:|---:|
+| 双优化基线 | 2.453 s | 2.278 / 3.808 s | 104.4 | — |
+| EMA 参数缓存 | 2.670 s | 2.406 / 5.156 s | 95.9 | 慢 8.9% |
+| 固定内存 + 异步传输 | 2.703 s | 2.442 / 5.209 s | 94.7 | 慢 10.2% |
+
+两项均未显示收益，暂不并入基线。P95 使用最近秩法，吞吐按 global batch 256 / 平均步时计算。
+基线使用 GPU 4/5，消融使用 GPU 0/1 且降低 CPU 优先级，GPU、共享负载和 I/O 差异使结果不能严格归因。
+结果位于 JFS `uflow-training/2026-11-18/h20-ablation-serial-195348/`，运行脚本保存在对应
+`~/uflow-operations/h20-ablation-serial-195348/` 快照。
 
 | 优化项目 | 优化前 → 优化后 | 是否采用 |
 |---|---|---|
@@ -51,11 +86,12 @@
 
 ```bash
 export UFLOW_RUNTIME_SITE=/path/to/runtime-site
-UFLOW_GPU_DEVICES=4,5 UFLOW_MICROS=64 UFLOW_ACCUM=4 UFLOW_STEPS=200 \
-  bash deployment/H20/run_local_1b_2gpu.sh
+export UFLOW_SOURCE_DIR=/path/to/frozen/source
+UFLOW_GPU_DEVICES=4,5 UFLOW_MICROS=64 UFLOW_ACCUM=2 UFLOW_STEPS=200 \
+  bash deployment/H20/scripts/run_local_1b_2gpu.sh /path/to/jfs/run validation_every=200
 ```
 
-输出默认按日期保存在 JFS，输入 bucket 只读。修改 `UFLOW_ACCUM` 分别运行即可比较 accum；
+输出默认按日期保存在 JFS，输入 bucket 只读。该示例在第 200 步执行固定集验证；修改 `UFLOW_ACCUM` 可比较 accum；
 `run_loader_2rank.sh` 为独立 CPU 读取诊断，不启动 GPU 训练。
 一次性矩阵启动器、额外 I/O monkeypatch 及其专属测试已删除，诊断不改变训练主线。
 具体提交方式见 [H20 训练入口](../README.md)。

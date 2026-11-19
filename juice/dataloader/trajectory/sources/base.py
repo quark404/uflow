@@ -31,6 +31,7 @@ class TrajectorySource:
     task_names: tuple[tuple[str, str], ...] = ()
     record_filters: tuple[tuple[str, bool], ...] = ()
     instruction_groups: tuple[str, ...] = ()
+    native_semantics: str = "absolute_observed_joint_target"
 
     @property
     def representations(self):
@@ -71,7 +72,7 @@ class TrajectorySource:
             "mode": "hwm_affine", "fields": list(fields),
             "semantics": target_joint_semantics(
                 self.name, "absolute_observed_joint_target_with_master_gripper" if self.family == "abc130k"
-                else "absolute_observed_joint_target"),
+                else self.native_semantics),
             "scale": [row[0] for row in statistics], "shift": [row[1] for row in statistics],
             "provenance": {"source": self.name, "hwm_config": contract["config"], "clipping": False},
         }

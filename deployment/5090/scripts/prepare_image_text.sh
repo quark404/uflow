@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
 directory="${1:?Provide a JFS output directory}"
 cache_dir="${2:?Provide a persistent JFS dataset-index directory}"
 shift 2

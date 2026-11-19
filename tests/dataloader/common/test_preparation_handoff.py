@@ -1,4 +1,4 @@
-"""CPU preparation helpers exit before a smaller training group is formed."""
+"""CPU preparation helpers exit before training. Last modified: 2026-11-18."""
 
 import os
 import socket
@@ -12,6 +12,7 @@ import torch.multiprocessing as multiprocessing
 
 from juice.dataloader.common.preparation import collective_preparation
 from juice.utils.distributed import init_process_group
+from juice.training.config import TrainConfig
 from juice.training.engine import finish_mixed_preparation, train
 from tests.helpers.vla import config
 
@@ -82,7 +83,7 @@ class PreparationHandoffTests(unittest.TestCase):
                 self.assertEqual(os.environ["WORLD_SIZE"], "4" if rank < 4 else "32")
 
     def test_invalid_launch_rejected_before_data_or_cuda(self):
-        cfg = config("action_policy")
+        cfg = TrainConfig(run_name="invalid-launch")
         with patch.dict(os.environ, WORLD_SIZE="4", RANK="0"):
             for world in (0, 5, True):
                 with self.subTest(world=world), self.assertRaises(ValueError):

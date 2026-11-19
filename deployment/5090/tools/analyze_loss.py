@@ -1,4 +1,4 @@
-"""Report observed training loss trends without claiming validation convergence."""
+"""Report training loss trends without claiming validation convergence."""
 
 import argparse
 import json

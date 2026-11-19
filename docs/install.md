@@ -1,50 +1,50 @@
-# 环境安装
+# 环境安装与依赖规范
 
-项目名为 uflow，Python 包仍为 `juice`。依赖范围在 [pyproject.toml](../pyproject.toml)，
-硬件镜像与提交环境在 [H20](../deployment/H20/README.md)、[5090](../deployment/5090/README.md) 维护。
-已有可用 Docker 环境可直接使用，不因更新源码重新安装 CUDA。
+项目名为 `uflow`，核心 Python 包名仍为 `juice`。基础依赖范围定义于 [pyproject.toml](../pyproject.toml)，各平台硬件镜像与提交环境维护于 [H20](../deployment/H20/README.md) 与 [5090](../deployment/5090/README.md)。
+已有可用 Docker 镜像可直接使用，**禁止**因源码更新重新安装 CUDA 或在训练节点上临时在线 `pip install`。
 
-## 开发环境
+## 1. 本地开发环境（H20 示例）
 
-以下安装用于新环境；共享服务器变更依赖前先确认。
+在共享服务器变更或新建环境前需先确认授权（见 `.agent/instructions/runtime.md`）：
 
 ```bash
 conda env create -f deployment/H20/environment.yml
-conda activate juice
+conda activate uflow-h20
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib/python3.11/site-packages/nvidia/cudnn/lib:$CONDA_PREFIX/lib/python3.11/site-packages/nvidia/nccl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 python -m pip install -e '.[train,eval]'
 python -m pip check
 ```
 
-`train` 包含 LMDB 和 TensorBoard；Piper FK 需要 `piper-eef`，仿真通信需要 `simulation`。
-这些 extra 不等于已经具备机器人资产、URDF 或仿真环境。
-H20 的 environment 文件不是 5090 的兼容保证，5090 使用对应部署环境。
+- **可选依赖组（Extras）：**
+  - `train`：包含 LMDB 与 TensorBoard 等训练核心依赖。
+  - `piper-eef`：Piper 机械臂正运动学（FK）转换依赖。
+  - `simulation`：仿真环境通信依赖（注：安装 Python 包不包含机器人模型资产或仿真器本体）。
+- **平台与版本对齐：**
+  - H20 需使用 `PyTorch 2.8.0+cu128`、`cuDNN 9.10.2`（`91002`）、`NCCL (2, 27, 3)`（禁用旧版 2.7 `juice` 环境）；每次激活 `uflow-h20` 后必须设置上述 `LD_LIBRARY_PATH`，防止系统路径优先加载旧版 cuDNN。
+  - 5090 需使用 [deployment/5090/](../deployment/5090/README.md) 对应的独立部署环境，不可直接套用 H20 配置。
+  - 严格匹配 Python 小版本（如 Python 3.11 编译的二进制扩展不可直接挂载至 Python 3.10 镜像）。
 
-## 模型和输出
+## 2. 预训练编码器与输出路径
 
-| 设置 | 用途 |
-|---|---|
-| `JUICE_T5_DIR` | 已有只读 T5 编码器目录 |
-| `JUICE_SIGLIP2_DIR` | 已有只读 SigLIP2 编码器目录 |
-| 图像 decoder / 文本 head | 生成与评测时使用的匹配独立权重 |
-| `HF_HUB_OFFLINE=1` | 模型齐全后避免运行时联网 |
+| 环境变量 / 路径 | 用途与约束 |
+| :--- | :--- |
+| **`JUICE_T5_DIR`** | 指向本地或挂载的只读 Flan-T5 文本编码器目录 |
+| **`JUICE_SIGLIP2_DIR`** | 指向本地或挂载的只读 SigLIP2 视觉编码器目录 |
+| **`JUICE_SIGLIP2_DECODER_DIR` / Text Head** | 图像生成（VL2V/VA2V）与评测所需的匹配解码器及文本输出头权重 |
+| **`HF_HUB_OFFLINE=1`** | 本地权重就绪后强制开启离线模式，避免训练或推理节点运行时联网 |
 
-数据从 bucket 只读，转换准备写 JFS；集群训练产物写平台输出盘，TensorBoard 使用 `/job_tboard`。
-源码包不携带模型、数据、环境缓存或旧输出软链接。
-训练节点不临时在线补装依赖；依赖、平台挂载及模型文件应在启动前准备齐全。
+- **存储隔离纪律：** 生产数据从 `/horizon-bucket/` 只读挂载，转换产物写个人 JFS；集群训练输出写平台输出盘，TensorBoard 事件写 `/job_tboard`。打包源码快照时**严禁**携带模型权重、数据集、环境缓存或旧输出软链接。
 
-## 最小检查
+## 3. 最小化环境验收
 
 ```bash
 nvidia-smi
-python -c 'import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())'
+python -c 'import torch; print(torch.__version__, torch.version.cuda, torch.backends.cudnn.version(), torch.cuda.nccl.version(), torch.cuda.is_available())'
 ```
 
-版本与导入通过后，仍需实际 GPU/BF16、训练、验证及 TensorBoard 检查。
-多节点另验 NCCL；仿真另验机器人资产。Python 3.11 二进制扩展不能直接挂入 Python 3.10 镜像。
-后续使用见 [训练](train.md)，回归命令见 [tests/README.md](../tests/README.md)。
+- **逐层验证边界：** 版本与导入检查通过后，仍需依次执行单机 GPU/BF16 短训（见 [训练手册](train.md)）、多机 NCCL 通信检查及仿真资产检查；回归测试命令见 [tests/README.md](../tests/README.md)。
 
-## 集群镜像
+## 4. 集群基础镜像维护
 
-H20 构建来源为 [Dockerfile.h20](../deployment/H20/Dockerfile.h20) 与 [约束文件](../deployment/H20/constraints-h20.txt)；
-5090 使用对应平台运行环境。构建和发布流程在部署目录维护，不在此复制镜像版本表。
-修改 Dockerfile 不等于发布镜像，发布后还需检查实际依赖与平台挂载。
+- **镜像构建来源：** H20 镜像由 [Dockerfile.h20](../deployment/H20/Dockerfile.h20) 与 [constraints-h20.txt](../deployment/H20/constraints-h20.txt) 构建，5090 使用对应平台镜像。
+- **发布验证：** 镜像构建与发布流程统一在各自 `deployment/` 目录下维护；修改 `Dockerfile` 后必须完成实际构建发布，并验证容器内库版本与平台路径挂载是否生效。

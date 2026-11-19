@@ -198,16 +198,23 @@ def run_benchmark(args, plan, seed_cache, driver):
     manifest = {**vars(args), "status": "running", "plan": plan, "protocol": protocol,
                 "seed_cache_sha256": hashlib.sha256(seed_cache.read_bytes()).hexdigest(),
                 "client_image_id": os.environ.get("ROBOTWIN_CLIENT_IMAGE_ID")}
+    skip_wrist_rgb = prepared is not None and not getattr(args, "keep_wrist_images", False)
+    manifest["skip_wrist_rgb"] = skip_wrist_rgb
     if prepared is not None:
         manifest["screening_source_hashes"] = prepared["metadata"]["source_hashes"]
         manifest["evaluation_protocol"] = "prepared-success-state-v1"
-    write_json(result_root / "manifest.json", manifest)
     rows = []
     started = time.monotonic()
     try:
-        client = ModelClient(args.host, args.port, unnorm_key="robotwin2_0",
+        client = ModelClient(args.host, args.port,
                              execute_horizon=args.execute_horizon, max_joint_step=args.max_joint_step)
         try:
+            metadata = client.client.metadata
+            if metadata.get("proprio_enabled"):
+                manifest["simulator_state_source"] = args.experimental_state_source
+                if metadata.get("default_unnorm_key") == "robotwin2_clean_2500":
+                    manifest["training_state_physical_provenance"] = "unknown"
+            write_json(result_root / "manifest.json", manifest)
             write_json(result_root / "policy_metadata.json", client.client.metadata)
         finally:
             client.close()
@@ -245,6 +252,7 @@ def run_benchmark(args, plan, seed_cache, driver):
                            "UFLOW_ROBOTWIN_IK_TRANSITION_PATH": str(job_root / "ik_transitions.jsonl"),
                            "UFLOW_ROBOTWIN_TOPP_FAILURE_PATH": str(job_root / "topp_failures.jsonl"),
                            "UFLOW_ROBOTWIN_STATE_SOURCE": args.experimental_state_source}
+            environment["UFLOW_ROBOTWIN_SKIP_WRIST_RGB"] = "1" if skip_wrist_rgb else "0"
             if prepared is not None:
                 # Do not let a parent shell silently enable experimental behavior.
                 for name in ("UFLOW_ROBOTWIN_SHORT_PATH_FALLBACK", "UFLOW_ROBOTWIN_SELF_COLLISION_GUARD",
@@ -338,6 +346,8 @@ def main():
     parser.add_argument("--instruction-seed", type=int, help="seed RoboTwin instruction generation")
     parser.add_argument("--task-timeout", type=int, default=14400, help="seconds per task/mode subprocess")
     parser.add_argument("--save-video", action="store_true")
+    parser.add_argument("--keep-wrist-images", action="store_true",
+                        help="retain wrist RGB in prepared evaluation for comparison")
     parser.add_argument("--skip-render-check", action="store_true", help="only after separately proving rendering")
     parser.add_argument("--list-tasks", action="store_true", help="list the fixed 50-task suite without a runtime")
     parser.add_argument("--dry-run", action="store_true", help="no service connection, GPU or output writes")

@@ -1,22 +1,26 @@
 # 仿真评测
 
 模型服务负责推理，仿真环境负责执行和真实成功判定。不修改 checkpoint、动作/state
-归一化或任务成功阈值；结果写入忽略 Git 的 `evaluation/.result/`。
+归一化或任务成功阈值；运行结果写入忽略 Git 的 `evaluation/.result/`。
+已提交的历史汇总快照和续跑注意事项见 [评测总览](../README.md#后续补充评测)。
 
 | 位置 | 职责 |
 |---|---|
 | `robotwin2/` | 专家筛 seed、持久清单、无专家策略回合 |
 | `scripts/robotwin2.sh`、`scripts/robotwin2_suite.py` | 本地容器及任务评测入口 |
 | `benchmark/` | 观察、关节/EEF 动作和环境适配 |
-| `analysis/` | 离线轨迹诊断，不启动评测或代替 benchmark 成绩 |
+| `analysis/` | 离线轨迹诊断和结果 Markdown 导出，不启动评测 |
 | `configs/`、`metrics.py` | 仿真配置和计分 |
 | `deployment/5090/robotwin2_cluster_test/` | 集群自动续跑、调度和结果导出 |
 
 ## 任务与评测域
 
 RoboTwin 2.0 覆盖 **50 个任务**，评测场景为 `demo_clean`、`demo_randomized`。
-本地 suite 默认每任务每场景 100 次，共 10,000 回合；集群默认只补既有 1,000 回合，
-扩展规则见 `deployment/5090/robotwin2_cluster_test/README.md`。
+本地 suite 默认每任务每场景 100 次，共 10,000 回合；集群默认使用既有的 1,000 个
+固定回合，新模型不继承旧模型成绩。扩展规则见
+[集群评测说明](../../deployment/5090/robotwin2_cluster_test/README.md)。
+固定回合的 seed/指令清单也保存在 `configs/robotwin2_historical_1000.json`；当前集群
+默认仍读取个人 JFS 上的原清单及冻结来源，仓库副本不会自动替代这两个运行依赖。
 
 | checkpoint 训练域 | 评测场景 | 标签 |
 |---|---|---|
@@ -32,9 +36,15 @@ RoboTwin 2.0 覆盖 **50 个任务**，评测场景为 `demo_clean`、`demo_rand
 
 ## 集群与结果
 
-集群入口、卡数和续跑规则统一见 `deployment/5090/robotwin2_cluster_test/README.md`。
-每次调度自动导出 `evaluation/.result/robotwin2/<运行名>/summary.json` 和 `tasks.csv`；
-包含整体、场景和任务成功率。`--status` 只读账本并更新这些文件，不连接集群或提交。
+集群入口、卡数和续跑规则统一见 [集群评测说明](../../deployment/5090/robotwin2_cluster_test/README.md)。
+每次调度自动导出 `evaluation/.result/robotwin2/<运行名>/summary.json`、`summary.md` 和 `tasks.csv`；
+Markdown 包含整体、各任务、场景×任务的结果；JSON 也包含各场景汇总。
+成功率仅在对应配额全部完成后展示。`--status` 只读取本地账本并更新这些文件，不连接集群或提交。
+已有 JSON 可单独转换（默认不覆盖已存在的 Markdown）：
+
+```bash
+python -m evaluation.simulation.analysis.robotwin_report <summary.json> [--output <report.md>]
+```
 
 ## 本地使用
 
@@ -67,6 +77,12 @@ HWM_ROOT=<实际HWM目录> SIM_GPU=<仿真卡> bash evaluation/simulation/script
 ```
 
 原固定 seed 入口需要 HWM 清单；预筛选入口使用 `--prepared-seeds`。
+预筛选策略评测默认保留腕部相机的创建和姿态更新，但不采集或读取左右腕部 RGB：
+前部等其他静态相机保持原样；策略只使用头部 RGB，关节/state 仍按原契约读取。
+完整 observation 中腕部相机信息仍在，
+但没有腕部 RGB；需要原始观测做对照时使用 `--keep-wrist-images`。该选项和实际
+`skip_wrist_rgb` 状态记录在 manifest 中；额外相机模态不支持此优化。专家筛选与 HWM
+旧缓存入口保持原逻辑。集群预筛选评测也使用此默认行为。
 本地结果包含 manifest、逐回合收据和 metrics。缺失、跳 seed、执行错误或超时不报完整
 成绩；完成且任务失败计入分母。保留关节/EEF7/EEF8 契约，实验性控制选项默认关闭。
 模型服务无鉴权/TLS，仅在可信私网使用；单动作或单回合检查不代表成功率或机器人安全。

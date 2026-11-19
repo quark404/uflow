@@ -1,4 +1,4 @@
-"""Submission reconciliation and four-client runtime isolation. Last modified: 2026-11-17."""
+"""Submission reconciliation and runtime isolation. Last modified: 2026-11-18."""
 import importlib
 import json
 from pathlib import Path
@@ -17,6 +17,58 @@ entry = importlib.import_module('deployment.5090.robotwin2_cluster_test.__main__
 
 class ClusterTest(unittest.TestCase):
 
+    def test_pre_rollout_wrong_key_error_is_not_an_episode(self):
+        row = dict(status='execution_error')
+        log = ('File "/code/evaluation/simulation/benchmark/robotwin2.py", line 22, in __init__\n'
+               'ValueError: select an explicit RoboTwin unnorm_key from server metadata\n')
+        self.assertTrue(c.known_pre_rollout_key_error(row, log))
+        self.assertFalse(c.known_pre_rollout_key_error(row, log + '[EPISODE_START]'))
+        self.assertFalse(c.known_pre_rollout_key_error(row, log.replace('unnorm_key', 'other')))
+
+    def test_terminal_blocked_worker_proves_its_suffix_was_not_started(self):
+        state = SimpleNamespace(json=lambda: dict(status='blocked', planned=2, attempted=1))
+        plan = {'source_hashes': {'robotwin2_cluster_test/worker.py':
+                                   c.digest(Path(w.__file__))}}
+        rows = [dict(status='execution_error')]
+        with patch.object(c.history, 'get', return_value=state), \
+                patch.object(c, 'audit_suffix') as audit:
+            c.audit_worker_suffix('remote', 0, [{}, {}], rows, plan)
+            audit.assert_not_called()
+            c.audit_worker_suffix('remote', 0, [{}, {}], rows, {'source_hashes': {}})
+            audit.assert_called_once()
+
+    def test_checkpoint_selected_key_is_used_for_readiness_and_result_validation(self):
+        connection = SimpleNamespace(metadata=dict(checkpoint='/checkpoint', weight_variant='model',
+            action_num_inference_steps=20, default_unnorm_key='robotwin2_clean_2500'),
+            close=lambda: None)
+        with patch('deployment.model_server.protocol.PolicyConnection', return_value=connection):
+            self.assertEqual(w.policy_ready(17660, Path('/checkpoint'), None), 'robotwin2_clean_2500')
+            with self.assertRaisesRegex(ValueError, 'contract'):
+                w.policy_ready(17660, Path('/checkpoint'), 'robotwin2_0')
+
+    def test_new_checkpoint_plan_lets_policy_choose_its_single_key(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(c.config, 'UNNORM_KEY', None, create=True):
+            directory = Path(tmp)
+            bundle = directory / 'inputs/cache'
+            bundle.mkdir(parents=True)
+            (bundle / 'cache.json').write_text('{}')
+            job = dict(mode='clean', task='a', seed=1, cache='cache', offset=0, instruction='x')
+            _, plan = c.freeze(directory, [job], 1)
+            self.assertIsNone(plan['unnorm_key'])
+
+    def test_h20_frozen_plan_records_ten_clients_and_gpu_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            bundle = directory / 'inputs/cache'
+            bundle.mkdir(parents=True)
+            (bundle / 'cache.json').write_text('{}')
+            jobs = [dict(mode='clean', task='a', seed=i, cache='cache', offset=i, instruction='x')
+                    for i in range(10)]
+            _, plan = c.freeze(directory, jobs, 1, 10, 'H20')
+            self.assertEqual(plan['workers_per_gpu'], 10)
+            self.assertEqual(plan['gpu_family'], 'H20')
+            self.assertEqual([shard[0]['seed'] for shard in plan['shards']], list(range(10)))
+
     def test_completed_generic_campaign_is_audited_without_a_model_profile(self):
         job = SimpleNamespace(queue_name='project-5090-horizon-labs-aidc',
                               job_name=c.config.JOB_PREFIX+'old', job_id='old', status='Succeeded')
@@ -32,6 +84,36 @@ class ClusterTest(unittest.TestCase):
             with patch.object(c.config, 'DATA', root), patch.object(c.config, 'MODELS', {}), \
                     patch.dict('sys.modules', {'robo_orchard_jobs.job_manager.aidi.models': normalizer}):
                 c.check_jobs(api, root / 'robotwin2-campaigns/new')
+
+    def test_other_checkpoint_campaign_is_not_a_duplicate(self):
+        job = SimpleNamespace(queue_name='project-5090-horizon-labs-aidc',
+                              job_name=c.config.JOB_PREFIX+'other', job_id='other', status='Running')
+        api = SimpleNamespace(rest_fallback=SimpleNamespace(get_current_user=lambda: 'user',
+                              list_jobs=lambda **kw: {'total': 1, 'list': [job]}))
+        normalizer = SimpleNamespace(normalize_job_summary=lambda row, **kw: row)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            round_dir = root / 'robotwin2-campaigns/other/round-1'
+            slot, source = round_dir / 'gpu0', round_dir / 'source/robotwin2_cluster_test'
+            slot.mkdir(parents=True)
+            source.mkdir(parents=True)
+            plan = source / 'plan.json'
+            plan.write_text(json.dumps({'checkpoint': '/different.pt', 'gpus': 1}))
+            (slot / 'accepted_job.json').write_text(json.dumps({
+                'job_id': 'other', 'job_name': job.job_name, 'gpu_shard': 0,
+                'plan_sha256': m.digest(plan)}))
+            with patch.object(c.config, 'DATA', root), patch.object(c.config, 'MODELS', {}), \
+                    patch.object(c.config, 'CHECKPOINT', '/current.pt'), \
+                    patch.dict('sys.modules', {'robo_orchard_jobs.job_manager.aidi.models': normalizer}):
+                c.check_jobs(api, root / 'robotwin2-campaigns/new')
+                job.status = 'Succeeded'
+                c.check_jobs(api, root / 'robotwin2-campaigns/new')
+                plan.write_text(json.dumps({'checkpoint': '/current.pt', 'gpus': 1}))
+                (slot / 'accepted_job.json').write_text(json.dumps({
+                    'job_id': 'other', 'job_name': job.job_name, 'gpu_shard': 0,
+                    'plan_sha256': m.digest(plan)}))
+                with self.assertRaisesRegex(RuntimeError, 'unowned'):
+                    c.check_jobs(api, root / 'robotwin2-campaigns/new')
 
     def test_worker_verifies_plan_not_whole_checkpoint_or_source_on_each_gpu(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,6 +223,22 @@ class ClusterTest(unittest.TestCase):
                 self.assertEqual(m.digest(source / name), value)
 
 class SyncTest(unittest.TestCase):
+
+    def test_controller_submits_unblocked_groups_without_retrying_errors(self):
+        pending = [dict(mode='clean', task='other', seed=9)]
+        report = dict(completed=1, planned=3, blocked=1, needs_screening=0, groups={})
+        ledger = SimpleNamespace(report=lambda: report, pending=lambda: pending, close=lambda: None)
+        argv = ['robotwin2', '--directory', str(self.root), '--result-root', str(self.root / 'results'),
+                '--cluster', 'project-h20-robot-lab-acloud-langfang', '--once']
+        with patch.object(entry.sys, 'argv', argv), patch.object(entry.config, 'DATA', self.root), \
+                patch.object(entry.cluster, 'manager', return_value=self.api), \
+                patch.object(entry.cluster, 'check_jobs'), patch.object(entry, 'bootstrap', return_value=ledger), \
+                patch.object(entry, 'load_inputs'), patch.object(entry.cluster, 'sync', return_value=0), \
+                patch.object(entry.cluster, 'submit') as submit, patch.object(entry, 'write_results'), \
+                patch('builtins.print'):
+            self.assertEqual(entry.main(), 0)
+            submit.assert_called_once_with(self.api, self.root, ledger,
+                                           'project-h20-robot-lab-acloud-langfang', 1, pending)
 
     def test_controller_exports_completed_results_before_exit_without_resubmission(self):
         jobs = self.shards[0]
@@ -298,6 +396,16 @@ class SyncTest(unittest.TestCase):
         self.assertTrue((self.slot / 'audited.json').exists())
         self.assertEqual(c.sync(self.api, self.root, self.ledger), 0)
 
+    def test_h20_reconciliation_reads_all_ten_workers(self):
+        shards = self.shards + [[] for _ in range(6)]
+        self.plan.write_text(json.dumps(dict(gpus=1, shards=shards, workers_per_gpu=10)))
+        self.receipt['plan_sha256'] = c.digest(self.plan)
+        (self.slot / 'accepted_job.json').write_text(json.dumps(self.receipt))
+        self.runtime.update(plan_sha256=self.receipt['plan_sha256'], shards=shards)
+        with patch.object(c.history, 'get', side_effect=self.get) as get:
+            self.assertEqual(c.sync(self.api, self.root, self.ledger), 1)
+            self.assertTrue(any(call.args[1] == 'worker_9/attempts.jsonl' for call in get.call_args_list))
+
     def test_interrupted_suffix_is_not_resubmitted(self):
         self.job.status = 'Failed'
         self.files['worker_0/clean__a__11.log'] = SimpleNamespace(text='started')
@@ -396,7 +504,7 @@ class RuntimeTest(unittest.TestCase):
             (bundle / 'cache.json').write_text(json.dumps({'metadata': {'run_seed': 0}}))
             jobs = [dict(mode='clean', task='a', seed=i, offset=i, cache='cache', instruction='test') for i in range(4)]
             barrier = threading.Barrier(4)
-            with patch.object(w.subprocess, 'Popen', FakeProcess), patch.object(r, 'stop_group'), patch.object(r, 'validate_result', side_effect=lambda path, job, ckpt: bool(job['seed'] % 2)):
+            with patch.object(w.subprocess, 'Popen', FakeProcess), patch.object(r, 'stop_group'), patch.object(r, 'validate_result', side_effect=lambda path, job, ckpt, key: bool(job['seed'] % 2)):
                 with ThreadPoolExecutor(max_workers=4) as pool:
                     futures = [pool.submit(w.evaluate_worker, i, [job], work, work, Path('/checkpoint'), barrier, work, SimpleNamespace(poll=lambda: None)) for i, job in enumerate(jobs)]
                     states = [f.result() for f in futures]

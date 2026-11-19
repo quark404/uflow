@@ -1,0 +1,6 @@
+{
+  "campaign": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/robotwin2-campaigns/clean2500-vl2a-state-h20-20261118",
+  "checkpoint": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-training/clean2500-eef8-20261118T1206/vl2a-state/checkpoint_015000.pt",
+  "checkpoint_sha256": null,
+  "image_digest": "sha256:f58de300dab4a844e9001beaa19ed39d852012188f4b90ca4b312c8606c95207"
+}

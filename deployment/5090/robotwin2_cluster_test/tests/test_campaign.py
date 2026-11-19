@@ -1,4 +1,4 @@
-"""Campaign accounting, immutable seeds and historical receipts. Last modified: 2026-11-17."""
+"""Campaign accounting, immutable seeds and historical receipts. Last modified: 2026-11-18."""
 import importlib
 from pathlib import Path
 import tempfile
@@ -13,6 +13,35 @@ history = importlib.import_module('deployment.5090.robotwin2_cluster_test.histor
 entry = importlib.import_module('deployment.5090.robotwin2_cluster_test.__main__')
 
 class CampaignTest(unittest.TestCase):
+
+    def test_interrupted_terminal_reconciliation_can_release_suffix_again(self):
+        self.ledger.set_target(3)
+        jobs = self.ledger.pending()
+        self.assertEqual(len(jobs), 2)
+        self.ledger.reserve('interrupted', [jobs])
+        row = dict(jobs[0], status='execution_error', success=None)
+        self.ledger.release('interrupted', 0, [row])
+        self.ledger.release('interrupted', 0, [row])
+        self.assertEqual(self.ledger.report()['blocked'], 1)
+
+    def test_fixed_pre_rollout_error_reuses_unstarted_seed_without_erasing_receipt(self):
+        job = self.ledger.pending()[0]
+        self.ledger.reserve('pre', [[job]])
+        row = dict(job, status='execution_error', success=None)
+        self.ledger.record('pre', 0, [row])
+        self.ledger.resolve_error('pre', 0, 0,
+            dict(fix='native-unnorm-key-v1', native_sha256='a'*64, config_sha256='b'*64))
+        self.assertIn(job, self.ledger.pending())
+        self.assertEqual(json.loads(self.ledger.assigned('pre', 0)[0]['receipt']), row)
+
+    def test_h20_distributes_ten_clients_per_gpu_without_duplicate_seeds(self):
+        queue = 'project-h20-robot-lab-acloud-langfang'
+        self.assertEqual(entry.config.WORKERS_BY_QUEUE[queue], 10)
+        jobs = [{'seed': i} for i in range(31)]
+        shards = c.distribute(jobs, 2, workers_per_gpu=10)
+        self.assertEqual(len(shards), 20)
+        self.assertEqual(sorted(job['seed'] for shard in shards for job in shard), list(range(31)))
+        self.assertTrue(all(shards))
 
     def test_new_checkpoint_is_selected_by_arguments_with_fixed_seed_defaults(self):
         argv = ['robotwin2', '--checkpoint',
@@ -117,6 +146,7 @@ class CampaignTest(unittest.TestCase):
             self.assertEqual(entry.main(), 0)
             report = json.loads((result / 'summary.json').read_text())
             self.assertIsNone(report['success_rate'])
+            self.assertIn('未完成', (result / 'summary.md').read_text())
             self.assertIsNone(report['modes']['clean']['success_rate'])
             self.assertEqual(report['completed'], 1)
             with (result / 'tasks.csv').open() as file:
@@ -128,6 +158,7 @@ class CampaignTest(unittest.TestCase):
             manager.assert_not_called()
         report = json.loads((result / 'summary.json').read_text())
         self.assertEqual((report['completed'], report['successes'], report['success_rate']), (2, 1, .5))
+        self.assertIn('整体成功率：50.00%', (result / 'summary.md').read_text())
         self.assertEqual(report['modes']['clean']['success_rate'], .5)
         self.assertEqual(report['groups']['clean/a']['success_rate'], .5)
         manifest = json.loads((result / 'manifest.json').read_text())

@@ -1,4 +1,4 @@
-"""One allocated GPU: one policy, four isolated simulation clients and receipts."""
+"""One allocated GPU: one policy and isolated simulation clients and receipts."""
 
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
@@ -27,7 +27,7 @@ def load_plan(work, expected):
     return json.loads(plan_file.read_text())
 
 
-def policy_ready(port, checkpoint):
+def policy_ready(port, checkpoint, expected_key='robotwin2_0'):
     """Use a real handshake; TCP-only probes create misleading server errors."""
     from deployment.model_server.protocol import PolicyConnection
 
@@ -37,20 +37,21 @@ def policy_ready(port, checkpoint):
         return False
     try:
         metadata = connection.metadata
+        key = metadata.get('default_unnorm_key')
         if (metadata.get('checkpoint') != str(checkpoint)
                 or metadata.get('weight_variant') != 'model'
                 or metadata.get('action_num_inference_steps') != 20
-                or metadata.get('default_unnorm_key') != 'robotwin2_0'):
+                or not key or (expected_key is not None and key != expected_key)):
             raise ValueError('shared policy metadata does not match the evaluation contract')
-        return True
+        return key
     finally:
         connection.close()
 
 
-def client_command(work, result, worker, job):
+def client_command(work, result, worker, job, unnorm_key='robotwin2_0'):
     bundle = work / 'screen_inputs' / job['cache']
     cache = json.loads((bundle / 'cache.json').read_text())
-    return [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.scripts.robotwin2_suite',
+    command = [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.scripts.robotwin2_suite',
             '--prepared-seeds', str(bundle / 'cache.json'),
             '--result-root', str(result),
             '--host', '127.0.0.1', '--port', str(config.BASE_PORT + worker),
@@ -58,6 +59,9 @@ def client_command(work, result, worker, job):
             '--seed-offset', str(job['offset']), '--seed', str(cache['metadata']['run_seed']),
             '--execute-horizon', '16', '--instruction-type', 'auto', '--task-timeout', '3600',
             '--experimental-short-path-fallback']
+    if unnorm_key == 'robotwin2_clean_2500':
+        command += ['--train-domain', 'clean']
+    return command
 
 
 def invalid_setup(result, job):
@@ -72,7 +76,7 @@ def invalid_setup(result, job):
                         for line in log.splitlines()))
 
 
-def evaluate_worker(index, jobs, work, root, checkpoint, barrier, lib, service):
+def evaluate_worker(index, jobs, work, root, checkpoint, barrier, lib, service, unnorm_key='robotwin2_0'):
     output = root / f'worker_{index}'
     output.mkdir()
     rows = []
@@ -101,7 +105,7 @@ def evaluate_worker(index, jobs, work, root, checkpoint, barrier, lib, service):
                     try:
                         env = dict(environment, PYTHONPATH=str(work))
                         with (output / f'{label}.log').open('x') as log:
-                            client = subprocess.Popen(client_command(work, result, index, job), cwd=work,
+                            client = subprocess.Popen(client_command(work, result, index, job, unnorm_key), cwd=work,
                                                       env=env, stdout=log, stderr=subprocess.STDOUT,
                                                       start_new_session=True)
                             runtime.write_json(output / 'worker_status.json',
@@ -114,7 +118,8 @@ def evaluate_worker(index, jobs, work, root, checkpoint, barrier, lib, service):
                             else:
                                 raise RuntimeError(f'simulation exited {code}; inspect {label}.log and client.log')
                         else:
-                            row.update(status='complete', success=runtime.validate_result(result, job, checkpoint))
+                            row.update(status='complete', success=runtime.validate_result(
+                                result, job, checkpoint, unnorm_key))
                     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as error:
                         row['error'] = f'{type(error).__name__}: {error}'
                     finally:
@@ -155,8 +160,9 @@ def main():
         plan_sha = os.environ['UFLOW_ROBOTWIN_PLAN_SHA256']
         plan = load_plan(work, plan_sha)
         gpu = int(os.environ['UFLOW_ROBOTWIN_GPU_SHARD'])
-        shards = plan['shards'][gpu*4:(gpu+1)*4]
-        if len(shards) != 4 or not any(shards):
+        workers = plan.get('workers_per_gpu', 4)
+        shards = plan['shards'][gpu*workers:(gpu+1)*workers]
+        if len(shards) != workers or not any(shards):
             raise ValueError('empty or invalid GPU shard')
         checkpoint = Path(plan['checkpoint'])
         import torch
@@ -164,36 +170,44 @@ def main():
             raise RuntimeError('expected exactly one allocated GPU')
         props = torch.cuda.get_device_properties(0)
         uuid = getattr(props, 'uuid', None)
-        if '5090' not in props.name or not uuid:
-            raise RuntimeError('cannot confirm allocated 5090 UUID')
+        if plan.get('gpu_family', '5090') not in props.name or not uuid:
+            raise RuntimeError('allocated GPU does not match the planned family or lacks UUID')
         lib = Path(importlib.util.find_spec('sapien').origin).parent / 'vulkan_library'
         render = runtime.check_render_device(lib, uuid)
         runtime.write_json(root / 'plan.json',
                            dict(plan_sha256=plan_sha, gpu_shard=gpu, shards=shards,
                                 checkpoint_sha256=plan['checkpoint_sha256'], gpu_name=props.name,
                                 render_device=render, expert_repeated=False))
-        for port in range(config.BASE_PORT, config.BASE_PORT+4):
+        for port in range(config.BASE_PORT, config.BASE_PORT+workers):
             with socket.socket() as connection:
                 connection.bind(('127.0.0.1', port))
         runtime.write_json(state_file, {'status': 'starting_policy'})
+        policy_command = [sys.executable, '-u', '-B', '-m', 'robotwin2_cluster_test.policy',
+                          '--checkpoint', str(checkpoint), '--workers', str(workers)]
+        if plan.get('unnorm_key') is not None:
+            policy_command += ['--unnorm-key', plan['unnorm_key']]
         with (root / 'service.log').open('x') as log:
-            service = subprocess.Popen([sys.executable, '-u', '-B', '-m', 'robotwin2_cluster_test.policy',
-                                        '--checkpoint', str(checkpoint)], cwd=work, env=os.environ.copy(),
+            service = subprocess.Popen(policy_command,
+                                       cwd=work, env=os.environ.copy(),
                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic()+1200
         while time.monotonic() < deadline:
             if service.poll() is not None:
                 raise RuntimeError('shared policy exited; see service.log')
-            if all(policy_ready(port, checkpoint) for port in range(config.BASE_PORT, config.BASE_PORT+4)):
+            keys = [policy_ready(port, checkpoint, plan.get('unnorm_key', 'robotwin2_0'))
+                    for port in range(config.BASE_PORT, config.BASE_PORT+workers)]
+            if all(keys) and len(set(keys)) == 1:
                 break
             time.sleep(1)
         else:
             raise RuntimeError('shared policy readiness timed out')
-        runtime.write_json(state_file, {'status': 'running', 'gpu_shard': gpu})
-        barrier = threading.Barrier(4)
+        unnorm_key = keys[0]
+        runtime.write_json(state_file, {'status': 'running', 'gpu_shard': gpu, 'unnorm_key': unnorm_key})
+        barrier = threading.Barrier(workers)
         samples = []
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = [pool.submit(evaluate_worker, i, shard, work, root, checkpoint, barrier, lib, service)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(evaluate_worker, i, shard, work, root, checkpoint, barrier, lib, service,
+                                   unnorm_key)
                        for i, shard in enumerate(shards)]
             while not all(future.done() for future in futures):
                 sample = runtime.sample_gpu(uuid)

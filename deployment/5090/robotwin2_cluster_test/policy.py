@@ -51,11 +51,13 @@ async def serve_workers(policy, ports):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--checkpoint', required=True)
+    parser.add_argument('--workers', type=int, default=WORKERS_PER_GPU)
+    parser.add_argument('--unnorm-key')
     args = parser.parse_args()
     from deployment.model_server.policy import CheckpointPolicy
     policy = CheckpointPolicy.from_checkpoint(
-        args.checkpoint, device='cuda', weights='model', steps=20, seed=0, unnorm_key='robotwin2_0')
-    asyncio.run(serve_workers(policy, range(BASE_PORT, BASE_PORT + WORKERS_PER_GPU)))
+        args.checkpoint, device='cuda', weights='model', steps=20, seed=0, unnorm_key=args.unnorm_key)
+    asyncio.run(serve_workers(policy, range(BASE_PORT, BASE_PORT + args.workers)))
 
 
 if __name__ == '__main__':

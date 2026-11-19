@@ -1,4 +1,4 @@
-"""Reconcile, submit and monitor missing episodes; defaults repair the old 1,000."""
+"""Submit, monitor and report a RoboTwin evaluation campaign."""
 
 import argparse
 import csv
@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import sys
 import time
+
+from evaluation.simulation.analysis.robotwin_report import write_report
 
 from . import campaign, cluster, config, history
 from .runtime import write_json
@@ -38,6 +40,7 @@ def write_results(result_root, report):
     with (result_root / '.report.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         write_json(result_root / 'summary.json', report)
+        write_report(result_root / 'summary.json', result_root / 'summary.md', overwrite=True)
         temporary = result_root / 'tasks.csv.tmp'
         fields = ['mode', 'task', 'target', 'completed', 'successes', 'success_rate',
                   'reserved', 'blocked', 'invalid_seeds', 'retired_errors', 'needs_screening']
@@ -89,10 +92,10 @@ def parse_args():
     model.add_argument('--checkpoint', type=Path, help='published checkpoint in your bucket')
     parser.add_argument('--run-name', help='unique campaign name for --checkpoint')
     parser.add_argument('--queue', '--cluster', choices=config.QUEUES, default='project-5090-horizon-labs-aidc')
-    parser.add_argument('--gpus', type=int, default=1, help='maximum concurrent GPU jobs, four clients each')
+    parser.add_argument('--gpus', type=int, default=1, help='maximum concurrent GPU jobs')
     parser.add_argument('--directory', type=Path, help='reuse this campaign, never reset it')
     parser.add_argument('--result-root', type=Path,
-                        help='automatic JSON/CSV summaries; defaults to evaluation/.result/robotwin2/cosine15k')
+                        help='result directory; new checkpoints default to evaluation/.result/robotwin2/<run-name>')
     parser.add_argument('--episodes', type=int, help='explicitly extend each task/mode quota, up to 100')
     parser.add_argument('--cache', type=Path, help='optionally register an additional prepared seed cache')
     parser.add_argument('--screen-source', type=Path, help='frozen source used to create --cache')
@@ -163,25 +166,25 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / '.controller.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        # A second directory must not bypass reservations in another campaign.
-        with (config.DATA / '.robotwin2-controller.lock').open('a') as global_lock:
-            fcntl.flock(global_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            api = cluster.manager()
-            cluster.check_jobs(api, directory)
-            ledger = bootstrap(directory, api)
-            try:
-                if args.episodes is not None:
-                    ledger.set_target(args.episodes)
-                load_inputs(directory, ledger)
-                if args.cache:
-                    campaign.import_cache(ledger, directory, args.cache, args.screen_source)
-                while True:
+        api = cluster.manager()
+        ledger = bootstrap(directory, api)
+        try:
+            if args.episodes is not None:
+                ledger.set_target(args.episodes)
+            load_inputs(directory, ledger)
+            if args.cache:
+                campaign.import_cache(ledger, directory, args.cache, args.screen_source)
+            while True:
+                # Serialize auditing and reservations, not unrelated campaigns' wait time.
+                with (config.DATA / '.robotwin2-controller.lock').open('a') as global_lock:
+                    fcntl.flock(global_lock, fcntl.LOCK_EX)
+                    cluster.check_jobs(api, directory)
                     active = cluster.sync(api, directory, ledger)
                     report = ledger.report()
                     pending = ledger.pending()
                     summary = {k: v for k, v in report.items() if k != 'groups'}
                     summary.update(queue=args.queue, gpu_limit=args.gpus, active_gpus=active,
-                                   eligible=len(pending), workers_per_gpu=4)
+                                   eligible=len(pending), workers_per_gpu=config.WORKERS_BY_QUEUE[args.queue])
                     write_json(directory / 'summary.json', report)
                     write_results(args.result_root, report)
                     write_json(directory / 'controller_status.json', dict(status='monitoring', **summary,
@@ -189,22 +192,21 @@ def main():
                     print(json.dumps(summary), flush=True)
                     if args.plan or report['completed'] == report['planned']:
                         return 0
-                    if report['blocked'] and not active:
+                    if report['blocked'] and not active and not pending:
                         raise RuntimeError('unknown execution errors require investigation; no unchanged retries')
                     if not active and not pending and report['needs_screening'] and not report['blocked']:
                         raise RuntimeError('prepared seeds are insufficient; automatic screening is disabled')
-                    if pending and active < args.gpus and not report['blocked']:
-                        cluster.check_jobs(api, directory)
+                    if pending and active < args.gpus:
                         cluster.submit(api, directory, ledger, args.queue, args.gpus-active, pending)
                     if args.once:
                         return 0
-                    time.sleep(args.interval)
-            except BaseException as error:
-                write_json(directory / 'controller_status.json',
-                           dict(status='controller_error', error_type=type(error).__name__, updated_at=time.time()))
-                raise
-            finally:
-                ledger.close()
+                time.sleep(args.interval)
+        except BaseException as error:
+            write_json(directory / 'controller_status.json',
+                       dict(status='controller_error', error_type=type(error).__name__, updated_at=time.time()))
+            raise
+        finally:
+            ledger.close()
 
 
 if __name__ == '__main__':

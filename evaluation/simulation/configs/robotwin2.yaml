@@ -6,5 +6,5 @@ seed: 0
 instruction_type: unseen
 host: 127.0.0.1
 port: 5694
-unnorm_key: robotwin2_0
+unnorm_key: null
 execute_horizon: 16

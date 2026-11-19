@@ -2,7 +2,6 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import signal
 import subprocess
@@ -10,7 +9,6 @@ import sys
 import tempfile
 import time
 
-from .campaign import digest
 
 def canonical_pci(value):
     match = re.fullmatch(r'([0-9a-fA-F]+):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-7])', value or '')
@@ -75,15 +73,13 @@ def sample_gpu(uuid):
         return None
 
 
-
-
 def write_json(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, indent=2) + '\n')
     os.replace(temporary, path)
 
 
-def validate_result(result, job, checkpoint):
+def validate_result(result, job, checkpoint, unnorm_key='robotwin2_0'):
     def load(name):
         return json.loads((result / name).read_text())
     status, metrics, manifest, metadata = (load(name) for name in
@@ -94,6 +90,6 @@ def validate_result(result, job, checkpoint):
             or manifest['plan'] != [expected] or manifest['seed_offset'] != job['offset']
             or metadata.get('checkpoint') != str(checkpoint) or metadata.get('weight_variant') != 'model'
             or metadata.get('action_num_inference_steps') != 20
-            or metadata.get('default_unnorm_key') != 'robotwin2_0'):
+            or metadata.get('default_unnorm_key') != unnorm_key):
         raise RuntimeError('episode receipts do not match seed or policy')
     return bool(metrics['overall']['successes'])

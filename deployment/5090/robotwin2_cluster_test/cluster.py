@@ -28,13 +28,17 @@ def check_jobs(api, directory):
     known = {json.loads(p.read_text())['job_id']
              for p in directory.glob('round-*/gpu*/accepted_job.json')}
     archived = set()
+    foreign = {}
     directories = {model['directory'] for model in config.MODELS.values()}
     directories.update((config.DATA / 'robotwin2-campaigns').glob('*'))
     for campaign_dir in directories:
         for path in campaign_dir.glob('round-*/gpu*/accepted_job.json'):
+            receipt = json.loads(path.read_text())
+            if campaign_dir != directory:
+                foreign[receipt['job_id']] = (path, receipt)
             audit = path.parent / 'audited.json'
             if audit.exists():
-                receipt, record = json.loads(path.read_text()), json.loads(audit.read_text())
+                record = json.loads(audit.read_text())
                 if record == dict(job_id=receipt['job_id'], terminal=True):
                     archived.add(receipt['job_id'])
     user = api.rest_fallback.get_current_user()
@@ -63,6 +67,15 @@ def check_jobs(api, directory):
             name, active = job.job_name or '', str(job.status).lower() not in config.TERMINAL
             if (name.startswith(config.JOB_PREFIX) and job.job_id not in known
                     and (active or job.job_id not in archived)):
+                if job.job_id in foreign:
+                    path, receipt = foreign[job.job_id]
+                    plan_file = path.parents[1] / 'source/robotwin2_cluster_test/plan.json'
+                    if plan_file.exists() and receipt.get('job_name') == name:
+                        plan = json.loads(plan_file.read_text())
+                        if (receipt.get('plan_sha256') == digest(plan_file)
+                                and receipt.get('gpu_shard') == int(path.parent.name.removeprefix('gpu'))
+                                and plan['checkpoint'] != config.CHECKPOINT):
+                            continue
                 raise RuntimeError(f'unowned campaign job requires reconciliation: {job.job_id}')
             if active and name.startswith(('uflow_robotwin2_auto_', 'uflow_robotwin2_retry50_',
                                           'uflow_robotwin2_prepared_', 'uflow_robotwin2_5090_aidc_')):
@@ -102,6 +115,27 @@ def audit_suffix(remote, worker, jobs):
                  f"{prefix}/episodes/{label}/{job['mode']}/{job['task']}/client.log")
         if any(history.get(remote, path, True) is not None for path in paths):
             raise RuntimeError(f'interrupted simulation needs reconciliation: {label}')
+
+
+def audit_worker_suffix(remote, worker, jobs, rows, plan):
+    """A finished blocked worker stops after its recorded error."""
+    status = history.get(remote, f'worker_{worker}/worker_status.json', True)
+    if status is not None and rows:
+        state = status.json()
+        same_worker = plan.get('source_hashes', {}).get('robotwin2_cluster_test/worker.py') == digest(
+            Path(__file__).parent / 'worker.py')
+        if (same_worker and state.get('status') == 'blocked' and state.get('planned') == len(jobs)
+                and state.get('attempted') == len(rows) and rows[-1]['status'] == 'execution_error'):
+            return
+    audit_suffix(remote, worker, jobs[len(rows):])
+
+
+def known_pre_rollout_key_error(row, text):
+    return (row['status'] == 'execution_error'
+            and 'evaluation/simulation/benchmark/robotwin2.py' in text
+            and 'ValueError: select an explicit RoboTwin unnorm_key from server metadata' in text
+            and '[EPISODE_START]' not in text and '[EPISODE_DONE]' not in text
+            and not any(line.startswith('step:') for line in text.splitlines()))
 
 
 def known_success_state_error(row, text):
@@ -155,6 +189,16 @@ def retire_known_error(ledger, batch, worker, position, row, native, plan, slot)
             return
         evidence = dict(fix='isolated-compiler-cache-v1', worker_sha256=current,
                         original_worker_sha256=original)
+    elif known_pre_rollout_key_error(row, native.text):
+        import yaml
+        path = config.ROOT / 'evaluation/simulation/configs/robotwin2.yaml'
+        current = digest(path)
+        original = manifest.get('evaluation/simulation/configs/robotwin2.yaml')
+        if (plan.get('unnorm_key', 'robotwin2_0') is not None or not original or original == current
+                or yaml.safe_load(path.read_text()).get('unnorm_key') is not None):
+            return
+        evidence = dict(fix='native-unnorm-key-v1', config_sha256=current,
+                        original_config_sha256=original)
     else:
         return
     evidence['native_sha256'] = hashlib.sha256(native.text.encode()).hexdigest()
@@ -207,7 +251,8 @@ def sync(api, directory, ledger):
                     or receipt['image_digest'] != config.IMAGE_DIGEST):
                 raise ValueError('submission receipt identity mismatch')
             batch = f'{round_dir.name}/gpu{gpu}'
-            shards = plan['shards'][gpu*4:(gpu+1)*4]
+            workers = plan.get('workers_per_gpu', 4)
+            shards = plan['shards'][gpu*workers:(gpu+1)*workers]
             if (slot / 'audited.json').exists():
                 resolve_audited_errors(api, receipt, ledger, batch, shards, plan, slot)
                 continue
@@ -266,7 +311,7 @@ def sync(api, directory, ledger):
                                         raise RuntimeError('invalid-seed receipt lacks initialization evidence')
                                 elif native is not None:
                                     errors.append((position, row, native))
-                        audit_suffix(remote, worker, jobs[len(rows):])
+                        audit_worker_suffix(remote, worker, jobs, rows, plan)
                         ledger.release(batch, worker, rows)
                         for position, row, native in errors:
                             retire_known_error(ledger, batch, worker, position, row, native, plan, slot)
@@ -275,7 +320,7 @@ def sync(api, directory, ledger):
     return active
 
 
-def freeze(directory, jobs, gpus):
+def freeze(directory, jobs, gpus, workers_per_gpu=4, gpu_family='5090'):
     tag = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4)
     round_dir = directory / ('round-' + tag)
     source = round_dir / 'source'
@@ -292,9 +337,10 @@ def freeze(directory, jobs, gpus):
         shutil.copy2(Path(__file__).parent / name, target / name)
     for key in {row['cache'] for row in jobs}:
         shutil.copytree(directory / 'inputs' / key, source / 'screen_inputs' / key, ignore=ignore)
-    plan = dict(shards=distribute(jobs, gpus), gpus=gpus, checkpoint=config.CHECKPOINT,
+    plan = dict(shards=distribute(jobs, gpus, workers_per_gpu), gpus=gpus,
+                workers_per_gpu=workers_per_gpu, gpu_family=gpu_family, checkpoint=config.CHECKPOINT,
                 checkpoint_sha256=config.CHECKPOINT_SHA256, image_digest=config.IMAGE_DIGEST,
-                weights='model', steps=20, unnorm_key='robotwin2_0', horizon=16,
+                weights='model', steps=20, unnorm_key=config.UNNORM_KEY, horizon=16,
                 short_path_fallback=True, evaluation_protocol='prepared-success-state-v1',
                 compiler_cache_protocol='isolated-compiler-cache-v1',
                 source_hashes=inventory(source))
@@ -312,8 +358,10 @@ def submit(api, directory, ledger, queue, gpus, jobs):
         ['docker', 'manifest', 'inspect', '--verbose', config.IMAGE], text=True))
     if image['Descriptor']['digest'] != config.IMAGE_DIGEST:
         raise ValueError('registry image digest differs from the screened image')
-    count = min(gpus, (len(jobs)+3)//4)
-    round_dir, plan = freeze(directory, jobs, count)
+    workers = config.WORKERS_BY_QUEUE[queue]
+    count = min(gpus, (len(jobs)+workers-1)//workers)
+    gpu_family = 'H20' if queue == 'project-h20-robot-lab-acloud-langfang' else '5090'
+    round_dir, plan = freeze(directory, jobs, count, workers, gpu_family)
     source = round_dir / 'source'
     sha = digest(source / 'robotwin2_cluster_test/plan.json')
     cluster, wall_time = config.QUEUES[queue]
@@ -321,7 +369,7 @@ def submit(api, directory, ledger, queue, gpus, jobs):
         slot = round_dir / f'gpu{gpu}'
         slot.mkdir()
         name = config.JOB_PREFIX + round_dir.name.removeprefix('round-').replace('-', '_') + f'_gpu{gpu}'
-        ledger.reserve(f'{round_dir.name}/gpu{gpu}', plan['shards'][gpu*4:(gpu+1)*4])
+        ledger.reserve(f'{round_dir.name}/gpu{gpu}', plan['shards'][gpu*workers:(gpu+1)*workers])
         spec = dict(job_name=name, workspace_folder=str(slot / 'upload'), clear_workspace=False,
                     docker_image=config.IMAGE, input_bucket='robot_lab,robot_lab2', output_bucket=None,
                     num_workers=1, gpu_per_worker=1, cpu_per_worker=12, cpu_mem_ratio=8,
@@ -347,8 +395,8 @@ def submit(api, directory, ledger, queue, gpus, jobs):
         job = submission.sdk_submit_config.command_impl()
         receipt = dict(job_id=job.job_id, job_name=job.job_name, queue=queue, cluster=cluster,
                        gpu_shard=gpu, plan_sha256=sha, checkpoint_sha256=config.CHECKPOINT_SHA256,
-                       image_digest=config.IMAGE_DIGEST, workers_per_gpu=4,
+                       image_digest=config.IMAGE_DIGEST, workers_per_gpu=workers,
                        output=f'/job_data/uflow/{name}')
         write_json(slot / 'accepted_job.json', receipt)
         print(json.dumps({'submitted_job': job.job_id, 'queue': queue, 'gpu_shard': gpu,
-                          'episodes': sum(map(len, plan['shards'][gpu*4:(gpu+1)*4]))}), flush=True)
+                          'episodes': sum(map(len, plan['shards'][gpu*workers:(gpu+1)*workers]))}), flush=True)

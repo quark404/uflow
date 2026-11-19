@@ -1,4 +1,4 @@
-"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-17."""
+"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-18."""
 
 import argparse
 import json
@@ -21,6 +21,54 @@ from evaluation.simulation.scripts.robotwin2_suite import (
 
 
 class RoboTwinProtocolTest(unittest.TestCase):
+    def test_native_driver_defaults_to_the_policy_normalization_key(self):
+        import yaml
+        path = Path(__file__).resolve().parents[1] / "configs/robotwin2.yaml"
+        self.assertIsNone(yaml.safe_load(path.read_text())["unnorm_key"])
+
+    def test_clean2500_client_accepts_exact_eef8_contract_with_and_without_state(self):
+        from evaluation.simulation.benchmark.robotwin2 import ModelClient
+        fields = [f"arm_{arm}_{field}" for arm in (0, 1)
+                  for field in ("x", "y", "z", "qw", "qx", "qy", "qz", "gripper")]
+        contract = {"fields": fields, "scale": [1] * 16,
+                    "semantics": "hwm_joint_target:eef8:lerobot_action_from_previous_observation",
+                    "state_normalization": {"fields": fields,
+                        "semantics": "source_observation_state_at_t_physical_provenance_unknown"}}
+        key = "robotwin2_clean_2500"
+        metadata = {"available_unnorm_keys": [key], "default_unnorm_key": key,
+                    "action_chunk_size": 16, "action_contracts": {key: contract}}
+        with mock.patch.dict("os.environ", {"UFLOW_ROBOTWIN_EEF_URDF": "/pinned.urdf"}), \
+                mock.patch("evaluation.simulation.benchmark.robotwin_eef7.RobotwinEEF7"):
+            for enabled in (False, True):
+                metadata["proprio_enabled"] = enabled
+                client = ModelClient(connection=SimpleNamespace(metadata=metadata))
+                self.assertEqual(client.unnorm_key, key)
+                self.assertTrue(client.eef8)
+            contract["state_normalization"]["semantics"] = "unrelated_state"
+            with self.assertRaisesRegex(ValueError, "state"):
+                ModelClient(connection=SimpleNamespace(metadata=metadata))
+
+    def test_clean2500_state_uses_original_normalization(self):
+        import numpy as np
+        import torch
+        from tests.evaluation.simulation.test_simulation_eval import make_policy
+        from deployment.model_server.policy import CheckpointPolicy
+        original = make_policy()
+        original.model.cfg.state_dim = 3
+        contract = dict(original.normalizations["test"])
+        state = {**contract, "scale": [2., 4., 5.], "shift": [1., 2., 3.],
+                 "semantics": "source_observation_state_at_t_physical_provenance_unknown"}
+        contract["state_normalization"] = state
+        policy = CheckpointPolicy(original.model, original.config, {"robotwin2_clean_2500": contract},
+                                  original.image_encoder, original.text_encoder, steps=2)
+        example = {"image": [np.zeros((224, 224, 3), np.uint8)],
+                   "lang": "pick cup", "state": np.array([3., 6., 8.])}
+        with mock.patch("deployment.model_server.policy.sample_vla",
+                        return_value={"A": torch.zeros(1, 5, 3)}) as sampler:
+            policy.predict_action([example])
+        torch.testing.assert_close(sampler.call_args.args[1]["state"], torch.ones(1, 3))
+        self.assertEqual(policy.normalizations["robotwin2_clean_2500"]["state_normalization"], state)
+
     def test_prepared_cache_checks_simulator_environment_not_screening_source(self):
         import os
         from unittest.mock import patch
@@ -128,6 +176,7 @@ class RoboTwinProtocolTest(unittest.TestCase):
 
             def finish(command, **kwargs):
                 commands.append(command)
+                self.assertEqual(kwargs["env"]["UFLOW_ROBOTWIN_SKIP_WRIST_RGB"], "0")
                 kwargs["stdout"].write(
                     "[EPISODE_START] episode=1/1 seed=100001 source=cached cache_index=0 attempt=1/1\n"
                     "step: 1 / 100\n"
@@ -141,6 +190,8 @@ class RoboTwinProtocolTest(unittest.TestCase):
                 run_benchmark(args, plan, seed_cache, driver)
             self.assertEqual([cmd[cmd.index("--instruction_type") + 1] for cmd in commands], ["seen", "unseen"])
             metrics = json.loads((root / "result/metrics.json").read_text())
+            manifest = json.loads((root / "result/manifest.json").read_text())
+            self.assertFalse(manifest["skip_wrist_rgb"])
             self.assertEqual(metrics["protocol"]["modes"]["demo_clean"]["train_to_eval"], "clean2clean")
             self.assertEqual(metrics["protocol"]["modes"]["demo_randomized"]["train_to_eval"], "clean2random")
 
@@ -169,9 +220,11 @@ class RoboTwinProtocolTest(unittest.TestCase):
                 save_video=False, task_timeout=20,
             )
             plan = [{"mode": "demo_clean", "task": "adjust_bottle", "seeds": [100001]}]
+            skip_wrist_values = []
             def finish(command, **kwargs):
                 environment = kwargs["env"]
                 self.assertEqual(environment["ROBOTWIN_EXPERT_CHECK"], "0")
+                skip_wrist_values.append(environment["UFLOW_ROBOTWIN_SKIP_WRIST_RGB"])
                 self.assertNotIn("UFLOW_ROBOTWIN_SHORT_PATH_FALLBACK", environment)
                 self.assertNotIn("UFLOW_ROBOTWIN_INSTRUCTION", environment)
                 self.assertEqual(json.loads(environment["UFLOW_ROBOTWIN_PREPARED_EPISODES"])[0]["instruction"],
@@ -189,6 +242,21 @@ class RoboTwinProtocolTest(unittest.TestCase):
                     mock.patch("evaluation.simulation.scripts.robotwin2_suite.subprocess.run", side_effect=finish), \
                     mock.patch("builtins.print"):
                 run_benchmark(args, plan, seed_cache, driver)
+                args.keep_wrist_images = True
+                args.result_root = str(root / "control")
+                run_benchmark(args, plan, seed_cache, driver)
+            manifest = json.loads((root / "result/manifest.json").read_text())
+            self.assertTrue(manifest["skip_wrist_rgb"])
+            control = json.loads((root / "control/manifest.json").read_text())
+            self.assertFalse(control["skip_wrist_rgb"])
+            self.assertEqual(skip_wrist_values, ["1", "0"])
+
+    def test_wrist_capture_can_be_restored_for_control_runs(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "evaluation.simulation.scripts.robotwin2_suite", "--help"],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertIn("--keep-wrist-images", result.stdout)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""One-time screening, fixed seed scheduling and expert-free policy initialization. Last modified: 2026-11-17."""
+"""One-time screening, fixed seed scheduling and expert-free policy initialization. Last modified: 2026-11-18."""
 import importlib
 import json
 import os
@@ -81,6 +81,81 @@ def load_drivers():
     return (prepare, policy, modules)
 
 class PreparedDriverTest(unittest.TestCase):
+
+    def test_skip_wrist_rgb_skips_wrist_capture_and_restores_camera_setting(self):
+        _, policy, _ = load_drivers()
+
+        class Camera:
+            collect_wrist_camera = True
+
+            def __init__(self):
+                self.captured = []
+
+            def update_picture(self):
+                self.captured.extend(['left', 'right'] if self.collect_wrist_camera else [])
+                self.captured.append('head')
+
+            def get_rgba(self):
+                return {'head': 'head image', **(
+                    {'left': 'left image', 'right': 'right image'} if self.collect_wrist_camera else {})}
+
+            def get_config(self):
+                return self.collect_wrist_camera
+
+        camera = Camera()
+        policy.skip_wrist_rgb(camera)
+        camera.update_picture()
+        self.assertEqual(camera.captured, ['head'])
+        self.assertEqual(camera.get_rgba(), {'head': 'head image'})
+        self.assertTrue(camera.get_config())
+        self.assertTrue(camera.collect_wrist_camera)
+
+        class BrokenCamera(Camera):
+            def get_rgba(self):
+                raise RuntimeError('capture failed')
+
+        broken = BrokenCamera()
+        policy.skip_wrist_rgb(broken)
+        with self.assertRaisesRegex(RuntimeError, 'capture failed'):
+            broken.get_rgba()
+        self.assertTrue(broken.collect_wrist_camera)
+
+    def test_skip_wrist_rgb_applied_after_each_scene_setup(self):
+        _, policy, modules = load_drivers()
+        task = FakeTask()
+        original_setup = task.setup_demo
+
+        def setup(**kwargs):
+            original_setup(**kwargs)
+            task.cameras = object()
+
+        task.setup_demo = setup
+        args = {'render_freq': 5, 'clear_cache_freq': 5, 'policy_name': 'uflow',
+                'eval_video_log': False, 'left_robot_file': '/tmp/robot',
+                'right_robot_file': '/tmp/robot', 'data_type': {'rgb': True, 'qpos': True}}
+        episodes = [{'seed': 100002, 'offset': 0, 'instruction': 'one'},
+                    {'seed': 100003, 'offset': 1, 'instruction': 'two'}]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, modules), \
+                patch.dict(os.environ, {'ROBOTWIN_EVAL_RESULT_ROOT': directory,
+                                        'UFLOW_ROBOTWIN_PREPARED_EPISODES': json.dumps(episodes),
+                                        'UFLOW_ROBOTWIN_SKIP_WRIST_RGB': '1'}), \
+                patch.object(policy, 'skip_wrist_rgb') as optimize:
+            policy.evaluate('adjust_bottle', task, args, None, 100000, test_num=2)
+        self.assertEqual(optimize.call_count, 2)
+        self.assertIsNot(optimize.call_args_list[0].args[0], optimize.call_args_list[1].args[0])
+
+    def test_skip_wrist_rgb_rejects_other_image_modalities(self):
+        _, policy, modules = load_drivers()
+        args = {'render_freq': 5, 'clear_cache_freq': 5, 'policy_name': 'uflow',
+                'eval_video_log': False, 'left_robot_file': '/tmp/robot',
+                'right_robot_file': '/tmp/robot', 'data_type': {'rgb': True, 'depth': True}}
+        episodes = [{'seed': 100002, 'offset': 0, 'instruction': 'one'}]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, modules), \
+                patch.dict(os.environ, {'ROBOTWIN_EVAL_RESULT_ROOT': directory,
+                                        'UFLOW_ROBOTWIN_PREPARED_EPISODES': json.dumps(episodes),
+                                        'UFLOW_ROBOTWIN_SKIP_WRIST_RGB': '1'}):
+            with self.assertRaisesRegex(ValueError, 'skip-wrist RGB'):
+                policy.evaluate('adjust_bottle', FakeTask(), args, None, 100000, test_num=1)
 
     def test_success_state_is_initialized_from_each_new_scene_without_expert(self):
         _, policy, modules = load_drivers()

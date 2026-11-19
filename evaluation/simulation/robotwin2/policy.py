@@ -10,6 +10,22 @@ from evaluation.simulation.robotwin2.expert import fix_clutter_bounds
 from evaluation.simulation.scripts.robotwin2_smoke_driver import local_embodiment
 
 
+def skip_wrist_rgb(camera):
+    """Keep wrist cameras in the scene, but omit their image capture and readback."""
+    def without_wrist(method):
+        def call(*args, **kwargs):
+            enabled = camera.collect_wrist_camera
+            camera.collect_wrist_camera = False
+            try:
+                return method(*args, **kwargs)
+            finally:
+                camera.collect_wrist_camera = enabled
+        return call
+
+    camera.update_picture = without_wrist(camera.update_picture)
+    camera.get_rgba = without_wrist(camera.get_rgba)
+
+
 def initialize_success_state(task_name, task_env):
     """Reproduce pre-motion play_once state in the pinned 20260806 runtime.
 
@@ -35,6 +51,10 @@ def evaluate(task_name, task_env, args, model, st_seed, *, test_num=100,
              video_size=None, instruction_type=None):
     if args.get('eval_video_log'):
         raise ValueError('prepared seed evaluation does not support video')
+    optimize_images = os.environ.get('UFLOW_ROBOTWIN_SKIP_WRIST_RGB') == '1'
+    if optimize_images and any(args['data_type'].get(name) for name in
+                               ('depth', 'mesh_segmentation', 'actor_segmentation', 'pointcloud')):
+        raise ValueError('skip-wrist RGB evaluation does not support additional camera modalities')
     if Path(args['left_robot_file']).resolve() != Path(args['right_robot_file']).resolve():
         raise ValueError('local asset adapter requires one shared dual-arm embodiment')
     local_embodiment(args, Path(os.environ['ROBOTWIN_EVAL_RESULT_ROOT']))
@@ -53,6 +73,8 @@ def evaluate(task_name, task_env, args, model, st_seed, *, test_num=100,
               f'source=cached cache_index={offset} attempt=1/1', flush=True)
         try:
             task_env.setup_demo(now_ep_num=offset, seed=seed, is_test=True, **args)
+            if optimize_images:
+                skip_wrist_rgb(task_env.cameras)
             initialize_success_state(task_name, task_env)
             task_env.set_instruction(instruction=instruction)
             reset_func(model)

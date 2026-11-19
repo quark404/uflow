@@ -218,7 +218,10 @@ class CheckpointPolicy:
                                [example["lang"] for example in examples], domain="trajectory", native_dim=native)
         if self.model.cfg.state_dim:
             contract = self.normalizations[source].get("state_normalization")
-            if not contract or contract.get("semantics") != "actual_observed_state_at_t_not_master_or_command":
+            state_semantics = contract.get("semantics") if contract else None
+            if not (state_semantics == "actual_observed_state_at_t_not_master_or_command"
+                    or (source == "robotwin2_clean_2500"
+                        and state_semantics == "source_observation_state_at_t_physical_provenance_unknown")):
                 raise ValueError("state-enabled checkpoint requires its observed-state normalization contract")
             state = torch.as_tensor(np.asarray([example["state"] for example in examples]), dtype=torch.float32,
                                     device=self.device)

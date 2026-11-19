@@ -49,8 +49,15 @@ class ModelClient:
                 action_format = "robotwin_eef7"
             eef8_fields = [f"arm_{arm}_{field}" for arm in (0, 1)
                            for field in ("x", "y", "z", "qw", "qx", "qy", "qz", "gripper")]
-            if (self.unnorm_key == "robotwin2_0" and not smoke_abc and contract.get("fields") == eef8_fields
-                    and contract.get("semantics") == "hwm_joint_target:eef8:absolute_observed_joint_target"
+            eef8_contracts = {
+                "robotwin2_0": ("hwm_joint_target:eef8:absolute_observed_joint_target",
+                                "actual_observed_state_at_t_not_master_or_command"),
+                "robotwin2_clean_2500": ("hwm_joint_target:eef8:lerobot_action_from_previous_observation",
+                                         "source_observation_state_at_t_physical_provenance_unknown"),
+            }
+            expected_eef8 = eef8_contracts.get(self.unnorm_key)
+            if (expected_eef8 and not smoke_abc and contract.get("fields") == eef8_fields
+                    and contract.get("semantics") == expected_eef8[0]
                     and width == 16):
                 from evaluation.simulation.benchmark.robotwin_eef7 import RobotwinEEF7
 
@@ -64,7 +71,7 @@ class ModelClient:
                 if self.proprio_enabled:
                     state_contract = contract.get("state_normalization") or {}
                     if (state_contract.get("fields") != eef8_fields
-                            or state_contract.get("semantics") != "actual_observed_state_at_t_not_master_or_command"):
+                            or state_contract.get("semantics") != expected_eef8[1]):
                         raise ValueError("EEF8 state requires the matching observed-state normalization contract")
         source_valid = self.unnorm_key == "abc130k" if smoke_abc else self.unnorm_key.startswith("robotwin")
         if (not source_valid or action_format not in ("holobrain_joint_qpos", "robotwin_eef7", "robotwin_eef8")

@@ -25,12 +25,12 @@ def identity(row):
     return row['mode'], row['task'], row['seed']
 
 
-def distribute(jobs, gpus):
+def distribute(jobs, gpus, workers_per_gpu=WORKERS_PER_GPU):
     if type(gpus) is not int or gpus <= 0:
         raise ValueError('positive GPU count required')
-    shards = [[] for _ in range(gpus * WORKERS_PER_GPU)]
+    shards = [[] for _ in range(gpus * workers_per_gpu)]
     for i, job in enumerate(jobs):
-        shards[(i % gpus) * WORKERS_PER_GPU + (i // gpus) % WORKERS_PER_GPU].append(job)
+        shards[(i % gpus) * workers_per_gpu + (i // gpus) % workers_per_gpu].append(job)
     return shards
 
 
@@ -239,20 +239,24 @@ class Ledger:
 
     def release(self, batch, worker, recorded):
         assigned = self.assigned(batch, worker)
-        if any(s['receipt'] is not None for s in assigned[len(recorded):]):
+        if any(s['receipt'] is not None and json.loads(s['receipt']) != {'status': 'unstarted'}
+               for s in assigned[len(recorded):]):
             raise ValueError('cannot release a recorded attempt')
         self.record(batch, worker, recorded)
         with self.db:
             for slot in assigned[len(recorded):]:
+                if slot['receipt'] is not None:
+                    continue
                 self.db.execute("UPDATE assignments SET receipt=? WHERE batch=? AND worker=? AND position=?",
                                 (encoded({'status': 'unstarted'}), batch, worker, slot['position']))
                 self.db.execute("UPDATE candidates SET state='new' WHERE mode=? AND task=? AND seed=?",
                                 (slot['mode'], slot['task'], slot['seed']))
 
     def resolve_error(self, batch, worker, position, evidence):
-        """Retire a proven code error; preserve its original receipt and seed."""
+        """Resolve a proven code error without losing its original receipt."""
         code_key = {'prepared-success-state-v1': 'evaluator_sha256',
-                    'isolated-compiler-cache-v1': 'worker_sha256'}.get(evidence.get('fix'))
+                    'isolated-compiler-cache-v1': 'worker_sha256',
+                    'native-unnorm-key-v1': 'config_sha256'}.get(evidence.get('fix'))
         if (code_key is None
                 or any(not isinstance(evidence.get(key), str) or len(evidence[key]) != 64
                        for key in ('native_sha256', code_key))):
@@ -270,9 +274,10 @@ class Ledger:
         with self.db:
             self.db.execute('INSERT INTO resolutions VALUES (?,?,?,?,?)',
                             (batch, worker, position, slot['receipt'], encoded(evidence)))
-            self.db.execute("UPDATE candidates SET state='retired_error' "
+            state = 'new' if evidence['fix'] == 'native-unnorm-key-v1' else 'retired_error'
+            self.db.execute("UPDATE candidates SET state=? "
                             "WHERE mode=? AND task=? AND seed=?",
-                            (slot['mode'], slot['task'], slot['seed']))
+                            (state, slot['mode'], slot['task'], slot['seed']))
 
     def report(self):
         groups = {}

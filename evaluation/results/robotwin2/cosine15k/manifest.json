@@ -1,0 +1,6 @@
+{
+  "campaign": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/robotwin2-campaigns/cosine15k",
+  "checkpoint": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-training/robotwin2-cosine15k-20261116-1938/checkpoint_015000.pt",
+  "checkpoint_sha256": "4601f22da5bc074809cda7624584c199f18ea933dbbf5245c7b805d807b24c90",
+  "image_digest": "sha256:f58de300dab4a844e9001beaa19ed39d852012188f4b90ca4b312c8606c95207"
+}

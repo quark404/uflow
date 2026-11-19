@@ -1,0 +1,4388 @@
+{
+  "format": "uflow_robotwin2_prepared_seeds_v1",
+  "metadata": {
+    "run_seed": 0,
+    "target": 10,
+    "image_id": "sha256:b7fc247bce01098be4f0909fffdc6b106d0806e4fbb03b1720723933a60dad3e",
+    "tasks": [
+      "adjust_bottle",
+      "beat_block_hammer",
+      "blocks_ranking_rgb",
+      "blocks_ranking_size",
+      "click_alarmclock",
+      "click_bell",
+      "dump_bin_bigbin",
+      "grab_roller",
+      "handover_block",
+      "handover_mic",
+      "hanging_mug",
+      "lift_pot",
+      "move_can_pot",
+      "move_pillbottle_pad",
+      "move_playingcard_away",
+      "move_stapler_pad",
+      "open_laptop",
+      "open_microwave",
+      "pick_diverse_bottles",
+      "pick_dual_bottles",
+      "place_a2b_left",
+      "place_a2b_right",
+      "place_bread_basket",
+      "place_bread_skillet",
+      "place_burger_fries",
+      "place_can_basket",
+      "place_cans_plasticbox",
+      "place_container_plate",
+      "place_dual_shoes",
+      "place_empty_cup",
+      "place_fan",
+      "place_mouse_pad",
+      "place_object_basket",
+      "place_object_scale",
+      "place_object_stand",
+      "place_phone_stand",
+      "place_shoe",
+      "press_stapler",
+      "put_bottles_dustbin",
+      "put_object_cabinet",
+      "rotate_qrcode",
+      "scan_object",
+      "shake_bottle",
+      "shake_bottle_horizontally",
+      "stack_blocks_three",
+      "stack_blocks_two",
+      "stack_bowls_three",
+      "stack_bowls_two",
+      "stamp_seal",
+      "turn_switch"
+    ],
+    "modes": [
+      "demo_clean",
+      "demo_randomized"
+    ],
+    "runtime_hashes": {
+      "script/eval_policy.py": "27472f952c6f91be87302766b2e985a9d4d40b4329a392e2e46d4d95e09a5ae4",
+      "envs/_base_task.py": "56020ab38d2d6c4aa3ecc6440432876f11e50eadd6ae51aee81a326837e8c444",
+      "task_config/_camera_config.yml": "dc80a40552e0fad25d58cf0141302ceba66d22409b5091bed235ad2f10cbce7f",
+      "task_config/_embodiment_config.yml": "b0a198ff27bf6bf6b73162d2d1adafc7e73fcdf53f39943e67e40fee15bd83fa",
+      "task_config/_eval_step_limit.yml": "41c62bd26184977bae45aee555edd0cc21de5cddf560c2595921fc23a1e3b551",
+      "description/utils/generate_episode_instructions.py": "ef428fa9066c3025d41e2fabcbf894d1d4313bd12bee0a300d19d3d7d1158f24",
+      "envs/adjust_bottle.py": "4f76b35e718a4c5a364dae564d35d68268755818d9062e3ed4ff393d158d0548",
+      "envs/beat_block_hammer.py": "90269f15f9ce274fb5bcad703c47b0b552ff5a2f0a3ff62d12dbe9a553018014",
+      "envs/blocks_ranking_rgb.py": "0e632df38d9024e7952c0df7a1f59e3d011b537724e6e6588455dee4d4e6074b",
+      "envs/blocks_ranking_size.py": "18ddb8ca5465f450ef03db292bcfc22e8e795fcb397f104fc24213a5fa063696",
+      "envs/click_alarmclock.py": "f69a1ad4f1b483ab0dd82d8bad872e12047ed8d898f1fa4058de9e382ddeef49",
+      "envs/click_bell.py": "a0b7673e6ef842738999acbccaaa3d01f86d62a147bb8387cb92163218db48ac",
+      "envs/dump_bin_bigbin.py": "3bd57fe9172d59731db1ccf1bc9605dfe3ef08a0f7224edc720ea4812c214611",
+      "envs/grab_roller.py": "f0e1864199605acf59cf8982dded05129d873bb3934f200e47abafd918d41c89",
+      "envs/handover_block.py": "5439712296d7e143d41f8e78b4ab86cd4fad7fb98f40f5f5abb067a462d17650",
+      "envs/handover_mic.py": "41ed0f2561cc8f1ae2449ba405decd4f5d7e3b80243b60921598657551891b17",
+      "envs/hanging_mug.py": "8793ed6be6a80b18a10690767a1910c3c49a7a9e4887ecbdd48a191ca3e03034",
+      "envs/lift_pot.py": "347e06f3f9f82b1bc35882671bbbdea50b6e3c77fff0f7fb4449b024875402eb",
+      "envs/move_can_pot.py": "ea838bb2502199610eea6cc058a4ba5fc7abb01c3d8ee0705c44854ddca20186",
+      "envs/move_pillbottle_pad.py": "a5db7c65db15c2273d1f9e99fab8fc00533a27b740a45161c9402d43b8aa6824",
+      "envs/move_playingcard_away.py": "edf557d5a29ab724860651e24398e03c400a71e4c82bdbf2cedd3958fbfb6cc2",
+      "envs/move_stapler_pad.py": "c2b7aa7bf4e896afc392a8cf1ac107b6982088a459c716de005a3412fcdedd6d",
+      "envs/open_laptop.py": "b826d4f36513dba6df3c17b65f1251bf3dbe2994857ba672f4d06c5900c0cac0",
+      "envs/open_microwave.py": "ad679b7753fc50487ba8034570e3b94aa7bfc84756048b94580fa3d2516a1bd0",
+      "envs/pick_diverse_bottles.py": "95ebb80fa96eafd0b7ff5518251c2a7aa42f22ef9b7cfdda4e80eac511f06151",
+      "envs/pick_dual_bottles.py": "422f23510f3662405dcb5518d1ebe8a0270935849a4b02a2585615ff7bffc4ef",
+      "envs/place_a2b_left.py": "8603f48febcb5b5b534dc7d973ac4651264ebb9c6fb60f199d4d2adc9e14d7cd",
+      "envs/place_a2b_right.py": "1225e32207912e15855deff8aa9d4fd2cf425b4c5eeaeaf1eb795daaba4ac6ae",
+      "envs/place_bread_basket.py": "50c433166301a7f0ac8615d041cc51aa673746b5b7d6fcc0b6f29790c560c053",
+      "envs/place_bread_skillet.py": "b1fa08d7f23d8bcd933ea7d64904fea17f67dbe58101c66e42c6addbfdbbcd73",
+      "envs/place_burger_fries.py": "19e8a3428e677839e7e51ae6488752acc940a7d2bc8ee54587c354b422ba6d2c",
+      "envs/place_can_basket.py": "9f24e5ac98146babe93c68cb46baaf1d7bf21e38dbfc7c0b29e7020ae764e7f0",
+      "envs/place_cans_plasticbox.py": "5d004110de53d95c7a6fc7721f9136d96b9792a61b97686f7b5489ff7ec48a5f",
+      "envs/place_container_plate.py": "7a288f27f61e96fe905d5cfb80eb0a4fd8e490c829f2f02149951266012a3aee",
+      "envs/place_dual_shoes.py": "f35c4a133e1de567b274cbd15f158f585eb05e32aeb05be88839d249d0d7ab9e",
+      "envs/place_empty_cup.py": "424bbd61f990ebfffb283eb152d17103c2a990edd20f68229203a96a2fd4d581",
+      "envs/place_fan.py": "7e8be55f1f26ce6128c254b50464edc438a96f272581ccb19827521bc679c237",
+      "envs/place_mouse_pad.py": "369bf399d0fd6a2687abb7d80b8feb6101c8b5405d33f9de63bbbdaaea7b73d0",
+      "envs/place_object_basket.py": "e809bd3eabac48cb34589f164291b04b9e2fbf6cc1ebd8c4024c0af8e265ed48",
+      "envs/place_object_scale.py": "555f04a2a2fa0a41ad8dfccd771579d1cc2686fc65ad6c7ef297c98f4c9ba310",
+      "envs/place_object_stand.py": "0b4db3a679230ff3732b9bfdfcfaba3437bd5f942043de9921240118849e3fe8",
+      "envs/place_phone_stand.py": "719cf84ebf997b8d15d0ef9f997d439da62d64067a292b6008433da3536a0216",
+      "envs/place_shoe.py": "9e9b29eaca488f41617127070add87f33900c37db0d286a4c4b08e2138cbfc6f",
+      "envs/press_stapler.py": "69274cf09aa1d4ba51469621461683b5225b8f98cf7837f821e848196ce51f9c",
+      "envs/put_bottles_dustbin.py": "1c03a4b227daa7d285fa366944f1f75773e32dc6a7b73ab693217a13fcd42795",
+      "envs/put_object_cabinet.py": "1de25dd513b4ad29e158440eefb28fb050be95d557c7df1b87578168ff35a7b2",
+      "envs/rotate_qrcode.py": "382165e22a2a52a73958ff69c662e57a4d1f0bc8cb7cecf3e9dd1f5ba11defa9",
+      "envs/scan_object.py": "860dfe2cc86d180096089bc87502c7904f7ce2efb64fb32620c1720ca0178c2b",
+      "envs/shake_bottle.py": "2e37395b302eb37ecac39b2a676ea119c4bf7a1dcc9e6df75cd683a5cf37b026",
+      "envs/shake_bottle_horizontally.py": "def5f373a3a289c946bb32c6d01145672432dbe1d2b71a10992e5280d5f8dead",
+      "envs/stack_blocks_three.py": "b19f1f1c5a3a2c7c7312a4e1b2e577ccd269ebb0c444c287fecbc16ff5b47fb9",
+      "envs/stack_blocks_two.py": "4e92a679cb5be4ef87a1b842432c930560a2c9b539a4cbcee0161e2b2112f526",
+      "envs/stack_bowls_three.py": "95848e9c2987e64fef2cfd928128d7a19967ba600c57dc7a6b7f1c9ea5b358e6",
+      "envs/stack_bowls_two.py": "3e3217c277d84a0838739d55a0061a9acb3315240b5a99c6607d9637ea719637",
+      "envs/stamp_seal.py": "28a159e27aa76459355fa1f81e962815c62ee6435727039d73664b7eb6731b82",
+      "envs/turn_switch.py": "035e108a861f94f61369ba2221431e123b7ac231e8de683d8bf38090bf021f9a",
+      "description/task_instruction/adjust_bottle.json": "fa82a82a7c64498407896ab171bf731eddd679bd2189b827404a8feb3ffb237b",
+      "description/task_instruction/beat_block_hammer.json": "f2e419c385c80a3d8dac0bec0516b19eea6cdfa1985d754466afaff7211e8262",
+      "description/task_instruction/blocks_ranking_rgb.json": "7bafb690d8e02604d5726975946997d679005c655400ba48fdd46957855f19c3",
+      "description/task_instruction/blocks_ranking_size.json": "4ad638c230b384a1dab3e89a0f2b6f22b642ca6d78783737bbdfec6024cb47e0",
+      "description/task_instruction/click_alarmclock.json": "46cc55f23d3224ff3bbdd5958b90d23fba6f2dbda0ac72471e0c5744697e0424",
+      "description/task_instruction/click_bell.json": "226f74cb0691ab1954cf77ac1a7672afb1d709525f22e5dbe17f8ed3ae247f39",
+      "description/task_instruction/dump_bin_bigbin.json": "cbd1922bc3b793289acb349b77061ec9a668e922403323162aee2ae1420148de",
+      "description/task_instruction/grab_roller.json": "8913870868d6a7549e80241272e840279157fb421fca0de25f2754be29552d73",
+      "description/task_instruction/handover_block.json": "8fed548a88ebeadc164889398e20532f622509c867c0a075653e2bf35b8daa19",
+      "description/task_instruction/handover_mic.json": "99452881cf54850a3054ec4636327fadc5ac082562a1f1983d5383eec21e01dd",
+      "description/task_instruction/hanging_mug.json": "e5bc861b815a35af4b278347de0ef1c0c3d3e0d1b3605e7fa9f7961dc4506c31",
+      "description/task_instruction/lift_pot.json": "9b145355b15a87d72fa1561151d16d9a71faa242a3f287ffad546825c393f63b",
+      "description/task_instruction/move_can_pot.json": "a82cfb64ee7d642b2b8c1da7cd9a0fcad522574782575653e1e89e740ab7afe5",
+      "description/task_instruction/move_pillbottle_pad.json": "37fe85c95f87ac30506a597bfcd01064265cf0c09a8adb8fc5a91f54859f6d12",
+      "description/task_instruction/move_playingcard_away.json": "c65cfdbc0bb65132adeeb8ffcd4ccc76d388df36fc3942b18b7b58e30f49b81b",
+      "description/task_instruction/move_stapler_pad.json": "d10a15c9b652de96e2cb607f10347376474b5c8afcd58ba76458897bdae55e7b",
+      "description/task_instruction/open_laptop.json": "f96ef444acfda857c968b2994b67d482fd0c277fed88612bb86cfb8e7689bef9",
+      "description/task_instruction/open_microwave.json": "8a353e548865196cd5103aab644cd76eed4a50e139e4ded65545a86d489cfca5",
+      "description/task_instruction/pick_diverse_bottles.json": "aa337dd698baa257a2baa1ed97b85b92269e40b24382ba3adac1fd6fd3371ce0",
+      "description/task_instruction/pick_dual_bottles.json": "4c2dcffd9e744b08ed25b45d910e8630842a4cea8d3b767e488d0846cf3026d4",
+      "description/task_instruction/place_a2b_left.json": "4b8a3c065fc3b37412efb393e54149f7ac35f24a275b87657383a2af727a34e9",
+      "description/task_instruction/place_a2b_right.json": "c3466a444a36faf555bc16bf30b974c9a017ca2fa1c797887669dc6f55ca47b7",
+      "description/task_instruction/place_bread_basket.json": "5c15c295a24599e674bbc8659f9c0ab30de6f5e9cc186852c5a7d230393ce48c",
+      "description/task_instruction/place_bread_skillet.json": "d7adad5b48391d0b12edb59642dfa52f67eadf586515a88451f830fa4067a805",
+      "description/task_instruction/place_burger_fries.json": "3e1170931f4b2c77f4402681d8c64a29b9ee642f3202d4a2816591c789724455",
+      "description/task_instruction/place_can_basket.json": "8480c354bc347c10906c28d84bc811048a8544ef6d3b12520f57cb66bcbefe3b",
+      "description/task_instruction/place_cans_plasticbox.json": "b7208838d80a71ddfd9f8457e5cece84848efe30354ad3f1a49e222bd01871c2",
+      "description/task_instruction/place_container_plate.json": "77af29299c38e4604398f52930ed0be76d8f82e00fffe2d0926146abcb3d227c",
+      "description/task_instruction/place_dual_shoes.json": "2309e0876358ab05f701c1bb58fb05a196ac0ad737a2b6ee53c6f7c24c099b42",
+      "description/task_instruction/place_empty_cup.json": "95de3567883298db94e311e4c363f5474a9a7545dcbd55751b273f4e0523d86e",
+      "description/task_instruction/place_fan.json": "915a824f58307dd30e7b13375dd901a906bead2fda3bb7be6c1d883a05658102",
+      "description/task_instruction/place_mouse_pad.json": "a98691f9d9f5000cd736f128e971d1f2803ae60aa9a78c56d18c7e3658fe27ee",
+      "description/task_instruction/place_object_basket.json": "d71d6c73bb50df066e86225c590e25e8e4f54cc1c16fbce3b530ce0e370f9d2b",
+      "description/task_instruction/place_object_scale.json": "f2f55311cc540b79d50a767c4d07cd238e1c17ebdc23ef46bde5a31065baf7a2",
+      "description/task_instruction/place_object_stand.json": "aeef2cb487f048bdbfa645fc401a76ac5115dca954ce551ea4e9453be6252277",
+      "description/task_instruction/place_phone_stand.json": "4b5ae75353cd562b515aa2118dd51f12f9b86aef70c09e3c257c3a34f61828e7",
+      "description/task_instruction/place_shoe.json": "088ae335af61dfbe07a4948cc0b7246ca18f1013dde90f98e0f19eabca7cc1a1",
+      "description/task_instruction/press_stapler.json": "7062168b216b2a5a6f575741ff834a07f88bca17ea885cd372460eb4d5a8bf82",
+      "description/task_instruction/put_bottles_dustbin.json": "c0321d06f242eea50447fe9c9e5647b9c8399eef6b61b43243ca920e3eed55e1",
+      "description/task_instruction/put_object_cabinet.json": "734f7c557b58a8a4588ebd4e431c6248aaebc7298cfa7e55ac74dc48d4ea1cb1",
+      "description/task_instruction/rotate_qrcode.json": "a48d6c4bdebc043ea0e5745e909b7200f37fdce5c040202de87048c7db74a791",
+      "description/task_instruction/scan_object.json": "0d641a174c056b17ea1d58c0305bd33e8c02f91a195877e6283f1d6e3005410b",
+      "description/task_instruction/shake_bottle.json": "61d117ca33a468976114cc150029603f4b7d926d84d8dce25e8cd24f97e56787",
+      "description/task_instruction/shake_bottle_horizontally.json": "58c4bacc87dbd400a17f86a59c6d109cf84fe21c656a1532eeb4ac2979f8085c",
+      "description/task_instruction/stack_blocks_three.json": "d6b05f79328f1f9e6fd0a9a47443c1169e402a9d6d60eefbaee2ef5b2033fac6",
+      "description/task_instruction/stack_blocks_two.json": "76cd955187082738dcf6d89484d9c2cef531fb4b69c9a47b3ce44634705b24fc",
+      "description/task_instruction/stack_bowls_three.json": "3a951b0188d8300e9137d627d426075665fcf5f2e3dfca9789683aeec8e7053b",
+      "description/task_instruction/stack_bowls_two.json": "9d86d73e6bac43a9f7057dad27fde71e60391f97acbd01188e048094c0b63185",
+      "description/task_instruction/stamp_seal.json": "21ed41b709f7438bbef10a1cecd1a599f93c4af4aba4049e000de8dc00951ef1",
+      "description/task_instruction/turn_switch.json": "c03ec558d8007b76a8f7908858030719c61a04501cb6a99d2e6515511c1790b8",
+      "task_config/demo_clean.yml": "8ee5d0d07daecf7599b8d89b44776b700c7c60da24cd6317e176e6798d8cb11e",
+      "task_config/demo_randomized.yml": "a5a371f17188f602ff611154efce5299836a01a5e16d4b0f9b4bdbf6c714eb89"
+    },
+    "source_hashes": {
+      "robotwin2_prepare_seeds.py": "a9e41b8924035b3146bc8da702106687c9b44ae7eb7f660c35683e96667047d3",
+      "robotwin2_prepare_driver.py": "11d2ad1e1fe7494a6177b1bbac253cdf5ca6ff47e4f011ee3a13bcabac69b115",
+      "robotwin2_prepared_seeds.py": "207b053bd91e59b6489f86c5b8dbaefabbad10a906ab5ed04501f4830b2ce2ad",
+      "robotwin2_smoke_driver.py": "723086abde6f505e75a949bd909190487faef22256110007edbcc9812cb9a7c1",
+      "run_robotwin.py": "185c2f0ebd42b827587269ee3af3e5dcf6a2a1770dfa52ad530bf2c0f3a7916d"
+    },
+    "instruction_rule": "instruction recorded in each historically completed episode; no new expert screening",
+    "seed_origin": "historical completed episode receipts",
+    "verifier_source_note": "source hashes identify the frozen cache verifier; they do not claim these historical episodes were screened by that source",
+    "historical_seed_plan_sha256": "00cd98107286e7ad1a1c6bd2a6446197b3d60856ac816b9f7500b2d180913634",
+    "historical_instructions_sha256": "7cbb10b94f35df4299db8e638189093a88ea026f47468525715a8618a3feb26b"
+  },
+  "tasks": {
+    "demo_clean/adjust_bottle": [
+      {
+        "seed": 100001,
+        "instruction": "Lift the plastic drink bottle using the right arm and hold upright"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick the bottle with white printed label upright from the table"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use the correct arm to pick up the medium green bottle with capped neck."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Hold the dark drink bottle with logo head-up after lifting it."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick the bottle with ridges near base head-up and hold it steady."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the right arm to grab and lift the plastic bottle head-up."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Pick the green bottle with indented base and keep it upright"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Grab the red-capped bottle and lift it with the right arm"
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the smooth bottle with red lid and lift it with the right arm"
+      },
+      {
+        "seed": 100016,
+        "instruction": "Use the right arm to grab and lift the Coca-Cola bottle head-up."
+      }
+    ],
+    "demo_clean/beat_block_hammer": [
+      {
+        "seed": 100000,
+        "instruction": "Pick the medium-sized metal hammer and strike the block."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the silver hammer with the left arm and beat the block."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to grab the medium-sized metal hammer and beat block"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the hammer for nails using the right arm and hit the block"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick the hammer for nails with the right arm and hit the block"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the silver curved hammer head with the left arm and hit block"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Lift the silver curved hammer head and hit the block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Beat the block after grabbing the silver curved hammer head"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Grab the yellow and black hammer grip and use it to hit"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Take the silver hammer and beat the block"
+      }
+    ],
+    "demo_clean/blocks_ranking_rgb": [
+      {
+        "seed": 100000,
+        "instruction": "Grab and place red block first, followed by green block, and finish with blue block in a row."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Position red block first, green block second, and blue block third in a row from left to right."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Place red block first, set green block beside it, and complete the row by positioning blue block."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Arrange red block at the left edge, green block to the right of it, and blue block next to green block forming a row."
+      },
+      {
+        "seed": 100004,
+        "instruction": "With the left arm, the right arm, and the right arm, place red block, green block, and blue block sequentially from left to right as red, green, blue."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up red block, green block, and blue block in sequence and position them in a left-to-right row."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Arrange red block at the left edge, green block to the right of it, and blue block next to green block forming a row."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab red block, place it on the leftmost spot, add green block to the middle, and set blue block last."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Start by grabbing red block, place it on the leftmost side. Next, position green block beside red block, and finally set blue block to the right of green block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Position red block first, green block second, and blue block third in a row from left to right."
+      }
+    ],
+    "demo_clean/blocks_ranking_size": [
+      {
+        "seed": 100000,
+        "instruction": "Take large block with the left arm, medium block with the right arm, and small block with the left arm to the middle."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Move large block, medium block, and small block to the table center in size order."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Shift large block, medium block, small block to the center; align by size left to right."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the left arm, the right arm, and the left arm to bring large block, medium block, small block to the center."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Shift large block, medium block, and small block to the table's center and sort by size."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Move large block with the left arm, medium block with the right arm, and small block with the left arm to sort them."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Set large block first, medium block second, and small block third, ordered at the center."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm, the right arm, and the left arm to bring large block, medium block, small block to the center."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick large block, medium block, and small block sequentially and move them to the center."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick large block, medium block, and small block sequentially and move them to the center."
+      }
+    ],
+    "demo_clean/click_alarmclock": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to press the palm-sized alarm-clock button"
+      },
+      {
+        "seed": 100002,
+        "instruction": "the left arm activates the digital screen alarm-clock by clicking the top button"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to click the top center button on the lightweight plastic alarm-clock."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the left arm to press the rectangular alarm-clock's top button"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Press the top button at the alarm-clock with buttons on side's center."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Click the center of the alarm clock with green stripe's top"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Press the top button in the black matte alarm-clock's center."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Tap the button at the compact alarm-clock's top center."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Ensure the right arm clicks the top center button of the clock with black hands"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Use the right arm to click the center button on the small alarm-clock"
+      }
+    ],
+    "demo_clean/click_bell": [
+      {
+        "seed": 100000,
+        "instruction": "Press the flat-topped bell's top center on the table."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Tap the compact bell with round base's top center with the right arm."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pinpoint the small blue and brown bell and click its top center."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Click the top center of the bell with black flat base on table."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Locate the bell with protruding knob and click its top center."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Make the right arm interact with the flat-topped bell's top center."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to touch the smooth blue bell's top center."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Ask the left arm to interact with the bell with protruding knob's top."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Press the compact tabletop bell's top center on the table."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Click the compact bell with round base's top center using the right arm."
+      }
+    ],
+    "demo_clean/dump_bin_bigbin": [
+      {
+        "seed": 100001,
+        "instruction": "Use the arm to move the light gray trash bin and pour."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Hold the white bin with flared top edge and pour the balls."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the arm to empty the cylindrical tabletrashbin with flared rim into the bin."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Lift the compact tabletop trashbin and pour contents down."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pour balls from the light gray tabletrashbin into the bin."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Secure the simple white plastic trashbin and pour the balls."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick up the light gray bucket-shaped waste bin and pour into bin."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Grab the gray plastic trashbin and transfer balls to the bin."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the light gray smooth tabletrashbin and transfer balls."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Pour balls from the mini white trashbin for desk into the bin."
+      }
+    ],
+    "demo_clean/grab_roller": [
+      {
+        "seed": 100000,
+        "instruction": "Lift the medium roller with narrower tips off the table with both arms"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Securely grab the narrow tapered roller using both arms."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick up the light brown wooden roller using both arms equally"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick up the medium roller with narrower tips using both arms equally"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grasp the long slim roller on the table with arms."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Secure the smooth cylindrical roller with both arms."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Reach for the brown roller and hold it firmly"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Take hold of the roller for smoothing materials with both arms."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Get hold of the solid wood roller using your arms"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Grab the roller for rolling placed on the table."
+      }
+    ],
+    "demo_clean/handover_block": [
+      {
+        "seed": 100000,
+        "instruction": "The left arm should grab the red block, hand it to the right, and put it on the blue pad."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Take the red block, pass it to the right arm, then place it."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place the red block on the blue pad."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Lift the red block from the table with the left arm, pass it to the right arm, and place it on the blue pad."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the red block with the left arm, pass it to the right arm, and place it on the blue pad."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick the red block with the left hand and pass it."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Move the red block using the left arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Lift, switch arms, and place the red block."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Lift the red block with the left arm, shift it to the right arm, and set it on the blue pad."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Pick up the red block using the left arm, give it to the right arm, and place it on the blue pad."
+      }
+    ],
+    "demo_clean/handover_mic": [
+      {
+        "seed": 100000,
+        "instruction": "Reach for the metal head microphone and move it to the other hand."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Secure the microphone for voice recording from the table and transfer it."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the dark blue microphone and give it to the opposite arm."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grasp the textured white microphone head, transfer it, then let go of it smoothly."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Lift the handheld microphone and hand it over to the other arm."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the white bottom microphone with textured tip and deliver it to the other side."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the black and white microphone using the right arm and pass it over to the left arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grasp the rounded white tip microphone and pass it across."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick up the teal microphone and transfer it to the opposite side."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grasp the plastic teal microphone with slider and switch it to another hand."
+      }
+    ],
+    "demo_clean/hanging_mug": [
+      {
+        "seed": 100000,
+        "instruction": "With the left arm, grab the hand-sized ceramic mug from the table, rotate it, place it centrally, and with the right arm, hang it onto the metallic angular rack with rod pair."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Take the black mug for liquids from the table, spin it, place it in the center, then hang it on the smooth rack."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Take the white ceramic mug with handle from the table, spin it, place it in the center, then hang it on the medium rack with protruding rods."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the mug with cartoon design, turn it around, put it back, then attach it to the smooth dark gray rack."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the medium beige mug, rotate it, place it on the table, and hook it onto the metal rack."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use one arm to grab the glossy beige ceramic drinking mug, turn it, set it centrally, and use the other to hang it onto the metallic angular rack with rod pair."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick the medium beige mug, turn it, put it in the center, and transfer it to the medium rack with protruding rods."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick the mug with side handle from the table, rotate it, place it, and then hang it onto the metal rack."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Lift the mug with curved handle from the table, turn it, put it down in the middle, then hang it onto the dark gray angled rack."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Use your left arm to pick the black mug with rounded sturdy handle, rotate it, set it down, and hang it onto the metallic angular rack with rod pair."
+      }
+    ],
+    "demo_clean/lift_pot": [
+      {
+        "seed": 100000,
+        "instruction": "Hold the medium kitchenpot made of metal firmly and lift it"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Raise the gray cylindrical metal kitchenpot evenly with arms"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the medium-sized kitchenpot carefully using arms"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the round kitchenpot with handles with both arms"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the metal kitchenpot and lift it upwards"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Lift the kitchenpot with smooth exterior steadily using arms"
+      },
+      {
+        "seed": 100014,
+        "instruction": "Raise the metal kitchenpot securely with arms"
+      },
+      {
+        "seed": 100019,
+        "instruction": "Grab the round kitchenpot with handles and lift it upwards"
+      },
+      {
+        "seed": 100020,
+        "instruction": "Lift the dark gray stove kitchenpot steadily using arms"
+      },
+      {
+        "seed": 100022,
+        "instruction": "Raise the kitchenpot for boiling and cooking together using arms"
+      }
+    ],
+    "demo_clean/move_can_pot": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to grab the medium sauce can and transfer it near the rounded silver pot with handles"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Pick up the brown cap sauce storage can and put it beside the round blue-lid kitchenpot for stovetop"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Lift the plastic lid sauce can using the left arm and drop it beside the rounded silver pot with handles"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the cylindrical sauce can and set it next to the black metal kitchenpot"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the left arm to grab the brown-lid sauce can, move it beside the medium teal blue kitchenpot with handles"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick the printed label sauce can up with the right arm then place near the round kitchenpot"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Move the red sauce can to the rounded pot with curved handles with the left arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "With the left arm, grab the metal sauce can and move to the gray pot with blue circular lid"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Lift the round sauce can with yellow pattern and set it next to the black kitchenpot with silver and black handles"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Take the medium-sized red sauce can using the left arm, set it next to the medium-sized pot with plastic grips"
+      }
+    ],
+    "demo_clean/move_pillbottle_pad": [
+      {
+        "seed": 100001,
+        "instruction": "Move the smooth plastic bottle with teal accents using the right arm and drop it on pad"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Take the small bottle with ridged orange cap and put it onto the pad"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the plastic bottle with ridged cap with the right arm and move it to the pad."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to pick the teal and white plastic bottle, then place it on pad"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to pick and place the orange bottle with blue stripe label onto the pad."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Lift the bottle with large orange label with the left arm and drop on pad"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the white bottle and position it on the pad"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Hold the orange bottle with blue stripe label and position it on the pad"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Use the right arm to place the teal-bottom bottle with cylindrical body on the pad"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Lift the medium orange bottle with flat bottom using the right arm and position it on the pad."
+      }
+    ],
+    "demo_clean/move_playingcard_away": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the black playing cards box and place it further away."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Using the left arm, lift the cardboard playing cards box and move it outward."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Lift the blue playingcards box and set it away from the table."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Shift the box with cards inside off the table to the side."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Slide the smooth playingcards holder off the table outward."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use the left arm to pick the playingcards storage box and shift it outward."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the box for playingcards and take it away from the table."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the black box with rectangular shape with the left arm and place it outward."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Move the cardboard playing cards box outward from the table."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Move the hand-sized playingcards container further outward after picking it up."
+      }
+    ],
+    "demo_clean/move_stapler_pad": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the plastic stapler with silver mechanism and place it on Cyan mat"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Use the right arm to grab the smooth plastic stapler and place it on Magenta mat"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the manual stapler with black base using the left arm and set it on Black mat."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Transfer the stapler with black top section to the Cyan mat"
+      },
+      {
+        "seed": 100004,
+        "instruction": "With the left arm, position the desk stapler with red body on the Green mat"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Move the stapler with red top to the Magenta mat."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Move the stapler with silver staple tray to the Black mat with the right arm"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the black stapler for joining pages on the Black mat using the left arm"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the right arm to shift the curved blue and silver stapler onto the Green mat"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Drop the blue stapler carefully on the Red mat"
+      }
+    ],
+    "demo_clean/open_laptop": [
+      {
+        "seed": 100000,
+        "instruction": "Pull the lid of the keyboard laptop upward."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Open the slim laptop completely."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the right arm to open the laptop for computing."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Fully open the the laptop with shiny black surface."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Carefully open the laptop with smooth keyboard area using the left arm"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Open the rectangular laptop with screen by lifting its lid."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Carefully open the black laptop with hinge mechanism using the right arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Lift the medium-sized laptop with black body to open it up"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Raise the lid of the black laptop with smooth matte surface."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Open the silver laptop with foldable parts carefully with the left arm."
+      }
+    ],
+    "demo_clean/open_microwave": [
+      {
+        "seed": 100000,
+        "instruction": "Pull the door to open the yellow-sided microwave."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Get the rectangular gray microwave open."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pull the handle to open the yellow-panel microwave with smooth sides."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pull the handle to open the medium microwave with slanted sides."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Open the yellow-panel microwave with smooth sides by pulling on its handle."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Engage the medium microwave with slanted sides using the left arm to open."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pull open the door of the rectangular microwave with clear glass panel using the left arm."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pull the medium microwave's handle to open it."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pull the handle to open the microwave with textured top panel."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Engage the gray and yellow microwave with rounded edges's handle and open it."
+      }
+    ],
+    "demo_clean/pick_diverse_bottles": [
+      {
+        "seed": 100000,
+        "instruction": "Each arm should pick up one: the rectangular brown body with white top, then the red bottle with curved grooves."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Secure the medium black bottle with printed label and the rectangular bottle with cylindrical neck in succession."
+      },
+      {
+        "seed": 100007,
+        "instruction": "One arm grabs the plastic bottle; the other arm grabs the curved bottle with white top."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Secure the dark brown bottle with a squared body, then secure the long thin bottle."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Assign one arm to catch the bottle with rounded neck, one for the ridged orange bottle with grooves."
+      },
+      {
+        "seed": 100013,
+        "instruction": "With two arms, catch both the smooth bottle with red lid and the medium plastic bottle."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the dark brown bottle with a squared body with one arm, the plastic bottle with colorful label with the other."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Catch the medium rectangular yellow bottle, then catch the bottle with orange cap."
+      },
+      {
+        "seed": 100022,
+        "instruction": "Secure the yellow bottle with a green design and the medium black bottle with printed label in succession."
+      },
+      {
+        "seed": 100023,
+        "instruction": "Lift both bottles, the cylindrical liquid bottle with yellow top with one arm, the smooth red cylindrical bottle with the other."
+      }
+    ],
+    "demo_clean/pick_dual_bottles": [
+      {
+        "seed": 100000,
+        "instruction": "Lift the Coca-Cola bottle and the bottle with rounded neck together with both hands."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Grab and lift the Coca-Cola bottle, then lift the bottle with narrow top next."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the bottles the smooth bottle with red lid and the handheld green bottle."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Reach for the narrow-necked bottle, then grab the plastic bottle."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick the plastic drink bottle first and then the medium green bottle with capped neck."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Catch the narrow-necked bottle, then catch the bottle with ridges near base without mentioning arms."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab and lift the medium dark brown bottle, then lift the medium green bottle next."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grasp the bottle with ridges on bottom and the smooth green plastic bottle at the same time."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Hold the plastic drink bottle and the bottle with ridges near base using both arms separately."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick the brown bottle with red label with one hand, pick the bottle with white printed label next."
+      }
+    ],
+    "demo_clean/place_a2b_left": [
+      {
+        "seed": 100000,
+        "instruction": "Set the cleaning soap with spotted texture on the left side of the blue toycar with white windows."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Use the right arm to move the square loaf of bread to the left of the dark ergonomic mouse for computer navigation."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Put the sleek phone on the left side of the metal and plastic stapler"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm, move the small desk bell for tapping left of the dark mouse with slight textured sides"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Put the palm-sized box for playing cards on the left side of the smooth black tea-box"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Shift the plastic stapler with metallic interior leftward to the side of the small light brown woodenblock"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Put the computer mouse to the left of the solid soap in light yellow"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the black-bordered rubikscube to rest left of the mouse with buttons and wheel using the left arm"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the left arm and place the yellow box for tea left of the coffee-box with green logo."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Position the medium box with flat surfaces to the left of the blue and white playingcards packaging"
+      }
+    ],
+    "demo_clean/place_a2b_right": [
+      {
+        "seed": 100000,
+        "instruction": "Place the soap bar with light blue shade precisely to the right of the small toycar."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Set the golden brown loaf-shaped bread right next to the compact matte gray computer mouse's right side."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Stick the medium-sized bread piece on the smooth green toycar's right side"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to position the bell with metallic top and plastic base to the plastic mouse with smooth finish's right."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Set the medium rectangular red coffee-box right next to the sleek black phone's right side."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Move the blue stapler with white accents right of the small light brown woodenblock with the right arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to place the dark mouse with slight textured sides right of the light brown porous bread."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab the light beige tea-box with the left arm and set right of the smooth cardboard coffee-box."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the yellow tea box with smooth surface using the left arm, then move it to the coffee-box having green round logo's right."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Move the brown-bottomed bell to the golden crust bread with white interior's right using the right arm"
+      }
+    ],
+    "demo_clean/place_bread_basket": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the sponge-textured golden bread and put it in the breadbasket for holding bread."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Move the bread block with light patches and the bread loaf with uneven edges to the breadbasket with wicker weave pattern"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the right arm to grab the braided bread loaf for the smooth beige breadbasket"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the bread with golden crust and the smooth crusty small bread quickly and drop them into the breadbasket with curved base."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Drop the soft bread into the breadbasket with spiral lines"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Take the bread with rounded edges and the golden crusted bread slice together and place them into the round breadbasket."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the bread with rough texture and the soft golden baked bread at once with the dual arm, then set them in the oval-shaped breadbasket."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Take the smooth loaf with rounded edges and the golden bread loaf then place in the breadbasket with rounded edges."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab two breads the braided bread loaf and the round bread with crusty texture and place in the beige plastic breadbasket."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the right arm to grab the bread with rounded edges for the plastic breadbasket with mesh sides"
+      }
+    ],
+    "demo_clean/place_bread_skillet": [
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to set the bread with rounded edges into the medium-sized frying skillet."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the bread loaf with bumpy surface using the left arm and place it in the flat-bottomed skillet with long handle"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the left arm to place the soft brown bread into the heavy black cooking skillet"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick up the bread with warm golden color with the left arm and drop it in the skillet with sturdy material"
+      },
+      {
+        "seed": 100015,
+        "instruction": "Take the small loaf with curved top with the right arm and drop into the smooth non-stick skillet"
+      },
+      {
+        "seed": 100018,
+        "instruction": "Put the bread with split top into the skillet with black cooking surface after grabbing it"
+      },
+      {
+        "seed": 100019,
+        "instruction": "Pick up the small golden brown bread and put it in the skillet for frying food"
+      },
+      {
+        "seed": 100021,
+        "instruction": "Move the square-shaped bread piece to the medium black pan with handle using the left arm"
+      },
+      {
+        "seed": 100027,
+        "instruction": "Lift the small loaf with curved top and drop it into the medium black pan with handle"
+      },
+      {
+        "seed": 1000000,
+        "instruction": "Take the square-shaped bread piece and put it in the medium black pan with handle."
+      }
+    ],
+    "demo_clean/place_burger_fries": [
+      {
+        "seed": 100000,
+        "instruction": "With two arms, pick the rectangular hamburg with rounded edges and the McDonald's fries bag for the plastic tray with curved edges."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Using dual arms, lift the hamburg box with rounded edges and the red fries packet and drop them on the brown tray with rim."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Lift the medium-sized yellow hamburg package and the red fries packet, position them on the smooth rectangular tray"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use both arms to transfer the smooth white hamburg packaging and the Palm-sized red fries container to the medium plastic tray."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the hand-sized orange hamburg and the Handheld fries pack bright red color, then put them on the smooth light beige plastic tray."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the box with green hamburg lid, grab the rectangular red fries packet, place them on the smooth rectangular tray"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the hamburg with yellow mark and the McDonald's logo on red fries box, placing them neatly on the plastic tray with shiny texture."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the bread bun hamburg and the bright red fries holder, then put them on the tray for serving items"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the hand-sized orange hamburg and the Handheld fries pack bright red color onto the smooth glossy orange medium tray after picking them up."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the orange-white hamburg with yellow highlight and the golden fries in smooth red pouch, then put both on the flat tray with rounded corners."
+      }
+    ],
+    "demo_clean/place_can_basket": [
+      {
+        "seed": 100001,
+        "instruction": "Lift the red drink can with white lid with the right arm, set it in the brown basket with woven ridges, and lift with another arm."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the left arm to grab the beverage can with red green graphics, place it into the rectangular yellow basket, and lift the rectangular yellow basket using the other arm."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Lift the can with red green label, put it in the carrying basket with black plastic handle, and carry the carrying basket with black plastic handle afterward."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the beverage can with printed label, drop it into the basket with black handle, and raise the basket with black handle with the other arm."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the smooth red soda can, drop it into the brown basket with woven ridges, and raise the brown basket with woven ridges with the other arm."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the can with sealed gold top using the right arm, drop the can with sealed gold top into the basket with perforated sides and lift the basket with perforated sides."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the left arm to grab the gold-decorated aluminum can, put it into the plastic basket, and lift the plastic basket with another arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the red and white beverage can with the left arm, place into the rectangular yellow basket, the other arm raises the rectangular yellow basket."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick up the red can with white lettering, put it into the basket with black handle, and lift the basket with black handle."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the metallic soda can, drop it into the basket for holding items, and raise the basket for holding items with the other arm."
+      }
+    ],
+    "demo_clean/place_cans_plasticbox": [
+      {
+        "seed": 100000,
+        "instruction": "Place the small aluminum red drink can and the red green beverage can in the plasticbox for carrying items using both arms."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Use both arms to move the cylindrical metal can and the soda can with lime illustration into the deep blue box for storage"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the arms to transfer the hand-sized metallic can and the smooth red can into the plasticbox for keeping items safe."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Employ both arms to pick the drink can with bright colors and the red and white beverage can, and place them inside the smooth blue plasticbox with handle."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the red and gold cylindrical can, transfer it to the plasticbox with rounded corners and lid, then repeat with the medium-sized soda can."
+      },
+      {
+        "seed": 100005,
+        "instruction": "With both arms, transfer the drink can with smooth red finish and the metal can with pull-tab top into the boxy light blue plasticbox."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the arms to transfer the gold patterned beverage can and the smooth white can with accents into the plasticbox with grooved sides."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Move the can with red-orange text into the plasticbox for carrying items, then pick and drop the drink can with light brown shade into the same box."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the arms to transfer the palm-sized drink can and the cylindrical white glossy can into the rectangular storage box with grooves."
+      },
+      {
+        "seed": 100009,
+        "instruction": "First move the red can to the plasticbox with rounded corners and lid, then move the red green beverage can into the plasticbox with rounded corners and lid."
+      }
+    ],
+    "demo_clean/place_container_plate": [
+      {
+        "seed": 100000,
+        "instruction": "Move the container with the ceramic bowl to the smooth greenish table plate."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Catch the container with the cylindrical cup with grainy surface and drop onto the smooth greenish table plate."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the medium-sized brown cup to place the container onto the ceramic plate with smooth surface."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Lift the container with the bowl with brown outer rim, then place it onto the food plate."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab container using the hand-sized rough metal cup, transfer it to the food plate."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Secure container with the ceramic bowl, move it, place on the round plate."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Lift the container with the open-top round light gray bowl, then place it onto the food plate."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Catch the container with the white bowl with smooth texture and drop onto the medium plate for food."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the medium-sized smooth bowl to grab the container and place it on the smooth ceramic plate."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab container using the bowl with shiny texture, transfer it to the food plate."
+      }
+    ],
+    "demo_clean/place_dual_shoes": [
+      {
+        "seed": 100000,
+        "instruction": "Retrieve two the shoe with lace-up front, orienting tips left, and place in the medium orange box with smooth surface."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Lift and put two the shoe with textured sole in the orange shoe-box, tips left."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place two the green lace-up sneaker inside the smooth orange box for shoes, make tips face left."
+      },
+      {
+        "seed": 100004,
+        "instruction": "With both arms, move two the medium-sized shoe into the smooth orange box for shoes, tips facing left."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick two the white shoe with curved sole, ensure tips facing left, and position in the Nike-branded orange shoe-box."
+      },
+      {
+        "seed": 100008,
+        "instruction": "With both arms, move two the plastic brown shoe into the smooth orange box for shoes, tips facing left."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Grab a pair of the medium-sized black and white shoe, tips left, put them into the rectangular shoe-box with orange lid."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Hold two the shoe with rounded and open form, tips left, and place in the rectangular shoe-box with orange lid."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Set two the rounded-toe gym shoe in the orange Nike shoe-box with logo with tips left."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Pick two the green upper white logo shoe, ensure tips facing left, and position in the orange shoe-box."
+      }
+    ],
+    "demo_clean/place_empty_cup": [
+      {
+        "seed": 100000,
+        "instruction": "Drop the cup with smooth plastic surface on top of the round coaster."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Using the arm, drop the medium blue cylindrical cup onto the light gray streaked wooden coaster."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Set the medium-sized plastic blue cup onto the coaster made of smooth wood using the arm."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use an arm to place the cup with smooth plastic surface on the light gray round grainy coaster"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use an arm to drop the smooth blue drinking cup on the round coaster"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the blue rounded-bottom cup, then place it onto the flat round wooden coaster."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Move the rounded base blue cup onto the smooth round palm-sized coaster with the arm"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the cylindrical light blue cup and place it over the flat surface gray wooden coaster."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use an arm to place the medium-sized plastic blue cup on the grainy texture coaster"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Position the smooth blue cup for liquids above and drop it on the round coaster with light streaks"
+      }
+    ],
+    "demo_clean/place_fan": [
+      {
+        "seed": 100002,
+        "instruction": "Lift the smooth compact fan, place it on the Tan mat, and ensure it's facing the robot."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the table fan with white finish and carefully place it on the Beige mat facing toward the robot."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Position the lightweight plastic adjustable fan on the Turquoise mat so it faces the robot."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the fan with rectangular base and place it on the Brown mat ensuring it faces the robot."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the small handheld fan with the right arm, set it on the Silver mat, and align it to face the robot"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick the fan with rounded rectangular body with the left arm, align it to face the robot, and set it on the Orange mat."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Lift the fan with round blades and put it on the Black mat so it faces the robot"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Set the lightweight plastic adjustable fan onto the Coral colored mat, oriented towards the robot."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick the fan with cylinder-shaped handle base, align it toward the robot, and drop it on the Coral mat."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Set the small fan on the Blue colored mat ensuring it faces the robot."
+      }
+    ],
+    "demo_clean/place_mouse_pad": [
+      {
+        "seed": 100000,
+        "instruction": "Pick the the oval-shaped mouse for computer use and place it on the Cyan colored mat."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Lift the the compact oval-shaped mouse and position it on the Black mat."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Take hold of the the rounded computer mouse and place it on the Black mat."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Take the gray mouse and place it onto the Cyan mat."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Take the oval-shaped mouse and put it on the Green mat."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Take hold of the the mouse with curved top and place it on the Magenta mat."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the the mouse with sleek design and position it on the Black mat."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the the gray mouse with the left arm and move it to the Green mat."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Take the compact oval-shaped mouse and place it onto the Black mat."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick the the mouse with curved top and place it on the Green colored mat."
+      }
+    ],
+    "demo_clean/place_object_basket": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the toycar with black wheels, drop in the basket with perforated sides, and move the basket with perforated sides."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Put the blue toycar with yellow roof accents in the basket with loop handle, then move the basket with loop handle away slightly."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use one arm to place the blue and gray toycar in the yellow basket, adjust the yellow basket."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab the small black box with cards, place it in the basket with black handle, then move the basket with black handle away."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use one arm to place the pink toycar in the bright yellow basket."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Lift the compact red playingcards pack, place it into the woven basket, move the woven basket."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Put the box holding playing cards in the basket with perforated sides and pull the basket with perforated sides away."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Pick the toycar made from smooth plastic and position it in the yellow basket, move the yellow basket slightly."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the rectangular box for card storage, set it into the basket for carrying things."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Grab the bright sleek toycar, drop it in the basket with loop handle, then move the basket with loop handle."
+      }
+    ],
+    "demo_clean/place_object_scale": [
+      {
+        "seed": 100000,
+        "instruction": "Using the left arm, grab the bell with brown base and put it on the electronicscale with smooth surface"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Set the rounded gray mouse onto the electronicscale after grabbing"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Using the right arm, grasp the white dome bell and position it on the electronicscale small and rectangular"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the dark gray palm-sized mouse and carefully set it on the electronicscale black and white design"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Utilize the right arm to grab the blue stapler with silver staple tray and place on the electronicscale with black pad"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Set the bell with metallic top and plastic base on the electronicscale with digital screen after grabbing it with the left arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "With the right arm, lift the ergonomic mouse to set it on the small weighing electronicscale"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Place the bell with circular body carefully on the electronicscale with silver buttons using the right arm"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Lift the small handheld stapler and stick it on the electronicscale with digital screen carefully"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Use the right arm to lift the bell with brown base onto the electronicscale with a glass display"
+      }
+    ],
+    "demo_clean/place_object_stand": [
+      {
+        "seed": 100000,
+        "instruction": "Carefully place the dark mouse with slight textured sides onto the displaystand for holding items."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Put the smooth plastic stapler on the displaystand for holding items after picking it"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Put the toycar with rounded compact shape on the matte black displaystand after picking it"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to grab the handheld stapler and place on the plastic displaystand with hollow interior."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Transfer the compact matte gray computer mouse to the black stand for display purposes securely with the left arm."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Lift the blue stapler and position on the smooth brown displaystand"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Move the black plastic remote control to the plastic matte displaystand and release it"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the right arm to position the toycar with transparent windshield on the displaystand with angled support."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick the rounded bell with flat black part and place it carefully onto the black shiny displaystand with smooth texture."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the left arm to lift the metal and plastic stapler and set on the smooth textured black displaystand."
+      }
+    ],
+    "demo_clean/place_phone_stand": [
+      {
+        "seed": 100000,
+        "instruction": "Take the phone with metallic body to the phonestand with smooth texture."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Move the lightweight phone onto the compact phonestand."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Carry the phone with glass front and back to the phone holder with cutout underneath."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Carry the phone with metallic body to the phone holder with cutout underneath."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Put the phone featuring glass and silver frame atop the phonestand with smooth texture."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Carry the phone with glass front and back to the metal adjustable phone clamp."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Lift the phone with glass front and back onto the phone holder with cutout underneath."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Move the glass-front black phone onto the phonestand for holding phones."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Move the phone with black touchscreen onto the curved phonestand with phone slot."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Take the black front phone with silver sides to the compact adjustable phone holder."
+      }
+    ],
+    "demo_clean/place_shoe": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the the dark shoe with grooves on sole on the table and move it to the mat"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Take the shoe with thick rubber sole and put it on the mat"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Move the rounded shoe with visible straps from the table to the mat"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick up the rounded tip leather shoe and move it to the mat"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Take the medium-sized walking shoe with the right arm and place it carefully on the mat"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the shoe with flat rubber sole and move it to the mat"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the white shoe with curved sole from the table and place it on the mat"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the white shoe from the table with the left arm and place it on the mat"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab the comfortable shoe for walking using the right arm and drop it on the mat"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Take the the shoe with flat rubber sole from the table using the right arm and drop it on the mat"
+      }
+    ],
+    "demo_clean/press_stapler": [
+      {
+        "seed": 100000,
+        "instruction": "Apply enough force to the blue stapler with white accents to press it."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Simply press the stapler the stapler with red top downward."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Press the compact blue stapler to staple the sheets together."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Apply one arm the left arm to press the stapler with red top firmly."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Press the red stapler to staple the sheets together."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Push the compact black stapler until it staples."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Push down on the blue stapler for paper fastening firmly."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Apply pressure on the handheld blue and silver stapler until it works."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use your the right arm to press the stapler the blue stapler with white accents."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Push down on the stapler in bright red color to staple"
+      }
+    ],
+    "demo_clean/put_bottles_dustbin": [
+      {
+        "seed": 100002,
+        "instruction": "Move the bottle with green cap, the bottle with ribbed design, and the smooth plastic bottle to the rectangular black trash holder sequentially using the arms."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick the medium plastic bottle with tapered neck and move it into the smooth black dustbin, repeat for the smooth transparent plastic bottle and the red-labeled soda bottle."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Place the cylindrical yellow bottle for holding liquids, the medium-sized water bottle, and the black bottle with red label into the black and white trash holder after taking them individually."
+      },
+      {
+        "seed": 100006,
+        "instruction": "With arms, place the yellow liquid container with green top, the bottle with narrow neck, and the plastic bottle with red cap into the plastic dustbin step by step."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the bottle with small ridged green cap, the bottle with narrow neck, and the red-labeled soda bottle and put them sequentially into the black dustbin."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick the yellow bottle, the bottle for holding liquids, and the drink bottle with slim neck one at a time and put them into the black bin with white liner."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Carefully grab the bottle made of smooth plastic, the transparent bottle, and the plastic bottle with red cap and position them in the medium-sized black plastic dustbin."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Place the yellow bottle body with tapered neck, the bottle for holding liquids, and the plastic bottle with red cap in the dustbin with lid and bag using the arms."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Take the bottle made of smooth plastic, the bottle for holding liquids, and the red and black beverage bottle and place them into the trash bin on the left."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Use the arms to move the smooth yellow bottle with ridged cap into the dustbin with white inner bag, then repeat for the bottle with narrow neck and the black bottle with red label."
+      }
+    ],
+    "demo_clean/put_object_cabinet": [
+      {
+        "seed": 100026,
+        "instruction": "Slide open the drawer of the rectangular cabinet and set the small puzzle cube into it."
+      },
+      {
+        "seed": 100030,
+        "instruction": "Place the palm-fitting mouse into the drawer of the wooden cabinet after sliding it open."
+      },
+      {
+        "seed": 100031,
+        "instruction": "Open the storage cabinet's drawer and transfer the paper stapler with silver tray into it."
+      },
+      {
+        "seed": 100044,
+        "instruction": "Slide open the drawer of the wooden cabinet and set the small playingcards pack into it."
+      },
+      {
+        "seed": 100048,
+        "instruction": "Unlock the drawer of the light wood top cabinet and drop the smooth playingcards holder into it."
+      },
+      {
+        "seed": 100061,
+        "instruction": "Pull open the drawer of the medium-sized cabinet and place the toycar with black wheels inside."
+      },
+      {
+        "seed": 100076,
+        "instruction": "Set the black smooth-textured stapler into the light wood cabinet's drawer after opening it."
+      },
+      {
+        "seed": 100078,
+        "instruction": "Open the light wood top cabinet's drawer and place the rubikscube colorful and compact inside it."
+      },
+      {
+        "seed": 100081,
+        "instruction": "Open the cabinet with gray sides's drawer and move the blue playingcards box into it."
+      },
+      {
+        "seed": 10200000,
+        "instruction": "Set the rubikscube showing red and white squares into the cabinet with angled sides's drawer after opening it."
+      }
+    ],
+    "demo_clean/rotate_qrcode": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to grab the tabletop-sized payment sign, rotate, and face the QR code towards you."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Take the paymentsign from the table, rotating it QR code toward you."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the QR code paymentsign with the left arm, then rotate it to face yourself."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick up the green payment logo on gray top and adjust its position to face the qrcode towards you."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the left arm to grab the smooth beige paymentsign and point its QR code toward you."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Take the stand-up paymentsign with rectangular top, lift it, and orient it so the QR faces you"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Catch the rectangular plastic paymentsign, lift, and rotate to align the qrcode to you."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Take the black base with tilted gray panel, raise it, and make the qrcode face you."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Catch the smooth plastic paymentsign with QR code, lift it, and turn the qrcode towards you."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Catch the small paymentsign for mobile payments, pick it up, and rotate to view the qrcode."
+      }
+    ],
+    "demo_clean/scan_object": [
+      {
+        "seed": 100002,
+        "instruction": "Hold the barcode scanner, grab the tea-box with floral design, then scan the tea-box with floral design using the barcode scanner."
+      },
+      {
+        "seed": 100006,
+        "instruction": "the right arm holds the smooth plastic barcode scanner, the left arm grabs the compact rectangular tea-box, and scans the compact rectangular tea-box with the smooth plastic barcode scanner."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Use the left arm to take the barcode scanner, use the right arm to pick the small rectangular tea box, and scan the small rectangular tea box using the barcode scanner."
+      },
+      {
+        "seed": 100017,
+        "instruction": "Using the right arm, pick the scanner with rectangular black end, then use the left arm to grab the light beige tea-box and scan it."
+      },
+      {
+        "seed": 100019,
+        "instruction": "Using one hand for the compact black scanner for easy grip and the other for the green tea box, complete the scan."
+      },
+      {
+        "seed": 100029,
+        "instruction": "Use the left arm to pick the black scanner with gray textured tip, the right arm to grab the yellow tea box, and scan the yellow tea box using the black scanner with gray textured tip."
+      },
+      {
+        "seed": 100037,
+        "instruction": "Grab the square-shaped tea-box, pick the scanner with flat reading surface, and use the scanner with flat reading surface to scan the square-shaped tea-box."
+      },
+      {
+        "seed": 100038,
+        "instruction": "Take the barcode scanner, then grab the tea-box, and scan the tea-box with the barcode scanner."
+      },
+      {
+        "seed": 100040,
+        "instruction": "Pick the handheld scanner, grab the tea-box with curved edges, and scan the tea-box with curved edges with the handheld scanner."
+      },
+      {
+        "seed": 100042,
+        "instruction": "Grab the green box with tea label, pick the black scanner, and use the black scanner to scan the green box with tea label."
+      }
+    ],
+    "demo_clean/shake_bottle": [
+      {
+        "seed": 100000,
+        "instruction": "With the right arm, pick the yellow bottle with flower design and shake properly."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Using the left arm, shake the blue bottle with label and then place it back."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the bottle with green cap carefully and shake."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick up the cylindrical bottle and shake it."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Utilize the left arm to hold the yellow bottle with blue label and shake it."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the brown bottle with the right arm and shake."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the left arm to lift and shake the medium bottle with smooth texture."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Hold the smooth cylindrical bottle steady, then shake it."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Pick the bottle with flat sides and logo up with the right arm and shake."
+      },
+      {
+        "seed": 100018,
+        "instruction": "Hold the blue bottle with the left arm and shake lightly."
+      }
+    ],
+    "demo_clean/shake_bottle_horizontally": [
+      {
+        "seed": 100000,
+        "instruction": "Take the yellow bottle with green label in the right arm and shake it back and forth."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Take hold of the medium-sized bottle using the left arm and move horizontally."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the cylindrical bottle with white label with the right arm, then shake it side to side."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Shake the white bottle with blue accents smoothly without using the left arm reference."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Hold the bottle for liquid with the left arm and move it left and right."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Simply shake the green-capped bottle horizontally without the right arm details."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Simply shake the cylindrical bottle with narrow neck horizontally without the left arm details."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Grab the bottle with cute ghost drawing, shake it horizontally, then release."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Pick the smooth plastic bottle with white cap up and shake it horizontally."
+      },
+      {
+        "seed": 100018,
+        "instruction": "Pick up the handheld bottle and shake it from side to side."
+      }
+    ],
+    "demo_clean/stack_blocks_three": [
+      {
+        "seed": 100000,
+        "instruction": "Transfer red block, green block, and blue block to the center, arranging blue block on top of green block and green block on red block with the left arm, the right arm, the left arm."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Place red block, green block, and blue block at the center, using the left arm, the right arm, and the right arm to stack blue block on green block and green block on red block."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the left arm, the left arm, and the right arm to centralize red block, green block, and blue block and build a stack with them."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place red block, green block, and blue block at the center, using the right arm, the left arm, and the left arm to stack blue block on green block and green block on red block."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the left arm, the right arm, and the right arm to move red block, green block, blue block to the center and stack blue block on green block, green block on red block."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Stack blue block over green block and green block over red block after moving all blocks to the center."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm, the left arm, and the left arm to move red block, green block, and blue block to the center and stack them."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Bring red block, green block, and blue block to the middle. Stack green block onto red block and blue block onto green block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Move red block, green block, and blue block to the table's center and stack green block over red block, blue block over green block."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Adjust red block, green block, blue block to the center and use the right arm, the left arm, the right arm to stack blue block on green block, green block on red block."
+      }
+    ],
+    "demo_clean/stack_blocks_two": [
+      {
+        "seed": 100000,
+        "instruction": "Position red block at the center and stack green block above it."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Set red block in the center, then position green block on top of it."
+      },
+      {
+        "seed": 100002,
+        "instruction": "the left arm grabs red block, places it in the center, the left arm stacks green block on red block."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Shift red block to the center and place green block on top."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Relocate red block and green block to the center, then layer green block over red block."
+      },
+      {
+        "seed": 100005,
+        "instruction": "the left arm takes red block, sets it in the center, the right arm places green block on red block."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to center red block, then stack green block with the left arm."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Shift red block and green block to the center, then position green block on red block."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick up red block with the right arm and green block with the left arm, move both to the table's center and stack green block over red block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Move red block to the middle and put green block on top of it."
+      }
+    ],
+    "demo_clean/stack_bowls_three": [
+      {
+        "seed": 100000,
+        "instruction": "Start with the bottom the blue bowl and finish stacking."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Position the ceramic bowl one on top of the other largest to smallest."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use arms to place each the dark inside bowl light blue outside atop the previous one."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use arms to place each the bowl with brown outer rim atop the previous one."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use arms to place each the curved bowl light blue shade atop the previous one."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the first the medium-sized bowl for holding food down, then stack the next two above it."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Place one the bowl with brown outer rim down and carefully stack the others above it."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Stack the ceramic bowl by arranging them sequentially."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Align the second the glazed bowl with curved sides atop the first, then add the third above."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Place three the ceramic bowl on top of each other."
+      }
+    ],
+    "demo_clean/stack_bowls_two": [
+      {
+        "seed": 100000,
+        "instruction": "Set down the blue bowl with slightly rounded base and drop the rounded bowl with light blue color on top."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Pick up the bowl with shiny texture, grab the rounded bowl with light blue color, and stack the rounded bowl with light blue color on the bowl with shiny texture."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Stack the glazed bowl with curved sides carefully over the medium-sized bowl for holding food."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the dark inside bowl light blue outside and position it neatly over the blue bowl."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the bowl with brown outer rim with the right arm, place it, and stack the bowl with brown outer rim with the left arm."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Position the glazed bowl with curved sides and stack the ceramic bowl securely onto it."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab the medium-sized bowl for holding food, set it down, then place the ceramic bowl with earthy brown trim over it."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Place the medium-sized bowl for holding food down, then set the bowl with brown outer rim above it."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick up the blue bowl with slightly rounded base and set the curved bowl light blue shade on it."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Lift the dark inside bowl light blue outside, stack it precisely on top of the curved bowl light blue shade."
+      }
+    ],
+    "demo_clean/stamp_seal": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the decorative brown stamping seal to press onto Brown"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Pick the light beige ridged handle seal and press down on Navy"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Position the reddish-brown seal over Navy and stamp"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the small stone seal with the right arm, press it onto Coral."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to press the light beige ridged handle seal on Beige"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the seal with sloped sides with the left arm, press it onto Beige."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Press the hand-sized red and black seal firmly onto Coral"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the right arm to pick the seal made of polished stone for Teal"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the rectangular seal to mark Coral"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Position the yellow seal with ridged grip on Turquoise, apply pressure"
+      }
+    ],
+    "demo_clean/turn_switch": [
+      {
+        "seed": 100000,
+        "instruction": "Activate the switch trapezoid shape brown marking with robotic precision"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Engage the switch with rectangular dark button using the right arm"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Locate and press the rectangular switch with slanted sides"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Press the sleek black rectangular switch directly"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Locate and press the switch"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Press the electric toggle switch carefully with the right arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Activate the the toggle switch with brown rectangle button using the right arm"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Activate the switch with three metal pins directly"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Push the tan switch via the left arm."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Engage the plastic switch with matte buttons using the left arm"
+      }
+    ],
+    "demo_randomized/adjust_bottle": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the bottle with red screw cap on the table and raise it."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the left arm to grab the green bottle upright"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the green bottle from the table with the left arm"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick up the green bottle using the right arm in an upright position"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the plastic soda bottle carefully using the left arm"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to grab the bottle with red screw cap head-up."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the green plastic bottle with ridged bottom from the table head-up."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the right arm to grab the brown bottle upright"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Grab the green bottle with white label on the table and raise it."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Grab the plastic soda bottle from the table with the right arm"
+      }
+    ],
+    "demo_randomized/beat_block_hammer": [
+      {
+        "seed": 100000,
+        "instruction": "Pick the silver hammer head and claw up and hit the block"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Grab the silver hammer head and claw and beat the block"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the right arm to grab the hammer with claw and smooth head, beat the block."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the hammer with claw and smooth head and beat the block."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the silver hammer head and claw and hit the block"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use the left arm to grab the silver hammer head and claw, beat the block."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the silver hammer head and claw and strike the block"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the silver hammer head and claw and hit the block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the hammer with black handle and beat the block."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Use the left arm to grab the hammer with black handle then beat block"
+      }
+    ],
+    "demo_randomized/blocks_ranking_rgb": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to arrange red block first, then use the right arm for green block, and finally use the left arm for blue block in a row."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Arrange red block, green block, and blue block from left to right in a row."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Start by placing red block to the left, followed by green block next to red block, and end with blue block on the far right."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to arrange red block first, then use the left arm for green block, and finally use the left arm for blue block in a row."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to arrange red block first, then use the left arm for green block, and finally use the right arm for blue block in a row."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use the left arm to arrange red block first, then use the left arm for green block, and finally use the right arm for blue block in a row."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Place red block, green block, and blue block sequentially in a row, starting with red block."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Arrange red block, green block, and blue block side by side, starting with red block on the left."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place red block, green block, and blue block sequentially in a row, starting with red block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Arrange red block, green block, and blue block side by side, starting with red block on the left."
+      }
+    ],
+    "demo_randomized/blocks_ranking_size": [
+      {
+        "seed": 100000,
+        "instruction": "Move large block, medium block, and small block to the center, ordering largest to smallest."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Move large block, medium block, and small block to the table center."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Move large block, medium block, and small block to the table center."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place large block, medium block, and small block in order at the table's center."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Place large block, medium block, and small block at the table center, largest to smallest."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Place large block, medium block, and small block in order at the table's center."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Take large block, medium block, and small block to the table center."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Move large block, medium block, and small block to the center, arrange left to right."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Place large block, medium block, and small block in order at the center."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Place large block, medium block, and small block in order at the center."
+      }
+    ],
+    "demo_randomized/click_alarmclock": [
+      {
+        "seed": 100000,
+        "instruction": "Press the top center of the alarm-clock for bedside table."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Tap the center top button of the alarm clock with smooth finish"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Tap the center top button of the blue alarm clock"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Click the central top button on the blue alarm clock."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Press the top center of the alarm-clock for bedside table."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Tap the center top button of the compact alarm clock"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Press the top center of the alarm-clock for bedside table."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Press the top center of the alarm-clock with large numbers."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Use the left arm to click the alarm-clock for bedside table's top center button."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Click the top button of the blue alarm clock"
+      }
+    ],
+    "demo_randomized/click_bell": [
+      {
+        "seed": 100000,
+        "instruction": "Click the smooth metal bell's top center on the table."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Direct the left arm to click the lightweight bell with smooth surface's top."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the right arm to press the lightweight bell with smooth surface's top center."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Click the top center of the medium-sized bell."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to press the palm-sized bell's top center."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Find the bell with raised round top and click its top center."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Click the top center of the lightweight bell with smooth surface."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Click the top center of the lightweight bell with smooth surface."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the left arm to press the smooth metal bell's top center."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Find the smooth metal bell and click its top center."
+      }
+    ],
+    "demo_randomized/dump_bin_bigbin": [
+      {
+        "seed": 100007,
+        "instruction": "Lift the lightweight round tabletop trashbin and empty it."
+      },
+      {
+        "seed": 100019,
+        "instruction": "Take the smooth plastic tabletrashbin and empty into big bin"
+      },
+      {
+        "seed": 100020,
+        "instruction": "Lift the plastic tiny trashbin for tables and empty it."
+      },
+      {
+        "seed": 100023,
+        "instruction": "Take the small bin for table waste and empty into big bin"
+      },
+      {
+        "seed": 100029,
+        "instruction": "Grab the small bin for table waste and pour the balls."
+      },
+      {
+        "seed": 100033,
+        "instruction": "Grab the rectangular plastic bin and pour the balls."
+      },
+      {
+        "seed": 200001,
+        "instruction": "Grab the portable gray speckled tabletrashbin and pour balls."
+      },
+      {
+        "seed": 200003,
+        "instruction": "Pour the desktop tabletrashbin for small trash into the big bin."
+      },
+      {
+        "seed": 200004,
+        "instruction": "Grab the small smooth gray trashbin and pour into big bin"
+      },
+      {
+        "seed": 10300001,
+        "instruction": "Take the rectangular light gray trash bin and empty into big bin"
+      }
+    ],
+    "demo_randomized/grab_roller": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the light brown cylindrical roller on the table using arms"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Use both arms to grab the light brown cylindrical roller."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use both arms to grab the smooth wooden roller."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the light brown wooden roller on the table."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the roller with tapered ends on the table with arms."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use arms to grab the roller with tapered tips."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab the light brown wooden roller on the table with arms."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the smooth wooden roller on the table."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the wooden roller on the table using arms"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Use arms to grab the roller with tapered ends."
+      }
+    ],
+    "demo_randomized/handover_block": [
+      {
+        "seed": 100001,
+        "instruction": "Pass the red block to the right arm and set it down."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the red block with the left arm."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the red block with the left arm, switch to the right, and place it on the blue pad."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pass the red block to the right arm and set it down."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the red block with the left arm."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pass the red block to the right arm and set it down."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the left arm to pick up the red block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pass the red block to the right arm and set it down."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the left arm to grab the red block, transfer it to the right hand, and set it onto the blue pad."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Use the left arm to grab the red block, transfer it to the right hand, and set it onto the blue pad."
+      }
+    ],
+    "demo_randomized/handover_mic": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the microphone used for audio input and hand it over"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick up the switchable microphone with teal body and hand it over"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick up the black and white plastic microphone and hand it over"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the compact microphone with two parts from the table and pass it over."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the black and white plastic microphone and hand it over"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the black and white plastic microphone and pass it to the other arm."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the lightweight handheld microphone and hand it over"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick up the microphone with cylindrical handle and hand it over"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the microphone used for audio input and hand it over"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the compact microphone with two parts from the table and pass it across."
+      }
+    ],
+    "demo_randomized/hanging_mug": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the mug beige smooth cylinder shape, rotate it, place it on the table, and hang it on the dark gray rack with flat back."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the mug beige smooth cylinder shape, turn it, set it on the table, then hang it on the medium-sized rack."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the cylindrical mug with handle from the table, spin it, set it down, and hang it on the rack with straight and slanted rods."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the drinking mug made of ceramic from the table, rotate it, and set it in the center. Then hang the drinking mug made of ceramic on the medium-sized rack."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick the mug shaped like a cylinder with the left arm, rotate, place it, then hang it on the medium-sized rack."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the medium black mug from the table, spin it, set it down, and hang it on the medium-sized rack."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Lift the beige coffee mug, rotate it, put it down, then attach it to the rack with straight and slanted rods."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Lift the ceramic mug from the table, spin it, set it down, and hang it on the dark gray rack with flat back."
+      },
+      {
+        "seed": 100018,
+        "instruction": "Grab the cylindrical mug with handle on the table, rotate it, set it down in the middle, then hang it onto the rack with straight and slanted rods."
+      },
+      {
+        "seed": 500000,
+        "instruction": "Pick the cylindrical mug with handle with the left arm, rotate, place it, then hang it on the dark gray rack with flat back."
+      }
+    ],
+    "demo_randomized/lift_pot": [
+      {
+        "seed": 100000,
+        "instruction": "Use both arms to lift the dark gray cooking kitchenpot"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Use both arms for the dark gray cooking kitchenpot"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the kitchenpot with two side handles with both arms."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Together lift the dark gray cooking kitchenpot up"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the kitchenpot with two side handles with both arms."
+      },
+      {
+        "seed": 100017,
+        "instruction": "Lift the kitchenpot with two side handles with both arms"
+      },
+      {
+        "seed": 100021,
+        "instruction": "Hold the gray kitchenpot with rounded edges firmly and lift it"
+      },
+      {
+        "seed": 100022,
+        "instruction": "Lift the kitchenpot with two side handles using both arms"
+      },
+      {
+        "seed": 100023,
+        "instruction": "Lift the gray kitchenpot with rounded edges with both arms"
+      },
+      {
+        "seed": 100025,
+        "instruction": "Lift the kitchenpot with two side handles using both arms"
+      }
+    ],
+    "demo_randomized/move_can_pot": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to grab the medium sauce can and place it by the kitchenpot for cooking food"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Grab the red can with white text and move it near the medium kitchenpot"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the left arm to pick up the medium-size cylindrical sauce can and move it beside the medium kitchenpot"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to pick up the medium sauce can and move it beside the kitchenpot for cooking food"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the smooth sauce can and move it near the metal pot with curved handles"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the medium sauce can and move it near the round black kitchenpot"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick up the sauce can with round ridged lid and move it near the round pot with blue top"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to pick up the hand-sized sauce can, move it near the rounded cooking pot with two handles"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick up the sauce can and move it near the teal blue cooking pot"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the yellow label on sauce can and move it near the kitchenpot for stovetop boiling"
+      }
+    ],
+    "demo_randomized/move_pillbottle_pad": [
+      {
+        "seed": 100001,
+        "instruction": "Pick the orange capped bottle and put it onto the pad"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the right arm to grab the white cylindrical bottle and place it"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to grab the orange bottle and place it"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to pick the bottle with smooth brown texture and place it."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to move the orange bottle onto the pad"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to grab the plastic orange bottle with white lid and place it"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the right arm to grab the hand-sized bottle with screw cap and place it"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick the orange capped bottle and set it onto the pad."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Use the left arm to move the white cylindrical bottle onto the pad"
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the orange bottle and set it on the pad"
+      }
+    ],
+    "demo_randomized/move_playingcard_away": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the black box with smooth surface and move it outward."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Pick up the rectangular red playingcards holder and move it outward."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick up the hard black box for card deck and move it outward."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the gold text on playing cards box from the table and shift it."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick up the small box for playingcards and shift it outward."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the black box with smooth surface and shift it outward."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the small packet of playingcards and shift it outward."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Lift the black box with smooth surface from the table and shift it."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the left arm to grab the gold text on playing cards box and relocate it."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick up the rectangular red playingcards holder and move it outward."
+      }
+    ],
+    "demo_randomized/move_stapler_pad": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to move the blue stapler with smooth finish to the Yellow mat"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Use the left arm to move the metal and plastic stapler to Green mat."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the white stapler with metal tray and set it on Green mat"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to move the compact stapler to the Yellow mat"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to move the stapler with smooth plastic body to Gray mat"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Place the small hand-sized stapler on the Magenta colored mat."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the metal and plastic stapler and set it on Green mat"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Move the red stapler with silver chamber to the Green mat."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the left arm to move the small stapler with simple design to Red mat."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Use the left arm to move the hand-size bright blue stapler to the Red mat"
+      }
+    ],
+    "demo_randomized/open_laptop": [
+      {
+        "seed": 100000,
+        "instruction": "Open the flat orange laptop using the left arm."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Open the hinged laptop with keyboard and screen with one motion."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the compact laptop with orange exterior and open it."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Open the laptop with colorful screen with one motion."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Open the foldable laptop carefully using the left arm."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pull up the compact silver laptop's lid."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Lift the laptop with glossy black display using the right arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Open the foldable laptop with care"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Lift the foldable laptop using the right arm."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Lift the black laptop fitting laptop bags's lid fully."
+      }
+    ],
+    "demo_randomized/open_microwave": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to pull the handle of the medium-sized rectangular microwave with textured top."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Open the medium gray microwave with top vents by pulling its door handle."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Use the left arm to open the medium-sized rectangular microwave with textured top."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Locate the medium gray microwave with top vents and open it using the left arm."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Locate the kitchen microwave with slanted shape and open it using the left arm."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use the left arm to pull the handle of the medium-sized rectangular microwave with textured top."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the kitchen microwave with slanted shape's handle and pull to open it."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Pull the kitchen microwave with slanted shape open with the left arm."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Pull the medium gray microwave with top vents open with the left arm."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Move the left arm and open the medium-sized microwave with angled walls."
+      }
+    ],
+    "demo_randomized/pick_diverse_bottles": [
+      {
+        "seed": 100001,
+        "instruction": "Grab the bottle with ridged neck and the hand-sized yellow plastic bottle at the same time."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the bottle with ridged orange grip and grab the glossy brown bottle at once."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use each arm to lift a bottle: the bottle with ridges near base, then the bottle with curved body."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use each arm to lift a bottle: the hand-sized yellow plastic bottle, then the bottle with yellow Chinese characters."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the medium bottle for liquids and take the brown cylindrical bottle with label together."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Pick up the plastic orange bottle with rounded base and the medium-sized plastic bottle with capped top together."
+      },
+      {
+        "seed": 100020,
+        "instruction": "Pick up the bottle with ridged neck and take the white capped orange plastic bottle together."
+      },
+      {
+        "seed": 100024,
+        "instruction": "Grab the brown bottle and the curvy orange bottle with white section at the same time."
+      },
+      {
+        "seed": 100026,
+        "instruction": "Use each arm to grab the hand-sized yellow plastic bottle and the bottle with ridged orange grip."
+      },
+      {
+        "seed": 100027,
+        "instruction": "Lift the bottle with yellow Chinese characters using one arm and lift the plastic soda bottle using the other."
+      }
+    ],
+    "demo_randomized/pick_dual_bottles": [
+      {
+        "seed": 100000,
+        "instruction": "Use one arm to grab the brown bottle, the other for the green bottle with white label."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Lift the bottle with red screw cap and the green plastic bottle with ridged bottom using both arms."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick the bottle with red screw cap, then pick the green bottle."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick up the bottle with red screw cap and the green bottle using both arms."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Lift the bottle with red screw cap and the green bottle using both arms."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Lift the brown bottle and the green plastic bottle with ridged bottom using both arms."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use one arm to grab the plastic soda bottle, the other for the green bottle with white label."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Take hold of the brown bottle and the green plastic bottle with ridged bottom at once."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Lift the plastic soda bottle and the green bottle using both arms."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Hold the plastic soda bottle in one hand, the green bottle with white label in the other."
+      }
+    ],
+    "demo_randomized/place_a2b_left": [
+      {
+        "seed": 100004,
+        "instruction": "Set the coffee-box with orange circle down to the left of the lightweight bell with smooth surface"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Use the right arm to place the dark gray wireless mouse left of the rectangular red playingcards holder."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Place the hand-sized black-gray mouse to the left of the toy cube with orange and blue squares using the left arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Set the white-sided phone to the left of the small box for playingcards"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Set the smartphone with black display on the left side of the cardboard box for storing coffee."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Position the red tea-box with golden designs on the left of the rounded woodenblock with grain texture"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Set the soft bread with golden edges on the left side of the flat-edged rectangular phone"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Position the solid gray rectangular cleaning soap on the left of the small hand-sized stapler"
+      },
+      {
+        "seed": 100014,
+        "instruction": "Position the phone with rounded edges on the left of the medium woodenblock with smooth texture"
+      },
+      {
+        "seed": 700000,
+        "instruction": "Set the hand-sized wireless mouse on the left side of the medium-sized bell."
+      }
+    ],
+    "demo_randomized/place_a2b_right": [
+      {
+        "seed": 100000,
+        "instruction": "Place the bell with raised round top on the right of the solid gray rectangular cleaning soap."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Set the toycar with rounded body on the right of the rectangular playingcards case with patterns."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Put the hand-sized wireless mouse to the right of the medium-sized bell."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Put the gold text on playing cards box to the right of the bright blue soap bar."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Set the small tea-box to the right of the cardboard box for storing coffee."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Place the dark bar soap rightward of the smartphone with black display using the right arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Put the red plastic stapler to the right of the lightweight bell with smooth surface."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the rectangular phone with curved edges rightward of the medium coffee-box using the left arm"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Set the palm-sized bell on the right of the hand-sized dark gray mouse."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Place the brown soap rightward of the small stapler with simple design using the left arm"
+      }
+    ],
+    "demo_randomized/place_bread_basket": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the soft bread with golden edges and the bread loaf with soft surface and put them in the beige breadbasket."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Place the palm-sized braided golden bread and the palm-sized braided golden bread into the breadbasket with hollowed white walls using the dual arm"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick the soft bread with golden edges and place it in the rectangular light brown breadbasket."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Place the bread with golden crust and the spongy golden brown bread into the breadbasket with ridged texture using the dual arm"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick the rectangular bread loaf and drop it in the shallow rectangular breadbasket"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick the small loaf-shaped bread and the rectangular bread loaf and place them in the breadbasket with smooth bottom grid sides."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Place the oval bread and the rectangular bread loaf into the light wooden breadbasket using the dual arm"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the dual arm to pick the square bread with light spots and the round braided loaf and place in the breadbasket with woven pattern."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use one arm to grab the spongy golden brown bread and the soft rectangular bread loaf, drop in the breadbasket with ridged texture."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Grab the oval bread and the bread loaf medium-sized and drop it into the rectangular breadbasket."
+      }
+    ],
+    "demo_randomized/place_bread_skillet": [
+      {
+        "seed": 100001,
+        "instruction": "Pick the square bread with light spots up and place it in the versatile skillet for frying and sauteing"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to grab the bread with golden crust and set it in the iron skillet for frying foods"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick the bread loaf with soft surface up and place it in the versatile skillet for frying and sauteing"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab the spongy golden brown bread and place it into the versatile skillet for frying and sauteing."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Use the right arm to move the oval bread to the dark skillet with shiny finish."
+      },
+      {
+        "seed": 100029,
+        "instruction": "Pick the spongy golden brown bread up and place it in the versatile skillet for frying and sauteing"
+      },
+      {
+        "seed": 100034,
+        "instruction": "Pick up the rectangular bread loaf and drop it into the iron skillet for frying foods"
+      },
+      {
+        "seed": 100045,
+        "instruction": "Grab the spongy golden brown bread and place it in the versatile skillet for frying and sauteing"
+      },
+      {
+        "seed": 100060,
+        "instruction": "Grab the rectangular bread loaf and place it into the dark skillet with shiny finish."
+      },
+      {
+        "seed": 600002,
+        "instruction": "Move the bread loaf medium-sized to the dark skillet with shiny finish using the right arm."
+      }
+    ],
+    "demo_randomized/place_burger_fries": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the palm-sized hamburg and the Crispy potato fries with red box and place them on the green tray."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Pick the hamburg with uneven white surface and the golden crispy fries inside red box, place them on the rectangular bright orange serving tray."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick the rounded rectangular hamburg wrap and the golden fries in red holder, then place them on the beige tray with soft edges."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use both arms to place the compact hamburg box and the golden crispy fries inside red box on the tray for carrying items."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick up the hamburg with curved surfaces and the Red carton box fries crispy golden and place them on the medium-sized tray with rounded corners."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Place the hamburg with white and orange and the golden crispy fries inside red box onto the rectangular beige tray."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick the hamburg pack with printed details and the Crispy potato fries with red box, place them on the medium-sized tray with rounded corners."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick up the rounded rectangular hamburg wrap and the Crispy potato fries with red box, then place on the beige tray with soft edges."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick up the hamburg with white sides and the hand-sized fries container, then place on the medium flat tray."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use both arms to place the rounded rectangular hamburg wrap and the Crispy potato fries with red box on the smooth green tray."
+      }
+    ],
+    "demo_randomized/place_can_basket": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to pick the palm-sized red metal Coca-Cola can, drop it into the medium basket with smooth texture, then lift the medium basket with smooth texture."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the light brown cylindrical can and put it in the yellow rectangular basket with dual grips, then lift the yellow rectangular basket with dual grips."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the left arm to pick the can with gold logo design, place it into the yellow basket with open slots, and lift the basket."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to pick the small aluminum can, drop it into the yellow rectangular basket with dual grips, then lift the yellow rectangular basket with dual grips."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick the light brown cylindrical can, put it in the medium basket with smooth texture, then lift the medium basket with smooth texture."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the red can with white top, drop it into the medium-sized basket with perforated texture, lift the medium-sized basket with perforated texture with another arm."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick the metal can fits easily in hand, put it in the oval basket with medium storage space, then lift the oval basket with medium storage space."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the cylindrical can with smooth surface and put it in the medium-sized basket with perforated texture, then lift the medium-sized basket with perforated texture."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick the cylindrical can with bright colors, put it in the yellow basket with open slots, then lift the yellow basket with open slots."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the can with gold logo design, put it in the medium basket with smooth texture, lift the medium basket with smooth texture."
+      }
+    ],
+    "demo_randomized/place_cans_plasticbox": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the metal can fits easily in hand and the red can, drop them together into the medium-sized smooth plasticbox"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick up the hand-sized can with metallic finish and the cylindrical can with bright colors, drop them together into the medium-sized smooth plasticbox"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick the can with red body, place it into the rectangular plasticbox, then repeat with the hand-sized can with metallic finish."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the can with gold logo design and drop it into the rectangular plasticbox, then do the same for the cylindrical brown drink can with white markings."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick the gold and red soda can and place it into the medium-sized smooth plasticbox. Then do the same for the hand-sized can with metallic finish."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the rounded can with smooth printed surface, drop it into the rectangular plasticbox. Repeat for the hand-sized can with metallic finish."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick the hand-sized can with metallic finish, place it into the rectangular plasticbox with locking clips, then repeat with the gold and red soda can."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick the can with shiny smooth surface and place it into the smooth exterior blue plasticbox. Then do the same for the hand-sized can with metallic finish."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the cylindrical can with smooth surface and the palm-sized red metal Coca-Cola can and place them in the portable light blue storage plasticbox"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Grab the red can and drop it into the smooth exterior blue plasticbox, then do the same for the can with gold logo design."
+      }
+    ],
+    "demo_randomized/place_container_plate": [
+      {
+        "seed": 100000,
+        "instruction": "Move the bowl for holding items to set the container on the gray plate"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Set the container on the gray plate with the palm-sized glossy bowl."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Move the black and white round bowl to set the container on the gray plate"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place the container onto the gray plate for dining with the smooth bowl with glossy finish"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Set the container on the smooth round plate for serving with the light blue bowl with darkened rim."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Move the small smooth brown-rimmed bowl to set the container on the gray plate for dining"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Move the light blue bowl with darkened rim to set the container on the gray plate"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the container onto the gray plate with the brown cylinder cup holds liquids"
+      },
+      {
+        "seed": 100009,
+        "instruction": "Place the container onto the gray plate for dining with the black and white round bowl"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Move the ceramic cup featuring blue flower prints to set the container on the smooth round plate for serving"
+      }
+    ],
+    "demo_randomized/place_dual_shoes": [
+      {
+        "seed": 100000,
+        "instruction": "Grab two the shoe with adjustable laces, point tips left, place in the orange box for keeping shoes."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Pick up two the brown shoe with sturdy sole, tips left, into the medium cardboard shoe-box."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab two the white shoe with tongue logo and set them in the orange box for keeping shoes, tips left."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick up two the walking shoe with grip sole, tips left, into the orange box for keeping shoes."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick up two the brown footwear with smooth texture, tips left, into the rectangular Nike box for shoes."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up two the green shoe, tips left, into the medium cardboard shoe-box."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Grab two the black shoe with curved white sole, point tips left, place in the medium cardboard shoe-box."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Grab a pair of the brown shoe with green red stripes, place left tips in the rectangular Nike box for shoes."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Lift two the red shoe, tips pointing left, into the orange box for keeping shoes."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Pick up two the black-accented white shoe, tips left, into the rectangular Nike box for shoes."
+      }
+    ],
+    "demo_randomized/place_empty_cup": [
+      {
+        "seed": 100000,
+        "instruction": "Set the handheld round blue cup on top of the disc-shaped light gray coaster."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Set the small smooth cup down on the small drink-protecting wooden coaster."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Place the handheld round blue cup on top of the disc-shaped light gray coaster."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place the handheld round blue cup onto the small drink-protecting wooden coaster"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Place the handheld round blue cup onto the disc-shaped light gray coaster."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick the small smooth cup and position it on the disc-shaped light gray coaster"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Place the handheld round blue cup onto the small drink-protecting wooden coaster."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick the blue cup and position it on the small drink-protecting wooden coaster"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the handheld round blue cup on top of the disc-shaped light gray coaster."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use arm to set the handheld round blue cup on the light gray coaster"
+      }
+    ],
+    "demo_randomized/place_fan": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the plastic fan and set it on the Lime mat."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the plastic fan and set it on the Maroon mat."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the portable curved handle fan and set it on the Pink mat."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the plastic fan and set it on the Lime mat facing the robot"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Place the beige circular blade fan onto the Purple colored mat facing the robot."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Grab the white desk fan and set it on the Olive mat facing the robot"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Grab the portable curved handle fan and set it on the Navy mat facing the robot"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick up the white desk fan and set it on the Red mat facing the robot."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Pick the off-white fan with beige accents, place it on the Coral mat, face it toward the robot"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Grab the portable curved handle fan and set it on the Yellow mat facing the robot"
+      }
+    ],
+    "demo_randomized/place_mouse_pad": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the wireless mouse with left and right buttons and set it on Yellow mat."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Grab the the hand-sized wireless mouse and position it on the Green mat."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the wireless mouse with left and right buttons and set it on the Blue mat."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Lift the the dark gray wireless mouse and drop it on the Gray mat."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the mouse with scroll wheel and set it on the Gray mat."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Lift the the dark gray computer mouse with logo and drop it on the Magenta mat."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick the hand-sized wireless mouse and position it on the Green colored mat."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Pick the small rounded plastic mouse and position it on the Green colored mat."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick up the the small rounded plastic mouse and set it on the Red mat."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the the dark gray wireless mouse and set it on the Blue mat."
+      }
+    ],
+    "demo_randomized/place_object_basket": [
+      {
+        "seed": 100000,
+        "instruction": "Grab the gray base toycar and place into the basket with rounded edges."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick up the gold text on playing cards box, place it in the yellow rectangular basket with dual grips, move the yellow rectangular basket with dual grips."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Grab the compact toycar with shiny black tires and place into the yellow rectangular basket with dual grips."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Move the hard black box for card deck to the medium basket with smooth texture, then shift the medium basket with smooth texture."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Move the rectangular playingcards case with patterns to the yellow rectangular basket with dual grips, then shift the yellow rectangular basket with dual grips."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Grab the rectangular playingcards case with patterns and put it in the medium basket with smooth texture."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Place the rectangular playingcards case with patterns in the yellow rectangular basket with dual grips and move it."
+      },
+      {
+        "seed": 100018,
+        "instruction": "Grab the plastic toycar, put it in the yellow basket with open slots, move the yellow basket with open slots."
+      },
+      {
+        "seed": 100021,
+        "instruction": "Grab the plastic toycar, put it in the yellow basket with open slots, move the yellow basket with open slots."
+      },
+      {
+        "seed": 900003,
+        "instruction": "Pick up the plastic toycar and drop in the oval basket with medium storage space."
+      }
+    ],
+    "demo_randomized/place_object_scale": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to put the medium-sized bell on the electronicscale flat base and stand."
+      },
+      {
+        "seed": 100001,
+        "instruction": "With the left arm, grab the red stapler with silver chamber and position it on the lightweight electronicscale for measuring weight"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the palm-sized bell and put it on the electronicscale with gold round platform"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick the plastic stapler up and put it on the gold circular platform electronicscale"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the flat-bottomed mouse and place it on the gold circular platform electronicscale"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the paper stapler with curved handle and put it on the electronicscale with black digital screen"
+      },
+      {
+        "seed": 100009,
+        "instruction": "With the left arm, grab the lightweight bell with smooth surface and position it on the gold circular platform electronicscale"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the palm-sized bell and set it on the electronicscale"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Grab the bell with raised round top and set it on the scale with rounded edges"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Use one arm to pick the plastic stapler for the electronicscale with rectangular base"
+      }
+    ],
+    "demo_randomized/place_object_stand": [
+      {
+        "seed": 100001,
+        "instruction": "Set the paper stapler with curved handle onto the black displaystand using the right arm."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Set the palm-sized bell onto the medium-sized displaystand using the right arm."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Place the rubikscube with yellow top on the medium displaystand with smooth finish with the right arm."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to grab the remotecontrol with rounded edges and place it on the black displaystand"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Place the black stapler on the rectangular displaystand with the right arm."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to place the pink toycar with white bumper on the rectangular displaystand."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Place the small rounded plastic mouse on the black displaystand with the right arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the left arm to place the smooth metal bell on the black frame displaystand with open sides."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Place the rectangular remotecontrol on the dark brown displaystand with the left arm."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the toy cube with orange and blue squares, then place it on the displaystand with hollow center"
+      }
+    ],
+    "demo_randomized/place_phone_stand": [
+      {
+        "seed": 100000,
+        "instruction": "Set the rectangular phone with curved edges on the brown angled plastic phonestand."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Set the phone with shiny black back on the brown angled plastic phonestand."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Set the phone with shiny black back on the adjustable phone holder."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Set the white-sided phone on the L-shaped smooth brown phonestand."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Set the phone with shiny black back on the L-shaped smooth brown phonestand."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Set the palm-sized phone with glossy finish on the adjustable phone holder."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Set the handheld phone with silver frame on the adjustable phone holder."
+      },
+      {
+        "seed": 100017,
+        "instruction": "Set the white-sided phone on the L-shaped smooth brown phonestand."
+      },
+      {
+        "seed": 100020,
+        "instruction": "Set the white-sided phone on the L-shaped smooth brown phonestand."
+      },
+      {
+        "seed": 100021,
+        "instruction": "Set the phone with shiny black back on the silver arm phonestand."
+      }
+    ],
+    "demo_randomized/place_shoe": [
+      {
+        "seed": 100001,
+        "instruction": "Grab the medium adult shoe from the table and place it on the mat"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Pick up the the black-striped white shoe from the table and place it on the mat"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Use the right arm to grab the shoe with black stripe design from the table and place it on the mat"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the the brown footwear with smooth texture from the table and set it on the mat"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick up the black shoe with curved white sole from the table and set it down on the mat"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Pick up the smooth white shoe with laces from the table and set it on the mat"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the right arm to lift the black shoe with white midsole and drop it on the mat"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick up the the shoe model with ribbed sole from the table and place it on the mat"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Use the left arm to grab the shoe with black stripe design from the table and place it on the mat"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Grab the shoe with rubber bottom from the table and place it on the mat"
+      }
+    ],
+    "demo_randomized/press_stapler": [
+      {
+        "seed": 100000,
+        "instruction": "Use the left arm to press the stapler the plastic stapler."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Press the stapler the black stapler with the arm the left arm."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Push the small hand-sized stapler down with one arm the right arm."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Press the white stapler with metal tray firmly using your arm."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Press down on the shiny red plastic stapler firmly using the right arm."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Use the right arm to press the metal and plastic stapler."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to press the paper stapler with curved handle."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Use the left arm to press the stapler the plastic stapler."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the right arm to press on the shiny red plastic stapler"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Use the left arm to press the stapler the rectangular stapler with curved corners."
+      }
+    ],
+    "demo_randomized/put_bottles_dustbin": [
+      {
+        "seed": 100000,
+        "instruction": "Pick up the plastic bottle with two distinct parts and drop it into the curved rectangular trash can, do the same for the bottle with ridges and the plastic bottle with ridges near bottom."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Take each bottle the yellow plastic bottle, the plastic bottle, the plastic bottle with ridges near bottom one by one and place them in the curved rectangular trash can."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use arms to grab the yellow bottle with elongated cylinder body, the bottle with blue highlights, and the bottle with red screw cap and drop them into the curved rectangular trash can."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the plastic bottle with two distinct parts and place it in the simple black garbage bin, then do the same for the bottle with ridges and the medium black bottle."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Grab the yellow plastic bottle and place it in the curved rectangular trash can, then do the same for the bottle with ridges and the medium black bottle."
+      },
+      {
+        "seed": 100021,
+        "instruction": "Pick up the yellow plastic bottle, drop it into the curved rectangular trash can, then repeat for the bottle with blue highlights and the medium black bottle."
+      },
+      {
+        "seed": 100022,
+        "instruction": "Pick up the plastic bottle with two distinct parts and drop it into the smooth surface dustbin, do the same for the plastic bottle and the bottle with red screw cap."
+      },
+      {
+        "seed": 300002,
+        "instruction": "Move the yellow bottle with elongated cylinder body, the plastic bottle, and the plastic bottle with ridges near bottom into the smooth surface dustbin on the left of the table."
+      },
+      {
+        "seed": 300003,
+        "instruction": "Move the yellow plastic bottle, the plastic bottle, and the bottle with red screw cap into the curved rectangular trash can on the left of the table."
+      },
+      {
+        "seed": 300008,
+        "instruction": "Move the yellow plastic bottle, the bottle with ridges, and the medium black bottle into the curved rectangular trash can on the left of the table."
+      }
+    ],
+    "demo_randomized/put_object_cabinet": [
+      {
+        "seed": 100009,
+        "instruction": "Open the cabinet with light wood panels's drawer and set the rectangular red playingcards holder inside with the other arm."
+      },
+      {
+        "seed": 100018,
+        "instruction": "Open the slanted wooden cabinet's drawer and set the metal and plastic stapler inside with the other arm."
+      },
+      {
+        "seed": 100046,
+        "instruction": "Pull out the drawer of the cabinet with smooth finish and set the red, blue, green, yellow rubikscube into it."
+      },
+      {
+        "seed": 100049,
+        "instruction": "Pull out the drawer of the cabinet with light wood panels and set the small loaf-shaped bread into it."
+      },
+      {
+        "seed": 100055,
+        "instruction": "Open the cabinet with smooth finish's drawer and set the rectangular red playingcards holder inside with the other arm."
+      },
+      {
+        "seed": 100056,
+        "instruction": "Open the cabinet with light wood panels's drawer and set the small box for playingcards inside with the other arm."
+      },
+      {
+        "seed": 100093,
+        "instruction": "Pull out the drawer of the slanted wooden cabinet and set the gold text on playing cards box into it."
+      },
+      {
+        "seed": 100102,
+        "instruction": "Open the cabinet with light wood panels's drawer and set the bright blue soap bar inside with the other arm."
+      },
+      {
+        "seed": 400031,
+        "instruction": "Open the cabinet with smooth finish's drawer and set the soap bar shaped rectangular inside with the other arm."
+      },
+      {
+        "seed": 10200002,
+        "instruction": "Open the cabinet with light wood panels's drawer and set the hand-sized black-gray mouse inside with the other arm."
+      }
+    ],
+    "demo_randomized/rotate_qrcode": [
+      {
+        "seed": 100000,
+        "instruction": "Pick the QR code payment sign off the table using the left arm and rotate it."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Catch the medium paymentsign with QR section from the table and make it face you."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Pick the medium paymentsign with QR section off the table using the right arm and rotate it."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Catch the QR code paymentsign from the table and rotate it"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Pick the paymentsign with angled stand up from the table and rotate it."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Catch the QR code paymentsign from the table and rotate it"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Catch the paymentsign with QR code from the table and rotate it"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick up the medium paymentsign with QR section and rotate it facing you."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the QR code payment sign and rotate it facing you."
+      },
+      {
+        "seed": 800000,
+        "instruction": "Pick up the QR code paymentsign and rotate it to face its QR code toward you."
+      }
+    ],
+    "demo_randomized/scan_object": [
+      {
+        "seed": 100007,
+        "instruction": "Grab the small scanner fits in hand, take the light beige cube, and scan the light beige cube using the small scanner fits in hand."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Pick up the scanner for barcode scanning, hold the small tea box, and scan it with the scanner for barcode scanning"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Pick up the handheld scanner with blue activation trigger, hold the glossy tea-box, and scan it with the handheld scanner with blue activation trigger"
+      },
+      {
+        "seed": 100015,
+        "instruction": "Take the black scanner with ergonomic handle, pick the rectangular green box for tea, and use the scanner to perform the scan."
+      },
+      {
+        "seed": 100024,
+        "instruction": "Pick up the small scanner fits in hand, then pick the light beige cube, and scan the light beige cube using the small scanner fits in hand."
+      },
+      {
+        "seed": 100029,
+        "instruction": "Pick the handheld scanner, grab the decorative golden tea box, and scan the decorative golden tea box with the handheld scanner."
+      },
+      {
+        "seed": 100031,
+        "instruction": "Grab the compact barcode scanner in one hand and the tea box with green leaves in the other, then scan the tea box with green leaves with the compact barcode scanner."
+      },
+      {
+        "seed": 100033,
+        "instruction": "Grab the black scanner with ergonomic handle, take the compact tea box, and scan the compact tea box using the black scanner with ergonomic handle."
+      },
+      {
+        "seed": 100043,
+        "instruction": "Lift the barcode scanner in one hand and grab the turquoise and black tea-box with the other, then scan it."
+      },
+      {
+        "seed": 100047,
+        "instruction": "Take the handheld scanner, pick the glossy tea-box, and use the scanner to perform the scan."
+      }
+    ],
+    "demo_randomized/shake_bottle": [
+      {
+        "seed": 100001,
+        "instruction": "Pick and shake the the curvy yellow plastic bottle with the left arm."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Shake the medium-sized plastic bottle with capped top after picking it with the right arm."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Shake the bottle with rounded edges after picking it with the right arm."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Pick up the bottle with curved body and shake it."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to pick the bottle with green label and white lid."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Pick and shake the the lightweight plastic brown bottle with the right arm."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the left arm to grab the brown bottle and shake."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Pick up the bottle with curved neck design and shake it."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Pick up the gray bottle for holding drinks and shake it."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Pick up the orange bottle with smooth texture with the right arm and shake."
+      }
+    ],
+    "demo_randomized/shake_bottle_horizontally": [
+      {
+        "seed": 100001,
+        "instruction": "Shake the yellow bottle with white cap horizontally after grabbing it."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab the bottle with green label and white lid, shake it horizontally."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Shake the medium bottle horizontally after grabbing."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Use the right arm to hold the bottle with yellow sticker label and shake sideways."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Use the left arm to pick the medium-sized plastic bottle with capped top and shake it."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Use the right arm to hold the brown cylindrical bottle with label and shake sideways."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Shake the bottle with red screw cap horizontally after grabbing it."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Grab the bottle with ridged neck, shake it horizontally."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Shake the light gray bottle horizontally after grabbing it."
+      },
+      {
+        "seed": 100014,
+        "instruction": "Grab the orange bottle with smooth texture, shake it horizontally."
+      }
+    ],
+    "demo_randomized/stack_blocks_three": [
+      {
+        "seed": 100000,
+        "instruction": "Move red block, green block, and blue block to the center, then stack blue block on green block, and green block on red block."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Place red block, green block, and blue block at the table's center, then stack blue block on green block and green block on red block."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Move red block, green block, and blue block to the table's center and stack them."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Move red block, green block, and blue block to the center, then stack green block over red block and blue block over green block."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Transfer red block, green block, and blue block to the middle, then stack blue block over green block and green block over red block."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Move red block, green block, and blue block to the table's center and stack them."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Move red block, green block, and blue block to the center, then stack green block over red block and blue block over green block."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Move red block, green block, and blue block to the center, then stack blue block on green block and green block on red block."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Move red block, green block, and blue block to the center, then stack blue block on green block and green block on red block."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Move red block, green block, and blue block to the center, then stack blue block on green block, and green block on red block."
+      }
+    ],
+    "demo_randomized/stack_blocks_two": [
+      {
+        "seed": 100000,
+        "instruction": "Move red block and green block to the center and place green block atop red block."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Move red block to the center, then put green block on top."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Grab red block, place it at the center, then stack green block on red block."
+      },
+      {
+        "seed": 100003,
+        "instruction": "Move red block and green block to the center and place green block atop red block."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Move red block to the center, then put green block on top."
+      },
+      {
+        "seed": 100005,
+        "instruction": "Place red block in the middle, then stack green block on it."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Move red block and green block to the center and place green block atop red block."
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab red block, place it at the center, then stack green block on red block."
+      },
+      {
+        "seed": 100008,
+        "instruction": "Move red block to the center, then put green block on top."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Place red block in the middle, then stack green block on it."
+      }
+    ],
+    "demo_randomized/stack_bowls_three": [
+      {
+        "seed": 100000,
+        "instruction": "Put the smooth bowl with glossy finish in a pile, largest to smallest."
+      },
+      {
+        "seed": 100001,
+        "instruction": "Stack the first the smooth bowl with glossy finish, then the second, then the third."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Position one the smooth bowl with glossy finish and stack two others on it."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Position one the light blue bowl with darkened rim and stack two others on it."
+      },
+      {
+        "seed": 100012,
+        "instruction": "Stack the three the smooth bowl with glossy finish one above the other."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Stack the three the small smooth brown-rimmed bowl one above the other."
+      },
+      {
+        "seed": 100021,
+        "instruction": "Stack the three the smooth bowl with glossy finish one above the other."
+      },
+      {
+        "seed": 100023,
+        "instruction": "Stack the smooth bowl with glossy finish by placing smallest on top."
+      },
+      {
+        "seed": 100024,
+        "instruction": "Stack the three the light blue bowl with darkened rim one above the other."
+      },
+      {
+        "seed": 100025,
+        "instruction": "Position one the light blue bowl with darkened rim and stack two others on it."
+      }
+    ],
+    "demo_randomized/stack_bowls_two": [
+      {
+        "seed": 100001,
+        "instruction": "Stack the small smooth brown-rimmed bowl on top of the light blue bowl with darkened rim."
+      },
+      {
+        "seed": 100002,
+        "instruction": "Place the smooth bowl with glossy finish carefully over the smooth bowl with glossy finish to stack them."
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the smooth bowl with glossy finish, then set the small smooth brown-rimmed bowl on top."
+      },
+      {
+        "seed": 100006,
+        "instruction": "Stack the smooth bowl with glossy finish on top of the light blue bowl with darkened rim."
+      },
+      {
+        "seed": 100010,
+        "instruction": "Stack the smooth bowl with glossy finish on top of the small smooth brown-rimmed bowl."
+      },
+      {
+        "seed": 100011,
+        "instruction": "Place the smooth bowl with glossy finish down, then put the light blue bowl with darkened rim on top."
+      },
+      {
+        "seed": 100013,
+        "instruction": "Pick up the smooth bowl with glossy finish and stack the smooth bowl with glossy finish above."
+      },
+      {
+        "seed": 100015,
+        "instruction": "Place the smooth bowl with glossy finish onto the smooth bowl with glossy finish to form a stack."
+      },
+      {
+        "seed": 100016,
+        "instruction": "Grab the smooth bowl with glossy finish and stack the smooth bowl with glossy finish on it."
+      },
+      {
+        "seed": 100019,
+        "instruction": "Grab the small smooth brown-rimmed bowl, then set the small smooth brown-rimmed bowl on top."
+      }
+    ],
+    "demo_randomized/stamp_seal": [
+      {
+        "seed": 100003,
+        "instruction": "Grab the solid brown seal using the right arm and stamp Blue"
+      },
+      {
+        "seed": 100004,
+        "instruction": "Grab the brown seal with leaf carvings, press onto Yellow"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Grab the smooth stone seal with writing and stamp Maroon"
+      },
+      {
+        "seed": 100006,
+        "instruction": "Grab the small slanted-edged brown seal using the right arm and stamp Magenta"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Grab the block-shaped seal with angled edges and stamp Orange"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Pick the seal used for pressing stamps and stamp on Purple"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Stamp Yellow using the seal with smooth texture"
+      },
+      {
+        "seed": 100012,
+        "instruction": "Grab the reddish rectangular seal, press onto Cyan"
+      },
+      {
+        "seed": 100013,
+        "instruction": "Stamp Purple using the seal with black base"
+      },
+      {
+        "seed": 100015,
+        "instruction": "Grab the solid brown seal, press onto Brown"
+      }
+    ],
+    "demo_randomized/turn_switch": [
+      {
+        "seed": 100000,
+        "instruction": "Press the hand-sized square electrical switch using the left arm"
+      },
+      {
+        "seed": 100001,
+        "instruction": "Direct the left arm to click the hand-sized square electrical switch"
+      },
+      {
+        "seed": 100002,
+        "instruction": "Move and click the the smooth gray base switch"
+      },
+      {
+        "seed": 100003,
+        "instruction": "Move and click the the hand-sized square electrical switch"
+      },
+      {
+        "seed": 100005,
+        "instruction": "Press the curved toggle switch using the right arm"
+      },
+      {
+        "seed": 100007,
+        "instruction": "Press the lightweight plastic switch angled edges using the left arm"
+      },
+      {
+        "seed": 100008,
+        "instruction": "Click the matte black plastic switch with the left arm."
+      },
+      {
+        "seed": 100009,
+        "instruction": "Click the switch flat tan top brown rectangle with the right arm"
+      },
+      {
+        "seed": 100010,
+        "instruction": "Use the left arm to press the gray switch"
+      },
+      {
+        "seed": 100011,
+        "instruction": "Use the right arm to press the small beige switch with angular sides."
+      }
+    ]
+  }
+}

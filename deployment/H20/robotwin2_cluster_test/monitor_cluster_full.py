@@ -12,8 +12,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--directory', required=True, type=Path)
     args = parser.parse_args()
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager
     import requests
     api = manager()
     report = []

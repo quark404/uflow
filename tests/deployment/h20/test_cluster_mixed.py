@@ -1,4 +1,4 @@
-"""Validate the continuous cluster recipe without GPUs. Last modified: 2026-11-18."""
+"""Validate the continuous cluster recipe without GPUs. Last modified: 2026-11-19."""
 
 import json
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 
 from juice.dataloader.vqa.catalog import load_catalog
 from juice.training.config import TrainConfig
-from deployment.H20.mixed_h20 import EMBODIED_VQA_SOURCES, VQA_SOURCES, cluster_rank, continuous_plan, validate_recipe, write_json
+from deployment.H20.submit.mixed_h20 import EMBODIED_VQA_SOURCES, VQA_SOURCES, cluster_rank, continuous_plan, validate_recipe, write_json
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -30,7 +30,7 @@ class MixedClusterTests(unittest.TestCase):
             cluster_rank({})
 
     def test_full_recipe_only(self):
-        cfg = TrainConfig.from_yaml(ROOT / "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml")
+        cfg = TrainConfig.from_yaml(ROOT / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
         source = validate_recipe(cfg)
         self.assertEqual(source["annotations"]["language"], "en")
         for overrides in ({"train_dataset_samples": [1024] * len(cfg.train_datasets)}, {"micro_batch_size": 2, "grad_accum_steps": 8},
@@ -40,7 +40,7 @@ class MixedClusterTests(unittest.TestCase):
                 validate_recipe(replace(cfg, **overrides))
 
     def test_full_embodied_local_and_legacy_recipes(self):
-        cfg = TrainConfig.from_yaml(ROOT / "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml")
+        cfg = TrainConfig.from_yaml(ROOT / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
         self.assertEqual(tuple(cfg.train_datasets), EMBODIED_VQA_SOURCES)
         validate_recipe(replace(cfg, batch_size=64), world_size=4)
         validate_recipe(replace(cfg, batch_size=384), world_size=24)
@@ -92,8 +92,11 @@ class MixedClusterTests(unittest.TestCase):
         self.assertIn("mixed_h20.py", config["python_executable"])
         self.assertIn("data", config["to_upload"])
         self.assertIn("scripts", config["to_upload"])
+        self.assertNotIn("configs", config["to_upload"])
+        for path in config["to_upload"]:
+            self.assertTrue((ROOT / path).exists(), path)
         self.assertNotIn("/jfs-public", "\n".join(config["cmd"]))
-        recipe = TrainConfig.from_yaml(ROOT / "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml")
+        recipe = TrainConfig.from_yaml(ROOT / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
         self.assertEqual(recipe.output_dir, "/job_data/uflow")
         self.assertTrue(recipe.tensorboard)
         source = validate_recipe(recipe)

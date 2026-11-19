@@ -1,4 +1,4 @@
-"""CPU tests of the text-head trainer (juice/training/text_head.py); no data, no pretrained weights."""
+"""CPU tests of the text-head trainer. Last modified: 2026-11-19."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 
 import torch
-import yaml
 
 from juice.model.heads import ParallelTextHead
 from juice.model.representations import EOS_ID, PAD_ID, TEXT_LATENT_STD, TextBatch
@@ -24,9 +23,6 @@ from juice.training.text_head import (
     save_head,
 )
 
-CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "train"
-
-
 def _tiny_head(vocab: int = 40) -> TrainableTextHead:
     from transformers import T5Config, T5EncoderModel
 
@@ -37,19 +33,20 @@ def _tiny_head(vocab: int = 40) -> TrainableTextHead:
 
 
 class TextHeadTest(unittest.TestCase):
-    def test_config_of_the_released_head(self):
-        cfg = TextHeadConfig.from_yaml(CONFIGS / "text_head.yaml")
+    def test_config_defaults_and_data(self):
+        cfg = TextHeadConfig(train_manifests=["sample.txt"], train_manifest_counts=[3])
         self.assertEqual((cfg.stages, cfg.steps, cfg.batch_size, cfg.learning_rate), (2, 8000, 64, 1e-4))
         self.assertEqual((cfg.corrupt_frac, cfg.tail_weight, cfg.seed, cfg.num_workers), (0.5, 0.2, 0, 1))
-        pre = yaml.safe_load((CONFIGS / "pretrain_siglip2.yaml").read_text())
-        self.assertEqual(cfg.train_manifests, pre["train_manifests"])
-        self.assertEqual(cfg.train_manifest_counts, pre["train_manifest_counts"])
         data = cfg.data_config()
+        self.assertEqual((data.train_manifests, data.train_manifest_counts), (["sample.txt"], [3]))
         self.assertEqual((data.seed, data.wds_shard_seed, data.micro_batch_size, data.num_workers), (4242, 4242, 64, 1))
 
     def test_unknown_key_fails(self):
-        with self.assertRaises(ValueError):
-            TextHeadConfig.from_yaml(CONFIGS / "text_head.yaml", no_such_key=1)
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "head.yaml"
+            config.write_text("train_manifests: [sample.txt]\ntrain_manifest_counts: [3]\n")
+            with self.assertRaises(ValueError):
+                TextHeadConfig.from_yaml(config, no_such_key=1)
 
     def test_labels_and_weights(self):
         tb = TextBatch.from_ids(torch.tensor([[5, 6, 7, 1, 0, 0]]), torch.tensor([[1, 1, 1, 1, 0, 0]]))

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import time
 import requests
 
 from .config import (SUBMISSIONS, BASELINE, FIRST_RETRY, IMAGE_DIGEST,
@@ -143,11 +144,20 @@ def reconcile(plan, initial, rounds):
 
 
 def get(root, path, optional=False):
-    response = requests.get(f'{root}/{path}', timeout=30)
-    if optional and response.status_code == 404:
-        return None
-    response.raise_for_status()
-    return response
+    for attempt in range(3):
+        try:
+            response = requests.get(f'{root}/{path}', timeout=30)
+            if optional and response.status_code == 404:
+                return None
+            response.raise_for_status()
+            return response
+        except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as error:
+            if (isinstance(error, requests.HTTPError)
+                    and error.response.status_code != 429 and error.response.status_code < 500):
+                raise
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
 
 
 def audit_error(root, worker, job):
@@ -279,7 +289,7 @@ def load_round(api, directory, legacy=False):
 
 
 def validate_baseline(api):
-    from evaluation.simulation.scripts.robotwin2_suite import build_plan, validate_task_selection
+    from evaluation.simulation.benchmarks.robotwin2.run import build_plan, validate_task_selection
     source = BASELINE / 'source'
     for relative, expected in json.loads((BASELINE / 'snapshot_identity.json').read_text()).items():
         if hashlib.sha256((source / relative).read_bytes()).hexdigest() != expected:

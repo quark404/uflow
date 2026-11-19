@@ -1,7 +1,10 @@
-"""Submission reconciliation and runtime isolation. Last modified: 2026-11-18."""
+"""Submission reconciliation and runtime isolation. Last modified: 2026-11-19."""
 import importlib
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -17,25 +20,70 @@ entry = importlib.import_module('deployment.5090.robotwin2_cluster_test.__main__
 
 class ClusterTest(unittest.TestCase):
 
+    def test_manager_uses_the_moved_submission_sdk_not_an_unrelated_sdk(self):
+        sdk = importlib.import_module('deployment.5090.submit.sdk')
+        expected = object()
+        with patch.dict('sys.modules', {'sdk': SimpleNamespace()}), \
+                patch.object(sdk, 'manager', return_value=expected):
+            self.assertIs(c.manager(), expected)
+
+    def test_module_move_does_not_count_as_a_fix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old = Path(directory) / 'old.py'
+            new = Path(directory) / 'new.py'
+            old.write_text('from evaluation.simulation.benchmark.robotwin2.eef7 import RobotwinEEF7\n')
+            new.write_text('from evaluation.simulation.benchmarks.robotwin2.kinematics import RobotwinEEF7\n')
+            self.assertTrue(c.same_evaluator_source(old, new))
+            new.write_text(new.read_text() + 'changed = True\n')
+            self.assertFalse(c.same_evaluator_source(old, new))
+
+    def test_receipt_get_retries_transient_errors_only(self):
+        requests = h.requests
+        bad = SimpleNamespace(status_code=503)
+        bad.raise_for_status = lambda: (_ for _ in ()).throw(requests.HTTPError(response=bad))
+        good = SimpleNamespace(status_code=200, raise_for_status=lambda: None)
+        with patch.object(requests, 'get', side_effect=[requests.Timeout(), bad, good]) as get, \
+                patch.object(h.time, 'sleep') as sleep:
+            self.assertIs(h.get('remote', 'receipt'), good)
+            self.assertEqual(get.call_count, 3)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        forbidden = SimpleNamespace(status_code=403)
+        forbidden.raise_for_status = lambda: (_ for _ in ()).throw(requests.HTTPError(response=forbidden))
+        with patch.object(requests, 'get', return_value=forbidden) as get, \
+                patch.object(h.time, 'sleep') as sleep, self.assertRaises(requests.HTTPError):
+            h.get('remote', 'receipt')
+        self.assertEqual(get.call_count, 1)
+        sleep.assert_not_called()
+
     def test_pre_rollout_wrong_key_error_is_not_an_episode(self):
         row = dict(status='execution_error')
         log = ('File "/code/evaluation/simulation/benchmark/robotwin2.py", line 22, in __init__\n'
                'ValueError: select an explicit RoboTwin unnorm_key from server metadata\n')
         self.assertTrue(c.known_pre_rollout_key_error(row, log))
+        self.assertTrue(c.known_pre_rollout_key_error(row, log.replace('robotwin2.py', 'robotwin2/adapter.py')))
         self.assertFalse(c.known_pre_rollout_key_error(row, log + '[EPISODE_START]'))
         self.assertFalse(c.known_pre_rollout_key_error(row, log.replace('unnorm_key', 'other')))
 
     def test_terminal_blocked_worker_proves_its_suffix_was_not_started(self):
         state = SimpleNamespace(json=lambda: dict(status='blocked', planned=2, attempted=1))
-        plan = {'source_hashes': {'robotwin2_cluster_test/worker.py':
-                                   c.digest(Path(w.__file__))}}
         rows = [dict(status='execution_error')]
-        with patch.object(c.history, 'get', return_value=state), \
-                patch.object(c, 'audit_suffix') as audit:
-            c.audit_worker_suffix('remote', 0, [{}, {}], rows, plan)
-            audit.assert_not_called()
-            c.audit_worker_suffix('remote', 0, [{}, {}], rows, {'source_hashes': {}})
-            audit.assert_called_once()
+        with tempfile.TemporaryDirectory() as tmp:
+            slot = Path(tmp) / 'gpu0'
+            slot.mkdir()
+            old = Path(tmp) / 'source/robotwin2_cluster_test/worker.py'
+            old.parent.mkdir(parents=True)
+            old.write_bytes(Path(w.__file__).read_bytes())
+            with patch.object(c.history, 'get', return_value=state), \
+                    patch.object(c, 'audit_suffix') as audit:
+                c.audit_worker_suffix('remote', 0, [{}, {}], rows, {}, slot)
+                audit.assert_not_called()
+                old.write_text('old worker')
+                c.audit_worker_suffix('remote', 0, [{}, {}], rows, {}, slot)
+                audit.assert_called_once()
+                audit.reset_mock()
+                c.audit_worker_suffix('remote', 0, [{}, {}], rows,
+                                      {'worker_status_protocol': 'blocked-suffix-v1'}, slot)
+                audit.assert_not_called()
 
     def test_checkpoint_selected_key_is_used_for_readiness_and_result_validation(self):
         connection = SimpleNamespace(metadata=dict(checkpoint='/checkpoint', weight_variant='model',
@@ -45,6 +93,20 @@ class ClusterTest(unittest.TestCase):
             self.assertEqual(w.policy_ready(17660, Path('/checkpoint'), None), 'robotwin2_clean_2500')
             with self.assertRaisesRegex(ValueError, 'contract'):
                 w.policy_ready(17660, Path('/checkpoint'), 'robotwin2_0')
+
+    def test_new_plan_uses_round_identity_without_source_hash_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / 'inputs/cache'
+            bundle.mkdir(parents=True)
+            (bundle / 'cache.json').write_text('{}')
+            job = dict(mode='clean', task='a', seed=1, cache='cache', offset=0, instruction='x')
+            round_dir, plan = c.freeze(root, [job], 1)
+            self.assertEqual(plan['plan_id'], round_dir.name)
+            self.assertNotIn('source_hashes', plan)
+            self.assertEqual(w.load_plan(round_dir / 'source', plan['plan_id']), plan)
+            with self.assertRaisesRegex(RuntimeError, 'plan identity'):
+                w.load_plan(round_dir / 'source', 'different-round')
 
     def test_new_checkpoint_plan_lets_policy_choose_its_single_key(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(c.config, 'UNNORM_KEY', None, create=True):
@@ -68,6 +130,50 @@ class ClusterTest(unittest.TestCase):
             self.assertEqual(plan['workers_per_gpu'], 10)
             self.assertEqual(plan['gpu_family'], 'H20')
             self.assertEqual([shard[0]['seed'] for shard in plan['shards']], list(range(10)))
+
+    def test_submit_passes_new_plan_identity_to_worker_and_receipt(self):
+        specs, reservations = [], []
+
+        class Submitter:
+            def __init__(self, spec):
+                specs.append(spec)
+
+            def prepare_submission(self, path):
+                return SimpleNamespace(sdk_submit_config=SimpleNamespace(
+                    command_impl=lambda: SimpleNamespace(job_id='job', job_name='accepted')))
+
+        modules = {
+            'robo_orchard_jobs.job_submit.aidi.job_config': SimpleNamespace(
+                JobSubmitParamForAIDI=lambda **kw: kw),
+            'robo_orchard_jobs.job_submit.aidi.submitter': SimpleNamespace(AIDIJobSubmitter=Submitter),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / 'inputs/cache'
+            bundle.mkdir(parents=True)
+            (bundle / 'cache.json').write_text('{}')
+            job = dict(mode='clean', task='a', seed=1, cache='cache', offset=0, instruction='x')
+            ledger = SimpleNamespace(reserve=lambda batch, shards: reservations.append((batch, shards)))
+            manifest = json.dumps({'Descriptor': {'digest': c.config.IMAGE_DIGEST}})
+            with patch.dict('sys.modules', modules), patch.object(c.sdk, 'protect_launcher') as protect, \
+                    patch.object(c.subprocess, 'check_output', return_value=manifest), \
+                    patch('builtins.print'):
+                c.submit(None, root, ledger, 'project-h20-robot-lab-acloud-langfang', 1, [job])
+            slot = next(root.glob('round-*/gpu0'))
+            protect.assert_called_once_with(slot / 'upload/ssh_launcher.py')
+            receipt = json.loads((slot / 'accepted_job.json').read_text())
+            plan = w.load_plan(slot.parent / 'source', receipt['plan_id'])
+            self.assertEqual([Path(path).name for path in specs[0]['to_upload']],
+                             ['juice', 'evaluation', 'deployment', 'robotwin2_cluster_test', 'screen_inputs'])
+            self.assertTrue(all(Path(path).exists() for path in specs[0]['to_upload']))
+            self.assertEqual(specs[0]['python_executable'], 'robotwin2_cluster_test/worker.py')
+            self.assertEqual(specs[0]['env']['UFLOW_ROBOTWIN_PLAN_ID'], plan['plan_id'])
+            self.assertNotIn('UFLOW_ROBOTWIN_PLAN_SHA256', specs[0]['env'])
+            self.assertNotIn('plan_sha256', receipt)
+            self.assertNotIn('checkpoint_sha256', receipt)
+            self.assertEqual(receipt['checkpoint'], plan['checkpoint'])
+            self.assertEqual(plan['workers_per_gpu'], 10)
+            self.assertEqual(reservations[0][1][0], [job])
 
     def test_completed_generic_campaign_is_audited_without_a_model_profile(self):
         job = SimpleNamespace(queue_name='project-5090-horizon-labs-aidc',
@@ -114,19 +220,6 @@ class ClusterTest(unittest.TestCase):
                     'plan_sha256': m.digest(plan)}))
                 with self.assertRaisesRegex(RuntimeError, 'unowned'):
                     c.check_jobs(api, root / 'robotwin2-campaigns/new')
-
-    def test_worker_verifies_plan_not_whole_checkpoint_or_source_on_each_gpu(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            plan = root / 'robotwin2_cluster_test/plan.json'
-            plan.parent.mkdir()
-            plan.write_text(json.dumps({'checkpoint': '/large/checkpoint.pt', 'shards': [[1], [], [], []]}))
-            expected = m.digest(plan)
-            with patch.object(w, 'digest', wraps=m.digest) as digest:
-                self.assertEqual(w.load_plan(root, expected)['checkpoint'], '/large/checkpoint.pt')
-                digest.assert_called_once_with(plan)
-            with self.assertRaisesRegex(RuntimeError, 'plan checksum'):
-                w.load_plan(root, 'wrong')
 
     def test_completed_audited_other_checkpoint_job_does_not_block_new_campaign(self):
         job = SimpleNamespace(queue_name='project-5090-horizon-labs-aidc',
@@ -191,6 +284,7 @@ class ClusterTest(unittest.TestCase):
                 self.assertEqual(command[command.index('--seed') + 1], str(seed))
                 self.assertEqual(command[command.index('--seed-offset') + 1], '3')
                 self.assertEqual(command[command.index('--port') + 1], str(c.config.BASE_PORT + 2))
+                self.assertEqual(command[command.index('--task-timeout') + 1], '14400')
                 self.assertIn('--experimental-short-path-fallback', command)
                 self.assertNotIn('--hwm-root', command)
 
@@ -217,12 +311,162 @@ class ClusterTest(unittest.TestCase):
             source = round_dir / 'source'
             self.assertEqual((source / 'screen_inputs/cache/marker').read_text(), 'expert-screened implementation')
             self.assertEqual(len(plan['shards']), 4)
-            self.assertIn('deployment/model_server/policy.py', plan['source_hashes'])
-            self.assertNotIn('robotwin2_cluster_test/plan.json', plan['source_hashes'])
-            for name, value in plan['source_hashes'].items():
-                self.assertEqual(m.digest(source / name), value)
+            self.assertTrue((source / 'deployment/model_server/policy.py').is_file())
+            for name in ('run.py', 'driver.py', 'adapter.py', 'policy.py', 'config.yaml', 'historical_1000.json'):
+                self.assertTrue((source / 'evaluation/simulation/benchmarks/robotwin2' / name).is_file())
+            self.assertTrue((source / 'evaluation/simulation/core/report.py').is_file())
+            self.assertNotIn('source_hashes', plan)
+            actual_root = subprocess.check_output(
+                [sys.executable, '-B', '-c', 'from robotwin2_cluster_test.config import ROOT; print(ROOT)'],
+                cwd=source, env={**os.environ, 'PYTHONPATH': str(source)}, text=True).strip()
+            self.assertEqual(Path(actual_root), source)
 
 class SyncTest(unittest.TestCase):
+
+    def test_controller_records_http_status_without_exposing_request(self):
+        requests = h.requests
+        error = requests.HTTPError('private request details', response=SimpleNamespace(status_code=503))
+        ledger = SimpleNamespace(close=lambda: None)
+        argv = ['robotwin2', '--directory', str(self.root), '--result-root', str(self.root / 'results'),
+                '--once']
+        with patch.object(entry.sys, 'argv', argv), patch.object(entry.config, 'DATA', self.root), \
+                patch.object(entry.cluster, 'manager', return_value=self.api), \
+                patch.object(entry.cluster, 'check_jobs', side_effect=error), \
+                patch.object(entry, 'bootstrap', return_value=ledger), \
+                patch.object(entry, 'load_inputs'), self.assertRaises(requests.HTTPError):
+            entry.main()
+        status = json.loads((self.root / 'controller_status.json').read_text())
+        self.assertEqual(status['error_type'], 'HTTPError')
+        self.assertEqual(status['http_status'], 503)
+        self.assertNotIn('private request details', json.dumps(status))
+
+    def test_fixed_errors_retry_same_seed_only_once(self):
+        for kind in ('topp', 'timeout', 'ik'):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                slot = root / 'round/gpu0'
+                slot.mkdir(parents=True)
+                for name in ('robotwin2_cluster_test/worker.py',
+                             'evaluation/simulation/benchmark/robotwin2.py',
+                             'evaluation/simulation/benchmark/robotwin_eef7.py'):
+                    old = slot.parent / 'source' / name
+                    old.parent.mkdir(parents=True, exist_ok=True)
+                    old.write_text('old version')
+                ledger = m.Ledger(root / 'state.sqlite3')
+                self.addCleanup(ledger.close)
+                ledger.initialize([('demo_clean', 'a')], 'model', target=1)
+                job = dict(mode='demo_clean', task='a', seed=100, offset=0, cache='cache', instruction='test')
+                ledger.add_candidates([job])
+                ledger.reserve('old', [[job]])
+                row = dict(job, status='execution_error', success=None)
+                ledger.record('old', 0, [row])
+                native = ('[EPISODE_START] episode=1/1 seed=100 source=cached cache_index=0 attempt=1/1\n'
+                          'step: 42 / 1200\n')
+                launcher = ''
+                if kind == 'topp':
+                    native += ('[TOPP_ERROR] arm=right max_delta=0.005652 type=RuntimeError '
+                               'error=Fail to parameterize path\n'
+                               'RoboTwin right arm TOPP failed for a nonzero command\n')
+                elif kind == 'timeout':
+                    launcher = 'subprocess.TimeoutExpired: Command timed out after 3599.9999 seconds\n'
+                else:
+                    native += ('  File "/code/evaluation/simulation/benchmark/robotwin_eef7.py", '
+                               'line 213, in solve_transition\n'
+                               '    raise original\n'
+                               'evaluation.simulation.benchmark.robotwin_eef7.IKSolutionError: '
+                               'arm 1 IK failed: position=0.243093 m, rotation=1.476741 rad\n')
+                plan = {'source_hashes': {
+                    'robotwin2_cluster_test/worker.py': 'a' * 64,
+                    'evaluation/simulation/benchmark/robotwin2.py': 'b' * 64,
+                    'evaluation/simulation/benchmark/robotwin_eef7.py': 'c' * 64}}
+                marker = {'topp': ('topp_failure_protocol', 'upstream-handler-v1'),
+                          'timeout': ('task_timeout_seconds', 14400),
+                          'ik': ('ik_transition_protocol', 'partial-v2')}[kind]
+                c.retire_known_error(ledger, 'old', 0, 0, row, SimpleNamespace(text=native),
+                                     {**plan, marker[0]: marker[1]}, slot, launcher=launcher)
+                self.assertEqual(ledger.report()['blocked'], 1)
+                c.retire_known_error(ledger, 'old', 0, 0, row, SimpleNamespace(text=native),
+                                     plan, slot, launcher=launcher)
+                self.assertEqual(ledger.pending(), [job])
+                self.assertEqual(json.loads(ledger.assigned('old', 0)[0]['receipt']), row)
+                ledger.reserve('retry', [[job]])
+                c.retire_known_error(ledger, 'old', 0, 0, row, SimpleNamespace(text=native),
+                                     plan, slot, launcher=launcher)
+                self.assertEqual(ledger.report()['reserved'], 1)
+
+    def test_fixed_error_classification_rejects_completion_other_error_or_new_protocol(self):
+        row = dict(status='execution_error', seed=100)
+        native = ('[EPISODE_START] episode=1/1 seed=100 source=cached cache_index=0 attempt=1/1\n'
+                  'step: 42 / 1200\n[TOPP_ERROR] arm=right max_delta=0.005652 type=RuntimeError '
+                  'error=Fail to parameterize path\n'
+                  'RoboTwin right arm TOPP failed for a nonzero command\n')
+        self.assertTrue(c.known_topp_error(row, native))
+        for bad in (native + '[EPISODE_DONE]', native.replace('seed=100', 'seed=101'),
+                    native.replace('Fail to parameterize path', 'other error')):
+            self.assertFalse(c.known_topp_error(row, bad))
+        launcher = 'subprocess.TimeoutExpired: Command timed out after 3599.9999 seconds'
+        self.assertTrue(c.known_one_hour_timeout(row, native, launcher))
+        self.assertFalse(c.known_one_hour_timeout(row, native, launcher.replace('3599.9999', '14399.999')))
+        self.assertFalse(c.known_one_hour_timeout(row, native + '[EPISODE_DONE]', launcher))
+        ik = ('[EPISODE_START] episode=1/1 seed=100 source=cached cache_index=0 attempt=1/1\n'
+              'step: 456 / 700\n  File "/code/evaluation/simulation/benchmark/robotwin_eef7.py", '
+              'line 213, in solve_transition\n    raise original\n'
+              'evaluation.simulation.benchmark.robotwin_eef7.IKSolutionError: '
+              'arm 1 IK failed: position=0.243093 m, rotation=1.476741 rad\n')
+        self.assertTrue(c.known_ik_transition_error(row, ik))
+        new_ik = ik.replace('robotwin_eef7.py', 'robotwin2/eef7.py').replace(
+            'benchmark.robotwin_eef7.', 'benchmark.robotwin2.eef7.')
+        self.assertTrue(c.known_ik_transition_error(row, new_ik))
+        self.assertFalse(c.known_ik_transition_error(row, ik.replace('in solve_transition', 'in solve')))
+        self.assertFalse(c.known_ik_transition_error(row, ik + '[EPISODE_DONE]'))
+
+    def test_previously_resolved_error_is_not_reprocessed_when_retry_fails(self):
+        row = dict(status='execution_error')
+        ledger = SimpleNamespace(assigned=lambda batch, worker: [
+            dict(state='execution_error', receipt=json.dumps(row), position=0)],
+            is_resolved=lambda batch, worker, position: True)
+        with patch.object(c, 'remote_root') as remote:
+            c.resolve_audited_errors(None, {}, ledger, 'old', [[{}]], {}, self.root)
+            remote.assert_not_called()
+
+    def test_legacy_resolution_does_not_get_rewritten_during_reconciliation(self):
+        job = self.shards[0][0]
+        row = dict(job, status='execution_error', success=None)
+        self.ledger.record('round-1/gpu0', 0, [row])
+        evidence = dict(fix='episode-timeout-v1', native_sha256='a' * 64, worker_sha256='b' * 64)
+        self.ledger.resolve_error('round-1/gpu0', 0, 0, evidence)
+        c.retire_known_error(self.ledger, 'round-1/gpu0', 0, 0, row, SimpleNamespace(text=''),
+                             {}, self.slot)
+        stored = self.ledger.db.execute('SELECT evidence FROM resolutions').fetchone()[0]
+        self.assertEqual(json.loads(stored), evidence)
+        self.assertIn(job, self.ledger.pending())
+
+    def test_terminal_timeout_is_reconciled_without_losing_or_duplicating_seed(self):
+        self.job.status = 'Failed'
+        self.rows[0].update(status='execution_error', success=None, seconds=3603.0)
+        (self.plan.parent / 'worker.py').write_text('old worker')
+        plan = json.loads(self.plan.read_text())
+        plan['source_hashes'] = {'robotwin2_cluster_test/worker.py': 'a' * 64}
+        self.plan.write_text(json.dumps(plan))
+        self.receipt['plan_sha256'] = c.digest(self.plan)
+        self.runtime['plan_sha256'] = self.receipt['plan_sha256']
+        (self.slot / 'accepted_job.json').write_text(json.dumps(self.receipt))
+        self.files['worker_0/episodes/clean__a__10/clean/a/client.log'] = SimpleNamespace(
+            text='[EPISODE_START] episode=1/1 seed=10 source=cached cache_index=0 attempt=1/1\n'
+                 'step: 500 / 1200\n')
+        self.files['worker_0/clean__a__10.log'] = SimpleNamespace(
+            text='subprocess.TimeoutExpired: Command timed out after 3599.9999 seconds')
+        self.assertEqual(c.sync(self.api, self.root, self.ledger), 0)
+        self.assertEqual([job['seed'] for job in self.ledger.pending()], [10, 11])
+        self.assertEqual(self.ledger.report()['completed'], 0)
+        self.ledger.reserve('retry', [self.ledger.pending()])
+        c.sync(self.api, self.root, self.ledger)
+        self.assertEqual(self.ledger.report()['reserved'], 2)
+        retried = json.loads(self.ledger.assigned('retry', 0)[0]['data'])
+        self.ledger.record('retry', 0, [dict(retried, status='execution_error', success=None)])
+        c.sync(self.api, self.root, self.ledger)
+        self.assertEqual(self.ledger.report()['blocked'], 1)
+        self.assertEqual(self.ledger.report()['reserved'], 1)
 
     def test_controller_submits_unblocked_groups_without_retrying_errors(self):
         pending = [dict(mode='clean', task='other', seed=9)]
@@ -291,6 +535,8 @@ class SyncTest(unittest.TestCase):
             text=self.compiler_cache_log(10))
         payload = json.loads(self.plan.read_text())
         worker_path = 'robotwin2_cluster_test/worker.py'
+        old_worker = self.plan.parent / 'worker.py'
+        old_worker.write_text('old worker')
         payload['source_hashes'] = {worker_path: 'a' * 64}
         payload['compiler_cache_protocol'] = 'isolated-compiler-cache-v1'
         self.plan.write_text(json.dumps(payload))
@@ -300,12 +546,14 @@ class SyncTest(unittest.TestCase):
         c.sync(self.api, self.root, self.ledger)
         self.assertEqual(self.ledger.report()['blocked'], 1)
         payload.pop('compiler_cache_protocol')
+        old_worker.write_bytes(Path(w.__file__).read_bytes())
         payload['source_hashes'][worker_path] = c.digest(Path(w.__file__))
         self.plan.write_text(json.dumps(payload))
         self.receipt['plan_sha256'] = c.digest(self.plan)
         (self.slot / 'accepted_job.json').write_text(json.dumps(self.receipt))
         c.sync(self.api, self.root, self.ledger)
         self.assertEqual(self.ledger.report()['blocked'], 1)
+        old_worker.write_text('old worker')
         payload['source_hashes'][worker_path] = 'a' * 64
         self.plan.write_text(json.dumps(payload))
         self.receipt['plan_sha256'] = c.digest(self.plan)
@@ -336,6 +584,9 @@ class SyncTest(unittest.TestCase):
         with patch.object(c, 'known_success_state_error', return_value='origin_z'):
             payload = json.loads(self.plan.read_text())
             payload['source_hashes'] = {'screen_inputs/cache/evaluation/simulation/robotwin2/policy.py': 'a' * 64}
+            old = self.round / 'source/screen_inputs/cache/evaluation/simulation/robotwin2/policy.py'
+            old.parent.mkdir(parents=True)
+            old.write_text('old evaluator')
             self.plan.write_text(json.dumps(payload))
             self.receipt['plan_sha256'] = c.digest(self.plan)
             (self.slot / 'accepted_job.json').write_text(json.dumps(self.receipt))
@@ -385,6 +636,24 @@ class SyncTest(unittest.TestCase):
             value = ''.join((json.dumps(row) + '\n' for row in self.rows))
             return SimpleNamespace(content=value.encode())
         return self.files.get(path)
+
+    def test_new_plan_identity_and_legacy_receipts_can_both_reconcile(self):
+        plan = json.loads(self.plan.read_text())
+        plan.update(plan_id='round-1', checkpoint=c.config.CHECKPOINT)
+        self.plan.write_text(json.dumps(plan))
+        self.receipt.pop('plan_sha256')
+        self.receipt.pop('checkpoint_sha256')
+        self.receipt['plan_id'] = 'round-1'
+        self.receipt['checkpoint'] = plan['checkpoint']
+        (self.slot / 'accepted_job.json').write_text(json.dumps(self.receipt))
+        self.runtime.pop('plan_sha256')
+        self.runtime.pop('checkpoint_sha256')
+        self.runtime.update(plan_id='round-1', checkpoint=plan['checkpoint'])
+        self.assertEqual(c.sync(self.api, self.root, self.ledger), 1)
+        self.assertEqual(self.ledger.report()['completed'], 1)
+        self.runtime['plan_id'] = 'another-round'
+        with self.assertRaisesRegex(ValueError, 'runtime plan identity'):
+            c.sync(self.api, self.root, self.ledger)
 
     def test_running_prefix_is_retained_and_terminal_unstarted_suffix_is_released_once(self):
         self.assertEqual(c.sync(self.api, self.root, self.ledger), 1)
@@ -494,6 +763,8 @@ class RuntimeTest(unittest.TestCase):
                 return self.returncode
 
             def wait(self, timeout=None):
+                if timeout != 14700:
+                    raise AssertionError(f'wrong worker timeout: {timeout}')
                 client_barrier.wait(timeout=5)
                 self.returncode = 0
                 return 0

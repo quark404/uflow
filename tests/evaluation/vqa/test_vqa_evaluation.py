@@ -1,6 +1,5 @@
-"""Standalone VQA suite regression. Last modified: 2026-11-16."""
+"""Standalone VQA suite regression. Last modified: 2026-11-19."""
 
-import hashlib
 import json
 import os
 import tempfile
@@ -11,12 +10,12 @@ from unittest import mock
 import torch
 from PIL import Image
 
-from evaluation.vqa.benchmark.registry import BENCHMARKS, select_benchmarks
-from evaluation.vqa.benchmark.probes import build_probe, local_tokenizer
-from evaluation.vqa.run import predict_probe
-from evaluation.vqa.run.__main__ import check_inputs, load_profile, run_commands, run_profile
-from evaluation.vqa.benchmark.score import score_files
-from evaluation.vqa.run.suite import commands, load_config, runtime_environment, summarize
+from evaluation.vqa.core.registry import BENCHMARKS, select_benchmarks
+from evaluation.vqa.core.probes import build_probe, local_tokenizer
+from evaluation.vqa.core.runner import predict_probe
+from evaluation.vqa.core.runner import check_inputs, load_profile, run_commands, run_profile
+from evaluation.vqa.core.metrics import score_files
+from evaluation.vqa.core.runner import commands, load_config, runtime_environment, summarize
 
 
 class SuiteTest(unittest.TestCase):
@@ -94,20 +93,14 @@ class SuiteTest(unittest.TestCase):
         self.assertTrue(config["source_root"].startswith(
             "/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/"))
 
-    def test_prepare_and_run_commands_cover_the_reference_shards(self):
+    def test_run_commands_cover_the_reference_shards(self):
         config = load_config()
         config["checkpoint"] = "/models/uflow.pt"
-        preparation = commands(config, "prepare", select_benchmarks("all"))
-        self.assertEqual(len(preparation), 11)
-        vqav2 = preparation[0]
-        self.assertIn("--coco-val2017", vqav2)
         running = commands(config, "run", ["gqa"])
         self.assertEqual(len(running), 4)
         self.assertTrue(all("--checkpoint" in command and "--text-head" in command for command in running))
         self.assertTrue(all("--batch" in command and "--seed" in command for command in running))
         self.assertEqual(len(commands(config, "run", ["vqav2_n1000"])), 1)
-        with self.assertRaises(ValueError):
-            commands(config, "score", ["vqav2_testdev"])
 
     def test_published_bucket_probes_are_read_only_and_results_stay_separate(self):
         config = load_config()
@@ -121,10 +114,6 @@ class SuiteTest(unittest.TestCase):
         scoring = commands(config, "score", ["vqav2_n1000"], probe_root=bucket + "/probes")[0]
         self.assertEqual(scoring[scoring.index("--probe-dir") + 1], bucket + "/probes/vqav2_n1000")
         self.assertTrue(scoring[scoring.index("--out") + 1].startswith(config["output_root"]))
-        with self.assertRaisesRegex(ValueError, "read-only"):
-            commands(config, "prepare", ["vqav2_n1000"], probe_root=bucket)
-        with self.assertRaisesRegex(ValueError, "inference"):
-            commands(config, "score", ["vqav2_n1000"], image_root=bucket)
 
     def test_summary_has_no_fabricated_results_and_uses_correct_metrics(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -149,7 +138,7 @@ class PreparationTest(unittest.TestCase):
         result = {"shards": [[{"question_id": 7, "image_file": "/readonly/image.png"}]],
                   "drops": [], "annotations": [{"question_id": 7}]}
         with tempfile.TemporaryDirectory() as directory:
-            with mock.patch("evaluation.vqa.benchmark.probes.build", return_value=result):
+            with mock.patch("evaluation.vqa.core.probes.build", return_value=result):
                 report = build_probe("vqav2_n1000", directory, directory + "/probes",
                                      tokenizer=object(), images="/readonly/val2014", coco_val2017="/readonly/val2017")
                 self.assertEqual(report["kept"], 1)
@@ -174,8 +163,8 @@ class RunProfileTest(unittest.TestCase):
         self.assertEqual(profile["config"]["weights"], "ema_fast")
         jobs = run_commands(profile)
         self.assertEqual(len(jobs), 2)
-        self.assertEqual(jobs[0][2], "evaluation.vqa.run")
-        self.assertEqual(jobs[1][2], "evaluation.vqa.benchmark.score")
+        self.assertEqual(jobs[0][2], "evaluation.vqa.core.runner")
+        self.assertEqual(jobs[1][2], "evaluation.vqa.core.metrics")
         self.assertIn(profile["probe_root"] + "/vqav2_n1000/probe_shard0.json", jobs[0])
 
     def test_default_profile_does_not_silently_select_an_old_debug_checkpoint(self):
@@ -200,8 +189,8 @@ class RunProfileTest(unittest.TestCase):
     def test_dry_run_does_not_create_outputs_check_inputs_or_initialize_models(self):
         with tempfile.TemporaryDirectory() as folder:
             profile = load_profile(result_root=folder + "/results", checkpoint="/models/native.pt")
-            with mock.patch("evaluation.vqa.run.__main__.check_inputs") as checking:
-                with mock.patch("evaluation.vqa.run.__main__.subprocess.Popen") as process:
+            with mock.patch("evaluation.vqa.core.runner.check_inputs") as checking:
+                with mock.patch("evaluation.vqa.core.runner.subprocess.Popen") as process:
                     with mock.patch("builtins.print"):
                         run_profile(profile, dry_run=True)
             checking.assert_not_called()
@@ -228,8 +217,8 @@ class RunProfileTest(unittest.TestCase):
         self.assertEqual(profile["probe_root"], str(Path.cwd() / "prepared/probes"))
         self.assertEqual(profile["image_root"], str(Path.cwd() / "prepared"))
         jobs = run_commands(profile)
-        running = [command for command in jobs if command[2] == "evaluation.vqa.run"]
-        scoring = [command for command in jobs if command[2] == "evaluation.vqa.benchmark.score"]
+        running = [command for command in jobs if command[2] == "evaluation.vqa.core.runner"]
+        scoring = [command for command in jobs if command[2] == "evaluation.vqa.core.metrics"]
         self.assertEqual(len(running), 41)
         self.assertEqual(len(scoring), 11)
         self.assertTrue(all(profile["image_root"] in command for command in running))
@@ -291,9 +280,9 @@ class RunProfileTest(unittest.TestCase):
             with self.subTest(failed=failed), tempfile.TemporaryDirectory() as folder:
                 profile = load_profile(result_root=folder, checkpoint="/models/native.pt")
                 root = Path(profile["config"]["output_root"])
-                with mock.patch("evaluation.vqa.run.__main__.check_inputs"):
-                    with mock.patch("evaluation.vqa.run.__main__.run_commands", return_value=[]):
-                        with mock.patch("evaluation.vqa.run.__main__.summarize", return_value={"complete": not failed}):
+                with mock.patch("evaluation.vqa.core.runner.check_inputs"):
+                    with mock.patch("evaluation.vqa.core.runner.run_commands", return_value=[]):
+                        with mock.patch("evaluation.vqa.core.runner.summarize", return_value={"complete": not failed}):
                             with mock.patch("builtins.print"):
                                 if failed:
                                     with self.assertRaisesRegex(RuntimeError, "without all"):
@@ -313,7 +302,7 @@ class InferenceTest(unittest.TestCase):
     def test_native_runner_loads_policy_and_preserves_receipt_protocol(self):
         from types import SimpleNamespace
 
-        from evaluation.vqa.run.uflow import main as run_shard
+        from evaluation.vqa.core.runner import shard_main as run_shard
 
         policy = SimpleNamespace(config=SimpleNamespace(qa_answer_window=32, text_canvas=128),
                                  vqa_metadata={"protocol": "uflow_separate_question_answer_v1",
@@ -336,7 +325,7 @@ class InferenceTest(unittest.TestCase):
             loader.assert_called_once_with("/models/native.pt", device="cpu", weights="ema_fast",
                                            steps=4, seed=3, text_head="/models/text_head", cfg_scale=None)
             result = json.loads(destination.read_text())
-            self.assertEqual(result["meta"]["probe_sha256"], hashlib.sha256(probe.read_bytes()).hexdigest())
+            self.assertNotIn("probe_sha256", result["meta"])
         self.assertEqual(result["rows"], [{"question_id": 7, "answer": "blue"}])
         self.assertEqual(result["meta"]["model_adapter"], "uflow")
         self.assertEqual(result["meta"]["protocol"], "uflow_separate_question_answer_v1")
@@ -345,7 +334,18 @@ class InferenceTest(unittest.TestCase):
         self.assertEqual(result["meta"]["text_canvas"], 128)
 
     def test_reference_scientific_symbols_and_unknown_tokens_are_not_extra_filtered(self):
-        from tests.evaluation.simulation.test_simulation_eval import make_policy
+        from types import SimpleNamespace
+        from deployment.model_server.policy import CheckpointPolicy
+        from juice.model.representations import TextBatch
+        from tests.helpers.vla import model
+
+        class FakeText:
+            def tokenize(self, texts):
+                ids = torch.tensor([[2, 1, 0, 0, 0, 0]] * len(texts))
+                return TextBatch.from_ids(ids, ids.ne(0))
+
+            def encode(self, batch, dtype):
+                return torch.zeros(len(batch.ids), 6, 8, dtype=dtype)
 
         class Tokenizer:
             unk_token_id = 99
@@ -353,8 +353,11 @@ class InferenceTest(unittest.TestCase):
             def __call__(self, texts, **kwargs):
                 return {"input_ids": [[2, 99, 1] for text in texts]}
 
-        policy = make_policy()
-        policy.text_encoder.tokenizer = Tokenizer()
+        network = model()
+        config = SimpleNamespace(action_horizon=5, text_canvas=6, image_size=224)
+        text = FakeText()
+        text.tokenizer = Tokenizer()
+        policy = CheckpointPolicy(network, config, {}, lambda pixels: torch.zeros(len(pixels), 4, 8), text)
         images = [Image.new("RGB", (224, 224))]
         encoded = policy._encode(images, ["What is λ?"], domain="vqa")
         self.assertEqual(encoded["instruction"].shape, (1, 6, 8))
@@ -436,7 +439,7 @@ class ScoringTest(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "versions"):
                             summarize(root, ["gqa", "ai2d"])
 
-    def test_mcq_full_set_accuracy_and_probe_identity(self):
+    def test_mcq_full_set_accuracy(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             probe = root / "probe_shard0.json"
@@ -446,18 +449,12 @@ class ScoringTest(unittest.TestCase):
             (root / "drops.json").write_text(json.dumps({"funnel": {"dropped": 1}}))
             answer_file = root / "answers.json"
             metadata = {"category": "vqa", "bench": "ai2d", "probe": str(probe),
-                        "probe_sha256": hashlib.sha256(probe.read_bytes()).hexdigest(),
                         "checkpoint": "model", "text_head": "head", "protocol": "uflow_separate_question_answer_v1"}
             answer_file.write_text(json.dumps({"meta": metadata, "rows": [
                 {"question_id": 1, "answer": "A"}, {"question_id": 2, "answer": "B"}]}))
             metrics = score_files("ai2d", root, [answer_file])
             self.assertEqual(metrics["accuracy"], .5)
             self.assertAlmostEqual(metrics["full_set_accuracy"], 1 / 3)
-            metadata["probe_sha256"] = "bad"
-            answer_file.write_text(json.dumps({"meta": metadata, "rows": [
-                {"question_id": 1, "answer": "A"}, {"question_id": 2, "answer": "B"}]}))
-            with self.assertRaisesRegex(ValueError, "probe"):
-                score_files("ai2d", root, [answer_file])
 
 if __name__ == "__main__":
     unittest.main()

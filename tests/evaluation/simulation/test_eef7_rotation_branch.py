@@ -1,3 +1,5 @@
+"""EEF7 rotation branch tests. Last modified: 2026-11-19."""
+
 import importlib
 import io
 from pathlib import Path
@@ -76,7 +78,7 @@ class RotationBranchTests(unittest.TestCase):
         self.assertAlmostEqual(abs(np.dot(quaternion(actions[3, 3:6]), quaternion(result[3, 3:6]))), 1, places=6)
 
     def test_recipe_pins_contract_and_refuses_old_resume(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             for name, flag in (("old", []), ("unwrapped", ["--eef7-unwrap"])):
                 argv = ["train_robotwin2", "--stage", "posttrain", "--action", "eef7",

@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-18."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-19."""
 
 import json
 import os
@@ -21,7 +21,7 @@ class V0BaselineTests(unittest.TestCase):
     def test_runtime_tensorboard_events_are_readable_by_platform_service(self):
         from juice.training.monitoring.tensorboard import create_tensorboard_writer
 
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         cluster = Mock()
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(CONFIG, output_dir=temporary, tensorboard_dir=temporary,
@@ -43,14 +43,14 @@ class V0BaselineTests(unittest.TestCase):
             previous_umask = os.umask(0o077)
             try:
                 with patch.object(TrainConfig, "from_yaml", return_value=config), \
-                        patch.dict(sys.modules, {"cluster_train": cluster}), \
+                        patch.dict(sys.modules, {"deployment.5090.submit.launcher": cluster}), \
                         self.assertRaisesRegex(RuntimeError, "permissions verified"):
                     module.run("permissions")
             finally:
                 os.umask(previous_umask)
 
     def test_tensorboard_two_gpu_500_step_recipe(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         cfg, world, overrides = module.training_config("tensorboard-test", tensorboard_2gpu=True)
         self.assertEqual((world, cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size),
                          (2, 8, 2, 32))
@@ -68,8 +68,8 @@ class V0BaselineTests(unittest.TestCase):
 
     def test_local_validation_launcher_keeps_inputs_read_only_and_compile_cache(self):
         launcher = (SUBMIT_DIR / "scripts/run_local_validation.sh").read_text()
-        storage = (SUBMIT_DIR / "cluster_storage.sh").read_text()
-        self.assertIn("source deployment/5090/cluster_storage.sh", launcher)
+        storage = (SUBMIT_DIR / "submit/cluster_storage.sh").read_text()
+        self.assertIn("source deployment/5090/submit/cluster_storage.sh", launcher)
         self.assertIn('export USER="${USER:-juice}" LOGNAME="${LOGNAME:-juice}"', launcher)
         self.assertIn('export TORCHINDUCTOR_CACHE_DIR="$HOME/torchinductor"', storage)
         self.assertIn('export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"', storage)
@@ -144,7 +144,7 @@ class V0BaselineTests(unittest.TestCase):
         self.assertEqual(config.vla_tasks["world_model_no_language"], 1.0)
 
     def test_cluster_run_uses_full_config_and_records_gpu(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(CONFIG, output_dir=temporary, num_steps=500,
                                            validation_every=250, ckpt_every=250,
@@ -154,7 +154,7 @@ class V0BaselineTests(unittest.TestCase):
             stages = Mock()
             stages.attach_mock(cluster.tensorboard_preflight, "tensorboard")
             with patch.object(TrainConfig, "from_yaml", return_value=config), \
-                    patch.dict(sys.modules, {"cluster_train": cluster}), \
+                    patch.dict(sys.modules, {"deployment.5090.submit.launcher": cluster}), \
                     patch.object(module, "verify_bucket_inputs") as inputs, \
                     patch.object(module.subprocess, "Popen", return_value=monitor) as popen, \
                     patch.object(module.subprocess, "run") as run:
@@ -179,13 +179,13 @@ class V0BaselineTests(unittest.TestCase):
             monitor.wait.assert_called_once()
 
     def test_tensorboard_failure_stops_before_bucket_checks_or_training(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         cluster = Mock()
         cluster.tensorboard_preflight.side_effect = RuntimeError("event readback failed")
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(CONFIG, output_dir=temporary)
             with patch.object(TrainConfig, "from_yaml", return_value=config), \
-                    patch.dict(sys.modules, {"cluster_train": cluster}), \
+                    patch.dict(sys.modules, {"deployment.5090.submit.launcher": cluster}), \
                     patch.object(module, "verify_bucket_inputs") as inputs, \
                     patch.object(module.subprocess, "Popen") as monitor, \
                     self.assertRaisesRegex(RuntimeError, "event readback failed"):
@@ -194,12 +194,12 @@ class V0BaselineTests(unittest.TestCase):
             monitor.assert_not_called()
 
     def test_only_head_node_runs_tensorboard_preflight(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         cluster = Mock()
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(CONFIG, output_dir=temporary)
             with patch.object(module, "training_config", return_value=(config, 32, {})), \
-                    patch.dict(sys.modules, {"cluster_train": cluster}), \
+                    patch.dict(sys.modules, {"deployment.5090.submit.launcher": cluster}), \
                     patch.object(module.shutil, "disk_usage", return_value=SimpleNamespace(free=1000 * 2**30)), \
                     patch.object(module, "verify_bucket_inputs"), \
                     patch.object(module.subprocess, "Popen"), patch.object(module.subprocess, "run"):
@@ -207,7 +207,7 @@ class V0BaselineTests(unittest.TestCase):
         cluster.tensorboard_preflight.assert_not_called()
 
     def test_cluster_two_gpu_validation_and_checkpoint_settings(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         with tempfile.TemporaryDirectory() as temporary:
             config = TrainConfig.from_yaml(
                 CONFIG, output_dir=temporary, batch_size=128, num_steps=200, validation_every=10,
@@ -215,7 +215,7 @@ class V0BaselineTests(unittest.TestCase):
             config.validate_batch_size(2)
             monitor = Mock()
             with patch.object(TrainConfig, "from_yaml", return_value=config) as load, \
-                    patch.dict(sys.modules, {"cluster_train": Mock()}), \
+                    patch.dict(sys.modules, {"deployment.5090.submit.launcher": Mock()}), \
                     patch.object(module, "verify_bucket_inputs"), \
                     patch.object(module.subprocess, "Popen", return_value=monitor), \
                     patch.object(module.subprocess, "run") as run:
@@ -238,7 +238,7 @@ class V0BaselineTests(unittest.TestCase):
     def test_full_training_preserves_baseline_and_all_5k_checkpoints(self):
         from juice.training.checkpoint import prune_checkpoints
 
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         baseline = TrainConfig.from_yaml(CONFIG)
         for nodes, batch in ((4, 2048), (1, 512)):
             with self.subTest(nodes=nodes):
@@ -261,7 +261,7 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual(len(list(directory.glob("checkpoint_*.pt"))), 8)
 
     def test_full_training_commands_use_correct_global_and_local_ranks(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         for nodes in (1, 4):
             cfg, world, overrides = module.training_config("full-test", full_nodes=nodes)
             for rank in range(nodes):
@@ -290,7 +290,7 @@ class V0BaselineTests(unittest.TestCase):
     def test_large_batch_budget_changes_only_accumulation_and_training_length(self):
         from juice.training.checkpoint import prune_checkpoints
 
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         for nodes, accumulation in ((1, 64), (4, 16)):
             with self.subTest(nodes=nodes):
                 baseline, _, _ = module.training_config("pretrain-test", full_nodes=nodes, optimized=True)
@@ -314,7 +314,7 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual(len(list(directory.glob("checkpoint_*.pt"))), 12)
 
     def test_large_batch_budget_rejects_invalid_topology_and_incomplete_domain_cycles(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         for overrides in ({"global_batch_size": 0}, {"global_batch_size": -4096},
                           {"global_batch_size": True}, {"global_batch_size": 4097},
                           {"global_batch_size": 96}, {"num_steps": 0}, {"num_steps": 1.5}):
@@ -325,7 +325,7 @@ class V0BaselineTests(unittest.TestCase):
                 module.training_config("invalid", **overrides)
 
     def test_bf16_comparison_changes_only_gradient_communication(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         baseline, world, _ = module.training_config("compression-test", bf16_compress=False)
         compressed, compressed_world, overrides = module.training_config("compression-test", bf16_compress=True)
         self.assertEqual((world, compressed_world), (4, 4))
@@ -343,9 +343,9 @@ class V0BaselineTests(unittest.TestCase):
                 module.training_config("invalid", bf16_compress=True, **mode)
 
     def test_bf16_comparison_runs_both_variants_sequentially(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         original_run = module.run
-        with patch.dict(sys.modules, {"cluster_train": Mock()}), patch.object(module, "run") as run:
+        with patch.dict(sys.modules, {"deployment.5090.submit.launcher": Mock()}), patch.object(module, "run") as run:
             original_run("comparison", bf16_comparison=True)
         self.assertEqual(run.call_args_list, [
             unittest.mock.call("comparison_fp32", bf16_compress=False),
@@ -353,7 +353,7 @@ class V0BaselineTests(unittest.TestCase):
         ])
 
     def test_ablation_matrix_changes_only_registered_options(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         expected = {
             "baseline": {},
             "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
@@ -385,7 +385,7 @@ class V0BaselineTests(unittest.TestCase):
             module.training_config("invalid", ablation="unknown")
 
     def test_optimized_recipe_preserves_data_batch_and_original_baseline(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         expected = {
             "micro_batch_size": 8,
             "grad_accum_steps": 4,
@@ -433,7 +433,7 @@ class V0BaselineTests(unittest.TestCase):
         except ModuleNotFoundError:
             self.skipTest("cluster submission SDK is not installed")
 
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         fake_plan = Mock()
         fake_plan.sdk_submit_config.to_str.return_value = "{}"
         image = [{"RepoDigests": ["image@" + module.TENSORBOARD_IMAGE_DIGEST]}]
@@ -454,8 +454,7 @@ class V0BaselineTests(unittest.TestCase):
                 root = Path(temporary)
                 wheel = root / module.APSW_WHEEL
                 wheel.write_bytes(b"test-wheel")
-                with patch.object(module.hashlib, "sha256", return_value=Mock(hexdigest=lambda: module.APSW_SHA256)), \
-                        self.assertRaisesRegex(ValueError, "full queue"):
+                with self.assertRaisesRegex(ValueError, "full queue"):
                     module.submit(root / "submission", apsw_wheel=wheel, full_nodes=nodes, full_queue=queue)
         for mode in cases:
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
@@ -470,7 +469,6 @@ class V0BaselineTests(unittest.TestCase):
                     return fake_plan
 
                 with patch.object(module, "manager") as manager, \
-                        patch.object(module.hashlib, "sha256", return_value=Mock(hexdigest=lambda: module.APSW_SHA256)), \
                         patch.object(module.subprocess, "check_output", return_value=json.dumps(image).encode()), \
                         patch.object(module.shutil, "copytree", side_effect=lambda source, target, **kwargs: target.mkdir(parents=True)) as copytree, \
                         patch.object(module.shutil, "copy2"), \
@@ -584,7 +582,7 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual(params["env"]["NCCL_SOCKET_IFNAME"], "lo")
 
     def test_bucket_path_rejects_non_bucket_and_symlink_escape(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         with self.assertRaisesRegex(ValueError, "absolute bucket"):
             module.bucket_input("relative/path")
         with tempfile.TemporaryDirectory() as temporary:
@@ -595,7 +593,7 @@ class V0BaselineTests(unittest.TestCase):
                     module.bucket_input("/horizon-bucket/robot_lab/escaped")
 
     def test_bucket_preflight_checks_nested_members_and_catalog_packs(self):
-        module = load_5090("v0_cluster_smoke")
+        module = load_5090("submit/submit")
         root = "/horizon-bucket/robot_lab"
         cfg = TrainConfig.from_yaml(CONFIG, image_text_dedup_index=f"{root}/dedup.sqlite")
         image_catalog = {name: {"root": f"{root}/images", "adapter": "lmdb_vqa"}

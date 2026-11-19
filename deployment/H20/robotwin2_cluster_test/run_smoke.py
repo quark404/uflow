@@ -16,7 +16,7 @@ URDF = '/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814/robotwi
 
 
 def client_command(hwm, result, port):
-    return [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.scripts.robotwin2_suite',
+    return [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.benchmarks.robotwin2.run',
             '--hwm-root', str(hwm), '--result-root', str(result), '--host', '127.0.0.1', '--port', str(port),
             '--tasks', 'adjust_bottle', '--modes', 'demo_clean', '--episodes', '1', '--seed-offset', '0',
             '--seed', '0', '--execute-horizon', '16', '--instruction-type', 'unseen',

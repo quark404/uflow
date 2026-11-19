@@ -1,4 +1,4 @@
-"""Campaign accounting, immutable seeds and historical receipts. Last modified: 2026-11-18."""
+"""Campaign accounting, immutable seeds and historical receipts. Last modified: 2026-11-19."""
 import importlib
 from pathlib import Path
 import tempfile
@@ -29,8 +29,7 @@ class CampaignTest(unittest.TestCase):
         self.ledger.reserve('pre', [[job]])
         row = dict(job, status='execution_error', success=None)
         self.ledger.record('pre', 0, [row])
-        self.ledger.resolve_error('pre', 0, 0,
-            dict(fix='native-unnorm-key-v1', native_sha256='a'*64, config_sha256='b'*64))
+        self.ledger.resolve_error('pre', 0, 0, dict(fix='native-unnorm-key-v1'))
         self.assertIn(job, self.ledger.pending())
         self.assertEqual(json.loads(self.ledger.assigned('pre', 0)[0]['receipt']), row)
 
@@ -53,7 +52,6 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(args.directory, entry.config.DATA / 'robotwin2-campaigns/new-model')
         self.assertEqual(args.result_root, (entry.config.RESULT_ROOT.parent / 'new-model').resolve())
         self.assertEqual(args.cache, entry.config.MODELS['vl2a-cosine15k']['cache'])
-        self.assertEqual(args.screen_source, entry.config.MODELS['vl2a-cosine15k']['screen_source'])
         self.assertEqual(args.gpus, 10)
 
     def test_checkpoint_requires_safe_unique_run_name_and_own_bucket_path(self):
@@ -75,8 +73,13 @@ class CampaignTest(unittest.TestCase):
         with patch.object(sys, 'argv', argv):
             args = entry.parse_args()
         profile = entry.config.MODELS['vl2a-cosine15k']
-        self.assertEqual((args.directory, args.cache, args.screen_source),
-                         (profile['directory'], profile['cache'], profile['screen_source']))
+        self.assertEqual((args.directory, args.cache), (profile['directory'], profile['cache']))
+
+    def test_additional_cache_needs_no_screening_source(self):
+        argv = ['robotwin2', '--cache', '/tmp/prepared_seeds.json']
+        with patch.object(sys, 'argv', argv):
+            args = entry.parse_args()
+        self.assertEqual(args.cache, Path('/tmp/prepared_seeds.json'))
 
     def test_new_checkpoint_does_not_import_legacy_replacement_seeds(self):
         manifest = self.root / 'replacements.json'
@@ -281,7 +284,7 @@ class CampaignTest(unittest.TestCase):
         self.ledger.reserve('r', [[job]])
         row = dict(job, status='execution_error', success=None)
         self.ledger.record('r', 0, [row])
-        evidence = {'fix': 'prepared-success-state-v1', 'native_sha256': 'a' * 64, 'evaluator_sha256': 'b' * 64}
+        evidence = {'fix': 'prepared-success-state-v1', 'field': 'origin_z'}
         with self.assertRaises(ValueError):
             self.ledger.resolve_error('r', 0, 0, {})
         self.ledger.resolve_error('r', 0, 0, evidence)
@@ -293,48 +296,49 @@ class CampaignTest(unittest.TestCase):
         self.assertEqual(self.ledger.report()['blocked'], 0)
         self.assertEqual(self.ledger.report()['completed'], 1)
         with self.assertRaises(ValueError):
-            self.ledger.resolve_error('r', 0, 0, dict(evidence, native_sha256='c' * 64))
+            self.ledger.resolve_error('r', 0, 0, dict(evidence, field='arm_tag'))
 
 class InputTest(unittest.TestCase):
 
-    def test_existing_and_structured_screening_layouts_are_verified_without_rescreening(self):
-        for layout in (None, 'simulation-relative-v1'):
-            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                source = root / 'source'
-                files = ('robotwin2_prepare_seeds.py', 'robotwin2_prepare_driver.py', 'robotwin2_prepared_seeds.py', 'robotwin2_smoke_driver.py', 'run_robotwin.py') if layout is None else ('robotwin2/prepare.py', 'robotwin2/expert.py', 'robotwin2/seeds.py', 'scripts/robotwin2_smoke_driver.py', 'scripts/run_robotwin.py')
-                base = source / 'evaluation/simulation'
-                if layout is None:
-                    base /= 'scripts'
-                for name in files:
-                    path = base / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text('screened source')
-                metadata = dict(image_id=c.IMAGE_ID, target=1, modes=['clean'], tasks=['a'], source_hashes={name: c.digest(base / name) for name in files})
-                if layout:
-                    metadata['source_layout'] = layout
-                cache = dict(format='uflow_robotwin2_prepared_seeds_v1', metadata=metadata, tasks={'clean/a': [dict(seed=20, instruction='do it')]})
-                p = root / 'cache.json'
-                p.write_text(json.dumps(cache))
-                state = root / 'campaign'
-                state.mkdir()
-                ledger = c.Ledger(state / 'state.sqlite3')
-                self.addCleanup(ledger.close)
-                ledger.import_history([dict(mode='clean', task='a', offset=0, seed=10, status='execution_error', success=None)], 'history', target=1)
-                key = c.import_cache(ledger, state, p, source)
-                c.import_cache(ledger, state, p, source)
-                self.assertEqual(len(ledger.pending()), 1)
-                self.assertEqual(ledger.pending()[0]['seed'], 20)
-                self.assertEqual({item.name for item in (state / 'inputs' / key).iterdir()}, {'cache.json'})
-                (base / files[0]).write_text('tampered source')
-                c.import_cache(ledger, state, p, source)  # Already validated and frozen.
-                new_state = root / 'another-campaign'
-                new_state.mkdir()
-                with self.assertRaisesRegex(ValueError, 'source hash'):
-                    c.import_cache(ledger, new_state, p, source)
-                (state / 'inputs' / key / 'cache.json').write_text('{}')
-                with self.assertRaisesRegex(ValueError, 'modified'):
-                    c.import_cache(ledger, state, p, source)
+    def test_fixed_cache_import_does_not_require_screening_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = dict(format='uflow_robotwin2_prepared_seeds_v1',
+                         metadata=dict(image_id=c.IMAGE_ID, target=1, modes=['clean'], tasks=['a']),
+                         tasks={'clean/a': [dict(seed=20, instruction='do it')]})
+            path = root / 'cache.json'
+            path.write_text(json.dumps(cache))
+            ledger = c.Ledger(root / 'state.sqlite3')
+            self.addCleanup(ledger.close)
+            ledger.initialize([('clean', 'a')], 'model', target=1)
+            key = c.import_cache(ledger, root, path)
+            self.assertEqual(c.import_cache(ledger, root, path), key)
+            self.assertEqual(ledger.pending()[0]['seed'], 20)
+            self.assertEqual(json.loads((root / 'inputs' / key / 'cache.json').read_text()), cache)
+
+    def test_legacy_cache_key_is_reused_and_existing_attempts_not_duplicated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = dict(format='uflow_robotwin2_prepared_seeds_v1',
+                         metadata=dict(image_id=c.IMAGE_ID, target=1, modes=['clean'], tasks=['a'],
+                                       source_hashes={'old': 'unused'}),
+                         tasks={'clean/a': [dict(seed=20, instruction='do it')]})
+            data = json.dumps(cache)
+            path = root / 'cache.json'
+            path.write_text(data)
+            old = root / 'inputs/legacy-key'
+            old.mkdir(parents=True)
+            (old / 'cache.json').write_text(data)
+            ledger = c.Ledger(root / 'state.sqlite3')
+            self.addCleanup(ledger.close)
+            ledger.initialize([('clean', 'a')], 'model', target=1)
+            self.assertEqual(c.import_cache(ledger, root, path), 'legacy-key')
+            job = ledger.pending()[0]
+            ledger.reserve('first', [[job]])
+            ledger.record('first', 0, [dict(job, status='complete', success=True)])
+            self.assertEqual(c.import_cache(ledger, root, path), 'legacy-key')
+            self.assertEqual(ledger.pending(), [])
+            self.assertEqual(ledger.report()['completed'], 1)
 
 class AutoResumeTest(unittest.TestCase):
 

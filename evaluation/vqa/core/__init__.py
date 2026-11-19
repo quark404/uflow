@@ -1,0 +1,1 @@
+"""Shared VQA evaluation interfaces."""

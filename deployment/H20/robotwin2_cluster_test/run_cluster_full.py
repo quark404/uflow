@@ -24,7 +24,7 @@ def partition(plan, gpu, worker):
 
 
 def client_command(hwm, result, port, job):
-    return [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.scripts.robotwin2_suite',
+    return [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.benchmarks.robotwin2.run',
             '--hwm-root', str(hwm), '--result-root', str(result), '--host', '127.0.0.1', '--port', str(port),
             '--tasks', job['task'], '--modes', job['mode'], '--episodes', '1',
             '--seed-offset', str(job['offset']), '--seed', '0', '--execute-horizon', '16',
@@ -176,7 +176,8 @@ def main():
         sapien = importlib.util.find_spec('sapien')
         lib = Path(sapien.origin).parent / 'vulkan_library'
         render = check_render_device(lib, uuid)
-        from evaluation.simulation.scripts.robotwin2_suite import build_plan, validate_task_selection, HWM_CLIENT
+        from evaluation.simulation.benchmarks.robotwin2.run import build_plan, validate_task_selection
+        HWM_CLIENT = Path("examples/simBenchmarks/Robotwin/eval_horizon/common")
         cache = json.loads((work / 'hwm' / HWM_CLIENT / 'valid_seed_cache.json').read_text())
         modes = ['demo_clean', 'demo_randomized']
         plan = build_plan(cache, ['all'], modes, 100, 0)

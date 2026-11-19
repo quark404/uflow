@@ -11,7 +11,6 @@ sources:
   - horizon_beijing_piper_x
   - horizon_shanghai
   - horizon_shanghai_fold_clothes
-  - agilex
   - robotwin1_0
   - robotwin2_0
   - robotwin2_0_piper
@@ -25,8 +24,6 @@ overrides:
     index_length_policy: actual_records
   horizon_shanghai_fold_clothes:
     index_length_policy: actual_records
-  agilex:
-    normalization: {mode: hwm_affine, profile: agilex_observed_hwm_min_max}
   robotwin1_0:
     normalization: {mode: hwm_affine, profile: robotwin_aloha_v1_hwm_min_max}
   robotwin2_0:

@@ -17,9 +17,8 @@
 | `juice/training/` | 唯一训练引擎、loss、验证、优化器与 checkpoint |
 | `juice/eval/` | 核心评测逻辑与指标计算 |
 | `juice/utils/` | 分布式通信、计时、日志与通用底层工具 |
-| `configs/{base,train,vla}/` | 共享模型与训练配方模板（正式集群配置放 `deployment/`） |
 | `scripts/{data,train,inference,eval}/` | 可复用 CLI 命令，不放硬件资源配置 |
-| `deployment/{H20,5090,model_server}/` | 平台镜像、提交配置与模型推理服务 |
+| `deployment/{H20,5090,model_server}/` | 训练与平台配置、平台镜像、提交入口与模型推理服务 |
 | `data/{vqa,trajectory}/` | 来源登记、路径、归一化表和准备状态，不放 Python 实现或媒体 |
 | `evaluation/{vqa,simulation}/` | 独立 benchmark；回归测试不冒充评测 |
 | `tests/<subsystem>/` | 按被测模块分类（`model`、`dataloader`、`training`、`deployment`、`evaluation` 等） |
@@ -28,11 +27,13 @@
 
 ## 新内容放置
 
-- **新图文来源：** `juice/dataloader/vqa/<dataset>/source.py`，转换工具在 `scripts/data/vqa/`，来源说明在 `data/vqa/sources/`。
+- **新图文来源：** `juice/dataloader/vqa/<dataset>/source.py`，转换工具在 `scripts/data/vqa/`，来源说明在 `data/vqa/pretrain/`。
 - **新轨迹来源：** `juice/dataloader/trajectory/<category>/<dataset>.py`，复用共享 Episode/reader；来源无关的任务规则放 `juice/dataloader/trajectory/tasks.py` 或 `juice/tasks/`。
 - **选源、路径、归一化和任务配置：** 放 `data/`；collection 是逻辑来源视图，不另打包一份媒体。
 - **新训练任务：** 扩展共享目标和路由，不为单个数据集复制训练器。
 - **新硬件配方：** 只放对应 `deployment/<硬件>/` 子目录，不加入通用架构文档。
+
+所有训练与平台配置统一放在 `deployment/H20/` 或 `deployment/5090/`，禁止在仓库根目录重建 `configs/`；数据和评测子模块可维护各自的配置目录。
 
 目录调整需同步 import、配置路径、提交打包和链接，不增加旧目录转发层（Compatibility wrappers）。
 数据路径由登记表管理，动作契约随 checkpoint 保存；历史快照不改名、不迁移。

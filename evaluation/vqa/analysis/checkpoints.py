@@ -3,7 +3,6 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,10 +12,8 @@ import torch
 
 from evaluation.outputs import new_output, writable_output_path
 from deployment.model_server.policy import CheckpointPolicy, decode_text_states
-from evaluation.vqa.run import predict_probe
-from evaluation.vqa.run.__main__ import check_inputs, load_profile
-from evaluation.vqa.benchmark.score import score_files
-from evaluation.vqa.run.suite import runtime_environment
+from evaluation.vqa.core.runner import check_inputs, load_profile, predict_probe, runtime_environment
+from evaluation.vqa.core.metrics import score_files
 from juice.model.heads import clean_answer, first_eos_answer
 from juice.model.representations import TEXT_LATENT_STD
 
@@ -116,19 +113,14 @@ def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
     torch.set_num_threads(1)
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
-    code_root = Path(__file__).resolve().parents[3]
     import juice
 
     juice_root = Path(juice.__file__).resolve().parent
     provenance = {
         "started_at": datetime.now(timezone.utc).isoformat(),
         "checkpoints": snapshots, "inference": config,
-        "probe": str(probe_path), "probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
+        "probe": str(probe_path),
         "training_code_root": str(juice_root),
-        "source_sha256": {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in (
-            juice_root / "model/backbone.py", juice_root / "model/vla_sampling.py", juice_root / "model/representations.py",
-            juice_root / "model/heads.py", code_root / "deployment/model_server/policy.py", Path(__file__),
-        )},
     }
     write_json(root / "run.json", provenance)
     summary = []
@@ -168,7 +160,7 @@ def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
                 "model_adapter": "uflow", **policy.vqa_metadata, "steps": steps,
                 "seed": 0, "batch": batch,
                 "text_policy": "reference_inputs_no_extra_oov_filter", "text_canvas": policy.config.text_canvas,
-                "probe": str(probe_path), "probe_sha256": provenance["probe_sha256"],
+                "probe": str(probe_path),
                 "n_items": 1000, "n_answered": len(rows), "validation_split_sha256": split,
             }
             write_json(folder / "answers.json", {"meta": metadata, "rows": rows})

@@ -75,7 +75,7 @@ timeout --signal=TERM --kill-after=60s "${UFLOW_TIMEOUT_SECONDS:-604800}s" \
   -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True -e JUICE_MIN_FREE_GPU_GIB=80 \
   -e JUICE_T5_DIR=/horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small \
   -e JUICE_SIGLIP2_DIR=/horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224 \
-  "$image" -m deployment.H20.train_robotwin2 \
+  "$image" -m deployment.H20.submit.launcher \
   --stage "${UFLOW_STAGE:-posttrain}" --action "${UFLOW_ACTION:-eef7}" --state "${UFLOW_STATE:-same}" \
   --gpus "$gpu_count" --run-name smoke --output-root /runout "${episodes[@]}" "${selection[@]}" \
   --set num_steps="${UFLOW_STEPS:-15000}" warmup_steps="${UFLOW_WARMUP_STEPS:-1000}" micro_batch_size="${UFLOW_MICRO:-64}" \

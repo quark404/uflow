@@ -336,7 +336,7 @@ class HWMTrajectoryAdapter:
         else:
             suffix = "observation/robot_state/joint_position" if self.family == "behavior" else "observation/robot_state/joint_positions"
             actions = read(suffix).astype(np.float32, copy=True)
-            if reference.source == "robotwin2_clean_2500":
+            if reference.source in ("robotwin2_clean_2500", "robodojo_v21"):
                 read("observation/robot_state/observed_joint_positions")
                 semantics = "lerobot_action_from_previous_observation"
             if self.family == "droid":
@@ -389,7 +389,7 @@ class HWMTrajectoryAdapter:
             semantics = eef_semantics(self.action_conversion)
             grippers = (0, 8) if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1") else (6, 13)
         metadata.update(action_alignment=("command_t_minus_1_to_observation_t"
-                                          if command or reference.source == "robotwin2_clean_2500"
+                                          if command or reference.source in ("robotwin2_clean_2500", "robodojo_v21")
                                           else "observed_target_at_t"),
                         gripper_indices=list(grippers), raw_action_width=len(fields),
                         media_validation="decode_on_access_not_all_frames_verified")
@@ -477,7 +477,7 @@ class HWMTrajectoryAdapter:
         shards = sorted(set((steps[present] // stride).tolist())) or [0]
         actions, cartesian, master_present = None, None, None
         semantics = "absolute_observed_joint_target"
-        if reference.source == "robotwin2_clean_2500":
+        if reference.source in ("robotwin2_clean_2500", "robodojo_v21"):
             semantics = "lerobot_action_from_previous_observation"
         with self.store.transaction(Path(reference.path) / "meta") as transaction:
             for shard in shards:
@@ -528,7 +528,7 @@ class HWMTrajectoryAdapter:
             semantics = eef_semantics(self.action_conversion)
             grippers = (0, 8) if self.action_conversion["type"] == "hwm_piper_tcp_v1" else (6, 13)
         metadata.update(action_alignment=("command_t_minus_1_to_observation_t"
-                                          if reference.source == "robotwin2_clean_2500" else "observed_target_at_t"),
+                                          if reference.source in ("robotwin2_clean_2500", "robodojo_v21") else "observed_target_at_t"),
                         gripper_indices=list(grippers),
                         raw_action_width=len(fields), coordinate_frame="source_native",
                         media_validation="decode_on_access_not_all_frames_verified")

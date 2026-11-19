@@ -11,7 +11,9 @@ import re
 import sys
 import time
 
-from evaluation.simulation.analysis.robotwin_report import write_report
+import requests
+
+from evaluation.simulation.core.report import write_report
 
 from . import campaign, cluster, config, history
 from .runtime import write_json
@@ -55,7 +57,7 @@ def write_results(result_root, report):
 
 def bootstrap(directory, api):
     if not config.IMPORT_HISTORY:
-        from evaluation.simulation.scripts.robotwin2_suite import ROBOTWIN_TASKS
+        from evaluation.simulation.benchmarks.robotwin2.run import ROBOTWIN_TASKS
         ledger = campaign.Ledger(directory / 'state.sqlite3')
         ledger.initialize([(mode, task) for mode in ('demo_clean', 'demo_randomized')
                            for task in ROBOTWIN_TASKS],
@@ -75,14 +77,11 @@ def bootstrap(directory, api):
 def load_inputs(directory, ledger):
     if config.IMPORT_HISTORY and config.REPLACEMENTS.exists():
         manifest = json.loads(config.REPLACEMENTS.read_text())
-        sources = {row['cache']: row['screen_source'] for row in manifest['replacements']}
-        for path, source in sources.items():
-            if campaign.digest(path) != manifest['cache_sha256'][path]:
-                raise ValueError('replacement cache changed')
-            campaign.import_cache(ledger, directory, path, source)
+        for path in dict.fromkeys(row['cache'] for row in manifest['replacements']):
+            campaign.import_cache(ledger, directory, path)
     # Screening outputs and any explicitly registered full cache are reusable.
     for path in sorted(directory.glob('screening/*/*/prepared_seeds.json')):
-        campaign.import_cache(ledger, directory, path, path.parents[1] / 'source')
+        campaign.import_cache(ledger, directory, path)
 
 
 def parse_args():
@@ -98,7 +97,7 @@ def parse_args():
                         help='result directory; new checkpoints default to evaluation/.result/robotwin2/<run-name>')
     parser.add_argument('--episodes', type=int, help='explicitly extend each task/mode quota, up to 100')
     parser.add_argument('--cache', type=Path, help='optionally register an additional prepared seed cache')
-    parser.add_argument('--screen-source', type=Path, help='frozen source used to create --cache')
+    parser.add_argument('--screen-source', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--plan', action='store_true', help='audit and show pending counts; do not screen or submit')
     parser.add_argument('--status', action='store_true', help='read local ledger and export results; no cluster access')
     parser.add_argument('--once', action='store_true', help='one submit/reconcile cycle instead of monitoring')
@@ -113,7 +112,7 @@ def parse_args():
             parser.error('--checkpoint requires a simple unique --run-name')
         selected = dict(directory=config.DATA / 'robotwin2-campaigns' / args.run_name,
                         result_root=config.RESULT_ROOT.parent / args.run_name,
-                        cache=config.FIXED_SEEDS, screen_source=config.SEED_SOURCE)
+                        cache=config.FIXED_SEEDS)
     else:
         if args.run_name:
             parser.error('--run-name requires --checkpoint')
@@ -121,15 +120,12 @@ def parse_args():
                                                                    result_root=config.RESULT_ROOT)
     args.directory = args.directory or selected['directory']
     args.result_root = args.result_root or selected['result_root']
-    if args.cache is None and args.screen_source is None:
+    if args.cache is None:
         args.cache = selected.get('cache')
-        args.screen_source = selected.get('screen_source')
     if not 1 <= args.gpus <= 1000 or args.interval < 10:
         parser.error('gpus must be in 1..1000 and interval >=10 seconds')
     if args.episodes is not None and not 10 <= args.episodes <= 100:
         parser.error('episodes must be in 10..100; the default remains the existing quota')
-    if (args.cache is None) != (args.screen_source is None):
-        parser.error('--cache and --screen-source must be supplied together')
     directory = args.directory.resolve()
     if directory.is_relative_to(config.ROOT) or directory.is_relative_to('/horizon-bucket'):
         parser.error('campaign state must be outside the repository and bucket')
@@ -173,7 +169,7 @@ def main():
                 ledger.set_target(args.episodes)
             load_inputs(directory, ledger)
             if args.cache:
-                campaign.import_cache(ledger, directory, args.cache, args.screen_source)
+                campaign.import_cache(ledger, directory, args.cache)
             while True:
                 # Serialize auditing and reservations, not unrelated campaigns' wait time.
                 with (config.DATA / '.robotwin2-controller.lock').open('a') as global_lock:
@@ -202,8 +198,10 @@ def main():
                         return 0
                 time.sleep(args.interval)
         except BaseException as error:
-            write_json(directory / 'controller_status.json',
-                       dict(status='controller_error', error_type=type(error).__name__, updated_at=time.time()))
+            status = dict(status='controller_error', error_type=type(error).__name__, updated_at=time.time())
+            if isinstance(error, requests.HTTPError) and error.response is not None:
+                status['http_status'] = error.response.status_code
+            write_json(directory / 'controller_status.json', status)
             raise
         finally:
             ledger.close()

@@ -1,4 +1,4 @@
-"""HWM scalar-affine contract, without importing HWM or scanning real datasets."""
+"""HWM scalar-affine contract, without scanning real datasets. Last modified: 2026-11-19."""
 
 from dataclasses import replace
 import unittest
@@ -99,12 +99,11 @@ class HWMAffineTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TrainConfig(run_name="bad", action_normalization="hwm_affine", **settings)
 
-    def test_full_and_debug_share_profile_without_opening_dataset(self):
-        for name in ("debug", "h20_32gpu"):
-            cfg = TrainConfig.from_yaml(f"configs/vla/mixed_vqa_abc130k_{name}.yaml")
-            self.assertEqual(cfg.action_normalization, "hwm_affine")
-            contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
-            self.assertEqual(list(contracts.values()), [HWM_ABC130K_MIN_MAX])
+    def test_full_recipe_profile_without_opening_dataset(self):
+        cfg = TrainConfig.from_yaml("deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
+        self.assertEqual(cfg.action_normalization, "hwm_affine")
+        contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+        self.assertEqual(list(contracts.values()), [HWM_ABC130K_MIN_MAX])
 
     def test_episode_normalizer_uses_same_contract(self):
         from tests.helpers.trajectories import toy_episode

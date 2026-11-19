@@ -64,11 +64,11 @@ RoboTwin的20个pretrain和5个posttrain来源共用一份选源配置与一份�
 
 | 来源配置 / 任务配置 | 用途 |
 |---|---|
-| `sources/robotwin.yaml` / `tasks/robotwin.yaml` | 当前25源、六类RoboTwin配方 |
+| `sources/robotwin.yaml` / `tasks/robotwin.yaml` | 当前24源、六类RoboTwin配方 |
 | `sources/abc130k.yaml` / `sources/abc130k_subtasks.yaml` | ABC原生来源 / 增加英文子任务标注 |
 | `tasks/abc130k.yaml` | ABC七任务全量规则，既有VQA混训继续使用 |
-| `sources/hwm.yaml` / `tasks/hwm.yaml` | 历史41源调查，deferred归一化，不直接作为正式训练配方 |
-| `sources/hwm_selected.yaml` / `tasks/hwm_selected.yaml` | 既有12源、固定旧归一化的选择配方 |
+| `sources/hwm.yaml` / `tasks/hwm.yaml` | 历史41源调查，仍含异常 agilex，不作为正式训练配方 |
+| `sources/hwm_selected.yaml` / `tasks/hwm_selected.yaml` | 既有选择配方，排除异常 agilex |
 | `sources/benchmark_recipes/` | LIBERO / RoboTwin Piper专项配方，不自动加入上述训练 |
 
 固定本体/URDF/关节顺序在 `juice/dataloader/trajectory/common/hwm_contracts.json`，
@@ -81,6 +81,9 @@ EEF8 action＋state 混训的不含 `agilex` 的 18 源配置、catalog 和原�
 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin_pretrain/no_agilex_v1_20261118T2320/`。
 `agilex` 已排除，独立来源 `horizon_agilex_piper` 保留；`robotwin2_0`、其不同本体和 `robotwin2_clean_2500`
 均未选入，`robotwin1_0` 保留。沿用原固定验证集，移除 8 条 AgileX 后剩 92 条。
+`agilex` 已发现关节和夹爪异常极值，暂停使用。其他来源的关节检测结果及限制见
+[关节检测](adaptation/joint-check.md)；新筛选索引尚未发布或启用，继续使用原 catalog 和原任务索引，
+不采用此前的帧筛选索引。跨路径内容去重仍未完成。
 无 XYZ 来源身份的旧任务缓存可能需要离线重新准备，详见 [数据加载](../../docs/loading.md)。多来源轨迹可按来源持久化任务索引：新增来源只需生成新索引，
 已有索引按数据集复用，不因运行时或代码版本变化而重建；训练期间仍按完整轨迹划分固定验证集。
 

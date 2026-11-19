@@ -1,4 +1,4 @@
-"""H20 training backend configuration checks. Last modified: 2026-11-18."""
+"""H20 training backend configuration checks. Last modified: 2026-11-19."""
 
 import contextlib
 import copy
@@ -19,16 +19,17 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class TrainingBackendTest(unittest.TestCase):
     def test_local_h20_launcher_defaults_to_accum2(self):
-        script = (ROOT / "deployment/H20/scripts/run_local_1b_2gpu.sh").read_text()
-        self.assertIn("accum=${UFLOW_ACCUM:-2}", script)
-        self.assertIn('batch_size=$((micro * accum * training_gpus))', script)
+        script = (ROOT / "deployment/H20/scripts/run_robotwin2_local.sh").read_text()
+        self.assertIn('grad_accum_steps="${UFLOW_ACCUM:-2}"', script)
+        self.assertIn('micro_batch_size="${UFLOW_MICRO:-64}"', script)
+        self.assertIn('deployment.H20.submit.launcher', script)
 
     def test_h20_configs_and_generic_defaults(self):
         generic = TrainConfig(run_name="generic")
         self.assertEqual((generic.mmrit_sdpa_backend, generic.ddp_bucket_cap_mb), ("auto", None))
         self.assertFalse(generic.mixed_merge_vision)
         for path in ("deployment/H20/configs/local_1b_bucket.yaml",
-                     "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml"):
+                     "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml"):
             cfg = TrainConfig.from_yaml(ROOT / path)
             self.assertEqual((cfg.mmrit_sdpa_backend, cfg.ddp_bucket_cap_mb), ("cudnn", 100))
             self.assertEqual(cfg.to_dict()["mmrit_sdpa_backend"], "cudnn")
@@ -36,7 +37,7 @@ class TrainingBackendTest(unittest.TestCase):
         self.assertTrue(local.mixed_merge_vision)
         self.assertEqual((local.micro_batch_size, local.grad_accum_steps, local.batch_size, local.num_steps),
                          (64, 4, 512, 200))
-        cluster = TrainConfig.from_yaml(ROOT / "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml")
+        cluster = TrainConfig.from_yaml(ROOT / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
         self.assertFalse(cluster.mixed_merge_vision)
 
     def test_invalid_config(self):

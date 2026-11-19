@@ -1,4 +1,4 @@
-"""CPU tests of the training code (no data, no pretrained weights)."""
+"""CPU tests of the training code. Last modified: 2026-11-19."""
 
 from __future__ import annotations
 
@@ -13,9 +13,10 @@ from juice.training.config import TrainConfig
 from juice.training.objectives.loss import I2T, JOINT, T2I, joint_flow_loss, stratified_regimes, token_time_patterns
 from juice.training.engine import lr_at, update_ema
 
-# configs/train/text_head.yaml is the config of the text-head trainer (tests/model/test_text_head.py).
-CONFIGS = sorted(p for p in (Path(__file__).resolve().parents[2] / "configs" / "train").glob("*.yaml")
-                 if p.name != "text_head.yaml" and not p.name.startswith("task_head_"))
+ROOT = Path(__file__).resolve().parents[2]
+CONFIGS = [ROOT / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml",
+           ROOT / "deployment/H20/configs/local_1b_bucket.yaml",
+           ROOT / "deployment/5090/configs/v0_local_4gpu_smoke.yaml"]
 
 
 def _tiny_model() -> MMRiT:
@@ -28,7 +29,6 @@ def _tiny_model() -> MMRiT:
 
 class TrainTest(unittest.TestCase):
     def test_configs_load(self):
-        self.assertEqual(len(CONFIGS), 7)
         for path in CONFIGS:
             cfg = TrainConfig.from_yaml(path)
             self.assertEqual(cfg.batch_size % (cfg.micro_batch_size * cfg.grad_accum_steps), 0, path.name)

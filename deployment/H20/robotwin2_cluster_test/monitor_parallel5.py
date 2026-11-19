@@ -13,8 +13,8 @@ def main():
     parser.add_argument('--receipt', type=Path, required=True)
     args = parser.parse_args()
     receipt = json.loads(args.receipt.read_text())
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager
     import requests
 
     api = manager()

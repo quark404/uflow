@@ -1,48 +1,36 @@
 ---
 name: debug
-description: Diagnose failing, slow, unstable or abnormal uflow training and simulation runs using logs, process state and checkpoint evidence. Use for OOM, hangs, NaN, unexpected metrics or action execution; use tensorboard for event extraction and results-analysis for comparisons.
-metadata:
-  upstream: https://github.com/fcakyon/phd-skills/blob/e4e97e0ef29cc81b3309cd7d8e80c091f1d09eef/plugin/skills/debug/SKILL.md
-  upstream-sha256: 4577b9681f1cce5cd605f176f545d47c2a8c41bdbb12e192d76ebc34ed063722
-  adapted-on: "2026-11-14"
+description: Diagnose failing, slow, unstable, or abnormal uflow training and simulation runs using logs, process state, and checkpoint evidence. Trigger on OOM, hangs, NaN, unexpected metrics, or abnormal action execution.
 ---
 
 # Training and Simulation Diagnosis
 
-Use evidence before conclusions. This skill locates failures;
-[tensorboard](../tensorboard/SKILL.md) reads curves and
-[results-analysis](../results-analysis/SKILL.md) compares runs.
+Use evidence before conclusions. This skill isolates root causes; use
+[tensorboard](../tensorboard/SKILL.md) to read scalar curves and
+[results-analysis](../results-analysis/SKILL.md) to compare runs. For cluster
+log layouts and hardware defaults, consult `.agent/instructions/cluster.md` and
+`.agent/instructions/runtime.md`.
 
-## Establish the Facts
+## 1. Establish the Facts (Read-Only Triage)
 
-- Identify the run, checkpoint, frozen source, configuration, dataset versions
-  and observation time. Distinguish current processes from historical snapshots.
-- If events are missing, use the original training and validation logs; missing
-  TensorBoard events alone do not establish a training failure.
-- Inspect process/container state, GPU usage, logs, checkpoint writes and
-  storage as relevant. Report unavailable kernel logs as an access limitation.
-- Distinguish CUDA allocation failures, CPU/cgroup OOM and competing processes.
-  For NaN inspect inputs, loss and gradients. For slowness separate data wait,
-  encoding, forward/backward, communication, validation and checkpointing.
-  Cumulative `sec_per_step` is not the current step; overlapping phases do not
-  necessarily add up.
+- **Context Anchor:** Pin down the exact run ID, checkpoint, frozen source snapshot, config, dataset versions, and observation timestamp. Strictly separate live processes from historical snapshots.
+- **Logs Over Events:** Inspect raw rank-0/worker training and validation logs first; missing TensorBoard events alone do not prove a training crash.
+- **System State:** Check process/container state, GPU memory/utilization, `/dev/shm` & disk usage, and checkpoint writes as relevant. Explicitly report inaccessible kernel logs (e.g., `dmesg`) as an access limitation rather than guessing.
 
-## Isolate and Report
+## 2. Failure-Mode Triage Guide
 
-State observation, candidate explanations and a discriminating check; retain
-plausible alternatives until ruled out. When testing is authorized, change one
-variable with a matched control. For action problems compare original labels,
-normalized predictions, inverse normalization and executed commands.
+- **OOM:** Distinguish CUDA allocator failures, host/cgroup RAM OOM, and competing processes on shared nodes. *(A smaller batch succeeding does not prove the OOM root cause).*
+- **NaN / Divergence:** Trace backward across inputs/masks, loss terms, and gradient norms; verify normalization stats and action/state alignment.
+- **Slowness / Hangs:** Decompose time across data wait, encoding, forward/backward, distributed communication, validation, and checkpointing. Note that cumulative `sec_per_step` masks current-step regressions, and overlapping async phases do not sum linearly.
+- **Action / Policy Anomalies:** Compare raw ground-truth labels, normalized model predictions, inverse-normalized outputs, and actual executed commands end-to-end. *(One successful seed does not prove policy stability).*
 
-A smaller batch succeeding does not establish the OOM cause; one successful
-seed does not establish policy stability. Label unsupported explanations as
-unconfirmed. Write a concise Chinese report under `docs/.report/` with evidence,
-checks performed, residual risks and next steps. Read-only diagnosis does not
-authorize restarts, config changes, cluster submissions or bucket mutations.
+## 3. Isolate, Report & Hand Off
 
-## Test Maintenance
-
-Follow `.agent/instructions/testing.md`: each new or changed test module records
-`Last modified: YYYY-MM-DD` in its top-level docstring. This is not a last-run
-timestamp. Review older tests against active callers and coverage; do not delete
-valuable regression tests solely because their modification date is old.
+- **Hypothesis Discipline:** State the observation, candidate explanations, and a discriminating check; retain plausible alternatives until ruled out, and label unverified hypotheses as **unconfirmed**.
+- **Controlled Verification:** When reproduction or testing is authorized, change **one variable** against a matched control. Follow `.agent/instructions/engineering.md` and `.agent/instructions/testing.md` when writing fixes or regression tests.
+- **Chinese Diagnosis Report:** Write a concise Chinese report under `docs/.report/<date>/<run-id>/` covering:
+  1. 故障现象与证据 (Observations & Evidence)
+  2. 已执行排查与排除项 (Checks Performed & Ruled-Out Causes)
+  3. 根本原因分析与置信度 (Root Cause & Confidence)
+  4. 残余风险与后续建议 (Residual Risks & Next Steps)
+- **Authorization Boundary:** Read-only diagnosis does **not** authorize killing/restarting jobs, editing active snapshots, changing configs, submitting cluster jobs, or mutating `/horizon-bucket/`.

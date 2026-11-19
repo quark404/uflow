@@ -26,8 +26,8 @@ def main():
     directory = args.directory.resolve()
     if directory.is_relative_to(ROOT) or directory.is_relative_to('/horizon-bucket'):
         parser.error('submission directory must be outside repository and bucket')
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager, protect_launcher
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager, protect_launcher
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
 
@@ -53,7 +53,7 @@ def main():
     for name in ('valid_seed_cache.json', 'eval_policy_cached.py'):
         shutil.copy2(HWM_COMMON / name, source / 'hwm_common' / name)
     identities = {}
-    for path in (source / 'evaluation/simulation/scripts/robotwin2_suite.py',
+    for path in (source / 'evaluation/simulation/benchmarks/robotwin2/run.py',
                  source / 'robotwin2_cluster_test/run_cluster_full.py', source / 'hwm_common/valid_seed_cache.json'):
         identities[str(path.relative_to(source))] = hashlib.sha256(path.read_bytes()).hexdigest()
     (directory / 'snapshot_identity.json').write_text(json.dumps(identities, indent=2) + '\n')

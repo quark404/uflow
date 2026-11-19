@@ -147,7 +147,7 @@ def main():
     if not args.tokenizer_dir or not Path(args.tokenizer_dir).is_dir():
         parser.error("provide a local --tokenizer-dir or JUICE_T5_DIR; this export never downloads models")
     os.environ["JUICE_T5_DIR"] = str(Path(args.tokenizer_dir).resolve())
-    cfg = replace(TrainConfig.from_yaml("configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml"),
+    cfg = replace(TrainConfig.from_yaml("deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml"),
                   trajectory_config="examples/abc130k.yaml", num_workers=0)
     validate_inspection_config(cfg.trajectory_config, joint=True)
     torch.set_num_threads(1)

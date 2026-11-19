@@ -1,4 +1,4 @@
-"""Mixed-training optimization regressions. Last modified: 2026-11-18."""
+"""Mixed-training optimization regressions. Last modified: 2026-11-19."""
 
 import copy
 from dataclasses import replace
@@ -27,7 +27,6 @@ class MixedOptimizationTests(MixedDataTestCase):
         root = Path(__file__).resolve().parents[2]
         paths = list((root / "deployment/H20/configs").glob("*.yaml"))
         paths += list((root / "deployment/5090/configs").glob("*.yaml"))
-        paths += list((root / "configs/vla").glob("*.yaml"))
         recipes = []
         for path in paths:
             data = yaml.safe_load(path.read_text())

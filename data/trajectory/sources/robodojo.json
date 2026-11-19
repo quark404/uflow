@@ -1,0 +1,15 @@
+{
+  "data_base": "/jfs-public/smartauto/users/yaoting.huang-labs/robodojo",
+  "sources": {
+    "robodojo_v21": {
+      "dataset_type": "robotwin",
+      "setting_type": "arx_x5",
+      "path_patterns": [
+        "/jfs-public/smartauto/users/yaoting.huang-labs/robodojo/unclassified/v21_20261119/packs/*"
+      ],
+      "exclude_patterns": [],
+      "instruction_paths": [],
+      "uflow_status": "conversion_and_training_normalization_pending"
+    }
+  }
+}

@@ -1,8 +1,5 @@
 """Train the parallel text head (the text readout for question answering) on one GPU.
 
-    python scripts/train/train_text_head.py --config configs/train/text_head.yaml
-
-The config runs the two stages of the released head (8,000 steps each, batch 64).
 Stage k is written to <output_dir>/<run_name>/stage_<k>/ (config.json + model.safetensors);
 the last stage is the head. Load it with juice.model.heads.ParallelTextHead.from_folder.
 

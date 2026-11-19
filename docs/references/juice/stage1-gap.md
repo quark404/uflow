@@ -84,7 +84,7 @@ JFS 简要验收记录：`stage1_v1/validation.json`。
 
 ## 证据与限制
 
-- 本地固定官方 git 对象 `1bc0e5f34a2b47d9a4cbb5bc76821091b5994984`：官方 `docs/DATA.md` 的 Stage 1 表及 actual-row 更正、`configs/train/pretrain_siglip2.yaml`、`scripts/data/prepare_data.sh`。
+- 外部 JUICE 官方仓库的固定 git 对象 `1bc0e5f34a2b47d9a4cbb5bc76821091b5994984`：其数据文档中的 Stage 1 表及 actual-row 更正、`pretrain_siglip2.yaml` 和数据准备脚本。
 - 本地论文 `docs/references/juice/JUICE_2610.28801.pdf` 及已有附录 A.7 文本缓存。未确认 unversioned PDF 的具体 arXiv 修订号；本次网页请求未返回可用结果，不声称重新核验了远端最新版本。
 - 自有 JFS `image_text_lmdb_v1/collection.json` 和 Cambrian `combined-jfs/collection.json`：本次 catalog 锁定其 SHA256；当前数量从 train 成员元数据汇总。
 - `data/vqa/pretrain.md`：此前迁移及短测证据入口。来源覆盖不等于逐条标注一致，有限抽样也不等于全量图片解码。

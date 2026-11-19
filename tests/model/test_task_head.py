@@ -1,4 +1,4 @@
-"""CPU tests of the task-head trainer (juice/training/task_head.py); tiny synthetic data, no network.
+"""CPU tests of the task-head trainer. Last modified: 2026-11-19.
 
 The end-to-end test needs the Flan-T5-Small weights in the local Hugging Face cache; it is
 skipped when they are not there.
@@ -20,9 +20,6 @@ from juice.model.heads import LinearTextHead
 from juice.model.representations import TEXT_ENCODER_ID, TEXT_ENCODER_REVISION, TextBatch
 from juice.training.task_head import TaskHeadConfig, save_task_head, task_head_loss, train_task_head
 from juice.training.text_head import MIX_P_MEAN, MIX_P_STD, corrupt
-
-CONFIGS = Path(__file__).resolve().parents[2] / "configs" / "train"
-
 
 def _t5_cached() -> bool:
     try:
@@ -48,24 +45,24 @@ def _write_shard(path: Path, texts: list[str]) -> None:
 
 
 class TaskHeadConfigTest(unittest.TestCase):
-    def test_configs_of_the_planning_heads(self):
-        for task, manifest, count in (("jmaze", "jmaze_multi_train", 200000), ("vsp", "vsp_train", 55939)):
-            cfg = TaskHeadConfig.from_yaml(CONFIGS / f"task_head_{task}.yaml")
-            self.assertEqual(cfg.run_name, f"task_head_{task}")
-            self.assertEqual((cfg.train_manifests, cfg.train_manifest_counts),
-                             ([f"data/manifests/{manifest}.txt"], [count]))
-            self.assertEqual((cfg.steps, cfg.batch_size, cfg.learning_rate, cfg.weight_decay), (1500, 64, 1e-3, 0.01))
-            self.assertEqual((cfg.corrupt_frac, cfg.noise_std, cfg.seed), (0.5, 1.0, 67280421310721))
-            data = cfg.data_config()
-            self.assertEqual((data.seed, data.wds_shard_seed, data.micro_batch_size, data.num_workers, data.shuffle_buffer),
-                             (4242, 4242, 64, 2, 1000))
+    def test_config_defaults_and_data(self):
+        cfg = TaskHeadConfig(train_manifests=["sample.txt"], train_manifest_counts=[3])
+        self.assertEqual((cfg.steps, cfg.batch_size, cfg.learning_rate, cfg.weight_decay), (1500, 64, 1e-3, 0.01))
+        self.assertEqual((cfg.corrupt_frac, cfg.noise_std, cfg.seed), (0.5, 1.0, 67280421310721))
+        data = cfg.data_config()
+        self.assertEqual((data.train_manifests, data.train_manifest_counts), (["sample.txt"], [3]))
+        self.assertEqual((data.seed, data.wds_shard_seed, data.micro_batch_size, data.num_workers, data.shuffle_buffer),
+                         (4242, 4242, 64, 2, 1000))
 
     def test_overrides_and_unknown_keys(self):
-        cfg = TaskHeadConfig.from_yaml(CONFIGS / "task_head_jmaze.yaml", seed=1, output_dir="/tmp/x")
-        self.assertEqual((cfg.seed, cfg.output_dir), (1, "/tmp/x"))
-        self.assertEqual(cfg.to_dict()["seed"], 1)
-        with self.assertRaises(ValueError):
-            TaskHeadConfig.from_yaml(CONFIGS / "task_head_jmaze.yaml", tail_weight=0.2)  # a text-head key
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "head.yaml"
+            config.write_text("train_manifests: [sample.txt]\ntrain_manifest_counts: [3]\n")
+            cfg = TaskHeadConfig.from_yaml(config, seed=1, output_dir="/tmp/x")
+            self.assertEqual((cfg.seed, cfg.output_dir), (1, "/tmp/x"))
+            self.assertEqual(cfg.to_dict()["seed"], 1)
+            with self.assertRaises(ValueError):
+                TaskHeadConfig.from_yaml(config, tail_weight=0.2)
         with self.assertRaises(ValueError):
             TaskHeadConfig(train_manifests=["a"], train_manifest_counts=[1, 2])
 

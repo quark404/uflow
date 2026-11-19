@@ -22,6 +22,7 @@ description: Project engineering standards combining TDD/YAGNI/KISS/SOLID/DRY wi
 
 ## 3. Codebase Module Boundaries
 
+- **Training and platform configs:** Store all training and hardware-platform configuration files under `deployment/H20/` or `deployment/5090/`; never recreate a repository-root `configs/`. Dataset and evaluation modules retain their own configuration directories.
 - **`data/`:** Dataset registration ledgers, YAML configs, and static facts only (**no** Python code or media).
 - **`juice/dataloader/` & `scripts/data/`:**
   - `vqa/`: Shared infrastructure for VQA and captioning while preserving distinct supervision.

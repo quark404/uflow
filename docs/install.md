@@ -8,7 +8,7 @@
 在共享服务器变更或新建环境前需先确认授权（见 `.agent/instructions/runtime.md`）：
 
 ```bash
-conda env create -f deployment/H20/environment.yml
+conda env create -f deployment/H20/environment/environment.yml
 conda activate uflow-h20
 export LD_LIBRARY_PATH="$CONDA_PREFIX/lib/python3.11/site-packages/nvidia/cudnn/lib:$CONDA_PREFIX/lib/python3.11/site-packages/nvidia/nccl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 python -m pip install -e '.[train,eval]'
@@ -46,5 +46,5 @@ python -c 'import torch; print(torch.__version__, torch.version.cuda, torch.back
 
 ## 4. 集群基础镜像维护
 
-- **镜像构建来源：** H20 镜像由 [Dockerfile.h20](../deployment/H20/Dockerfile.h20) 与 [constraints-h20.txt](../deployment/H20/constraints-h20.txt) 构建，5090 使用对应平台镜像。
+- **镜像构建来源：** H20 镜像由 [Dockerfile.h20](../deployment/H20/environment/Dockerfile.h20) 构建；[constraints-h20.txt](../deployment/H20/environment/constraints-h20.txt) 用于运行时依赖约束，5090 使用对应平台镜像。
 - **发布验证：** 镜像构建与发布流程统一在各自 `deployment/` 目录下维护；修改 `Dockerfile` 后必须完成实际构建发布，并验证容器内库版本与平台路径挂载是否生效。

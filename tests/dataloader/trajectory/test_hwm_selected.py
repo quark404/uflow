@@ -1,4 +1,4 @@
-"""Selected HWM trajectory source contracts. Last modified: 2026-11-18."""
+"""Selected HWM trajectory source contracts. Last modified: 2026-11-19."""
 
 import json
 from pathlib import Path
@@ -28,7 +28,7 @@ from tests.helpers.trajectories import write_hwm_pack
 SELECTED_SOURCES = [
     "challenge", "challenge_finetune", "challenge_self_collect", "horizon_grasp_anything",
     "horizon_beijing", "horizon_beijing_piper_x", "horizon_shanghai",
-    "horizon_shanghai_fold_clothes", "agilex", "robotwin1_0", "robotwin2_0",
+    "horizon_shanghai_fold_clothes", "robotwin1_0", "robotwin2_0",
     "robotwin2_0_piper",
 ]
 ROOT = Path(__file__).resolve().parents[3]
@@ -252,11 +252,11 @@ class SelectedHWMTest(unittest.TestCase):
                 rule["horizon"] = 2
         task_path = self.root / "tasks.yaml"
         task_path.write_text(yaml.safe_dump(tasks))
-        self.assertEqual(len(validate_training_sources(task_path, "hwm_affine")), 12)
+        self.assertEqual(len(validate_training_sources(task_path, "hwm_affine")), len(SELECTED_SOURCES))
         dataset = build_task_dataset(task_path)
         try:
             self.assertEqual(set(dataset.summary()["episodes_per_source"]), set(SELECTED_SOURCES))
-            self.assertEqual(sum(dataset.summary()["episodes_per_source"].values()), 12)
+            self.assertEqual(sum(dataset.summary()["episodes_per_source"].values()), len(SELECTED_SOURCES))
             self.assertEqual(set(dataset.counts), {"action_policy", "goal_prediction", "world_model", "joint_va"})
             self.assertEqual(dataset[0]["target"]["action"].shape, (2, 14))
         finally:

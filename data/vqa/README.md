@@ -9,7 +9,7 @@
 
 | 位置 | 作用 |
 |---|---|
-| [sources/](sources/README.md) | 按数据集或同源系列查看用途、适配器和限制，caption 也在这里 |
+| [pretrain/](pretrain/README.md) | 按数据集或同源系列查看用途、适配器和限制，caption 也在这里；不改变原始 split 和准入状态 |
 | [datasets.json](datasets.json) | 程序读取的来源、存储位置及分区登记，不等于训练选择 |
 | [conversion.yaml](conversion.yaml) | 特定 v2 转换任务的输入及目标配置，不是所有来源的状态 |
 | [progress.yaml](progress.yaml) | 2026-11-16 的转换、发布和短训快照，不是实时进程状态 |

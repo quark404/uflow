@@ -1,4 +1,4 @@
-"""Training runtime checks. Last modified: 2026-11-18."""
+"""Training runtime checks. Last modified: 2026-11-19."""
 
 import contextlib
 import copy
@@ -230,7 +230,7 @@ class TrainRuntimeTests(unittest.TestCase):
         self.assertIsNone(runtime_stop_reason(TrainConfig(run_name="test"), 100000, False))
 
     def test_full_mixed_recipe_preserves_backbone_and_unsharded_state(self):
-        config = TrainConfig.from_yaml(Path(__file__).resolve().parents[2] / "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml")
+        config = TrainConfig.from_yaml(Path(__file__).resolve().parents[2] / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
         with patch("torch.cuda.init", side_effect=AssertionError("dry-run must not initialize CUDA")), \
                 patch("torch.load", side_effect=AssertionError("dry-run must not load weights")):
             summary = training_summary(config, 32)
@@ -266,7 +266,7 @@ class TrainRuntimeTests(unittest.TestCase):
                 config.validate_batch_size(invalid)
 
     def test_invalid_batch_fails_before_checkpoint_data_or_cuda(self):
-        config = TrainConfig.from_yaml(Path(__file__).resolve().parents[2] / "configs/vla/mixed_vqa_abc130k_debug.yaml")
+        config = TrainConfig(run_name="test", batch_size=2, micro_batch_size=1, grad_accum_steps=2)
         with patch.dict(os.environ, {"WORLD_SIZE": "4"}), \
                 patch("juice.training.engine.dist.is_initialized", return_value=False), \
                 patch("torch.load") as load, patch("torch.cuda.set_device") as cuda, \

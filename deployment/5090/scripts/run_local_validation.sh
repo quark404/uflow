@@ -12,7 +12,7 @@ if [[ -e /jfs-public ]]; then
   echo 'Local validation must not mount JFS.' >&2
   exit 2
 fi
-source deployment/5090/cluster_storage.sh
+source deployment/5090/submit/cluster_storage.sh
 export USER="${USER:-juice}" LOGNAME="${LOGNAME:-juice}"
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1

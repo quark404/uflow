@@ -1,88 +1,88 @@
-# 仿真评测
+# 仿真评测框架与扩展规范
 
-模型服务负责推理，仿真环境负责执行和真实成功判定。不修改 checkpoint、动作/state
-归一化或任务成功阈值；运行结果写入忽略 Git 的 `evaluation/.result/`。
-已提交的历史汇总快照和续跑注意事项见 [评测总览](../README.md#后续补充评测)。
+模型推理服务（`deployment/model_server/`）与仿真环境进程严格分离；仿真环境负责环境推进与官方成功判定，动作与 `state` 必须严格绑定训练来源及固定归一化统计。评测结果默认写入 Git 忽略的 `evaluation/.result/<env>/<run-name>/`（严禁写入只读 bucket）。
 
-| 位置 | 职责 |
-|---|---|
-| `robotwin2/` | 专家筛 seed、持久清单、无专家策略回合 |
-| `scripts/robotwin2.sh`、`scripts/robotwin2_suite.py` | 本地容器及任务评测入口 |
-| `benchmark/` | 观察、关节/EEF 动作和环境适配 |
-| `analysis/` | 离线轨迹诊断和结果 Markdown 导出，不启动评测 |
-| `configs/`、`metrics.py` | 仿真配置和计分 |
-| `deployment/5090/robotwin2_cluster_test/` | 集群自动续跑、调度和结果导出 |
+> **架构纪律：** 每个仿真基准仅维护**唯一标准执行链路**，禁止在同一目录保留新旧两套并行驱动或向后兼容转发层（Compatibility wrappers）。
 
-## 任务与评测域
+---
 
-RoboTwin 2.0 覆盖 **50 个任务**，评测场景为 `demo_clean`、`demo_randomized`。
-本地 suite 默认每任务每场景 100 次，共 10,000 回合；集群默认使用既有的 1,000 个
-固定回合，新模型不继承旧模型成绩。扩展规则见
-[集群评测说明](../../deployment/5090/robotwin2_cluster_test/README.md)。
-固定回合的 seed/指令清单也保存在 `configs/robotwin2_historical_1000.json`；当前集群
-默认仍读取个人 JFS 上的原清单及冻结来源，仓库副本不会自动替代这两个运行依赖。
+## 1. 目标目录布局（模块化架构）
 
-| checkpoint 训练域 | 评测场景 | 标签 |
-|---|---|---|
-| clean | `demo_clean` | `clean2clean` |
-| clean | `demo_randomized` | `clean2random` |
-| randomized | `demo_clean` | `random2clean` |
-| randomized | `demo_randomized` | `random2random` |
+对齐 `evaluation/vqa/` 的插件化设计，按“通用抽象引擎”与“独立环境插件”分层；环境专有脚本、配置与驱动全部内聚在各自 `benchmarks/<env>/` 目录下：
 
-训练域不是额外任务。`--train-domain` 只记录使用者声明，不改变环境、不验证训练选源；
-`unknown`、`mixed` 不生成上述标签。clean 默认使用 seen 指令，randomized 使用 unseen；
-语言 split 与环境随机化是两个设置。跨场景总成功率不能替代各场景成绩。
-本实现不是 XPolicyLab 原生排行榜 adapter；同任务数/次数不意味着官方协议一致。
-
-## 集群与结果
-
-集群入口、卡数和续跑规则统一见 [集群评测说明](../../deployment/5090/robotwin2_cluster_test/README.md)。
-每次调度自动导出 `evaluation/.result/robotwin2/<运行名>/summary.json`、`summary.md` 和 `tasks.csv`；
-Markdown 包含整体、各任务、场景×任务的结果；JSON 也包含各场景汇总。
-成功率仅在对应配额全部完成后展示。`--status` 只读取本地账本并更新这些文件，不连接集群或提交。
-已有 JSON 可单独转换（默认不覆盖已存在的 Markdown）：
-
-```bash
-python -m evaluation.simulation.analysis.robotwin_report <summary.json> [--output <report.md>]
+```text
+evaluation/simulation/
+├── core/                           # 环境无关的通用契约与汇总引擎
+│   ├── base.py                     # BaseSimEnv / PolicyClient 抽象基类与通信契约
+│   ├── metrics.py                  # 统一逐回合成功率与分场景汇总统计
+│   └── report.py                   # 标准 JSON / Markdown 评测报告生成器
+├── benchmarks/                     # 独立仿真基准（一个环境一个内聚目录）
+│   ├── robotwin2/                  # RoboTwin 2.0 完整实现
+│   │   ├── run.py                  # 唯一标准运行与多进程调度入口
+│   │   ├── adapter.py              # 模型服务通信、观测编码与动作反归一化适配
+│   │   ├── kinematics.py           # EEF7 / EEF8 与关节 IK 转换（原 eef7.py）
+│   │   ├── seeds.py                # 固定 seed 清单生成、分片与回合控制
+│   │   ├── launcher.py、driver.py  # 本地容器与内部运行时桥接
+│   │   ├── prepare.py、expert.py、policy.py  # 筛选与固定 seed 策略回合
+│   │   ├── embodiment.py、collision.py       # 机器人资源与碰撞处理
+│   │   ├── config.yaml、historical_1000.json  # 配置与历史固定清单
+│   │   └── README.md               # RoboTwin 2.0 依赖、协议与启动说明
+│   ├── robodojo/                   # RoboDojo 仿真实现
+│   │   ├── run.py                  # 标准桥接运行入口
+│   │   ├── adapter.py              # XPolicyLab 策略通信与动作映射
+│   │   └── README.md               # RoboDojo 依赖与协议说明
+│   └── libero/                     # LIBERO 仿真实现
+│       ├── run.py                  # 标准评测入口
+│       ├── adapter.py              # 单相机与 7D delta 动作适配
+│       └── README.md               # LIBERO 依赖与协议说明
+├── analysis/                       # 离线轨迹与动作分布诊断工具（非运行必需）
+└── README.md                       # 本架构与重构规范
 ```
 
-## 本地使用
+- **外部关联模块（不在此目录重复维护）：**
+  - 模型推理服务：`deployment/model_server/`
+  - RoboTwin 集群分布式调度：`deployment/5090/robotwin2_cluster_test/`（同时服务 5090 与 H20，见 `.agent/instructions/evaluation.md`）
+  - 仿真回归测试：统一存放于 `tests/evaluation/simulation/`（不在 `evaluation/` 内另设 `tests/` 目录）。
+
+---
+
+## 2. 已接入的仿真基准
+
+| Benchmark | 目录入口 | 动作与观测契约 | 当前状态 |
+| :--- | :--- | :--- | :--- |
+| **RoboTwin 2.0** | `benchmarks/robotwin2/` | 双臂 `joint` / `EEF7` / `EEF8` + 固定 seed 列表 | 已上线，支持本地单机与集群分布式评估 |
+| **RoboDojo** | `benchmarks/robodojo/` | XPolicyLab 策略桥接协议 | 仿真闭环已打通，待接入验收模型 |
+| **LIBERO** | `benchmarks/libero/` | 单相机观测 + 7D delta 动作 | 适配与运行入口已实现，真实环境待验收 |
+
+---
+
+## 3. 运行入口与输出契约
+
+### 标准启动方式
+每个环境均通过统一的模块入口启动（具体环境依赖与参数见各子目录 `README.md`）。RoboTwin 本地运行前需先启动独立模型服务；集群一键入口见 [集群说明](../../deployment/5090/robotwin2_cluster_test/README.md)：
 
 ```bash
-# 无需仿真即可列出任务
-bash evaluation/simulation/scripts/robotwin2.sh --list-tasks
-
-# 独立专家筛选：默认全任务清单，不加载模型
-SIM_GPU=<空闲卡> bash evaluation/simulation/scripts/robotwin2.sh --prepare \
-  --cache-dir <新的个人可写目录> --parallel 4
+# 示例：启动 RoboTwin 2.0 本地评测
+python -m evaluation.simulation.benchmarks.robotwin2.run \
+  --sim-gpu <仿真卡> --prepared-seeds evaluation/simulation/benchmarks/robotwin2/historical_1000.json \
+  --result-root evaluation/.result/robotwin/<新运行名> \
+  --tasks adjust_bottle --modes demo_clean --episodes 1
 ```
 
-候选 seed 从 `100000 * (1 + --seed)` 递增；专家必须通过 `plan_success`、
-`check_success`，且同 seed 策略场景可初始化。有效 seed、实际指令、镜像和筛选源码
-一并冻结；后续复用，不再调用专家。每个 `(场景, 任务)` 内 seed 不重复，
-集群还排除所有已尝试的 seed。未知筛选错误阻断，不静默跳过。
-语言生成使用 `seed:0` 随机流，选句使用 `seed:select`；实际选定指令随清单复用。
-并行进程使用独立的节点本地编译缓存。策略场景 setup 后初始化所需成功判断状态，
-不执行专家动作，不沿用上一回合状态；集群首次导入清单时核验筛选来源。
+### 输出与协议纪律
+- **契约一致性：** 推理时的表示转换（`joint`/`EEF7`/`EEF8`）、归一化参数与 `state` 维度必须严格读取 checkpoint 绑定的契约，禁止在评测脚本中硬编码覆盖。
+- **结果落盘：** 默认写入 `evaluation/.result/<benchmark>/<run-name>/`。RoboTwin 集群控制器生成 `summary.json`、`summary.md`、`tasks.csv`；本地逐回合输出见各环境说明，视频不保证可用；严禁将运行日志或临时产物写入源码树。
 
-本地闭环先启动独立模型服务，再指定仿真卡：
+---
 
-```bash
-CUDA_VISIBLE_DEVICES=<模型卡> python -B -m deployment.model_server.serve \
-  --checkpoint <checkpoint.pt> --unnorm-key robotwin2_0 \
-  --weights model --device cuda --steps 20 --host 0.0.0.0 --port 5694
+## 4. 扩展与重构规范（给开发与 Agent 的标准）
 
-HWM_ROOT=<实际HWM目录> SIM_GPU=<仿真卡> bash evaluation/simulation/scripts/robotwin2.sh \
-  --host 127.0.0.1 --port 5694 --tasks adjust_bottle --modes demo_clean --episodes 100
-```
-
-原固定 seed 入口需要 HWM 清单；预筛选入口使用 `--prepared-seeds`。
-预筛选策略评测默认保留腕部相机的创建和姿态更新，但不采集或读取左右腕部 RGB：
-前部等其他静态相机保持原样；策略只使用头部 RGB，关节/state 仍按原契约读取。
-完整 observation 中腕部相机信息仍在，
-但没有腕部 RGB；需要原始观测做对照时使用 `--keep-wrist-images`。该选项和实际
-`skip_wrist_rgb` 状态记录在 manifest 中；额外相机模态不支持此优化。专家筛选与 HWM
-旧缓存入口保持原逻辑。集群预筛选评测也使用此默认行为。
-本地结果包含 manifest、逐回合收据和 metrics。缺失、跳 seed、执行错误或超时不报完整
-成绩；完成且任务失败计入分母。保留关节/EEF7/EEF8 契约，实验性控制选项默认关闭。
-模型服务无鉴权/TLS，仅在可信私网使用；单动作或单回合检查不代表成功率或机器人安全。
+1. **彻底清理双轨与废弃代码：**
+   - 重构时直接删除历史兼容脚本（如旧版 `robotwin2_cached_driver.py`、冗余的 `smoke_driver` 重复实现及散落的 `scripts/` 转发入口），确保每个环境只有**一套干净、唯一的执行主干**。
+   - 同步更新集群调度器（`deployment/5090/robotwin2_cluster_test/`）与本地调用方的 import 路径，不留兼容转发垫片。
+2. **新增仿真环境 SOP：**
+   - 在 `evaluation/simulation/benchmarks/<new_env>/` 下创建独立目录，包含 `run.py`、`adapter.py`、默认配置及 `README.md`。
+   - 遵守 `core/base.py` 的结构化接口，复用 `core/metrics.py` 进行成功率和异常统计（严格区分系统运行崩溃与策略任务失败）。
+3. **测试与防御性代码约束（参考 `.agent/instructions/engineering.md` & `testing.md`）：**
+   - 剥离内部函数冗余的 `raise ValueError` 与自定义路径哈希校验，仅在外部配置/通信边界做一次性校验。
+   - 纯 Python 适配逻辑（动作反归一化、坐标转换、指标汇总）的单元测试统一归档在 `tests/evaluation/simulation/`，与重型仿真器运行时解耦。

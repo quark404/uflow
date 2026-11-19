@@ -1,4 +1,4 @@
-"""Bucket-only Docker smoke contracts without real data or GPUs. Last modified: 2026-11-18."""
+"""Bucket-only Docker smoke contracts without real data or GPUs. Last modified: 2026-11-19."""
 
 from pathlib import Path
 import subprocess
@@ -44,7 +44,7 @@ class Bucket5090Tests(unittest.TestCase):
         task_path = ROOT / self.config.trajectory_config
         task = yaml.safe_load(task_path.read_text())
         self.assertEqual(task["max_episodes"], 8)
-        full = yaml.safe_load((ROOT / "deployment/5090/trajectory_tasks/abc130k_va_full.yaml").read_text())
+        full = yaml.safe_load((ROOT / "deployment/5090/configs/trajectory_tasks/abc130k_va_full.yaml").read_text())
         self.assertEqual(task["tasks"], full["tasks"])
         source = yaml.safe_load((task_path.parent / task["episode_config"]).read_text())
         for path in (source["catalog"], source["annotations"]["root"], *source["splits"].values()):

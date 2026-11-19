@@ -1,4 +1,4 @@
-"""Exercise node-local checkpoint recovery with CPU/Gloo, never submit a job."""
+"""Exercise node-local checkpoint recovery with CPU/Gloo. Last modified: 2026-11-19."""
 
 from datetime import timedelta
 import os
@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from deployment.H20.job_storage import distribute_checkpoint, job_output_root
+from deployment.H20.submit.job_storage import distribute_checkpoint, job_output_root
 
 
 def phase_checks(rank, world, port):
@@ -16,7 +16,7 @@ def phase_checks(rank, world, port):
     import torch.distributed as dist
     from juice.dataloader.common.preparation import collective_preparation
     from juice.utils.distributed import init_process_group
-    from deployment.H20.mixed_h20 import cpu_collective
+    from deployment.H20.submit.mixed_h20 import cpu_collective
 
     torch.set_num_threads(1)
     os.environ.update(MASTER_ADDR='127.0.0.1', MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE=str(world),

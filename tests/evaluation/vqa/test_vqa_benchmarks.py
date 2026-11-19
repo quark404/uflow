@@ -1,6 +1,5 @@
-"""Exercise benchmark readers on CPU. Last modified: 2026-11-16."""
+"""Exercise benchmark readers on CPU. Last modified: 2026-11-19."""
 
-import hashlib
 import io
 import json
 import tempfile
@@ -10,11 +9,11 @@ from unittest import mock
 
 from PIL import Image
 
-from evaluation.vqa.benchmark.registry import BENCHMARKS
-from evaluation.vqa.benchmark.probes import build_probe
-from evaluation.vqa.run import predict_probe
-from evaluation.vqa.benchmark.score import score_files
-from evaluation.vqa.run.suite import summarize
+from evaluation.vqa.core.registry import BENCHMARKS
+from evaluation.vqa.core.probes import build_probe
+from evaluation.vqa.core.runner import predict_probe
+from evaluation.vqa.core.metrics import score_files
+from evaluation.vqa.core.runner import summarize
 from juice.eval.vqa_scoring import MME_COGNITION, MME_PERCEPTION
 
 
@@ -154,8 +153,7 @@ class BenchmarkAdaptersTest(unittest.TestCase):
                         self.assertTrue(items)
                         rows = predict_probe(policy, items, root, batch_size=3)
                         metadata = {"category": "vqa", "bench": bench, "checkpoint": "/fixture/model.pt",
-                                    "protocol": "fixture", "probe": str(probe_path),
-                                    "probe_sha256": hashlib.sha256(probe_path.read_bytes()).hexdigest()}
+                                    "protocol": "fixture", "probe": str(probe_path)}
                         destination = root / f"{bench}_{probe_path.stem}.json"
                         destination.write_text(json.dumps({"meta": metadata, "rows": rows}))
                         answer_files.append(destination)

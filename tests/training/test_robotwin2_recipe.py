@@ -1,4 +1,4 @@
-"""Robot recipes preserve base training settings. Last modified: 2026-11-17."""
+"""Robot recipes preserve base training settings. Last modified: 2026-11-19."""
 
 import hashlib
 import importlib
@@ -21,12 +21,19 @@ from juice.dataloader.trajectory.loader import validate_training_sources
 
 BASE = Path("deployment/5090/configs/v0_local_4gpu_smoke.yaml")
 COLLECTION = Path("data/trajectory/sources/robotwin.yaml")
-TASKS = Path("deployment/5090/trajectory_tasks/abc130k_va_full.yaml")
+TASKS = Path("deployment/5090/configs/trajectory_tasks/abc130k_va_full.yaml")
 
 
 class Robotwin2RecipeTests(unittest.TestCase):
+    def test_pretrain_excludes_problematic_agilex_source(self):
+        self.assertNotIn("agilex", PRETRAIN_SOURCES)
+        self.assertIn("horizon_agilex_piper", PRETRAIN_SOURCES)
+        base = TrainConfig.from_yaml(BASE)
+        with self.assertRaisesRegex(ValueError, "selected stage"):
+            robotwin2_recipe(base, COLLECTION, TASKS, action="joint", sources=["agilex"])
+
     def test_5090_mixed_entry_keeps_image_text_with_weighted_trajectory_tasks(self):
-        launcher = importlib.import_module("deployment.5090.train_robotwin2")
+        launcher = importlib.import_module("deployment.5090.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             arguments = ["train_robotwin2", "--stage", "posttrain", "--action", "joint",
                          "--sources", "robotwin2_0", "--run-name", "weighted",
@@ -34,7 +41,7 @@ class Robotwin2RecipeTests(unittest.TestCase):
                          "--tasks", "action_policy", "world_model_no_language",
                          "--task-weights", "action_policy=3", "world_model_no_language=1"]
             with patch("sys.argv", arguments), patch("sys.stdout", io.StringIO()):
-                launcher.main()
+                launcher.robotwin_main()
             cfg = TrainConfig.from_yaml(Path(temporary) / "weighted/recipe/train.yaml")
             self.assertEqual(cfg.vla_tasks["action_policy"], 3)
             self.assertEqual(cfg.vla_tasks["world_model_no_language"], 1)
@@ -42,8 +49,21 @@ class Robotwin2RecipeTests(unittest.TestCase):
                 self.assertEqual(cfg.vla_tasks[name], 1)
             self.assertEqual(cfg.train_datasets, TrainConfig.from_yaml(BASE).train_datasets)
 
+    def test_5090_trajectory_only_entry_excludes_image_text(self):
+        launcher = importlib.import_module("deployment.5090.submit.launcher")
+        with tempfile.TemporaryDirectory() as temporary:
+            arguments = ["launcher", "--stage", "posttrain", "--action", "joint",
+                         "--sources", "robotwin2_0", "--run-name", "trajectory",
+                         "--output-root", temporary, "--prepare-only", "--trajectory-only"]
+            with patch("sys.argv", arguments), patch("sys.stdout", io.StringIO()):
+                launcher.robotwin_main()
+            cfg = TrainConfig.from_yaml(Path(temporary) / "trajectory/recipe/train.yaml")
+            self.assertTrue(cfg.trajectory_only_training)
+            self.assertEqual(cfg.train_datasets, [])
+            self.assertEqual(cfg.mixed_domain_cycle, ["trajectory"])
+
     def test_h20_task_weights_and_monitoring_are_saved_in_run_recipe(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             arguments = ["train_robotwin2", "--stage", "posttrain", "--action", "joint",
                          "--state", "none", "--sources", "robotwin2_0", "--gpus", "2",
@@ -74,7 +94,7 @@ class Robotwin2RecipeTests(unittest.TestCase):
         self.assertEqual(json.dumps(tasks, sort_keys=True), original)
 
     def test_h20_training_entry_rejects_disabled_monitoring(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         for override in ("tensorboard=false", "validation_every=0"):
             with self.subTest(override=override), tempfile.TemporaryDirectory() as temporary:
                 arguments = ["train_robotwin2", "--stage", "posttrain", "--action", "joint",
@@ -169,13 +189,13 @@ class Robotwin2RecipeTests(unittest.TestCase):
             self.assertEqual(originals, {path: path.read_bytes() for path in originals})
 
     def test_launcher_can_keep_platform_tensorboard_directory(self):
-        launcher = importlib.import_module("deployment.5090.train_robotwin2")
+        launcher = importlib.import_module("deployment.5090.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             arguments = ["train_robotwin2", "--dataset", "abc130k", "--gpus", "2",
                          "--run-name", "abc_compat", "--output-root", temporary,
                          "--prepare-only", "--set", "tensorboard_dir=/job_tboard"]
             with patch("sys.argv", arguments), patch("sys.stdout", io.StringIO()):
-                launcher.main()
+                launcher.robotwin_main()
             cfg = TrainConfig.from_yaml(Path(temporary) / "abc_compat/recipe/train.yaml")
             self.assertEqual(cfg.tensorboard_dir, "/job_tboard")
             self.assertEqual(cfg.batch_size, cfg.micro_batch_size * cfg.grad_accum_steps * 2)

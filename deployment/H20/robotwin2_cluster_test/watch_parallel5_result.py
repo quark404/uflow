@@ -21,8 +21,8 @@ def main():
     args = parser.parse_args()
     if args.result.exists():
         raise FileExistsError('result receipt already exists; inspect it first')
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager
     import requests
     api = manager()
     deadline = time.monotonic() + 7 * 3600

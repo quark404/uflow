@@ -3,7 +3,6 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,10 +13,8 @@ import torch
 from evaluation.outputs import writable_output_path
 from deployment.model_server.policy import CheckpointPolicy
 from evaluation.vqa.analysis.checkpoints import write_json
-from evaluation.vqa.run import predict_probe
-from evaluation.vqa.run.__main__ import check_inputs, load_profile
-from evaluation.vqa.benchmark.score import score_files
-from evaluation.vqa.run.suite import runtime_environment
+from evaluation.vqa.core.runner import check_inputs, load_profile, predict_probe, runtime_environment
+from evaluation.vqa.core.metrics import score_files
 
 
 class GuidedModel(torch.nn.Module):
@@ -66,7 +63,7 @@ def report(root):
         best = rows[0]
         lines.extend(["", f'当前已完成组合中最高：w={best["guidance"]:g}、'
                       f'{best["steps"]} 步、{100 * best["accuracy"]:.2f}%。',
-                      "", "输入身份、代码 SHA256 见各 worker/run.json；逐题答案与解码证据见各组合目录。"])
+                      "", "输入身份见各 worker/run.json；逐题答案与解码证据见各组合目录。"])
     with (root / "REPORT.md").open("x", encoding="utf-8") as output:
         output.write("\n".join(lines) + "\n")
     return rows
@@ -90,16 +87,10 @@ def run(args):
     probe = json.loads(probe_bytes)
     if len(probe["items"]) != 1000:
         raise ValueError("use the published fixed VQAv2 n1000")
-    from deployment.model_server import policy as policy_module
-    from juice.model import backbone, vla_sampling
-
-    source_files = [Path(__file__)] + [
-        Path(module.__file__) for module in (policy_module, vla_sampling, backbone)]
     write_json(root / "run.json", {
         "started_at": datetime.now(timezone.utc).isoformat(), "arguments": vars(args),
         "checkpoint_size": Path(args.checkpoint).stat().st_size,
-        "probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
-        "source_sha256": {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in source_files},
+        "probe": str(probe_path),
         "guidance_definition": "uncond + w * (cond - uncond); mask and zero image/question conditions",
         "warning": "no same-objective unconditional dropout in training; diagnostic inference only",
     })
@@ -122,7 +113,7 @@ def run(args):
                 **probe["meta"], "category": "vqa", "checkpoint": args.checkpoint, "weight_variant": "model",
                 "model_adapter": "uflow", "protocol": "uflow_separate_question_answer_v1",
                 "text_head": config["text_head"], "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
-                "probe": str(probe_path), "probe_sha256": hashlib.sha256(probe_bytes).hexdigest(),
+                "probe": str(probe_path),
                 "steps": steps, "cfg_scale": guidance, "seed": 0, "batch": args.batch,
                 "precision": "bf16", "text_policy": "reference_inputs_no_extra_oov_filter",
                 "text_canvas": policy.config.text_canvas, "answer_window": policy.config.qa_answer_window,

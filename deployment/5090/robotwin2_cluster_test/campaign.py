@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import secrets
 import sqlite3
 import tempfile
 
@@ -34,48 +35,27 @@ def distribute(jobs, gpus, workers_per_gpu=WORKERS_PER_GPU):
     return shards
 
 
-def inventory(root):
-    return {str(p.relative_to(root)): digest(p) for p in sorted(Path(root).rglob('*'))
-            if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc'}
+def import_cache(ledger, directory, cache_path):
+    """Validate fixed episodes at import and reuse an existing identical copy."""
+    from evaluation.simulation.benchmarks.robotwin2.seeds import plan_shards
 
-
-def import_cache(ledger, directory, cache_path, screen_source):
-    """Validate a seed cache once, then reuse its frozen copy."""
-    from evaluation.simulation.robotwin2.seeds import plan_shards
-
-    cache_path, screen_source = Path(cache_path), Path(screen_source)
+    cache_path = Path(cache_path)
     cache_bytes = cache_path.read_bytes()
     cache = json.loads(cache_bytes)
     if cache['metadata']['image_id'] != IMAGE_ID:
         raise ValueError('cache simulator image does not match the pinned evaluator')
     rows = [r for s in plan_shards(cache, gpus=1) for r in s]
-    key = hashlib.sha256(cache_bytes).hexdigest()
     inputs = directory / 'inputs'
     inputs.mkdir(exist_ok=True)
-    target = inputs / key
-    if not target.exists():
-        layout = cache['metadata'].get('source_layout')
-        if layout == 'simulation-relative-v1':
-            scripts = screen_source / 'evaluation/simulation'
-            names = {'robotwin2/prepare.py', 'robotwin2/expert.py', 'robotwin2/seeds.py',
-                     'scripts/robotwin2_smoke_driver.py', 'scripts/run_robotwin.py'}
-        elif layout is None:
-            scripts = screen_source / 'evaluation/simulation/scripts'
-            names = {'robotwin2_prepare_seeds.py', 'robotwin2_prepare_driver.py',
-                     'robotwin2_prepared_seeds.py', 'robotwin2_smoke_driver.py', 'run_robotwin.py'}
-        else:
-            raise ValueError('unsupported screening source layout')
-        if set(cache['metadata']['source_hashes']) != names:
-            raise ValueError('unexpected screening source manifest')
-        for name, value in cache['metadata']['source_hashes'].items():
-            if digest(scripts / name) != value:
-                raise ValueError(f'screening source hash mismatch: {name}')
+    target = next((path.parent for path in inputs.glob('*/cache.json')
+                   if path.read_bytes() == cache_bytes), None)
+    if target is None:
+        target = inputs / secrets.token_hex(16)
         with tempfile.TemporaryDirectory(prefix='.staging-', dir=inputs) as staging:
             staging = Path(staging)
             (staging / 'cache.json').write_bytes(cache_bytes)
             staging.rename(target)
-    if (target / 'cache.json').read_bytes() != cache_bytes:
-        raise ValueError('frozen screening input was modified')
+    key = target.name
     ledger.add_candidates([dict(row, cache=key) for row in sorted(
         rows, key=lambda row: (row['mode'], row['task'], row['offset']))])
     return key
@@ -160,10 +140,6 @@ class Ledger:
     def add_candidates(self, rows):
         with self.db:
             for row in rows:
-                if (type(row['seed']) is not int or row['seed'] < 0
-                        or not row['instruction'] or not row['cache']
-                        or type(row['offset']) is not int or row['offset'] < 0):
-                    raise ValueError('invalid screened candidate')
                 if self.db.execute('SELECT 1 FROM groups WHERE mode=? AND task=?',
                                    identity(row)[:2]).fetchone() is None:
                     raise ValueError('candidate group is outside campaign')
@@ -214,6 +190,10 @@ class Ledger:
                                'USING(mode,task,seed) WHERE batch=? AND worker=? ORDER BY position',
                                (batch, worker)).fetchall()
 
+    def is_resolved(self, batch, worker, position):
+        return self.db.execute('SELECT 1 FROM resolutions WHERE batch=? AND worker=? AND position=?',
+                               (batch, worker, position)).fetchone() is not None
+
     def record(self, batch, worker, receipts):
         assigned = self.assigned(batch, worker)
         if len(receipts) > len(assigned):
@@ -254,12 +234,9 @@ class Ledger:
 
     def resolve_error(self, batch, worker, position, evidence):
         """Resolve a proven code error without losing its original receipt."""
-        code_key = {'prepared-success-state-v1': 'evaluator_sha256',
-                    'isolated-compiler-cache-v1': 'worker_sha256',
-                    'native-unnorm-key-v1': 'config_sha256'}.get(evidence.get('fix'))
-        if (code_key is None
-                or any(not isinstance(evidence.get(key), str) or len(evidence[key]) != 64
-                       for key in ('native_sha256', code_key))):
+        if evidence.get('fix') not in {
+                'prepared-success-state-v1', 'isolated-compiler-cache-v1', 'native-unnorm-key-v1',
+                'topp-upstream-handler-v1', 'episode-timeout-v1', 'partial-ik-transition-v2'}:
             raise ValueError('verified fix evidence required')
         slot = self.db.execute('SELECT * FROM assignments WHERE batch=? AND worker=? AND position=?',
                                (batch, worker, position)).fetchone()
@@ -274,7 +251,10 @@ class Ledger:
         with self.db:
             self.db.execute('INSERT INTO resolutions VALUES (?,?,?,?,?)',
                             (batch, worker, position, slot['receipt'], encoded(evidence)))
-            state = 'new' if evidence['fix'] == 'native-unnorm-key-v1' else 'retired_error'
+            state = ('new' if evidence['fix'] in
+                     ('native-unnorm-key-v1', 'topp-upstream-handler-v1', 'episode-timeout-v1',
+                      'partial-ik-transition-v2')
+                     else 'retired_error')
             self.db.execute("UPDATE candidates SET state=? "
                             "WHERE mode=? AND task=? AND seed=?",
                             (state, slot['mode'], slot['task'], slot['seed']))

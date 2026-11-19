@@ -22,8 +22,8 @@ def main():
     parser.add_argument('--directory', required=True, type=Path)
     parser.add_argument('--status', required=True, type=Path)
     args = parser.parse_args()
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager
     api = manager()
     deadline = time.monotonic() + 4 * 3600
     write_status(args.status, status='waiting_for_single_smoke')

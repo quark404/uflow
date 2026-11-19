@@ -1,59 +1,68 @@
-# H20 训练
+# H20 训练与部署
 
-所有配方复用 `juice.training.engine`；集群作业从独立源码快照启动，不受工作树后续修改影响。
-数据和模型从 bucket 只读，运行输出写平台输出盘；操作规则见 [runtime](../../.agent/instructions/runtime.md)。
+H20 与 5090 共用 `juice.training` 训练引擎。集群训练只读 bucket，
+从独立源码快照启动；具体约束见 [运行规范](../../.agent/instructions/runtime.md)
+和 [提交规范](../../.agent/instructions/cluster.md)。
 
-## 入口
+## 目录布局
 
-| 入口 | 用途 |
-|---|---|
-| `submit_1b_multinode.py` | 约 1B、十源图文＋ABC 配方，提交 4×8 廊坊或 2×8 北京 H20 |
-| `mixed_h20.py`、`configs/submit_cfg_mixed_h20_*.json` | 历史 3B 图文＋ABC 多机配方 |
-| `smoke.py`、`configs/submit_cfg_smoke_*.json` | V/L 基础环境检查，不代表三模态训练通过 |
-| `train_robotwin2.py`、`scripts/run_robotwin2_local.sh` | RoboTwin 轨迹训练；`--mixed-vqa` 可启用图文混训 |
-| `scripts/run_local_1b_2gpu.sh`、`configs/local_1b_bucket.yaml` | 本机 1B 图文＋ABC 性能测试 |
-| `robotwin2_xyz_stats.py` | RoboTwin XYZ 统计 |
-| `robotwin2_cluster_test/` | 历史 H20 仿真测试；通用自动评测见 [RoboTwin 评测](../5090/robotwin2_cluster_test/README.md) |
-| `optimization/` | H20 性能结论及 CPU 数据读取诊断 |
-
-`configs/` 保存配置，`scripts/` 保存本地启动脚本。数据选择、动作表示和归一化见
-[数据手册](../../data/trajectory/robotwin.md)；启用图文混训但不提供去重索引时，不保证跨库图像隔离。
-RoboTwin pretrain 的 EEF8 混训需提供对应来源的训练集 XYZ 统计和轨迹任务索引。
-
-## 环境和本机测试
-
-H20 使用 PyTorch `2.8.0+cu128`；[安装说明](../../docs/install.md)包含本地 cuDNN/NCCL 动态库设置。
-集群镜像和依赖由 `Dockerfile.h20`、`constraints-h20.txt` 和 `install_runtime.py` 管理；
-训练节点使用 `--check-only`，不在线安装。需单独准备镜像未包含的 APSW 和 TensorBoard 依赖。
-
-本地 1B 入口默认 `micro64 / accum2`、200 步、workers16/prefetch16；双卡 batch 256，
-四卡 batch 512。数据准备使用 32 个 CPU rank、每 rank 16 个 I/O 线程；GPU 数由
-`UFLOW_GPU_DEVICES` 指定。脚本不保存 checkpoint，短测应显式设置验证间隔：
-
-```bash
-export UFLOW_RUNTIME_SITE=/path/to/runtime-site
-export UFLOW_SOURCE_DIR=/path/to/frozen/source
-UFLOW_GPU_DEVICES=4,5 UFLOW_STEPS=200 \
-  bash deployment/H20/scripts/run_local_1b_2gpu.sh /path/to/jfs/run validation_every=200
+```text
+deployment/H20/
+├── environment/              # 本地 Conda、集群镜像和运行时依赖
+│   ├── Dockerfile.h20
+│   ├── constraints-h20.txt
+│   ├── environment.yml
+│   └── install_runtime.py
+├── configs/                  # H20 配方、数据来源与历史多机提交配置
+│   └── trajectory_tasks/     # 历史 1B 入口使用的 ABC 任务配置
+├── submit/
+│   ├── launcher.py           # RoboTwin 轨迹 / 图文混训配方及本地拉起
+│   ├── submit.py             # 历史 1B 图文 + ABC 多机提交器
+│   ├── mixed_h20.py          # 历史 3B 图文 + ABC 多机启动器
+│   ├── environment.py        # 节点缓存与离线模型路径
+│   └── job_storage.py        # 多机输出和 checkpoint 分发
+├── scripts/
+│   ├── run_robotwin2_local.sh # 本地 RoboTwin 训练
+│   ├── robotwin2_xyz_stats.py # 训练集 XYZ 范围统计
+│   └── clean2500_lambda/     # Clean2500 图像 loss 双卡消融
+├── optimization/             # 性能结果及按日期创建实验输出路径
+└── robotwin2_cluster_test/   # 仅历史评测代码，不用于新的评测
 ```
 
-可通过 `UFLOW_WORKERS`、`UFLOW_PREFETCH`、`UFLOW_SHM_SIZE` 等覆盖；输出应使用独立 JFS 目录。
-直接使用 YAML 而非脚本时，以 YAML 的 batch 和 accum 为准。性能结论见 [优化记录](optimization/README.md)。
+ABC 全量训练配置目前仍被历史多机入口和 RoboTwin 配方构造器复用，不能作为新训练的数据默认值。
+独立的旧 ABC 性能测试入口及 CPU 消融脚本已移除；本目录中的历史 1B / 3B
+提交器只用于追溯，**不能直接视为当前多源训练配方**。
 
-## 集群提交和观测
+## 本地训练与配方
 
-`submit_1b_multinode.py` 的默认配方为 ABC＋十源图文、40k 步、每 20 步记录、
-每 1000 步验证、每 5000 步保存；不是 RoboTwin 多来源配方。它会真实提交任务，
-按 [集群提交规范](../../.agent/instructions/cluster.md) 检查队列、冻结配置和依赖后执行：
+H20 测试使用 `micro=64 / accum=2`，确保固定验证和 TensorBoard 开启。
+环境使用 PyTorch `2.8.0+cu128`；安装说明见 [环境准备](../../docs/install.md)。
+RoboTwin 支持 `pretrain`、`posttrain`、`posttrain_clean` 及 `joint` / `eef7` / `eef8`，
+state 可选择同表示或关闭。全量运行须提供 bucket 中的对应任务索引；
+多源 EEF8 混训还须提供各数据源训练集 XYZ 统计。
 
 ```bash
-conda activate uflow-h20
-env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
-  python deployment/H20/submit_1b_multinode.py langfang --directory /path/to/private/new-submit-dir
+python -m deployment.H20.submit.launcher --stage posttrain --action eef8 \
+  --state same --sources robotwin2_0 --gpus 2 --run-name <新名称> \
+  --output-root <可写输出目录> --task-cache-dir <bucket索引目录> \
+  --eef8-xyz-stats <训练集统计文件> --prepare-only
 ```
 
-北京 16 卡使用 `beijing`。新的多来源任务以当次冻结配方和提交回执为准，
-不要将 ABC 历史测试速度或资源设置套用到新任务。排队不代表起训，需查看 rank 0 日志、
-固定验证、TensorBoard 和 checkpoint；`/job_data` 是否持久化须向平台确认。
-训练事件写 `/job_tboard/<run_name>/`，网页挂载仍需以平台实际结果为准。
-多机性能及通信必须通过实际任务验收，单机测试不能替代。
+去掉 `--prepare-only` 才会启动训练；本地 Docker 入口为
+`deployment/H20/scripts/run_robotwin2_local.sh`，运行前须指定空闲 GPU 和依赖目录。
+数据来源与归一化见 [RoboTwin 数据手册](../../data/trajectory/robotwin.md)。
+图文混训缺少跨源去重索引时不保证跨库图像隔离。
+
+## 集群与评测
+
+`submit/submit.py` 和 `configs/submit_cfg_mixed_h20_*.json` 保留历史 ABC 多机配方，
+实际启动前必须核对数据、batch、固定验证、TensorBoard、镜像和集群队列，
+不能将其当作 RoboTwin 当前多源配置。新作业使用经核对的独立配方与冻结快照；
+不要修改已提交作业的快照。旧环境布局的未提交快照不能复用，需重新准备。
+TensorBoard 写 `/job_tboard/<run_name>/`，
+`/job_data` 的持久化以平台实际设置为准。
+
+新的 H20 和 5090 RoboTwin 自动评测统一使用
+[`deployment/5090/robotwin2_cluster_test/`](../5090/robotwin2_cluster_test/README.md)；
+旧 H20 评测脚本仅保留历史流程，不能用于新作业。
+性能基线与有效设置见 [optimization/README.md](optimization/README.md)。

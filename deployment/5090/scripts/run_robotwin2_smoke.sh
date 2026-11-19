@@ -7,7 +7,7 @@ for bucket in robot_lab robot_lab2; do
   findmnt -n -o OPTIONS --mountpoint "/horizon-bucket/$bucket" | tr ',' '\n' | grep -qx ro
 done
 test ! -e /jfs-public
-source deployment/5090/cluster_storage.sh
+source deployment/5090/submit/cluster_storage.sh
 export USER=juice LOGNAME=juice
 export PYTHONPATH="$HOME/runtime:$PWD" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_PROGRESS_BARS=1
@@ -44,7 +44,7 @@ cache_args=()
 if [[ -n "${ROBOT_TASK_CACHE_DIR:-}" ]]; then
   cache_args=(--task-cache-dir "$ROBOT_TASK_CACHE_DIR")
 fi
-timeout --signal=TERM --kill-after=60s "${ROBOT_TIMEOUT_SECONDS:-3600}s" python -m deployment.5090.train_robotwin2 \
+timeout --signal=TERM --kill-after=60s "${ROBOT_TIMEOUT_SECONDS:-3600}s" python -m deployment.5090.submit.launcher robotwin \
   --dataset "${ROBOT_DATASET:-robotwin2}" --action "${ROBOT_ACTION:?}" "${state_args[@]}" \
   --stage "${ROBOT_STAGE:-posttrain}" --gpus 2 --run-name "$JUICE_RUN_NAME" \
   "${episode_args[@]}" "${cache_args[@]}" \

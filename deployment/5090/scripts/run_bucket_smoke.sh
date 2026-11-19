@@ -32,9 +32,9 @@ finish() {
 trap finish EXIT
 
 cp deployment/5090/configs/mixed_1b_bucket_smoke.yaml "$RUN_ROOT/requested_config.yaml"
-cp deployment/5090/trajectory_tasks/abc130k_va_bucket_smoke.yaml "$RUN_ROOT/task_rules.yaml"
+cp deployment/5090/configs/trajectory_tasks/abc130k_va_bucket_smoke.yaml "$RUN_ROOT/task_rules.yaml"
 cp data/trajectory/sources/abc130k_subtasks.yaml "$RUN_ROOT/trajectory_source.yaml"
-python deployment/5090/tools/preflight.py "$RUN_ROOT/runtime.json" 2>&1 | tee "$RUN_ROOT/preflight.log"
+python deployment/5090/scripts/preflight.py "$RUN_ROOT/runtime.json" 2>&1 | tee "$RUN_ROOT/preflight.log"
 python -m scripts.train.train --config deployment/5090/configs/mixed_1b_bucket_smoke.yaml --dry-run \
   --set "output_dir=$RUN_ROOT" run_name=train > "$RUN_ROOT/preflight.json"
 timeout --signal=TERM --kill-after=60s 1200s \

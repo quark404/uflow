@@ -31,13 +31,12 @@
         "test -f data/vqa/datasets.json && test -d data/trajectory/sources",
         "export PYTHONUSERBASE=/opt/uflow-runtime",
         "export PYTHONPATH=\"${WORKING_PATH}:/opt/uflow-runtime/lib/python3.10/site-packages:${PYTHONPATH:-}\"",
-        "python3 deployment/H20/install_runtime.py --check-only --require-tensorboard"
+        "python3 deployment/H20/environment/install_runtime.py --check-only --require-tensorboard"
     ],
     "python_launcher": "torchrun",
-    "python_executable": "deployment/H20/mixed_h20.py --run-name juice_vqa_abc130k_32h20_24h --hours 24",
+    "python_executable": "deployment/H20/submit/mixed_h20.py --run-name juice_vqa_abc130k_32h20_24h --hours 24",
     "to_upload": [
         "juice",
-        "configs",
         "data",
         "scripts",
         "deployment",

@@ -1,4 +1,4 @@
-"""Offline evaluation contracts. Last modified: 2026-11-16."""
+"""Offline evaluation contracts. Last modified: 2026-11-19."""
 
 import asyncio
 import json
@@ -14,9 +14,9 @@ import torch
 from PIL import Image, ImageOps
 
 from deployment.model_server.policy import CheckpointPolicy
-from evaluation.simulation.metrics import summarize_episodes
+from evaluation.simulation.core.metrics import summarize_episodes
 from deployment.model_server.protocol import dispatch, pack_message, unpack_message
-from evaluation.simulation.benchmark.robotwin2 import ModelClient, eval as robotwin_eval, reset_model
+from evaluation.simulation.benchmarks.robotwin2.adapter import ModelClient, eval as robotwin_eval, reset_model
 from tests.helpers.vla import model
 
 
@@ -323,8 +323,8 @@ class RobotwinTest(unittest.TestCase):
         observation = {"observation": {"head_camera": {"rgb": np.zeros((8, 8, 3), np.uint8)}},
                        "joint_action": {"vector": target}}
         with mock.patch.dict("os.environ", {"UFLOW_ROBOTWIN_STATE_SOURCE": "drive_target"}), \
-                mock.patch("evaluation.simulation.benchmark.robotwin2.observed_qpos", return_value=actual), \
-                mock.patch("evaluation.simulation.benchmark.robotwin2.trace_planner_errors"):
+                mock.patch("evaluation.simulation.benchmarks.robotwin2.adapter.observed_qpos", return_value=actual), \
+                mock.patch("evaluation.simulation.benchmarks.robotwin2.adapter.trace_planner_errors"):
             robotwin_eval(env, client, observation)
         np.testing.assert_array_equal(client.step.call_args.kwargs["current_qpos"], actual)
         np.testing.assert_array_equal(client.step.call_args.kwargs["state_qpos"], target)
@@ -339,13 +339,15 @@ class RobotwinTest(unittest.TestCase):
 
 
 class MetricsTest(unittest.TestCase):
-    def test_simulation_metrics_are_separate_and_errors_count_as_failure(self):
+    def test_simulation_metrics_are_separate_and_errors_do_not_count_as_failure(self):
         rows = [{"category": "simulation", "benchmark": "robotwin", "task": "pick", "episode": 0,
                  "seed": 1, "success": True, "steps": 3, "elapsed_seconds": 1.},
                 {"category": "simulation", "benchmark": "robotwin", "task": "pick", "episode": 1,
                  "seed": 2, "success": False, "steps": 2, "elapsed_seconds": 2., "error": "timeout"}]
         report = summarize_episodes(rows, expected_episodes=2)
-        self.assertEqual(report["success_rate"], .5)
+        self.assertIsNone(report["success_rate"])
+        self.assertEqual(report["completed"], 1)
+        self.assertIsNone(report["task_macro_success_rate"])
         self.assertEqual(report["errors"], 1)
         self.assertEqual(report["category"], "simulation")
         for invalid in (rows[:1], rows + [rows[0]], [dict(rows[0], category="vqa")],
@@ -356,7 +358,7 @@ class MetricsTest(unittest.TestCase):
 
 class EntrypointTest(unittest.TestCase):
     def test_vqa_probe_does_not_pass_reference_answers_to_policy(self):
-        from evaluation.vqa.run import predict_probe
+        from evaluation.vqa.core.runner import predict_probe
 
         policy = SimpleNamespace(answer=mock.Mock(return_value=["yes"]))
         with tempfile.TemporaryDirectory() as folder:
@@ -367,7 +369,7 @@ class EntrypointTest(unittest.TestCase):
         self.assertEqual(policy.answer.call_args.args[1], ["Is it red?"])
 
     def test_vqa_scoring_rejects_simulation_and_missing_questions(self):
-        from evaluation.vqa.benchmark.score import score_files
+        from evaluation.vqa.core.metrics import score_files
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -394,7 +396,7 @@ class EntrypointTest(unittest.TestCase):
                 new_output(path)
 
     def test_external_driver_resolves_uflow_without_modifying_runtime(self):
-        from evaluation.simulation.scripts.run_robotwin import run_driver
+        from evaluation.simulation.benchmarks.robotwin2.driver import run_driver
 
         source = (
             "RESULT_KEY = 'ROBOTWIN_EVAL_RESULT_ROOT'\n"
@@ -403,7 +405,7 @@ class EntrypointTest(unittest.TestCase):
             "def parse_args_and_config():\n"
             "    return {}\n"
             "def main(config):\n"
-            "    from evaluation.simulation.benchmark.robotwin2 import get_model\n"
+            "    from evaluation.simulation.benchmarks.robotwin2.adapter import get_model\n"
             "    assert eval_function_decorator('uflow', 'get_model') is get_model\n"
         )
         with tempfile.TemporaryDirectory() as folder:

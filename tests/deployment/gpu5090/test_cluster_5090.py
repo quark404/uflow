@@ -1,4 +1,4 @@
-"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-18."""
+"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-19."""
 
 from dataclasses import replace
 import contextlib
@@ -40,7 +40,7 @@ class Cluster5090Test(unittest.TestCase):
         changed = {key for key, value in cfg.to_dict().items() if value != single.to_dict()[key]}
         self.assertEqual(changed, {"run_name", "batch_size", "num_steps", "log_every",
                                    "data_preparation_ranks", "max_runtime_seconds", "output_dir",
-                                   "compile_model", "mixed_worker_tokenize", "mixed_merge_text",
+                                   "compile_model", "mixed_merge_text",
                                    "learning_rate", "warmup_steps"})
         self.assertEqual(Path(cfg.output_dir), CLUSTER.OUTPUT_ROOT)
         self.assertEqual((cfg.num_steps, cfg.log_every), (40000, 100))
@@ -72,7 +72,7 @@ class Cluster5090Test(unittest.TestCase):
         environment = {"RANK": "0", "LOCAL_RANK": "0", "WORLD_SIZE": "4", "LOCAL_WORLD_SIZE": "4",
                        "WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
         with patch.dict(os.environ, environment), \
-                patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--debug-4gpu", "--run-name", "debug-test"]), \
+                patch.object(CLUSTER.sys, "argv", ["launcher.py", "--debug-4gpu", "--run-name", "debug-test"]), \
                 patch.object(CLUSTER, "preflight"), patch.object(CLUSTER, "train"), \
                 patch.object(CLUSTER, "verify_debug_result", return_value={"status": "PASS"}), \
                 patch.object(CLUSTER, "write_json") as write, \
@@ -83,7 +83,7 @@ class Cluster5090Test(unittest.TestCase):
         self.assertEqual((report["learning_rate"], report["warmup_steps"]), (4e-4, 5000))
 
     def test_large_runs_are_blocked_before_launch_or_submission(self):
-        with patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--run-name", "blocked"]):
+        with patch.object(CLUSTER.sys, "argv", ["launcher.py", "--run-name", "blocked"]):
             with self.assertRaisesRegex(RuntimeError, "blocked"):
                 CLUSTER.main()
         with self.assertRaisesRegex(RuntimeError, "blocked"):
@@ -141,7 +141,7 @@ class Cluster5090Test(unittest.TestCase):
         full_task = CLUSTER.yaml.safe_load((ROOT / cfg.trajectory_config).read_text())
         small_task = CLUSTER.yaml.safe_load((ROOT / small.trajectory_config).read_text())
         expected = full_task | {"max_episodes": 10,
-                                "episode_config": "../../../data/trajectory/sources/hwm_selected.yaml"}
+                                "episode_config": "../../../../data/trajectory/sources/hwm_selected.yaml"}
         self.assertEqual(small_task, expected)
 
     def test_small_debug_bounds_validation_and_counts_held_out_episodes(self):
@@ -261,7 +261,7 @@ class Cluster5090Test(unittest.TestCase):
         cfg = TrainConfig.from_yaml(ROOT / "deployment/5090/configs/mixed_1b_48gpu_40k.yaml")
         for overrides in ({"train_dataset_samples": [64] * 5},
                           {"train_datasets": ["bucket_vqav2_train"] * 5},
-                          {"trajectory_config": "deployment/5090/trajectory_tasks/abc130k_va_cluster_small.yaml"},
+                          {"trajectory_config": "deployment/5090/configs/trajectory_tasks/abc130k_va_cluster_small.yaml"},
                           {"ckpt_every": 50}, {"save_keep": 2}, {"warmup_steps": 4},
                           {"learning_rate": 1e-4}, {"micro_batch_size": 2, "grad_accum_steps": 4},
                           {"micro_batch_size": 1, "batch_size": 384},
@@ -280,7 +280,7 @@ class Cluster5090Test(unittest.TestCase):
             environment = {"RANK": str(rank), "LOCAL_RANK": str(rank % 8), "WORLD_SIZE": "48",
                            "LOCAL_WORLD_SIZE": "8", "WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
             with self.subTest(rank=rank), patch.dict(os.environ, environment), \
-                    patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--full-48gpu", "--run-name", "full-test"]), \
+                    patch.object(CLUSTER.sys, "argv", ["launcher.py", "--full-48gpu", "--run-name", "full-test"]), \
                     patch.object(CLUSTER, "preflight") as preflight, patch.object(CLUSTER, "train") as train, \
                     patch.object(CLUSTER, "verify_debug_result") as debug_result, \
                     patch.object(CLUSTER.torch.cuda, "set_device") as device, \
@@ -298,13 +298,13 @@ class Cluster5090Test(unittest.TestCase):
                 debug_result.assert_not_called()
 
     def test_full_main_rejects_small_data_and_wrong_world_size(self):
-        with patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--full-48gpu", "--small-data", "--run-name", "bad"]):
+        with patch.object(CLUSTER.sys, "argv", ["launcher.py", "--full-48gpu", "--small-data", "--run-name", "bad"]):
             with self.assertRaisesRegex(ValueError, "Small data"):
                 CLUSTER.main()
         for world_size in (4, 40, 64):
             with patch.dict(os.environ, {"WORLD_SIZE": str(world_size), "LOCAL_WORLD_SIZE": "8", "RANK": "0",
                                         "LOCAL_RANK": "0", "JUICE_CLUSTER_IO_CONFIRMED": "1"}), \
-                    patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--full-48gpu", "--run-name", "bad"]):
+                    patch.object(CLUSTER.sys, "argv", ["launcher.py", "--full-48gpu", "--run-name", "bad"]):
                 with self.assertRaisesRegex(ValueError, "6x8 submission"):
                     CLUSTER.main()
 
@@ -511,12 +511,22 @@ class Cluster5090Test(unittest.TestCase):
         self.assertEqual(spec["env"]["JUICE_CLUSTER_IO_CONFIRMED"], "0")
         self.assertEqual(spec["env"]["PYTHON_EXEC"], "/opt/juice-5090/bin/python")
         self.assertEqual(spec["python_launcher"], "torchrun")
-        self.assertIn("cluster_train.py", spec["python_executable"])
+        self.assertIn("submit/launcher.py", spec["python_executable"])
         self.assertTrue(spec["python_executable"].startswith("deployment/5090/"))
         self.assertIn("deployment/5090", spec["to_upload"])
         self.assertIn("data", spec["to_upload"])
         self.assertIn("evaluation", spec["to_upload"])
         self.assertIn("scripts", spec["to_upload"])
+        self.assertNotIn("configs", spec["to_upload"])
+        for path in spec["to_upload"]:
+            self.assertTrue((ROOT / path).exists(), path)
+        robotwin_spec = importlib.util.spec_from_file_location(
+            "robotwin_submission", ROOT / "deployment/5090/submit/submit.py")
+        robotwin_submission = importlib.util.module_from_spec(robotwin_spec)
+        robotwin_spec.loader.exec_module(robotwin_submission)
+        self.assertNotIn("configs", robotwin_submission.ROBOTWIN_UPLOAD)
+        for path in robotwin_submission.ROBOTWIN_UPLOAD[:-1]:
+            self.assertTrue((ROOT / path).exists(), path)
         self.assertNotIn("deployment", spec["to_upload"])
         self.assertFalse(any(".output" in path or ".docker" in path for path in spec["to_upload"]))
         with tempfile.TemporaryDirectory() as temporary:
@@ -525,12 +535,12 @@ class Cluster5090Test(unittest.TestCase):
             shutil.copytree(ROOT / "deployment/5090", workspace / "5090")
             subprocess.run(["bash", "-ec", spec["cmd"][-3]], cwd=workspace, check=True)
             subprocess.run(["bash", "-ec", spec["cmd"][-1]], cwd=workspace, check=True)
-            self.assertTrue((workspace / "deployment/5090/cluster_train.py").is_file())
+            self.assertTrue((workspace / "deployment/5090/submit/launcher.py").is_file())
             self.assertEqual(SUBMIT.ROOT, ROOT)
             for config_path in (workspace / "deployment/5090/configs").glob("*.yaml"):
                 cfg = TrainConfig.from_yaml(config_path)
                 self.assertTrue((workspace / cfg.trajectory_config).is_file())
-            for task_path in (workspace / "deployment/5090/trajectory_tasks").glob("*.yaml"):
+            for task_path in (workspace / "deployment/5090/configs/trajectory_tasks").glob("*.yaml"):
                 task = CLUSTER.yaml.safe_load(task_path.read_text())
                 if "episode_config" in task:
                     episode_path = (task_path.parent / task["episode_config"]).resolve()
@@ -544,7 +554,7 @@ class Cluster5090Test(unittest.TestCase):
             self.assertTrue((workspace / "data/trajectory/tasks").is_dir())
         self.assertNotIn("pip install", "\n".join(spec["cmd"]))
         self.assertIn("/opt/juice-5090/bin", "\n".join(spec["cmd"]))
-        self.assertIn("source deployment/5090/cluster_storage.sh", spec["cmd"])
+        self.assertIn("source deployment/5090/submit/cluster_storage.sh", spec["cmd"])
 
     def test_storage_requires_job_data_local_caches_and_free_space_without_origin(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -588,7 +598,7 @@ class Cluster5090Test(unittest.TestCase):
                     CLUSTER.storage_preflight(cfg)
 
     def test_cluster_cache_script_is_local_only_and_has_no_output_fallback(self):
-        script = ROOT / "deployment/5090/cluster_storage.sh"
+        script = ROOT / "deployment/5090/submit/cluster_storage.sh"
         subprocess.run(["bash", "-n", str(script)], check=True)
         text = script.read_text()
         self.assertIn("[[ ! -d /job_data ]]", text)
@@ -601,7 +611,7 @@ class Cluster5090Test(unittest.TestCase):
         self.assertIn("node_${MACHINE_RANK:-0}.console.log", text)
 
     def test_shell_and_python_allow_platform_mapping_but_reject_output_redirects(self):
-        script = (ROOT / "deployment/5090/cluster_storage.sh").read_text()
+        script = (ROOT / "deployment/5090/submit/cluster_storage.sh").read_text()
         allowed = {"directory", "platform_link", "platform_link_chain"}
         cases = (*sorted(allowed), "missing_platform", "dangling_platform", "root_redirect", "run_redirect",
                  "bucket_platform", "jfs_platform", "bucket_alias_platform", "bucket_root", "jfs_run")
@@ -703,7 +713,7 @@ class TensorBoard5090Tests(unittest.TestCase):
         environment = {"WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
         with patch.dict(os.environ, environment, clear=True), \
                 patch.object(CLUSTER.sys, "prefix", "/opt/juice-5090"), \
-                patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--tensorboard-4gpu", "--run-name", "tb-test"]), \
+                patch.object(CLUSTER.sys, "argv", ["launcher.py", "--tensorboard-4gpu", "--run-name", "tb-test"]), \
                 patch.object(CLUSTER.subprocess, "run") as run:
             CLUSTER.main()
             self.assertEqual(run.call_count, 2)
@@ -719,7 +729,7 @@ class TensorBoard5090Tests(unittest.TestCase):
         environment = {"WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
         with patch.dict(os.environ, environment, clear=True), \
                 patch.object(CLUSTER.sys, "prefix", "/opt/juice-5090"), \
-                patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--tensorboard-4gpu", "--run-name", "tb-test"]), \
+                patch.object(CLUSTER.sys, "argv", ["launcher.py", "--tensorboard-4gpu", "--run-name", "tb-test"]), \
                 patch.object(CLUSTER.subprocess, "run", side_effect=RuntimeError("preflight failed")) as run:
             with self.assertRaisesRegex(RuntimeError, "preflight failed"):
                 CLUSTER.main()
@@ -729,7 +739,7 @@ class TensorBoard5090Tests(unittest.TestCase):
         environment = {"RANK": "0", "WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
         with patch.dict(os.environ, environment, clear=True), \
                 patch.object(CLUSTER.sys, "prefix", "/opt/juice-5090"), \
-                patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--tensorboard-4gpu", "--run-name", "tb-test"]), \
+                patch.object(CLUSTER.sys, "argv", ["launcher.py", "--tensorboard-4gpu", "--run-name", "tb-test"]), \
                 patch.object(CLUSTER.subprocess, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "not an outer torchrun"):
                 CLUSTER.main()
@@ -739,7 +749,7 @@ class TensorBoard5090Tests(unittest.TestCase):
         environment = {"RANK": "0", "LOCAL_RANK": "0", "WORLD_SIZE": "4", "LOCAL_WORLD_SIZE": "4",
                        "WORKING_PATH": str(ROOT), "JUICE_CLUSTER_IO_CONFIRMED": "1"}
         with patch.dict(os.environ, environment), \
-                patch.object(CLUSTER.sys, "argv", ["cluster_train.py", "--tensorboard-4gpu", "--gpu-preflight",
+                patch.object(CLUSTER.sys, "argv", ["launcher.py", "--tensorboard-4gpu", "--gpu-preflight",
                                                    "--run-name", "tb-test"]), \
                 patch.object(CLUSTER, "preflight") as preflight, patch.object(CLUSTER, "train") as train, \
                 patch.object(CLUSTER, "verify_debug_result") as debug, \

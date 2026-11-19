@@ -1,1 +1,0 @@
-"""Simulation-local regression tests."""

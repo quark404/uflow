@@ -1,4 +1,4 @@
-"""RoboTwin EEF7-to-qpos conversion. Last modified: 2026-11-16."""
+"""RoboTwin EEF7-to-qpos conversion. Last modified: 2026-11-19."""
 
 import json
 import os
@@ -12,8 +12,8 @@ from unittest import mock
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from evaluation.simulation.benchmark.robotwin_eef7 import RobotwinEEF7, SIMULATOR_URDF, _transform, _vector
-from evaluation.simulation.benchmark.robotwin2 import (
+from evaluation.simulation.benchmarks.robotwin2.kinematics import RobotwinEEF7, SIMULATOR_URDF, _transform, _vector
+from evaluation.simulation.benchmarks.robotwin2.adapter import (
     ModelClient, eval as evaluate, short_path_trajectory, trace_planner_errors,
 )
 from evaluation.simulation.analysis.analyze_robotwin_actions import summarize
@@ -35,6 +35,22 @@ class RobotwinEEF7Test(unittest.TestCase):
             output[offset + 6] = joints[offset + 6]
         return output
 
+    def test_partial_transition_recovers_historical_ik_failure_with_same_limits(self):
+        # place_can_basket/demo_clean seed 100010, step 456, mix-none checkpoint.
+        current = np.array([0.0106381662, 0.0110662756, 0.0721726939, -0.0876069590,
+                            0.0096450103, -0.0398874134, 1.0, -0.6632608771,
+                            1.9667098522, 2.9051871300, -0.9161781669,
+                            1.1730229855, 1.2892946005, 0.0])
+        target = np.array([0.4906801581, 0.2994500995, 0.9357998371, -1.2232685989,
+                           1.2043031942, -1.1900791408, 0.998046875, 0.5728623271,
+                           -0.2575198114, 1.0460885763, -1.4722783190,
+                           1.0733383874, -1.0163469686, 1.0])
+        result, diagnostics, fraction = self.solver.solve_transition(target, current)
+        self.assertEqual(fraction, 1 / 32)
+        self.assertTrue(all(d["position_error_m"] <= 0.01 and d["rotation_error_rad"] <= 0.1
+                            and d["max_joint_delta_rad"] <= 0.5 for d in diagnostics))
+        np.testing.assert_array_equal(result[[6, 13]], current[[6, 13]])
+
     def transition_client(self, solver, *, connection=None, max_joint_step=None):
         if connection is None:
             connection = SimpleNamespace(metadata={"action_chunk_size": 1})
@@ -46,7 +62,7 @@ class RobotwinEEF7Test(unittest.TestCase):
                 "fields": fields, "scale": [1] * 14,
                 "semantics": "hwm_joint_target:eef7:absolute_observed_joint_target"}},
         )
-        with mock.patch("evaluation.simulation.benchmark.robotwin_eef7.RobotwinEEF7", return_value=solver):
+        with mock.patch("evaluation.simulation.benchmarks.robotwin2.kinematics.RobotwinEEF7", return_value=solver):
             client = ModelClient(connection=connection, max_joint_step=max_joint_step)
         client.reset("pick cup")
         return client
@@ -379,7 +395,7 @@ class RobotwinEEF7Test(unittest.TestCase):
                 mock.patch("sys.stderr"), mock.patch("builtins.print"):
             result = planner.TOPP(path, 0.004)
             np.testing.assert_allclose(result[1][-1], path[-1])
-            with self.assertRaisesRegex(SystemExit, "TOPP failed"):
+            with self.assertRaisesRegex(RuntimeError, "Fail to parameterize path"):
                 planner.TOPP(np.array([[0., 0.], [0.006, 0.]]), 0.004)
 
 

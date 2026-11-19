@@ -1,9 +1,5 @@
 """Train the linear task head of a planning model (JMaze or VSP) on one GPU.
 
-    python -m scripts.train.train_task_head --config configs/train/task_head_jmaze.yaml
-    python -m scripts.train.train_task_head --config configs/train/task_head_vsp.yaml
-
-The configs run 1,500 steps at batch 64 on the training shards of the task (evaluation/README.md).
 The head is written to <output_dir>/<run_name>/head/ (config.json + model.safetensors);
 load it with juice.model.heads.LinearTextHead.from_folder, or give the folder to
 scripts/inference/export_planning.py --task-head.

@@ -1,4 +1,4 @@
-"""Per-source trajectory task indexes. Last modified: 2026-11-18."""
+"""Per-source trajectory task indexes. Last modified: 2026-11-19."""
 
 import contextlib
 import importlib
@@ -219,13 +219,13 @@ class CollectionTaskCacheTest(unittest.TestCase):
         self.assertEqual(len(list((self.root / "cache").glob("*/*.sqlite"))), 2)
 
     def test_full_training_entry_requires_task_cache(self):
-        for module in ("deployment.H20.train_robotwin2", "deployment.5090.train_robotwin2"):
+        for module in ("deployment.H20.submit.launcher", "deployment.5090.submit.launcher"):
             launcher = importlib.import_module(module)
             arguments = ["train_robotwin2", "--stage", "posttrain", "--action", "joint",
                          "--run-name", "test", "--output-root", str(self.root)]
             with self.subTest(module=module), patch("sys.argv", arguments), contextlib.redirect_stderr(io.StringIO()) as errors:
                 with self.assertRaises(SystemExit):
-                    launcher.main()
+                    (launcher.robotwin_main if module == "deployment.5090.submit.launcher" else launcher.main)()
                 self.assertIn("requires --task-cache-dir", errors.getvalue())
 
 

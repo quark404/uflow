@@ -12,6 +12,10 @@ from juice.dataloader.trajectory.piper.eef import rigid_transform
 
 @lru_cache(maxsize=49)
 def _source_contract(name):
+    if name == "robodojo_v21":
+        return {"family": "robotwin", "setting": "arx_x5", "kind": "native_unverified",
+                "kinematics": None, "joint_min_max": None,
+                "config": "examples/simBenchmarks/RoboDojo/train_files/data_registry/data_config.py"}
     contracts = json.loads(Path(__file__).with_name("hwm_contracts.json").read_text())
     if name == "robotwin2_clean_2500":
         name = "robotwin2_0"

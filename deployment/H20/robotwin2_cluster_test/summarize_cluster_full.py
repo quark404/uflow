@@ -47,7 +47,7 @@ def main():
     args = parser.parse_args()
     import sys
     sys.path.insert(0, str(args.submission / 'source'))
-    from evaluation.simulation.scripts.robotwin2_suite import build_plan, validate_task_selection
+    from evaluation.simulation.benchmarks.robotwin2.run import build_plan, validate_task_selection
     cache = json.loads((args.submission / 'source/hwm_common/valid_seed_cache.json').read_text())
     modes = ['demo_clean', 'demo_randomized']
     plan = build_plan(cache, ['all'], modes, 100, 0)

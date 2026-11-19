@@ -9,5 +9,5 @@
 | `media.json` | 图像/描述媒体扩充候选 |
 | `cambrian_media.json` | 基于 Cambrian7M 的缺失媒体候选 |
 
-Cambrian10M 单独计划在 [sources/cambrian10m/](../sources/cambrian10m/README.md)；
+Cambrian10M 单独计划在 [pretrain/cambrian10m/](../pretrain/cambrian10m/README.md)；
 已登记的来源与训练选择见[图文总表](../README.md)。

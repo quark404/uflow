@@ -42,8 +42,8 @@ def main():
     if directory.is_relative_to(ROOT) or directory.is_relative_to('/horizon-bucket'):
         parser.error('submission directory must be outside the repository and bucket')
     receipt = json.loads(args.smoke_receipt.read_text())
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager, protect_launcher
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager, protect_launcher
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
 

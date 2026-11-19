@@ -13,7 +13,7 @@ from juice.dataloader.trajectory.loader import validate_training_sources
 from juice.dataloader.trajectory.sources import get_source, stage_sources
 
 
-PRETRAIN_SOURCES = stage_sources("pretrain")
+PRETRAIN_SOURCES = tuple(name for name in stage_sources("pretrain") if name != "agilex")
 POSTTRAIN_SOURCES = stage_sources("posttrain")
 CLEAN_POSTTRAIN_SOURCES = stage_sources("posttrain_clean")
 

@@ -1,6 +1,6 @@
 # JUICE 参考集合：Pretrain + SFT
 
-历史参考日期：2026-11-07。依据外部 JUICE-Code-pre 的 `configs/train/pretrain_siglip2.yaml`、`sft_siglip2.yaml`、数据说明和 manifest。V0十来源之外新增SAT、InfoVQA、Docmatix、PixelProse、RoboPoint、VisualWebInstruct、ALLaVA；当前选源、去重发布状态见 [数据集清单](README.md)。来源覆盖不等于逐样本一致，本页不跟踪后台运行状态。
+历史参考日期：2026-11-07。依据外部 JUICE-Code-pre 的 SigLIP2 预训练与微调配方、数据说明和 manifest。V0十来源之外新增SAT、InfoVQA、Docmatix、PixelProse、RoboPoint、VisualWebInstruct、ALLaVA；当前选源、去重发布状态见 [数据集清单](README.md)。来源覆盖不等于逐样本一致，本页不跟踪后台运行状态。
 
 ## Pretrain（Stage 1）
 

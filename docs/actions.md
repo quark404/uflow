@@ -38,7 +38,7 @@
 
 ## 4. 扩展接口与代码入口
 
-- **可选实验接口：** 异构字段映射、冻结动作 Tokenizer 及预编码特征 manifest 保留为可选扩展接口（配置见 [configs/vla/](../configs/vla/)），非当前原始轨迹混训的默认路径。
+- **可选实验接口：** 异构字段映射、冻结动作 Tokenizer 及预编码特征 manifest 保留为可选扩展接口，非当前原始轨迹混训的默认路径。
 - **核心代码入口：**
   - 表示与 FK 转换：`juice/dataloader/trajectory/common/representation.py`
   - 归一化与反归一化：`juice/dataloader/trajectory/common/normalization.py`

@@ -1,4 +1,4 @@
-"""RoboTwin campaign Markdown reporting. Last modified: 2026-11-18."""
+"""RoboTwin campaign Markdown reporting. Last modified: 2026-11-19."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from evaluation.simulation.analysis.robotwin_report import render_report
+from evaluation.simulation.core.report import render_report
 
 
 class RobotwinReportTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class RobotwinReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "summary.json"
             path.write_text(json.dumps(report))
-            subprocess.run([sys.executable, "-m", "evaluation.simulation.analysis.robotwin_report", str(path)],
+            subprocess.run([sys.executable, "-m", "evaluation.simulation.core.report", str(path)],
                            check=True)
             rendered = path.with_suffix(".md").read_text()
         self.assertIn("| bottle | 3 / 4 / 4 | 75.00% |", rendered)

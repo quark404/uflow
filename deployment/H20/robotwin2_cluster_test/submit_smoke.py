@@ -33,8 +33,8 @@ def main():
             or len(sha) != 64 or not checkpoint.is_relative_to(BUCKET.resolve())
             or checkpoint.name != CHECKPOINT.name or checkpoint.stat().st_size != record['bytes']):
         raise ValueError('require the verified historical checkpoint published under the user bucket')
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager, protect_launcher
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager, protect_launcher
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
 

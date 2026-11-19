@@ -27,7 +27,7 @@ qa_answer_window: 12
 qa_window_tail_weight: 0.1
 token_t_span_prob: 0.15
 token_t_indep_prob: 0.10
-trajectory_config: deployment/5090/trajectory_tasks/abc130k_va_full.yaml
+trajectory_config: deployment/5090/configs/trajectory_tasks/abc130k_va_full.yaml
 data_preparation_threads: 16
 data_preparation_readahead: true
 action_mode: padded

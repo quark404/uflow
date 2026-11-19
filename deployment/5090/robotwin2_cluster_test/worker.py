@@ -17,14 +17,12 @@ if __package__ in (None, ''):
     __package__ = 'robotwin2_cluster_test'
 
 from . import config, runtime
-from .campaign import digest
-
-
 def load_plan(work, expected):
     plan_file = work / 'robotwin2_cluster_test/plan.json'
-    if digest(plan_file) != expected:
-        raise RuntimeError('plan checksum mismatch')
-    return json.loads(plan_file.read_text())
+    plan = json.loads(plan_file.read_text())
+    if plan['plan_id'] != expected:
+        raise RuntimeError('plan identity mismatch')
+    return plan
 
 
 def policy_ready(port, checkpoint, expected_key='robotwin2_0'):
@@ -51,13 +49,13 @@ def policy_ready(port, checkpoint, expected_key='robotwin2_0'):
 def client_command(work, result, worker, job, unnorm_key='robotwin2_0'):
     bundle = work / 'screen_inputs' / job['cache']
     cache = json.loads((bundle / 'cache.json').read_text())
-    command = [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.scripts.robotwin2_suite',
+    command = [sys.executable, '-u', '-B', '-m', 'evaluation.simulation.benchmarks.robotwin2.run',
             '--prepared-seeds', str(bundle / 'cache.json'),
             '--result-root', str(result),
             '--host', '127.0.0.1', '--port', str(config.BASE_PORT + worker),
             '--tasks', job['task'], '--modes', job['mode'], '--episodes', '1',
             '--seed-offset', str(job['offset']), '--seed', str(cache['metadata']['run_seed']),
-            '--execute-horizon', '16', '--instruction-type', 'auto', '--task-timeout', '3600',
+            '--execute-horizon', '16', '--instruction-type', 'auto', '--task-timeout', str(config.TASK_TIMEOUT_SECONDS),
             '--experimental-short-path-fallback']
     if unnorm_key == 'robotwin2_clean_2500':
         command += ['--train-domain', 'clean']
@@ -111,7 +109,7 @@ def evaluate_worker(index, jobs, work, root, checkpoint, barrier, lib, service, 
                             runtime.write_json(output / 'worker_status.json',
                                                dict(status='running_episode', planned=len(jobs),
                                                     attempted=len(rows), current=job))
-                            code = client.wait(timeout=3900)
+                            code = client.wait(timeout=config.TASK_TIMEOUT_SECONDS + 300)
                         if code:
                             if invalid_setup(result, job):
                                 row.update(status='invalid_seed', error='unstable policy scene initialization')
@@ -157,8 +155,8 @@ def main():
     service = None
     try:
         runtime.write_json(state_file, {'status': 'checking_inputs'})
-        plan_sha = os.environ['UFLOW_ROBOTWIN_PLAN_SHA256']
-        plan = load_plan(work, plan_sha)
+        plan_id = os.environ['UFLOW_ROBOTWIN_PLAN_ID']
+        plan = load_plan(work, plan_id)
         gpu = int(os.environ['UFLOW_ROBOTWIN_GPU_SHARD'])
         workers = plan.get('workers_per_gpu', 4)
         shards = plan['shards'][gpu*workers:(gpu+1)*workers]
@@ -175,8 +173,8 @@ def main():
         lib = Path(importlib.util.find_spec('sapien').origin).parent / 'vulkan_library'
         render = runtime.check_render_device(lib, uuid)
         runtime.write_json(root / 'plan.json',
-                           dict(plan_sha256=plan_sha, gpu_shard=gpu, shards=shards,
-                                checkpoint_sha256=plan['checkpoint_sha256'], gpu_name=props.name,
+                           dict(plan_id=plan_id, gpu_shard=gpu, shards=shards,
+                                checkpoint=plan['checkpoint'], gpu_name=props.name,
                                 render_device=render, expert_repeated=False))
         for port in range(config.BASE_PORT, config.BASE_PORT+workers):
             with socket.socket() as connection:

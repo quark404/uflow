@@ -25,17 +25,17 @@ finish() {
   status=$?
   trap - EXIT
   printf '{"exit_code": %s}\n' "$status" > "$RUN_ROOT/process_exit.json"
-  python deployment/5090/tools/analyze_loss.py "$RUN_ROOT" || true
+  python deployment/5090/scripts/analyze_loss.py "$RUN_ROOT" || true
   exit "$status"
 }
 trap finish EXIT
 
 cp deployment/5090/configs/mixed_1b_full.yaml "$RUN_ROOT/requested_config.yaml"
-cp deployment/5090/trajectory_tasks/abc130k_va_full.yaml "$RUN_ROOT/task_rules.yaml"
+cp deployment/5090/configs/trajectory_tasks/abc130k_va_full.yaml "$RUN_ROOT/task_rules.yaml"
 if [[ -f /opt/juice-requirements.txt ]]; then
   cp /opt/juice-requirements.txt "$RUN_ROOT/requirements.txt"
 fi
-python deployment/5090/tools/preflight.py "$RUN_ROOT/runtime.json" 2>&1 | tee "$RUN_ROOT/preflight.log"
+python deployment/5090/scripts/preflight.py "$RUN_ROOT/runtime.json" 2>&1 | tee "$RUN_ROOT/preflight.log"
 python -m scripts.train.train --config deployment/5090/configs/mixed_1b_full.yaml --dry-run \
   --set "output_dir=$RUN_ROOT" run_name=train > "$RUN_ROOT/preflight.json"
 timeout --signal=TERM --kill-after=60s 11400s \

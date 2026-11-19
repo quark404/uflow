@@ -14,7 +14,6 @@ uflow/
 │   ├── training/               # 统一训练引擎、Loss 计算、固定验证与 Checkpoint 管理
 │   ├── eval/                   # 核心评测逻辑与指标计算
 │   └── utils/                  # 分布式通信、计时、日志与通用底层工具
-├── configs/                    # 共享配置模板（base / train / vla）
 ├── deployment/                 # 各硬件平台集群镜像、提交脚本与推理服务（H20 / 5090 / model_server）
 ├── scripts/                    # CLI 入口（data / train / eval / inference）
 ├── data/                       # 数据集登记台账与来源配置（vqa / trajectory，不放 Python 代码）
@@ -25,6 +24,8 @@ uflow/
 ```
 
 使用说明从 [文档入口](docs/README.md) 开始；模态条件与生成行为见 [架构](docs/architecture.md)，详细模块职责见 [工程布局](docs/layout.md)。
+
+训练与平台配置统一放在 `deployment/H20/` 或 `deployment/5090/`；禁止在仓库根目录重建 `configs/`。数据和评测子模块的配置仍保留在各自目录。
 
 ## 快速开始与训练入口
 

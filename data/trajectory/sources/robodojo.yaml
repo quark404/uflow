@@ -1,0 +1,6 @@
+version: 1
+kind: collection
+inventory: robodojo.json
+catalog_root: /jfs-public/smartauto/users/yaoting.huang-labs/robodojo/unclassified/v21_20261119/catalog
+sources:
+  - robodojo_v21

@@ -1,140 +1,153 @@
-# VQA 评测
+# VQA 评测框架与扩展规范
 
-**11 项单图 benchmark，默认从自己的 bucket 读取。VQAv2 只使用固定 `vqav2_n1000`，不跑完整 validation、test 或 test-dev。**
+本目录负责 `uflow` 的图像问答（VQA）与多模态理解评测。框架采用**模块化插件架构**，支持统一的数据读取、批量推理与自动化计分，便于持续扩展新的评测基准。
 
-## 目录职责
+> **治理红线：** 历史实验结果与分析报告统一归档至 `docs/.report/<date>/<run-id>/`，不在本文件记录实验流水账。
 
-| 位置 | 用途 |
-|---|---|
-| `benchmark/registry.py` | benchmark、划分、题数和指标 |
-| `benchmark/probes.py`、`benchmark/score.py` | 原始数据整理为 probe、对预测结果计分 |
-| `run/` | `python -m evaluation.vqa.run` 主入口、模型推理与多 benchmark 编排 |
-| `analysis/` | 多 checkpoint 评测与 guidance 消融，不是默认入口 |
-| `environment.yaml`、`run/uflow.yaml` | 数据/编码器路径和默认推理参数 |
+---
 
-## 1. 数据与模型
+## 1. 目标目录布局（模块化架构）
 
-统一数据版本：
+`evaluation/vqa/` 按“核心引擎”与“独立 Benchmark 插件”严格分层，新增评测集无需修改主调度逻辑：
 
 ```text
-/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1/
-  probes/<benchmark>/      固定分片、参考答案、过滤记录；部分集合的图片也在这里
-  images/                  VQAv2 n1000 图片
-  raw/                     其余十项原始来源文件及共享 COCO 图片
-  MANIFEST.json            来源 revision、原始/发布 probe 哈希、题数
-  TRANSFER_COMPLETED.json  发布完成标记、逐文件 SHA256 与读回校验记录
+evaluation/vqa/
+├── core/                       # 核心评测引擎（与具体数据集解耦）
+│   ├── base.py                 # BaseBenchmark：probe、prompt、计分接口
+│   ├── registry.py             # 自动注册中心（扫描并管理所有已注册 benchmark）
+│   ├── runner.py               # 批量推理引擎（模型加载、协议路由、结果落盘）
+│   ├── release.py              # JUICE safetensors 发布模型的推理适配
+│   ├── metrics.py              # 复用项目的 VQA、选择题、POPE、MME 指标与收据评分
+│   └── probes.py               # 离线构建 probe，复用 juice.eval.vqa_probes
+├── benchmarks/                 # 独立 Benchmark 实现（一个评测集一个独立文件/目录）
+│   ├── vqav2_n1000.py          # VQAv2 固定 1,000 题子集（不跑全量 val/test）
+│   ├── okvqa.py                # OK-VQA
+│   ├── vizwiz.py               # VizWiz
+│   ├── pope.py                 # POPE（random / popular / adversarial 三组子集）
+│   ├── mme.py                  # MME（MME-P / MME-C 双维度计分）
+│   ├── gqa.py                  # GQA
+│   ├── mmbench.py              # MMBench
+│   ├── ai2d.py                 # AI2D
+│   ├── mmmu.py                 # MMMU（30 学科单图多选）
+│   ├── scienceqa_img.py        # ScienceQA（有图子集）
+│   └── realworldqa.py          # RealWorldQA
+├── analysis/                   # 独立分析工具（多 checkpoint 趋势对比、Head 诊断，非默认入口）
+├── configs/                    # 自训练与发布模型推理参数、数据集路径
+├── scripts/                    # 单卡顺序批量运行脚本
+├── run.py                      # 统一 CLI：python -m evaluation.vqa.run
+└── README.md                   # 本架构与扩展规范
 ```
 
-已发布，**只有完成标记存在才可使用**。共 **43,936 题、19,588 张被引用的不同图片、约 9.70 GiB**；逐文件读回核对 SHA256，题目、答案与分片顺序保持不变。图片路径相对上述根目录，不依赖 JFS；全套原生入口的输入检查已通过。旧的 `vqav2/val2014_n1000_v1/` 保留不变。
+---
 
-| `--bench` | split | 题数 | 指标 |
-|---|---|---:|---|
-| `vqav2_n1000` | val2014 固定子集 | 1,000 | VQA soft accuracy |
-| `okvqa` | val2014 | 5,028 | VQA soft accuracy |
-| `vizwiz` | val | 4,272 | VQA soft accuracy |
-| `pope` | random/popular/adversarial | 9,000 | accuracy、三组 precision/recall/F1 |
-| `mme` | test | 2,374 | MME-P、MME-C |
-| `gqa` | testdev-balanced | 12,578 | accuracy |
-| `mmbench` | English dev | 3,837 | letter accuracy |
-| `ai2d` | test | 3,084 | letter accuracy |
-| `mmmu` | 30 学科 validation，单图多选 | 622 | letter accuracy |
-| `scienceqa_img` | test，有图题 | 1,714 | letter accuracy |
-| `realworldqa` | test，多选题 | 427 | letter accuracy |
+## 2. 已接入的基准清单（11 项单图基准）
 
-数据与过滤规则固定参考 JUICE commit `7e5da82244b7420169ebd97fb869e3ce32b8bd0b` 的 `docs/EVAL_VQA.md`。除参考文档未列源文件哈希的 MMMU 外，新增十项的源文件 SHA256 与该文档一致；MMMU 另固定下载 revision、核对 Hugging Face 文件哈希，并通过 30 学科及 622 题检查，不声称与论文源文件逐字节一致。
+默认数据根目录（需存在 `TRANSFER_COMPLETED.json` 完成标记方可使用）：
+`/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1/`
 
-`environment.yaml` 配置原始输入和共享编码器；`run/uflow.yaml` 配置原生模型推理。编码器及文本 head 都在 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/` 下：`flan-t5-small/`、`siglip2-so400m-patch14-224/`、`JUICE-2B-SigLIP2/text_head/`。
+| `--bench` 名称 | 数据划分 (Split) | 题数 | 核心指标 | 实现模块 |
+| :--- | :--- | ---: | :--- | :--- |
+| `vqav2_n1000` | val2014 固定子集 | 1,000 | VQA soft accuracy | `benchmarks/vqav2_n1000.py` |
+| `okvqa` | val2014 | 5,028 | VQA soft accuracy | `benchmarks/okvqa.py` |
+| `vizwiz` | val | 4,272 | VQA soft accuracy | `benchmarks/vizwiz.py` |
+| `pope` | random/popular/adversarial | 9,000 | Accuracy, Precision/Recall/F1 | `benchmarks/pope.py` |
+| `mme` | test | 2,374 | MME-P, MME-C | `benchmarks/mme.py` |
+| `gqa` | testdev-balanced | 12,578 | Accuracy | `benchmarks/gqa.py` |
+| `mmbench` | English dev | 3,837 | Letter accuracy | `benchmarks/mmbench.py` |
+| `ai2d` | test | 3,084 | Letter accuracy | `benchmarks/ai2d.py` |
+| `mmmu` | 30 学科 validation (单图) | 622 | Letter accuracy | `benchmarks/mmmu.py` |
+| `scienceqa_img` | test (有图题) | 1,714 | Letter accuracy | `benchmarks/scienceqa_img.py` |
+| `realworldqa` | test (多选题) | 427 | Letter accuracy | `benchmarks/realworldqa.py` |
 
-**checkpoint 由调用方明确指定，不默认选取历史测试权重。** VQA 使用 `ParallelTextHead` 解码 T5 状态，不需要图像 pixel decoder。
+---
 
-## 2. 本地或集群运行
+## 3. 运行指南与推理协议
 
-使用现有 `juice` 环境或已验证的镜像，不为评测重装 Torch。仓库根目录执行：
+### 标准运行命令
+调用方必须**显式指定 `--checkpoint`**（严禁默认加载历史权重），使用 `ParallelTextHead` 解码（无需图像 pixel decoder）：
 
 ```bash
 BUNDLE=/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1
 test -f "$BUNDLE/TRANSFER_COMPLETED.json" || exit 1
 
+# 1. 配置与参数预检（不占 GPU）
 python -m evaluation.vqa.run \
-  --checkpoint /models/uflow/checkpoint.pt --bench all \
-  --result-root /platform/export/output/vqa --dry-run
+  --checkpoint /path/to/checkpoint.pt --bench all --dry-run
+
+# 2. 执行单卡正式评测（支持 --bench gqa,ai2d 指定子集）
+CUDA_VISIBLE_DEVICES=0 python -m evaluation.vqa.run \
+  --checkpoint /path/to/checkpoint.pt --bench all --weights ema_fast --batch 32
 ```
 
-去掉 `--dry-run` 才加载模型、执行推理和评分。默认配置已使用上述 bucket 路径；不传 `--bench` 只跑 n1000，也可用 `--bench gqa,ai2d`。按实际空闲资源设置 `CUDA_VISIBLE_DEVICES`；支持 `--batch`、`--device`。
+默认只评测 `vqav2_n1000`，batch 为 4；命令中的 batch 32 是显式覆盖。
+目前分片按顺序执行，每个分片分别加载模型，并不实现多 GPU 并行调度。
+`--dry-run` 仅打印配置和命令，不检查输入是否存在、不加载模型或创建结果。
+自训练 checkpoint 配置位于 `configs/uflow.yaml`，发布模型配置位于
+`configs/juice_release.yaml`，共享路径配置位于 `configs/environment.yaml`。
+分片推理和评分由 `core/runner.py` 与 `core/metrics.py` 执行；离线准备 probe 使用 `python -m evaluation.vqa.core.probes`。
 
-- 集群的 checkpoint 必须是容器可见、已经保存完成的文件；不要把开发机 JFS 模型路径直接带入集群。
-- 换挂载位置时显式传 `--probe-root "$BUNDLE/probes" --image-root "$BUNDLE"`；编码器/head 路径在私有环境配置中修改。
-- 默认 `ema_fast`、batch 4、16 步、seed 0。`language_protocol=pre` 用原联合 QA、
-  question-only 前缀、time-swap CFG 3，从 prefix 偏移读出；未记录协议的旧 action
-  checkpoint 仍用 `separate_v1`、CFG 1、目标槽 0，保留其画布及窗口，不套用新协议。
-- 完整对齐说明见 `deployment/5090/optimization/LANGUAGE_ALIGNMENT.md`；
-  复现历史结果必须显式指定当时的权重版本，不能拿新默认值直接比较。
-- 评分检查全题覆盖、重复 ID、模型/协议和 probe 哈希。更改图片路径会改变 probe 哈希，旧 JFS 答案仍用原 probe 评分，不能混用新 bucket 收据。
-
-`--dry-run` 只打印配置和命令，不检查实际输入、创建输出或占 GPU。实际运行会拒绝未发布完成的 bucket 输入。
-
-同一训练的多个**已保存完成**的 checkpoint 可串行评测，编码器和文本 head 只加载一次：
+通过统一 CLI 直接运行发布模型时，需显式选择发布模型配置：
 
 ```bash
-CUDA_VISIBLE_DEVICES=<空闲单卡> python -m evaluation.vqa.analysis.checkpoints \
-  --checkpoints /models/checkpoint_005000.pt /models/checkpoint_010000.pt \
-  --result-root /results/new_checkpoint_trend --weights ema_fast --batch 32
+CUDA_VISIBLE_DEVICES=0 python -m evaluation.vqa.run \
+  --config evaluation/vqa/configs/juice_release.yaml \
+  --checkpoint /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/language_reference/JUICE-2B-SigLIP2-Base_ea2ac702 \
+  --bench vqav2_n1000 --weights ema_fast --batch 16
 ```
 
-保留逐题答案、连续状态是否有限、原始 token、EOS/PAD 概率及空答案原因；不删除空答案。`head_controls.json` 将真实答案编码后再解码，仅检查文本 head 是否兼容，**不是模型问答成绩**。单 checkpoint 原入口也支持 `--diagnostics-out /results/new_diagnostics.json`。对比权重时明确区分 `model`、`ema`、`ema_fast`；训练中的 validation loss 不等于 EMA 问答准确率。
+### 批量运行自训练和发布模型
 
-## 3. 输出
-
-结果根目录优先级：`--result-root` > `UFLOW_EVAL_RESULT_ROOT` > `evaluation/.result/vqa/`。本机默认结果区链接至 JFS，Git 已忽略；集群使用可导出的可写盘，**不写回 bucket、不覆盖历史结果**。
-
-```text
-<结果根>/<配置名>/<checkpoint名>/<UTC时间_随机ID>/
-  run.json / run.log
-  answers/<benchmark>/shard*.json
-  metrics/<benchmark>.json
-  summary.json
-  COMPLETED.json 或 FAILED.json
-  .runtime/
-```
-
-`accuracy × 100` 为百分数；过滤后的准确率和将过滤题计错的 `full_set_accuracy` 分开报告。MME 分数不与准确率直接平均。正式汇报前仍须检查评测图像与训练来源的重叠、近重复。
-
-## 4. 已有真实结果
-
-2026-11-08，本地 V0 训练的 5 个 checkpoint 均已统一 `model` 和慢 `ema` 完成单卡 n1000 评测，另补测 25k 快 EMA。原始答案与计分保留在 `.result/`，历史分析报告不再放此目录；后续分析写入 `docs/.report/`。真实答案/长度仅用于诊断，不计为正式问答成绩。
-
-2026-11-04，同一固定 VQAv2 n1000：
-
-| 模型 | VQA soft accuracy | 空答案 |
-|---|---:|---:|
-| 5090 自训 uflow 999M / 40k，EMA | 0.72% | 650 / 1,000 |
-| 官方 JUICE-2B-SigLIP2 | 71.21% | 0 / 1,000 |
-
-自训结果表明链路可执行，但模型效果未通过；尚不能断定低分仅由权重造成，训练/推理协议一致性仍需核查。两种模型使用各自协议，不是仅替换权重的消融。
-
-官方模型固定 revision `2241ef196c357ec7c2d48cf6739e4a3c8cfd3af1`，使用上述固定版本官方源码：**batch 128、16 步、CFG 3、TF32、seed 0、前缀后的 12 槽答案窗口**。它不走当前原生 `.pt` 入口。改变 batch、分片会改变逐题噪声；官方离线缓存保留原始编码器配置，不能替换为修改后的 vision-only 配置。
-
-真实收据保留在 `evaluation/.result/vqa/`：
-- 自训 n1000：`uflow_999m_5090_40k/checkpoint_040000/20261104T081513Z_dd512635/`。
-- 官方全套：`official_juice_siglip2_suite/20261104T090344Z/`；`run.json`、`jobs/` 记录固定源码、权重、推理命令和校验。全套仍在后台，进度读取 `summary.json`，不要把运行中的集合写成已完成。
-
-## 5. 开发维护
-
-| 职责 | 代码 |
-|---|---|
-| benchmark 清单、split、数量、指标 | `benchmark/registry.py` |
-| 原始数据适配、问题格式、过滤 | `juice/eval/vqa_probes.py`、`benchmark/probes.py` |
-| 原生推理与整套运行 | `run/uflow.py`、`run/__main__.py` |
-| 覆盖/身份校验、评分、汇总 | `benchmark/score.py`、`run/suite.py`；复用 `scripts/eval/score_vqa.py` |
-
-正常评测直接读已发布 probe，**不重新下载或构建**。只有修改适配器时才使用
-`python -m evaluation.vqa.run.suite doctor` 或 `prepare`，原始输入默认取 bucket `raw/`，输出写新的可写目录。原始数据准备额外需要项目的 `eval` 依赖；统一版本不包含重建 n1000 所需的完整 COCO validation，n1000 直接复用现成 probe。原 `scripts/eval/` 保留导出模型兼容，独立 test-dev 入口不属于当前清单。
-
-CPU 回归不占训练卡：
+`scripts/run_batch.sh` 顺序运行每个模型，目录使用 `juice_release` 配置，
+文件使用 `uflow` 配置；不提交集群任务、不启动多卡。默认模型为本地
+`JUICE-2B-SigLIP2-Base_ea2ac702` 发布目录，内含 60k `ema_fast` 权重。
+该目录不含 text head，因此使用 `configs/environment.yaml` 指定的本地
+`JUICE-2B-SigLIP2/text_head`，并在每个收据中记录该路径；它并非 Base 自带的 head。
 
 ```bash
-CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
-PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-python -m unittest tests.evaluation.vqa.test_vqa_benchmarks tests.evaluation.vqa.test_vqa_evaluation \
-  tests.evaluation.vqa.test_vqa_probes tests.evaluation.vqa.test_vqa_scoring tests.model.test_text_head
+# 默认 Base，先检查计划（不加载模型、不创建输出）
+PYTHON=/path/to/python bash evaluation/vqa/scripts/run_batch.sh \
+  --bench vqav2_n1000 --dry-run
+
+# 在选定的一张卡上顺序评测 Base 和自训练 checkpoint
+CUDA_VISIBLE_DEVICES=0 PYTHON=/path/to/python \
+  bash evaluation/vqa/scripts/run_batch.sh \
+  --checkpoint /horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/language_reference/JUICE-2B-SigLIP2-Base_ea2ac702 \
+  --checkpoint /path/to/checkpoint_060000.pt \
+  --bench vqav2_n1000 --weights ema_fast --batch 16 \
+  --result-root /path/to/writable/results
 ```
+
+也可使用 `--bench all` 或逗号分隔的基准名，及主入口的 `--probe-root`、
+`--image-root`、`--device` 等参数。每个模型独立创建唯一结果目录，任一失败时
+脚本停止；发布目录只有一个已导出的权重版本，`--weights` 必须与发布配置记录一致。
+如需覆盖模型或数据路径、采样步数等，在自有配置文件中指定 `environment` 和
+`inference`，并通过 `--config` 传给主入口；批量脚本中的该选项会应用于所有模型。
+
+### 推理协议与输出契约
+- **协议对齐：** 默认使用 `ema_fast`、16 步去噪、seed 0。`language_protocol=pre` 启用 question-only 前缀与 time-swap CFG 3；未记录协议的旧权重自动回退至 `separate_v1`（CFG 1，槽位 0）。旧权重不能只更换采样协议并视为等价修复。
+- **结果落盘：** 输出优先级 `--result-root` > `UFLOW_EVAL_RESULT_ROOT` > `evaluation/.result/vqa/`（Git 已忽略，**严禁写回 bucket 或覆盖历史记录**）。
+  - 目录结构：`<result_root>/<config>/<ckpt_name>/<timestamp_id>/`
+  - 核心产物：`run.json`（运行配置）、`answers/<bench>.jsonl`（逐题原始预测与空答案诊断）、`metrics/<bench>.json`、`summary.json` 及 `COMPLETED.json`。同时保留 `answers/<bench>/shard*.json`、`diagnostics/<bench>/shard*.json` 和 `run.log`；失败时写 `FAILED.json`。
+  - 统计口径：为兼容历史调用，`accuracy` 和 `full_set_accuracy` 保留 0–1 小数；`accuracy_percent`、`full_set_accuracy_percent` 分别给出乘 100 后的百分数。汇总中的 `value` 保持原口径，`value_percent` 给出百分数。MME-P/MME-C 使用各自分数，不转换为准确率。POPE 保留原有表格分数，另在 `pope` 中记录各组的二分类 accuracy、precision、recall、F1。
+  - 收据按题目 ID 校验完整覆盖和重复项，并校验模型推理协议；不计算或比较 probe 哈希。
+
+---
+
+## 4. 开发规范：如何接入新 Benchmark
+
+扩展新评测集时，严格遵循以下步骤与代码规范（参考 `.agent/instructions/engineering.md`）：
+
+1. **创建独立插件文件：** 在 `evaluation/vqa/benchmarks/<new_bench>.py` 中继承 `BaseBenchmark`，用 `@register_benchmark("<new_bench>")` 注册。提供 `order` 和 `definition` 元数据（参照已有插件），并按需覆盖以下方法：
+   - `load_probes(probe_root, image_root)`：默认读取 `probe_root/<bench>/probe_shard*.json`，图片路径保持相对 `image_root`。
+   - `format_prompt(sample)`：默认直接使用已发布 probe 的 `question`，多选题选项已包含在其中。
+   - `compute_metrics(predictions, references)`：调用 `core/metrics.py` 或实现该数据集特有的计分规则。
+   - 如需 `annotations.json`，设置 `requires_annotations = True`；如汇总指标不是准确率，覆盖 `summary_value` 和 `format_metrics`。注册后重启进程即可发现插件，正常评测只读已准备的 probe，不自动下载或构建新数据。原始数据的构建器仍由 `juice.eval.vqa_probes` 管理。
+2. **禁止过度防御与冗余哈希：**
+   - 直接按路径读取数据，**严禁**编写自定义文件路径哈希、文件内容校验和或冗余的 `raise ValueError` 类型守卫。
+   - 若数据来自 bucket，仅在入口处检查 `TRANSFER_COMPLETED.json` 是否存在。
+3. **补充轻量级单测：**
+   - 在仓库顶层 `tests/evaluation/vqa/` 添加针对新 benchmark 的 Prompt 构造与计分逻辑测试（使用内存假数据，不依赖真实图片或 GPU）：
+   ```bash
+   CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 \
+     python -m unittest discover -s tests/evaluation/vqa -t .
+   ```

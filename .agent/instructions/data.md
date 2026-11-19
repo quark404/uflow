@@ -21,8 +21,8 @@ Apply this procedure to every new or modified dataset.
    - **Do NOT** apply the 128-token canvas or 12-token answer window during conversion or deduplication (these belong in the reader).
    - Deduplicate native supervision using an **independent index**; never mutate the source LMDB.
 4. **Dataloader & Ledger Registration**
-   - **VQA / Caption:** Declare `SOURCE` in `juice/dataloader/vqa/<dataset>/source.py` and add a concise guide in `data/vqa/sources/<dataset>/README.md`. Group variants belonging to one source family; use the central registry and progress snapshot as the authoritative paths and status.
-   - **Trajectory:** Declare `SOURCE` in `juice/dataloader/trajectory/<category>/<dataset>.py` and update the matching ledger in `data/trajectory/adaptation/<category>/`.
+   - **VQA / Caption:** Declare `SOURCE` in `juice/dataloader/vqa/<dataset>/source.py` and add a concise guide in `data/vqa/pretrain/<dataset>/README.md`. Group variants belonging to one source family; use the central registry and progress snapshot as the authoritative paths and status.
+   - **Trajectory:** Declare `SOURCE` in `juice/dataloader/trajectory/<category>/<dataset>.py` and update the matching ledger in `data/trajectory/adaptation/<pretrain|posttrain>/<dataset>/`.
    - Reuse shared readers, FK (Forward Kinematics), and task builders. **Do not** merge media libraries.
 
 ## Phase 2: Data Contracts & Guardrails
@@ -36,6 +36,7 @@ Apply this procedure to every new or modified dataset.
 - Build and persist an independent deduplication index per dataset using 32 CPU ranks and 16 I/O threads per rank; reuse compatible indexes and combine only the selected datasets.
 
 ### B. Trajectory Contracts
+- **Joint Validation:** Check each new trajectory dataset's action and observed-state joints for nonfinite and anomalous values; use it for training only after reviewing the results and validating the resulting index.
 - **Task Indexes:** Build and persist a separate task index for each trajectory dataset using 32 CPU ranks and 16 I/O threads per rank. **Manually rebuild** affected trajectory task indexes after any change to task-window or filtering logic (source changes are not detected automatically).
 - **Action Provenance:** Document the verified meaning and provenance of actions in `data/trajectory/adaptation/`; mark unknown semantics as `TODO`.
 - **Split Integrity:** Split `train/val` strictly by **complete episode** *before* constructing sliding windows.

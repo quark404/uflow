@@ -22,8 +22,16 @@ from tests.training.test_mixed_loss import LossPartitionFixture
 
 
 class RobotwinTrajectoryRecipeTests(unittest.TestCase):
+    def test_base_trajectory_config_resolves_after_move(self):
+        import yaml
+
+        base = TrainConfig.from_yaml("deployment/H20/configs/local_1b_bucket.yaml")
+        task_path = Path(base.trajectory_config)
+        task_settings = yaml.safe_load(task_path.read_text())
+        self.assertTrue((task_path.parent / task_settings["episode_config"]).resolve().is_file())
+
     def test_h20_mixed_recipe_keeps_all_image_text_sources(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             argv = ["train_robotwin2", "--stage", "posttrain", "--action", "joint", "--state", "none",
                     "--sources", "robotwin2_0", "--mixed-vqa", "--gpus", "1",
@@ -44,7 +52,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
             self.assertGreater(cfg.validation_trajectory_episodes, 0)
 
     def test_h20_mixed_pretrain_eef8_requires_statistics(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         argv = ["train_robotwin2", "--stage", "pretrain", "--action", "eef8", "--state", "none",
                 "--mixed-vqa", "--run-name", "missing-stats", "--output-root", "/tmp", "--prepare-only"]
         with patch("sys.argv", argv), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
@@ -53,7 +61,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
     def test_h20_mixed_recipe_accepts_merged_catalog(self):
         import yaml
 
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             argv = ["train_robotwin2", "--stage", "pretrain", "--action", "joint", "--state", "none",
                     "--mixed-vqa", "--run-name", "mixed", "--output-root", temporary, "--prepare-only",
@@ -64,7 +72,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
             self.assertEqual(collection["merged_catalog"], "/bucket/merged.sqlite")
 
     def test_single_gpu_micro64_keeps_original_two_gpu_micro32_global_batch(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             arguments = ["train_robotwin2", "--stage", "posttrain", "--action", "eef8",
                          "--state", "same", "--sources", "robotwin2_0", "--tasks", "action_policy",
@@ -84,7 +92,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
                 with self.subTest(stage=stage, action=action):
                     cfg, collection, tasks = robotwin2_trajectory_recipe(
                         base, "data/trajectory/sources/robotwin.yaml",
-                        "deployment/H20/trajectory_tasks/abc130k_va_full.yaml",
+                        "deployment/H20/configs/trajectory_tasks/abc130k_va_full.yaml",
                         stage=stage, action=action)
                     self.assertEqual(collection["sources"], list(names))
                     self.assertEqual(collection["representations"]["action"], action)
@@ -97,7 +105,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
                     self.assertEqual(cfg.eef8_diagnostics, "action" if action == "eef8" else "off")
 
     def test_h20_launcher_writes_each_recipe(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             for stage in ("pretrain", "posttrain"):
                 for action in ("joint", "eef7", "eef8"):
@@ -118,14 +126,14 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
                     self.assertEqual(cfg.eef8_diagnostics, "action_state" if action == "eef8" else "off")
 
     def test_h20_launcher_rejects_mismatched_state(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         argv = ["train_robotwin2", "--stage", "posttrain", "--action", "eef8", "--state", "joint",
                 "--run-name", "mismatch", "--output-root", "/tmp", "--prepare-only"]
         with patch("sys.argv", argv), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
             launcher.main()
 
     def test_h20_launcher_default_training_budget(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             argv = ["train_robotwin2", "--stage", "posttrain", "--action", "joint", "--state", "none",
                     "--run-name", "default", "--output-root", temporary, "--prepare-only"]
@@ -138,7 +146,7 @@ class RobotwinTrajectoryRecipeTests(unittest.TestCase):
             self.assertTrue(cfg.compile_model)
 
     def test_h20_launcher_selects_source_and_policy(self):
-        launcher = importlib.import_module("deployment.H20.train_robotwin2")
+        launcher = importlib.import_module("deployment.H20.submit.launcher")
         with tempfile.TemporaryDirectory() as temporary:
             argv = ["train_robotwin2", "--stage", "posttrain", "--action", "eef7", "--state", "none",
                     "--sources", "robotwin2_0", "--tasks", "action_policy",

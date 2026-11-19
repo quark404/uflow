@@ -1,4 +1,4 @@
-"""CPU-only checks for isolated RTX 5090 mixed-training recipes. Last modified: 2026-11-17."""
+"""CPU-only checks for isolated RTX 5090 mixed-training recipes. Last modified: 2026-11-19."""
 
 from pathlib import Path
 import unittest
@@ -64,10 +64,6 @@ class RTX5090ConfigTests(unittest.TestCase):
                 config = TrainConfig.from_yaml(ROOT / "deployment/5090/configs" / filename)
                 self.assertEqual((config.num_workers, config.prefetch), (16, 32))
 
-    def test_language_reference_uses_5090_loader_baseline(self):
-        recipe = yaml.safe_load((ROOT / "deployment/5090/language_reference/recipe.yaml").read_text())
-        self.assertEqual((recipe["num_workers"], recipe["prefetch"]), (16, 32))
-
     def test_sizes_and_single_card_batch(self):
         for filename, parameter_count in RECIPES.items():
             with self.subTest(recipe=filename):
@@ -97,7 +93,7 @@ class RTX5090ConfigTests(unittest.TestCase):
 
     def test_debug_and_full_task_sets_match(self):
         for filename in ("abc130k_va_debug.yaml", "abc130k_va_full.yaml"):
-            path = ROOT / "deployment/5090/trajectory_tasks" / filename
+            path = ROOT / "deployment/5090/configs/trajectory_tasks" / filename
             data = yaml.safe_load(path.read_text())
             self.assertEqual({rule["name"] for rule in data["tasks"]}, ABC_TASKS)
             self.assertEqual(data["cameras"], ["top"])
@@ -125,7 +121,7 @@ class RTX5090ConfigTests(unittest.TestCase):
             self.assertTrue((ROOT / config.trajectory_config).is_file())
 
     def test_h20_recipe_retains_original_language_tasks(self):
-        config = TrainConfig.from_yaml(ROOT / "configs/vla/mixed_vqa_abc130k_h20_32gpu.yaml")
+        config = TrainConfig.from_yaml(ROOT / "deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
         self.assertTrue({"joint_la", "joint_lv", "joint_lva"}.issubset(config.vla_tasks))
         self.assertEqual(config.hidden_size, 1792)
         self.assertEqual(config.batch_size, 512)

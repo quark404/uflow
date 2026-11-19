@@ -19,7 +19,7 @@ Follow `runtime.md` for authorization redlines, bucket paths, and hardware defau
 
 ## 2. Submit & Verify
 
-1. **Select Entry Point:** Reuse `deployment/H20/submit_1b_multinode.py` or the matching platform entry point. For custom AIDI SDK submissions, use `JobSubmitParamForAIDI`, `AIDIJobSubmitter`, and `protect_launcher` from `deployment/5090/submit_job.py`.
+1. **Select Entry Point:** Reuse `deployment/H20/submit/submit.py` or the matching platform entry point after checking its recipe. For custom AIDI SDK submissions, use `JobSubmitParamForAIDI`, `AIDIJobSubmitter`, and `protect_launcher` from `deployment/5090/submit/sdk.py`.
 2. **Idempotent Submission:** Use a unique run name and private submission directory. Write a submission-start marker *before* invoking the SDK, and save a sanitized receipt (job ID + settings, zero credentials) after acceptance. If the response is ambiguous, query AIDI for the run name and inspect the receipt before retrying to avoid duplicate jobs.
 3. **Verify Actual Execution:** Queue acceptance (`SUCCESS`/`RUNNING`) is **not** proof of training. Inspect and report separately:
    - Rank-0 logs and actual allocated CPUs/GPUs.

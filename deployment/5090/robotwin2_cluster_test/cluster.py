@@ -1,7 +1,7 @@
 """AIDI submission and receipt reconciliation; no simulation scoring logic."""
 
 from datetime import datetime
-import hashlib
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -9,17 +9,16 @@ import re
 import secrets
 import shutil
 import subprocess
-import sys
 
 from . import config, history
-from .campaign import digest, distribute, inventory
+from .campaign import digest, distribute
 from .runtime import write_json
+
+sdk = import_module('deployment.5090.submit.sdk')
 
 
 def manager():
-    sys.path.insert(0, str(config.ROOT / 'deployment/5090'))
-    from submit_job import manager as make_manager
-    return make_manager()
+    return sdk.manager()
 
 
 def check_jobs(api, directory):
@@ -72,7 +71,8 @@ def check_jobs(api, directory):
                     plan_file = path.parents[1] / 'source/robotwin2_cluster_test/plan.json'
                     if plan_file.exists() and receipt.get('job_name') == name:
                         plan = json.loads(plan_file.read_text())
-                        if (receipt.get('plan_sha256') == digest(plan_file)
+                        if ((receipt.get('plan_id') == plan.get('plan_id')
+                             if 'plan_id' in plan else receipt.get('plan_sha256') == digest(plan_file))
                                 and receipt.get('gpu_shard') == int(path.parent.name.removeprefix('gpu'))
                                 and plan['checkpoint'] != config.CHECKPOINT):
                             continue
@@ -117,13 +117,15 @@ def audit_suffix(remote, worker, jobs):
             raise RuntimeError(f'interrupted simulation needs reconciliation: {label}')
 
 
-def audit_worker_suffix(remote, worker, jobs, rows, plan):
+def audit_worker_suffix(remote, worker, jobs, rows, plan, slot):
     """A finished blocked worker stops after its recorded error."""
     status = history.get(remote, f'worker_{worker}/worker_status.json', True)
     if status is not None and rows:
         state = status.json()
-        same_worker = plan.get('source_hashes', {}).get('robotwin2_cluster_test/worker.py') == digest(
-            Path(__file__).parent / 'worker.py')
+        old_worker = slot.parent / 'source/robotwin2_cluster_test/worker.py'
+        same_worker = (plan.get('worker_status_protocol') == 'blocked-suffix-v1'
+                       or (old_worker.is_file()
+                           and old_worker.read_bytes() == (Path(__file__).parent / 'worker.py').read_bytes()))
         if (same_worker and state.get('status') == 'blocked' and state.get('planned') == len(jobs)
                 and state.get('attempted') == len(rows) and rows[-1]['status'] == 'execution_error'):
             return
@@ -132,7 +134,9 @@ def audit_worker_suffix(remote, worker, jobs, rows, plan):
 
 def known_pre_rollout_key_error(row, text):
     return (row['status'] == 'execution_error'
-            and 'evaluation/simulation/benchmark/robotwin2.py' in text
+            and ('evaluation/simulation/benchmark/robotwin2.py' in text
+                 or 'evaluation/simulation/benchmark/robotwin2/adapter.py' in text
+                 or 'evaluation/simulation/benchmarks/robotwin2/adapter.py' in text)
             and 'ValueError: select an explicit RoboTwin unnorm_key from server metadata' in text
             and '[EPISODE_START]' not in text and '[EPISODE_DONE]' not in text
             and not any(line.startswith('step:') for line in text.splitlines()))
@@ -165,43 +169,114 @@ def known_compiler_cache_error(row, text):
             and 'Exception: CUDA kernel build failed with error code 6' in text)
 
 
-def retire_known_error(ledger, batch, worker, position, row, native, plan, slot):
+def started_without_completion(row, text):
+    return (row['status'] == 'execution_error' and '[EPISODE_DONE]' not in text
+            and bool(re.search(rf'^\[EPISODE_START\] episode=1/1 seed={row["seed"]} source=cached ',
+                               text, re.MULTILINE))
+            and bool(re.search(r'^step: \d+ / \d+$', text, re.MULTILINE)))
+
+
+def known_topp_error(row, text):
+    return (started_without_completion(row, text)
+            and bool(re.search(r'^\[TOPP_ERROR\] arm=(left|right) max_delta=[\d.]+ '
+                               r'type=RuntimeError error=Fail to parameterize path\n'
+                               r'RoboTwin \1 arm TOPP failed for a nonzero command$', text, re.MULTILINE)))
+
+
+def known_one_hour_timeout(row, text, launcher):
+    return (started_without_completion(row, text) and 'subprocess.TimeoutExpired:' in launcher
+            and bool(re.search(r'timed out after (?:3599\.\d+|3600(?:\.0+)?) seconds', launcher)))
+
+
+def known_ik_transition_error(row, text):
+    return (started_without_completion(row, text)
+            and bool(re.search(r'File "[^"]*/evaluation/simulation/(?:benchmark/(?:robotwin_eef7|robotwin2/eef7)|benchmarks/robotwin2/kinematics)\.py", '
+                               r'line \d+, in solve_transition\n\s+raise original', text))
+            and bool(re.search(r'^evaluation\.simulation\.(?:benchmark\.(?:robotwin_eef7|robotwin2\.eef7)|benchmarks\.robotwin2\.kinematics)\.IKSolutionError: '
+                               r'arm [01] IK failed:', text, re.MULTILINE)))
+
+
+def timeout_launcher(remote, worker, row):
+    if row.get('seconds', 0) < 3599:
+        return ''
+    label = f"{row['mode']}__{row['task']}__{row['seed']}"
+    launcher = history.get(remote, f'worker_{worker}/{label}.log', True)
+    return launcher.text if launcher is not None else ''
+
+
+def same_evaluator_source(old, current):
+    """A package move alone is not evidence that an execution error was fixed."""
+    def canonical(path):
+        text = path.read_text()
+        for previous, latest in (
+                ('evaluation.simulation.benchmark.robotwin2.eef7', 'evaluation.simulation.benchmarks.robotwin2.kinematics'),
+                ('evaluation.simulation.benchmark.robotwin2', 'evaluation.simulation.benchmarks.robotwin2'),
+                ('evaluation.simulation.scripts.robotwin2_smoke_driver', 'evaluation.simulation.benchmarks.robotwin2.embodiment')):
+            text = text.replace(previous, latest)
+        return text
+    return canonical(old) == canonical(current)
+
+
+def retire_known_error(ledger, batch, worker, position, row, native, plan, slot, *, launcher=''):
+    if ledger.is_resolved(batch, worker, position):
+        return
     field = known_success_state_error(row, native.text)
-    evaluator = 'evaluation/simulation/robotwin2/policy.py'
-    manifest = plan.get('source_hashes', {})
+    evaluator = 'evaluation/simulation/benchmarks/robotwin2/policy.py'
+    source = slot.parent / 'source'
+
+    def changed(relative, current):
+        old = source / relative
+        return old.is_file() and not same_evaluator_source(old, current)
+
     if field is not None:
-        current = digest(config.ROOT / evaluator)
         # Both are real frozen layouts; the old worker ran its screening
         # bundle's policy driver, while the new one runs the current evaluator.
-        originals = [manifest[key] for path in
-                     ('evaluation/simulation/scripts/robotwin2_prepared_driver.py', evaluator)
-                     if (key := f"screen_inputs/{row['cache']}/{path}") in manifest]
-        if (len(originals) != 1 or originals[0] == current
-                or plan.get('evaluation_protocol') == 'prepared-success-state-v1'):
+        originals = [f"screen_inputs/{row['cache']}/{path}" for path in
+                     ('evaluation/simulation/scripts/robotwin2_prepared_driver.py',
+                      'evaluation/simulation/robotwin2/policy.py',
+                      'evaluation/simulation/benchmark/robotwin2/policy.py', evaluator)
+                     if (source / f"screen_inputs/{row['cache']}/{path}").is_file()]
+        if (plan.get('evaluation_protocol') == 'prepared-success-state-v1' or len(originals) != 1
+                or not changed(originals[0], config.ROOT / evaluator)):
             return
-        evidence = dict(fix='prepared-success-state-v1', field=field,
-                        evaluator_sha256=current, original_evaluator_sha256=originals[0])
+        evidence = dict(fix='prepared-success-state-v1', field=field)
     elif known_compiler_cache_error(row, native.text):
-        current = digest(Path(__file__).parent / 'worker.py')
-        original = manifest.get('robotwin2_cluster_test/worker.py')
-        if (not original or original == current
-                or plan.get('compiler_cache_protocol') == 'isolated-compiler-cache-v1'):
+        if (plan.get('compiler_cache_protocol') == 'isolated-compiler-cache-v1'
+                or not changed('robotwin2_cluster_test/worker.py', Path(__file__).parent / 'worker.py')):
             return
-        evidence = dict(fix='isolated-compiler-cache-v1', worker_sha256=current,
-                        original_worker_sha256=original)
+        evidence = dict(fix='isolated-compiler-cache-v1')
     elif known_pre_rollout_key_error(row, native.text):
         import yaml
-        path = config.ROOT / 'evaluation/simulation/configs/robotwin2.yaml'
-        current = digest(path)
-        original = manifest.get('evaluation/simulation/configs/robotwin2.yaml')
-        if (plan.get('unnorm_key', 'robotwin2_0') is not None or not original or original == current
+        path = config.ROOT / 'evaluation/simulation/benchmarks/robotwin2/config.yaml'
+        if (plan.get('unnorm_key', 'robotwin2_0') is not None
+                or not any(changed(old, path) for old in ('evaluation/simulation/configs/robotwin2.yaml',
+                                                           'evaluation/simulation/benchmarks/robotwin2/config.yaml'))
                 or yaml.safe_load(path.read_text()).get('unnorm_key') is not None):
             return
-        evidence = dict(fix='native-unnorm-key-v1', config_sha256=current,
-                        original_config_sha256=original)
+        evidence = dict(fix='native-unnorm-key-v1')
+    elif known_topp_error(row, native.text):
+        paths = ('evaluation/simulation/benchmark/robotwin2.py',
+                 'evaluation/simulation/benchmark/robotwin2/adapter.py',
+                 'evaluation/simulation/benchmarks/robotwin2/adapter.py')
+        if (plan.get('topp_failure_protocol') == 'upstream-handler-v1'
+                or not any(changed(path, config.ROOT / paths[-1]) for path in paths)):
+            return
+        evidence = dict(fix='topp-upstream-handler-v1')
+    elif known_one_hour_timeout(row, native.text, launcher):
+        if (plan.get('task_timeout_seconds') == config.TASK_TIMEOUT_SECONDS
+                or not changed('robotwin2_cluster_test/worker.py', Path(__file__).parent / 'worker.py')):
+            return
+        evidence = dict(fix='episode-timeout-v1', original_timeout_seconds=3600)
+    elif known_ik_transition_error(row, native.text):
+        paths = ('evaluation/simulation/benchmark/robotwin_eef7.py',
+                 'evaluation/simulation/benchmark/robotwin2/eef7.py',
+                 'evaluation/simulation/benchmarks/robotwin2/kinematics.py')
+        if (plan.get('ik_transition_protocol') == 'partial-v2'
+                or not any(changed(path, config.ROOT / paths[-1]) for path in paths)):
+            return
+        evidence = dict(fix='partial-ik-transition-v2')
     else:
         return
-    evidence['native_sha256'] = hashlib.sha256(native.text.encode()).hexdigest()
     path = slot / f'worker_{worker}_error_{position}.log'
     if path.exists():
         if path.read_text() != native.text:
@@ -217,7 +292,8 @@ def resolve_audited_errors(api, receipt, ledger, batch, shards, plan, slot):
     remote = None
     for worker in range(len(shards)):
         for assignment in ledger.assigned(batch, worker):
-            if assignment['state'] != 'execution_error' or assignment['receipt'] is None:
+            if (assignment['state'] != 'execution_error' or assignment['receipt'] is None
+                    or ledger.is_resolved(batch, worker, assignment['position'])):
                 continue
             row = json.loads(assignment['receipt'])
             if row['status'] != 'execution_error':
@@ -230,7 +306,8 @@ def resolve_audited_errors(api, receipt, ledger, batch, shards, plan, slot):
             if native is not None:
                 if '[EPISODE_DONE]' in native.text:
                     raise RuntimeError('completion marker conflicts with error receipt')
-                retire_known_error(ledger, batch, worker, assignment['position'], row, native, plan, slot)
+                retire_known_error(ledger, batch, worker, assignment['position'], row, native, plan, slot,
+                                   launcher=timeout_launcher(remote, worker, row))
 
 
 def sync(api, directory, ledger):
@@ -238,15 +315,19 @@ def sync(api, directory, ledger):
     for round_dir in sorted(directory.glob('round-*')):
         plan_file = round_dir / 'source/robotwin2_cluster_test/plan.json'
         plan = json.loads(plan_file.read_text())
-        plan_sha = digest(plan_file)
         for gpu in range(plan['gpus']):
             slot = round_dir / f'gpu{gpu}'
             accepted = slot / 'accepted_job.json'
             if not accepted.exists():
                 raise RuntimeError(f'incomplete submission requires reconciliation: {slot.name}')
             receipt = json.loads(accepted.read_text())
-            if (receipt['plan_sha256'] != plan_sha or receipt['gpu_shard'] != gpu
-                    or receipt['checkpoint_sha256'] != config.CHECKPOINT_SHA256
+            plan_matches = (receipt.get('plan_id') == plan['plan_id'] == round_dir.name
+                            if 'plan_id' in plan else receipt['plan_sha256'] == digest(plan_file))
+            checkpoint_matches = (receipt.get('checkpoint') == plan['checkpoint'] == config.CHECKPOINT
+                                  if 'plan_id' in plan else
+                                  receipt['checkpoint_sha256'] == config.CHECKPOINT_SHA256)
+            if (not plan_matches or receipt['gpu_shard'] != gpu
+                    or not checkpoint_matches
                     or receipt['queue'] not in config.QUEUES
                     or receipt['image_digest'] != config.IMAGE_DIGEST):
                 raise ValueError('submission receipt identity mismatch')
@@ -279,9 +360,13 @@ def sync(api, directory, ledger):
                     raise RuntimeError(f'job failed before simulation startup; inspect job {job.job_id}')
             else:
                 runtime = runtime.json()
-                if (runtime['plan_sha256'] != plan_sha or runtime['gpu_shard'] != gpu
+                runtime_matches = (runtime.get('plan_id') == plan['plan_id']
+                                   and runtime.get('checkpoint') == plan['checkpoint']
+                                   if 'plan_id' in plan else
+                                   runtime['plan_sha256'] == receipt['plan_sha256']
+                                   and runtime['checkpoint_sha256'] == config.CHECKPOINT_SHA256)
+                if (not runtime_matches or runtime['gpu_shard'] != gpu
                         or runtime['shards'] != shards
-                        or runtime['checkpoint_sha256'] != config.CHECKPOINT_SHA256
                         or runtime['expert_repeated'] is not False):
                     raise ValueError('runtime plan identity mismatch')
                 if terminal and state is not None and state.json().get('error'):
@@ -311,10 +396,11 @@ def sync(api, directory, ledger):
                                         raise RuntimeError('invalid-seed receipt lacks initialization evidence')
                                 elif native is not None:
                                     errors.append((position, row, native))
-                        audit_worker_suffix(remote, worker, jobs, rows, plan)
+                        audit_worker_suffix(remote, worker, jobs, rows, plan, slot)
                         ledger.release(batch, worker, rows)
                         for position, row, native in errors:
-                            retire_known_error(ledger, batch, worker, position, row, native, plan, slot)
+                            retire_known_error(ledger, batch, worker, position, row, native, plan, slot,
+                                               launcher=timeout_launcher(remote, worker, row))
             if terminal:
                 write_json(slot / 'audited.json', {'job_id': job.job_id, 'terminal': True})
     return active
@@ -337,20 +423,20 @@ def freeze(directory, jobs, gpus, workers_per_gpu=4, gpu_family='5090'):
         shutil.copy2(Path(__file__).parent / name, target / name)
     for key in {row['cache'] for row in jobs}:
         shutil.copytree(directory / 'inputs' / key, source / 'screen_inputs' / key, ignore=ignore)
-    plan = dict(shards=distribute(jobs, gpus, workers_per_gpu), gpus=gpus,
+    plan = dict(plan_id=round_dir.name, shards=distribute(jobs, gpus, workers_per_gpu), gpus=gpus,
                 workers_per_gpu=workers_per_gpu, gpu_family=gpu_family, checkpoint=config.CHECKPOINT,
-                checkpoint_sha256=config.CHECKPOINT_SHA256, image_digest=config.IMAGE_DIGEST,
+                image_digest=config.IMAGE_DIGEST,
                 weights='model', steps=20, unnorm_key=config.UNNORM_KEY, horizon=16,
                 short_path_fallback=True, evaluation_protocol='prepared-success-state-v1',
+                topp_failure_protocol='upstream-handler-v1', task_timeout_seconds=config.TASK_TIMEOUT_SECONDS,
+                ik_transition_protocol='partial-v2',
                 compiler_cache_protocol='isolated-compiler-cache-v1',
-                source_hashes=inventory(source))
+                worker_status_protocol='blocked-suffix-v1')
     write_json(target / 'plan.json', plan)
     return round_dir, plan
 
 
 def submit(api, directory, ledger, queue, gpus, jobs):
-    sys.path.insert(0, str(config.ROOT / 'deployment/5090'))
-    from submit_job import protect_launcher
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
 
@@ -363,7 +449,6 @@ def submit(api, directory, ledger, queue, gpus, jobs):
     gpu_family = 'H20' if queue == 'project-h20-robot-lab-acloud-langfang' else '5090'
     round_dir, plan = freeze(directory, jobs, count, workers, gpu_family)
     source = round_dir / 'source'
-    sha = digest(source / 'robotwin2_cluster_test/plan.json')
     cluster, wall_time = config.QUEUES[queue]
     for gpu in range(count):
         slot = round_dir / f'gpu{gpu}'
@@ -375,7 +460,7 @@ def submit(api, directory, ledger, queue, gpus, jobs):
                     num_workers=1, gpu_per_worker=1, cpu_per_worker=12, cpu_mem_ratio=8,
                     wall_time=wall_time, max_retries=0, execute=False, project_id='horizon-labs',
                     queue_name=queue, job_password=secrets.token_urlsafe(24),
-                    env={'UFLOW_ROBOTWIN_RUN_NAME': name, 'UFLOW_ROBOTWIN_PLAN_SHA256': sha,
+                    env={'UFLOW_ROBOTWIN_RUN_NAME': name, 'UFLOW_ROBOTWIN_PLAN_ID': plan['plan_id'],
                          'UFLOW_ROBOTWIN_GPU_SHARD': str(gpu),
                          'ROBOTWIN_CLIENT_IMAGE_ID': config.IMAGE_ID,
                          'NVIDIA_DRIVER_CAPABILITIES': 'compute,utility,graphics',
@@ -390,11 +475,11 @@ def submit(api, directory, ledger, queue, gpus, jobs):
                     to_upload=[str(source / p) for p in
                                ('juice', 'evaluation', 'deployment', 'robotwin2_cluster_test', 'screen_inputs')])
         submission = AIDIJobSubmitter(JobSubmitParamForAIDI(**spec)).prepare_submission(str(slot / 'submit.local.json'))
-        protect_launcher(slot / 'upload/ssh_launcher.py')
-        write_json(slot / 'submit_started.json', {'name': name, 'queue': queue, 'plan_sha256': sha})
+        sdk.protect_launcher(slot / 'upload/ssh_launcher.py')
+        write_json(slot / 'submit_started.json', {'name': name, 'queue': queue, 'plan_id': plan['plan_id']})
         job = submission.sdk_submit_config.command_impl()
         receipt = dict(job_id=job.job_id, job_name=job.job_name, queue=queue, cluster=cluster,
-                       gpu_shard=gpu, plan_sha256=sha, checkpoint_sha256=config.CHECKPOINT_SHA256,
+                       gpu_shard=gpu, plan_id=plan['plan_id'], checkpoint=config.CHECKPOINT,
                        image_digest=config.IMAGE_DIGEST, workers_per_gpu=workers,
                        output=f'/job_data/uflow/{name}')
         write_json(slot / 'accepted_job.json', receipt)

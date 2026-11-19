@@ -13,7 +13,7 @@ import tempfile
 CHECKPOINT = Path('/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/2026-11-15/robotwin2_serial_0908/mixed_cosine/smoke/checkpoints/checkpoint_015000.pt')
 URDF = Path('/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814/robotwin/aloha/arx5_description_isaac.pruned.urdf')
 REQUIRED_FILES = ('checkpoint', 'training_urdf', 'simulator_driver', 'simulator_assets', 'seed_cache', 'hwm_driver', 'siglip_config', 't5_config')
-REQUIRED_IMPORTS = ('torch', 'transformers', 'sapien', 'websockets.asyncio.server', 'deployment.model_server.policy', 'evaluation.simulation.scripts.robotwin2_suite')
+REQUIRED_IMPORTS = ('torch', 'transformers', 'sapien', 'websockets.asyncio.server', 'deployment.model_server.policy', 'evaluation.simulation.benchmarks.robotwin2.run')
 
 
 def check_files(paths):

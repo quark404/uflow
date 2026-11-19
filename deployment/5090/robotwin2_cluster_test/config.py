@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+# The controller lives under deployment/5090; a frozen worker is top-level.
+ROOT = Path(__file__).resolve().parents[3 if __package__.startswith('deployment.') else 1]
 DATA = Path('/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data')
 SUBMISSIONS = DATA / 'cluster-submissions'
 CAMPAIGN = DATA / 'robotwin2-campaigns/cosine15k'
@@ -12,7 +13,6 @@ BASELINE = SUBMISSIONS / 'robotwin2-5090-aidc-resume4-20261116-220130'
 FIRST_RETRY = SUBMISSIONS / 'robotwin2-retry50-bcloud-20261117-014146'
 REPLACEMENTS = DATA / 'robotwin2-missing-seeds-20261117-132544/replacements.json'
 FIXED_SEEDS = DATA / 'robotwin2-campaigns/vl2a-cosine15k-historical1000/historical_prepared_seeds.json'
-SEED_SOURCE = DATA / 'robotwin2-seed-preparation-continuation-20261117-133933/source'
 CHECKPOINT = '/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-training/robotwin2-cosine15k-20261116-1938/checkpoint_015000.pt'
 CHECKPOINT_SHA256 = '4601f22da5bc074809cda7624584c199f18ea933dbbf5245c7b805d807b24c90'
 UNNORM_KEY = 'robotwin2_0'
@@ -26,7 +26,6 @@ MODELS = {
         directory=DATA / 'robotwin2-campaigns/vl2a-cosine15k-historical1000',
         result_root=RESULT_ROOT.parent / 'vl2a-cosine15k-historical1000',
         cache=FIXED_SEEDS,
-        screen_source=SEED_SOURCE,
         import_history=False),
 }
 
@@ -57,6 +56,7 @@ WORKERS_PER_GPU = 4
 WORKERS_BY_QUEUE = {queue: (10 if cluster == 'acloud-langfang' else 4)
                     for queue, (cluster, _) in QUEUES.items()}
 BASE_PORT = 17660
+TASK_TIMEOUT_SECONDS = 14400
 URDF = '/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814/robotwin/aloha/arx5_description_isaac.pruned.urdf'
 JOB_PREFIX = 'uflow_robotwin2_campaign_'
 TERMINAL = {'failed', 'succeeded', 'success', 'stopped', 'cancelled', 'canceled'}

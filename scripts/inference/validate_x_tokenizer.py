@@ -1,8 +1,5 @@
 """Measure frozen E->Q->D reconstruction on a prepared feature-cache record.
 
-python -m scripts.inference.validate_x_tokenizer --config configs/vla/x_tokenizer_frozen.yaml \
-    --record data/robot/window.pt --device cpu
-
 No model download or dependency installation is performed. MAE/RMSE are normalized
 native-action errors, not robot success metrics; accept thresholds per control task.
 """

@@ -1,23 +1,23 @@
-"""RoboTwin cluster launcher topology. Last modified: 2026-11-17."""
+"""RoboTwin cluster launcher topology. Last modified: 2026-11-19."""
 
 import importlib
 import unittest
 
 
-launcher = importlib.import_module("deployment.5090.robotwin_cluster")
-submitter = importlib.import_module("deployment.5090.submit_robotwin_cluster")
+launcher = importlib.import_module("deployment.5090.submit.launcher")
+submitter = importlib.import_module("deployment.5090.submit.submit")
 
 
 class RoboTwinClusterTest(unittest.TestCase):
     def test_multi_node_and_debug_training_worlds(self):
-        full = launcher.training_command(4, 2, "10.1.2.3")
+        full = launcher.frozen_robotwin_command(4, 2, "10.1.2.3")
         self.assertIn("--nnodes=4", full)
         self.assertIn("--nproc-per-node=8", full)
         self.assertIn("--node-rank=2", full)
         self.assertIn("--master-addr=10.1.2.3", full)
         self.assertEqual(full[-1], "32")
 
-        debug = launcher.training_command(1, 0, None)
+        debug = launcher.frozen_robotwin_command(1, 0, None)
         self.assertIn("--nnodes=1", debug)
         self.assertIn("--nproc-per-node=32", debug)
         self.assertIn("--master-addr=127.0.0.1", debug)

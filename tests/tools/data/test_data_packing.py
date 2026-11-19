@@ -1,4 +1,4 @@
-"""CPU unit tests of the training-data packers (no network, no real tokenizer).
+"""CPU unit tests of the training-data packers. Last modified: 2026-11-19.
 
     python -m unittest tests.tools.data.test_data_packing -v
 """
@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import hashlib
 import io
 import json
@@ -17,16 +16,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import yaml
 
 from scripts.data import common, make_manifests
 from scripts.data.vqa.packing import pack_cambrian, pack_prompted_captions
 from scripts.data.clean_journeydb import clean_tar
 from scripts.data.vqa.packing.make_cambrian_mmu_jsonl import convert_line
 from scripts.data.split_shards import split_tar
-
-REPO = Path(__file__).resolve().parents[3]
-
 
 class WordTokenizer:
     """Stand-in for the T5 tokenizer: one id per space-separated word."""
@@ -239,22 +234,6 @@ class ShardToolsTest(unittest.TestCase):
             self.assertEqual(len(set(lines)), 6)
             with self.assertRaises(SystemExit):
                 make_manifests.write_manifest(Path(tmp), "dup", [base[0], base[0]])
-
-
-class ManifestTableTest(unittest.TestCase):
-    def test_table_covers_the_configs_with_the_paper_counts(self):
-        rows = {name: r for name, (_, r) in make_manifests.PACKS.items()}
-        for name, (base, copies) in make_manifests.REPLICAS.items():
-            rows[name] = rows[base] * copies
-        known = set(rows) | set(make_manifests.SOURCE_POOLS) | set(make_manifests.PLANNING)
-        for path in glob.glob(str(REPO / "configs/train/*.yaml")):
-            cfg = yaml.safe_load(Path(path).read_text())
-            for manifest, count in zip(cfg["train_manifests"], cfg["train_manifest_counts"]):
-                name = Path(manifest).stem
-                self.assertEqual(manifest, f"data/manifests/{name}.txt")
-                self.assertIn(name, known, path)
-                if name in rows:
-                    self.assertEqual(rows[name], count, f"{path}: {name}")
 
 
 if __name__ == "__main__":

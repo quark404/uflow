@@ -10,7 +10,7 @@ description: Run and report uflow simulation and VQA evaluations without changin
 - **Benchmark Selection:** Use the matching benchmark under `evaluation/` for simulation or VQA.
 - **Shared RoboTwin Entry Point:** RoboTwin cluster evaluation uses **one shared campaign implementation** for both 5090 and H20:
   `python -m deployment.5090.robotwin2_cluster_test`
-  *(Note: The `5090` directory name does not limit execution to 5090; do **not** switch to legacy scripts under `deployment/H20/robotwin2_cluster_test/` for new H20 campaigns).*
+  *(Note: The `5090` directory name does not limit execution to 5090; the H20 historical scripts are not for new campaigns).*
 - **Queue & Worker Concurrency:** Select the target queue explicitly with `--cluster` (default is 5090 AIDC, not H20) and set `--gpus` to the concurrent GPU-job limit:
   - **H20:** 10 simulation workers per GPU.
   - **5090:** 4 simulation workers per GPU.
@@ -26,5 +26,5 @@ description: Run and report uflow simulation and VQA evaluations without changin
 - **Manual Report Generation:** Convert an existing JSON without overwriting existing reports via:
 
 ```bash
-python -m evaluation.simulation.analysis.robotwin_report <summary.json> [--output <report.md>]
+python -m evaluation.simulation.core.report <summary.json> [--output <report.md>]
 ```

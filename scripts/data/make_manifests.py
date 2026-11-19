@@ -1,4 +1,4 @@
-"""Write the training manifests data/manifests/<name>.txt that configs/train/*.yaml read.
+"""Write legacy training manifests data/manifests/<name>.txt.
 
 A manifest lists one shard per line, with an absolute path. The line order is the order of
 the paper runs (sorted paths; replicas: copy by copy). The trainer shuffles the shards

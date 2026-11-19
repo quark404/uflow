@@ -1,4 +1,4 @@
-"""Project layout regression. Last modified: 2026-11-18."""
+"""Project layout regression. Last modified: 2026-11-19."""
 
 import ast
 import json
@@ -12,6 +12,11 @@ PACKAGES = ("juice", "deployment", "scripts", "evaluation", "examples")
 
 
 class ProjectLayoutTests(unittest.TestCase):
+    def test_platform_configs_are_not_in_repo_root(self):
+        self.assertFalse((ROOT / "configs").exists())
+        for directory in ("deployment/H20/configs", "deployment/5090/configs", "evaluation/vqa/configs"):
+            self.assertTrue((ROOT / directory).is_dir(), directory)
+
     def test_vqa_owns_question_answer_and_caption_sources(self):
         for directory in (
             "juice/dataloader/vqa/adapters", "scripts/data/vqa/pretrain",
@@ -113,7 +118,13 @@ class ProjectLayoutTests(unittest.TestCase):
         for category in ("horizon_manipulation", "robotwin", "abc130k", "droid", "table30", "rh20t",
                          "interna1", "agibot", "behavior", "libero", "robocasa"):
             self.assertTrue((ROOT / f"juice/dataloader/trajectory/{category}/__init__.py").is_file())
-            self.assertTrue((ROOT / f"data/trajectory/adaptation/{category}/README.md").is_file())
+        for stage, categories in {
+            "pretrain": ("horizon_manipulation", "robotwin1", "abc130k", "droid", "table30",
+                         "rh20t", "interna1", "agibot", "robocasa"),
+            "posttrain": ("robotwin2", "behavior1k_lmdb_data", "libero", "robodojo"),
+        }.items():
+            for category in categories:
+                self.assertTrue((ROOT / f"data/trajectory/adaptation/{stage}/{category}/README.md").is_file())
         for category in ("sat", "infovqa", "cambrian10m", "blip3o", "docmatix"):
             self.assertTrue((ROOT / f"juice/dataloader/vqa/{category}/__init__.py").is_file())
 
@@ -123,19 +134,21 @@ class ProjectLayoutTests(unittest.TestCase):
                       if path.is_dir() and ((path / "source.py").is_file() or path.name == "blip3o")]
         for category in categories:
             with self.subTest(category=category.name):
-                self.assertTrue((ROOT / "data/vqa/sources" / category.name / "README.md").is_file())
+                self.assertTrue((ROOT / "data/vqa/pretrain" / category.name / "README.md").is_file())
 
     def test_evaluation_has_explicit_component_ownership(self):
-        for path in ("evaluation/vqa/benchmark/registry.py", "evaluation/vqa/benchmark/probes.py",
-                     "evaluation/vqa/benchmark/score.py", "evaluation/vqa/run/suite.py",
+        for path in ("evaluation/vqa/core/base.py", "evaluation/vqa/core/registry.py",
+                     "evaluation/vqa/core/probes.py", "evaluation/vqa/core/metrics.py",
+                     "evaluation/vqa/core/runner.py", "evaluation/vqa/run.py",
                      "evaluation/vqa/analysis/checkpoints.py", "evaluation/vqa/analysis/guidance_ablation.py",
-                     "evaluation/simulation/benchmark/robotwin_eef7.py",
-                     "evaluation/simulation/benchmark/robotwin_collision.py",
+                     "evaluation/simulation/benchmarks/robotwin2/kinematics.py",
+                     "evaluation/simulation/benchmarks/robotwin2/collision.py",
                      "evaluation/simulation/analysis/analyze_robotwin_actions.py",
                      "evaluation/simulation/analysis/robotwin_denoise_summary.py"):
             self.assertTrue((ROOT / path).is_file(), path)
         for path in ("evaluation/simulation/robotwin.py", "evaluation/simulation/run_robotwin.py",
-                     "evaluation/vqa/benchmarks.py", "evaluation/vqa/suite.py"):
+                     "evaluation/vqa/benchmarks.py", "evaluation/vqa/suite.py",
+                     "evaluation/vqa/benchmark", "evaluation/vqa/run", "evaluation/vqa/tests"):
             self.assertFalse((ROOT / path).exists(), path)
 
     def test_local_import_modules_exist(self):

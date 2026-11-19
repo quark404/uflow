@@ -74,11 +74,11 @@ EEF7新统计仍TODO；历史xyz米、rotvec/π仅保留实验兼容。
 或传 `--collection <joint源配方> --validation-split <对应JSON>`复用已有固定留出。
 完整审核格式为 `{version: 2, sources: {源ID: 完整统计}}`；可复用YAML按源保存min/max和审核文件路径。
 `--export-statistics <已拟合JSON> --output <新YAML>`只导出配置，不重读轨迹/重拟合。
-5090联合训练使用 `deployment/5090/train_robotwin2.py`，参数为
+5090联合训练使用 `python -m deployment.5090.submit.launcher robotwin`，参数为
 `--stage pretrain --action eef8 --state none --eef8-xyz-stats <JSON或YAML>`；
 同一入口支持joint/EEF7和posttrain，`--dataset abc130k`保留ABC。
 VQA+caption使用[当前全量扩展配方](../vqa/README.md)，不将caption伪装成QA。
-H20入口 `deployment/H20/train_robotwin2.py`为纯轨迹，具体资源参数见平台手册。
+H20 入口 `deployment/H20/submit/launcher.py` 支持纯轨迹和图文混训，具体资源参数见平台手册。
 H20本地默认`--state same`，也可用`--state none`；默认`compile_model=true`、`micro=64`、
 `accum=2`、15,000步、warmup 1,000步，学习率从`1e-6`升至`1e-4`后按cosine衰减至
 `1e-6`，每5,000步保存checkpoint；两卡global batch为256。

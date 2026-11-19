@@ -1,13 +1,7 @@
-"""Benchmark planning and episode receipts. Last modified: 2026-11-16."""
+"""Benchmark planning and episode receipts. Last modified: 2026-11-19."""
 
-import argparse
-import importlib
-import io
 import json
 import os
-import random
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,10 +10,9 @@ from unittest import mock
 
 import numpy as np
 
-from evaluation.simulation.benchmark.robotwin2 import summarize_physics, trace_physics
-from evaluation.simulation.benchmark.robotwin_collision import SelfCollisionGuard
-from evaluation.simulation.scripts.robotwin2_suite import HERE, build_plan, parse_episodes, run_benchmark, summarize
-from evaluation.simulation.scripts.robotwin2_parallel import recover_completed
+from evaluation.simulation.benchmarks.robotwin2.adapter import summarize_physics, trace_physics, trace_planner_errors
+from evaluation.simulation.benchmarks.robotwin2.collision import SelfCollisionGuard
+from evaluation.simulation.benchmarks.robotwin2.run import build_plan, parse_episodes, summarize
 
 
 class BenchmarkCheck(unittest.TestCase):
@@ -118,11 +111,28 @@ class BenchmarkCheck(unittest.TestCase):
     def test_replans_are_recorded_per_episode(self):
         text = self.text.replace("step: 7 / 100\n", "step: 7 / 100\n[POLICY_REPLAN] step=7\n"
                                  "[TOPP_NEAR_ZERO_SKIPPED] arm=left max_delta=0.000013\n"
+                                 "[TOPP_FAILED_SKIPPED] arm=right max_delta=0.006000\n"
                                  "[TOPP_SHORT_PATH_FALLBACK] arm=right max_delta=0.0012\n")
         rows = parse_episodes(text, self.plan[0], 0)
         self.assertEqual([row["replans"] for row in rows], [1, 0])
         self.assertEqual([row["topp_near_zero_skips"] for row in rows], [1, 0])
+        self.assertEqual([row["topp_failed_skips"] for row in rows], [1, 0])
         self.assertEqual([row["topp_short_path_fallbacks"] for row in rows], [1, 0])
+
+    def test_known_topp_failure_reaches_upstream_handler_without_masking_other_errors(self):
+        planner = SimpleNamespace(TOPP=mock.Mock(side_effect=RuntimeError("Fail to parameterize path")))
+        robot = SimpleNamespace(left_mplib_planner=planner,
+                                right_mplib_planner=SimpleNamespace(TOPP=mock.Mock()))
+        trace_planner_errors(robot)
+        with mock.patch("sys.stderr"), mock.patch("builtins.print") as output:
+            with self.assertRaisesRegex(RuntimeError, "Fail to parameterize path"):
+                planner.TOPP(np.array([[0.0], [0.006]]))
+            self.assertIn("[TOPP_FAILED_SKIPPED]", output.call_args.args[0])
+        other = SimpleNamespace(TOPP=mock.Mock(side_effect=RuntimeError("unrelated planner error")))
+        trace_planner_errors(SimpleNamespace(left_mplib_planner=other,
+                                            right_mplib_planner=SimpleNamespace(TOPP=mock.Mock())))
+        with mock.patch("sys.stderr"), self.assertRaisesRegex(SystemExit, "TOPP failed"):
+            other.TOPP(np.array([[0.0], [0.006]]))
 
     def test_invalid_plans(self):
         for tasks, count, offset in ((["missing"], 1, 0), (["pick", "pick"], 1, 0),
@@ -154,39 +164,8 @@ class BenchmarkCheck(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_episodes(invalid, self.plan[0], 0, allow_partial=True)
 
-    def test_recovery_plan_does_not_repeat_completed_seeds(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            output = root / "worker_0/evaluation"
-            log = output / "demo_clean/pick/client.log"
-            log.parent.mkdir(parents=True)
-            (output / "manifest.json").write_text(json.dumps({
-                "plan": self.plan[:1], "seed_offset": 0}))
-            log.write_text(self.text.split("[EPISODE_DONE] episode=2")[0]
-                           + "[EPISODE_SKIP] episode=2/2 seed=100002\n")
-            recovered = recover_completed(root, self.plan[0])
-            self.assertEqual(set(recovered), {0})
-            self.assertEqual(sorted(set(range(2)) - recovered.keys()), [1])
-            self.assertTrue(recovered[0]["success"])
 
-    def test_driver_stops_when_fixed_seed_is_skipped(self):
-        with mock.patch.dict(sys.modules, {"eval_policy": mock.Mock()}):
-            driver = importlib.import_module("evaluation.simulation.scripts.robotwin2_cached_driver")
-        for marker in ("[SEED_FALLBACK]", "[CACHED_SEED_SKIP]", "[EPISODE_SKIP]"):
-            output = io.StringIO()
-            guard = driver.FixedSeedOutput(output)
-            guard.write("ordinary progress\n")
-            with self.assertRaises(SystemExit):
-                guard.write(marker + " seed=100001")
-            self.assertIn(marker, output.getvalue())
 
-    def test_instruction_generation_seed_preserves_global_random_state(self):
-        with mock.patch.dict(sys.modules, {"eval_policy": mock.Mock()}):
-            driver = importlib.import_module("evaluation.simulation.scripts.robotwin2_cached_driver")
-        seeded = driver.deterministic_descriptions(lambda: [random.random() for _ in range(3)], 42)
-        state = random.getstate()
-        self.assertEqual(seeded(), seeded())
-        self.assertEqual(random.getstate(), state)
 
     def test_modes_remain_separate(self):
         clean = parse_episodes(self.text, self.plan[0], 0)
@@ -200,80 +179,14 @@ class BenchmarkCheck(unittest.TestCase):
         plan = build_plan(self.cache, ["pick"], ["demo_clean"], 1, 1)
         self.assertEqual(plan[0]["seeds"], [100002])
 
-    def test_smoke_script_dry_run_needs_no_simulator_or_model(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            common = root / "examples/simBenchmarks/Robotwin/eval_horizon/common"
-            common.mkdir(parents=True)
-            (common / "valid_seed_cache.json").write_text(json.dumps({
-                "tasks": {"demo_clean/adjust_bottle": [100001]}}))
-            result = root / "result"
-            completed = subprocess.run(
-                ["bash", str(HERE / "robotwin2.sh"), "--smoke", "--dry-run",
-                 "--unnorm-key", "abc130k", "--smoke-abc"],
-                env={**os.environ, "HWM_ROOT": str(root), "RESULT_ROOT": str(result)},
-                check=True, capture_output=True, text=True)
-            plan = json.loads(completed.stdout)
-            self.assertEqual((plan["planned_actions"], plan["seed"]), (1, 100001))
-            self.assertTrue(plan["cross_source"])
-            self.assertFalse(plan["simulation_started"])
-            self.assertFalse(result.exists())
 
     def test_all_does_not_silently_drop_a_task_missing_in_one_mode(self):
         self.cache["tasks"]["demo_clean/extra"] = [100005, 100006]
         with self.assertRaises(ValueError):
             build_plan(self.cache, ["all"], ["demo_clean", "demo_randomized"], 2, 0)
 
-    def run_fixture(self, root, subprocess_result):
-        runtime = root / "runtime"
-        for name in ("script/eval_policy.py", "assets/objects/objaverse/list.json",
-                     "task_config/demo_clean.yml"):
-            path = runtime / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("{}")
-        seed_cache, driver = root / "seeds.json", root / "driver.py"
-        seed_cache.write_text(json.dumps(self.cache))
-        driver.write_text("")
-        args = argparse.Namespace(runtime=str(runtime), result_root=str(root / "result"),
-                                  modes=["demo_clean"], host="127.0.0.1", port=5694,
-                                  execute_horizon=16, episodes=2, seed=0, seed_offset=0,
-                                  max_joint_step=None, trace_actions=False, trace_physics=None, physics_summary=False,
-                                  experimental_self_collision_guard=False, experimental_short_path_fallback=False,
-                                  experimental_chunk_blend_steps=0, experimental_state_source="actual",
-                                  instruction=None, instruction_seed=None,
-                                  skip_render_check=True, save_video=False, task_timeout=20)
-        client = SimpleNamespace(client=SimpleNamespace(metadata={"proprio_enabled": False}),
-                                 close=mock.Mock())
-        fake_module = SimpleNamespace(ModelClient=mock.Mock(return_value=client))
-        with mock.patch.dict(sys.modules, {"evaluation.simulation.benchmark.robotwin2": fake_module}), \
-                mock.patch("evaluation.simulation.scripts.robotwin2_suite.subprocess.run", side_effect=subprocess_result):
-            run_benchmark(args, self.plan[:1], seed_cache, driver)
 
-    def test_batch_outputs_and_no_runtime_mutation(self):
-        def finish(command, **kwargs):
-            self.assertIn("served-remotely", command)
-            self.assertEqual(kwargs["env"]["ROBOTWIN_EXPERT_CHECK"], "1")
-            self.assertEqual(kwargs["env"]["ROBOTWIN_SEED_CACHE_KEY"], "demo_clean/pick")
-            kwargs["stdout"].write(self.text)
 
-        with tempfile.TemporaryDirectory() as directory, \
-                mock.patch("builtins.print"):
-            root = Path(directory)
-            self.run_fixture(root, finish)
-            self.assertEqual((root / "runtime/script/eval_policy.py").read_text(), "{}")
-            status = json.loads((root / "result/status.json").read_text())
-            self.assertEqual(status, {"status": "complete", "episodes": 2})
-            report = json.loads((root / "result/metrics.json").read_text())
-            self.assertEqual(report["overall"]["success_rate"], 0.5)
-
-    def test_timeout_keeps_failure_status_not_a_score(self):
-        with tempfile.TemporaryDirectory() as directory, \
-                mock.patch("builtins.print"):
-            root = Path(directory)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                self.run_fixture(root, subprocess.TimeoutExpired("fake-client", 20))
-            self.assertEqual(json.loads((root / "result/status.json").read_text())["status"], "failed")
-            self.assertFalse((root / "result/metrics.json").exists())
 
 
 if __name__ == "__main__":

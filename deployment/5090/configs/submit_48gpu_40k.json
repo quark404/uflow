@@ -35,14 +35,13 @@
         "export PATH=\"/opt/juice-5090/bin:$PATH\"",
         "export PYTHONPATH=\"${WORKING_PATH}:${PYTHONPATH:-}\"",
         "mkdir -p deployment && mv 5090 deployment/",
-        "source deployment/5090/cluster_storage.sh",
+        "source deployment/5090/submit/cluster_storage.sh",
         "test -f data/vqa/datasets.json && test -d data/trajectory/sources"
     ],
     "python_launcher": "torchrun",
-    "python_executable": "deployment/5090/cluster_train.py --run-name juice_999m_48x5090_40k",
+    "python_executable": "deployment/5090/submit/launcher.py --run-name juice_999m_48x5090_40k",
     "to_upload": [
         "juice",
-        "configs",
         "data",
         "deployment/5090",
         "evaluation",

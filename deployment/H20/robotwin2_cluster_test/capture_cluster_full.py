@@ -42,8 +42,8 @@ def main():
         parser.error('capture must be a new private directory outside the repo and bucket')
     capture.mkdir(mode=0o700, parents=True, exist_ok=False)
     receipts = [json.loads((args.submission / f'gpu{gpu}/accepted_job.json').read_text()) for gpu in range(2)]
-    sys.path.insert(0, str(ROOT / 'deployment/5090'))
-    from submit_job import manager
+    sys.path.insert(0, str(ROOT / 'deployment/5090/submit'))
+    from sdk import manager
     import requests
     api = manager()
     deadline = time.monotonic() + 8 * 86400

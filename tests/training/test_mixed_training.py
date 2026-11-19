@@ -1,4 +1,4 @@
-"""Mixed loaders, encoding, checkpoint contracts and pre-training filtering."""
+"""Mixed loaders, encoding, checkpoint contracts and pre-training filtering. Last modified: 2026-11-19."""
 
 import copy
 from dataclasses import replace
@@ -154,22 +154,19 @@ class MixedTrainingTest(MixedDataTestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 replace(self.cfg, **changes)
 
-    def test_debug_and_full_recipes(self):
-        for name in ("debug", "h20_32gpu"):
-            cfg = TrainConfig.from_yaml(f"configs/vla/mixed_vqa_abc130k_{name}.yaml")
-            self.assertTrue(cfg.mixed_training)
-            self.assertEqual(cfg.action_dim, 32)
-            self.assertEqual((cfg.t_shift, cfg.text_t_mu, cfg.action_t_shift), (8.485, -1.5, 1.))
-            self.assertEqual(cfg.language_protocol, "pre")
-            self.assertEqual((cfg.qa_window_tail_weight, cfg.token_t_span_prob, cfg.token_t_indep_prob), (.1, .15, .1))
-            world = 32 if name == "h20_32gpu" else 1
-            self.assertEqual(cfg.batch_size, cfg.micro_batch_size * cfg.grad_accum_steps * world)
-            self.assertEqual(cfg.save_keep, 1)
-            self.assertEqual(cfg.ckpt_milestones, [])
-            if world == 32:
-                self.assertEqual(len(cfg.vla_tasks), 8)
-                self.assertEqual(cfg.train_dataset_samples, [0] * 5)
-                self.assertEqual(cfg.train_datasets[-1], "bucket_robo2vlm_train")
+    def test_full_recipe(self):
+        cfg = TrainConfig.from_yaml("deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
+        self.assertTrue(cfg.mixed_training)
+        self.assertEqual(cfg.action_dim, 32)
+        self.assertEqual((cfg.t_shift, cfg.text_t_mu, cfg.action_t_shift), (8.485, -1.5, 1.))
+        self.assertEqual(cfg.language_protocol, "pre")
+        self.assertEqual((cfg.qa_window_tail_weight, cfg.token_t_span_prob, cfg.token_t_indep_prob), (.1, .15, .1))
+        self.assertEqual(cfg.batch_size, cfg.micro_batch_size * cfg.grad_accum_steps * 32)
+        self.assertEqual(cfg.save_keep, 1)
+        self.assertEqual(cfg.ckpt_milestones, [])
+        self.assertEqual(len(cfg.vla_tasks), 8)
+        self.assertEqual(cfg.train_dataset_samples, [0] * 5)
+        self.assertEqual(cfg.train_datasets[-1], "bucket_robo2vlm_train")
 
     def test_real_lmdb_mixed_loader_encode_backward_and_resume_weights(self):
         loader = make_vla_loader(self.cfg, 0, 1, tokenizer=self.text_encoder.tokenizer)

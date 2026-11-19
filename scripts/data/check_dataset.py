@@ -27,7 +27,7 @@ def check_image(record, reader=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="configs/base/base_vl.yaml")
+    parser.add_argument("--config", required=True)
     parser.add_argument("--images", type=int, default=8, help="number to decode; 0 checks every selected image")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()

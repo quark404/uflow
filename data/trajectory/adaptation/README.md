@@ -1,26 +1,29 @@
 # 轨迹适配与验收
 
+关节值检测：[结果与方法](joint-check.md) / [逐来源进度](joint-check-progress.md)；新索引尚未启用。
 
-文件夹名称与 `juice/dataloader/trajectory/<类别>/` 一致。类别内逐来源记录，
-来源ID、路径和版本仍以inventory/来源配置为准，不另建媒体副本。
+按用途分为 [pretrain](pretrain/README.md) 和 [posttrain](posttrain/README.md)；
+这只是数据说明分类，不会改变选源配置或自动把数据加入训练。来源ID、路径和版本
+仍以 inventory/来源配置为准，不另建媒体副本。
 
 | 类别 | 来源数 | 当前接口 | 逐源台账 |
 |---|---:|---|---|
-| ABC/YAM | 1 | joint/EEF7/EEF8；旧ABC reader保留 | [abc130k](abc130k/README.md) |
-| Horizon/Piper | 17 | joint/EEF7/EEF8 | [horizon_manipulation](horizon_manipulation/README.md) |
-| RoboTwin | 7（含1源接入中） | joint/EEF7/EEF8 | [robotwin](robotwin/README.md) |
-| Table30 | 4 | joint/EEF7/EEF8 | [table30](table30/README.md) |
-| InternData | 2 | joint/EEF7/EEF8；Lift2库存不完整 | [interna1](interna1/README.md) |
-| DROID | 1 | 单臂joint/EEF7/EEF8 | [droid](droid/README.md) |
-| RH20T | 7 | 单臂joint/EEF7/EEF8 | [rh20t](rh20t/README.md) |
-| AgiBot | 1 | 原生joint20；全身EEF待设计 | [agibot](agibot/README.md) |
-| BEHAVIOR | 2 | 原生joint20+mobile3；训练norm待补 | [behavior](behavior/README.md) |
-| LIBERO | 4 | native控制读取、EEF转换审计；不猜joint | [libero](libero/README.md) |
-| RoboCasa | 3 | native控制读取、EEF转换审计；不猜joint | [robocasa](robocasa/README.md) |
+| ABC/YAM | 1 | joint/EEF7/EEF8；旧ABC reader保留 | [abc130k](pretrain/abc130k/README.md) |
+| Horizon/Piper | 17 | joint/EEF7/EEF8 | [horizon_manipulation](pretrain/horizon_manipulation/README.md) |
+| RoboTwin | 7 | joint/EEF7/EEF8 | [RoboTwin1](pretrain/robotwin1/README.md) / [RoboTwin2](posttrain/robotwin2/README.md) |
+| Table30 | 4 | joint/EEF7/EEF8 | [table30](pretrain/table30/README.md) |
+| InternData | 2 | joint/EEF7/EEF8；Lift2库存不完整 | [interna1](pretrain/interna1/README.md) |
+| DROID | 1 | 单臂joint/EEF7/EEF8 | [droid](pretrain/droid/README.md) |
+| RH20T | 7 | 单臂joint/EEF7/EEF8 | [rh20t](pretrain/rh20t/README.md) |
+| AgiBot | 1 | 原生joint20；全身EEF待设计 | [agibot](pretrain/agibot/README.md) |
+| BEHAVIOR | 2 | 原生joint20+mobile3；训练norm待补 | [behavior1k](posttrain/behavior1k_lmdb_data/README.md) |
+| LIBERO | 4 | native控制读取、EEF转换审计；不猜joint | [libero](posttrain/libero/README.md) |
+| RoboCasa | 3 | native控制读取、EEF转换审计；不猜joint | [robocasa](pretrain/robocasa/README.md) |
+| RoboDojo | 1 | 原始 LMDB 接口已登记，训练表示待验收 | [robodojo](posttrain/robodojo/README.md) |
 
-共49个机器人action来源，其中 Clean 2500 仍在接入；EgoDex仅保留历史登记，不进入 `action_sources()`。
+原有49个机器人action来源；EgoDex仅保留历史登记，不进入 `action_sources()`。RoboDojo 不计入现有来源数。
 “接口支持”不等于已验收全量/实体标定/仿真成功，更不等于自动加入训练。
-RoboTwin既有20源pretrain、5源posttrain和VQA+ABC选源不改。
+历史 RoboTwin 训练配方的20源pretrain、5源posttrain和VQA+ABC选源不因文档分类而改变。
 
 ## 当前验收
 

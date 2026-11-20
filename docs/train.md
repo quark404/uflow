@@ -21,7 +21,7 @@ python -m scripts.train.train \
 ## 2. Batch 与多域采样
 
 - **Global Batch 公式：** $\text{Global Batch} = \text{GPU 数} \times \text{micro\_batch\_size} \times \text{grad\_accum\_steps}$。
-- **步数定义：** 1 个 `step` 对应一次 optimizer 参数更新；数据准备 rank、I/O 线程数与 DataLoader `num_workers` 属于独立并发参数，切勿与 GPU 数混淆（硬件默认配置见 `.agent/instructions/runtime.md`）。
+- **步数定义：** 1 个 `step` 对应一次 optimizer 参数更新；数据准备 rank、I/O 线程数与 DataLoader `num_workers` 属于独立并发参数，切勿与 GPU 数混淆（硬件与 batch 默认配置见 `.agent/instructions/training.md`）。
 
 | 配置项 | 控制范围 |
 | :--- | :--- |

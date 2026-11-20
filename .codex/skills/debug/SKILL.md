@@ -8,8 +8,8 @@ description: Diagnose failing, slow, unstable, or abnormal uflow training and si
 Use evidence before conclusions. This skill isolates root causes; use
 [tensorboard](../tensorboard/SKILL.md) to read scalar curves and
 [results-analysis](../results-analysis/SKILL.md) to compare runs. For cluster
-log layouts and hardware defaults, consult `.agent/instructions/cluster.md` and
-`.agent/instructions/runtime.md`.
+log layouts and hardware defaults, consult `.agent/instructions/cluster.md`,
+`.agent/instructions/training.md`, and `.agent/instructions/runtime.md`.
 
 ## 1. Establish the Facts (Read-Only Triage)
 

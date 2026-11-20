@@ -1,28 +1,39 @@
 ---
 name: cluster-submission
-description: End-to-end SOP to package, submit, and verify uflow AIDI cluster jobs (training and evaluation) without packaging, permission, or duplicate-submission failures.
+description: End-to-end SOP to package, submit, and verify uflow AIDI cluster jobs (training and evaluation) on H20 and 5090 without packaging, permission, or duplicate-submission failures. Load before any cluster submission, resubmission, or job monitoring.
 ---
 
 # Cluster Submission SOP
 
-Follow `runtime.md` for authorization redlines, bucket paths, and hardware defaults. Select the matching H20 or 5090 entry point rather than copying an unrelated recipe.
+Prerequisites: authorization (`runtime.md` §1), run settings (`training.md`). Platform specifics: `deployment/H20/README.md`, `deployment/5090/README.md`. Use the matching platform entry point; never copy an unrelated recipe.
 
-## 1. Pre-Flight & Packaging
+## 1. Lock the Run
 
-1. **Lock Recipe & Resources:** Confirm queue, image, GPU topology, model, data sources, representation, task weights, `GPUs × micro × accumulation`, fixed validation split, checkpoint interval, and TensorBoard path. *(Note: CPU preparation ranks, loader workers, and GPUs are separate settings—never infer CPU ranks from GPU count).*
-2. **Verify Bucket Inputs:** Use published `/horizon-bucket/` paths for cluster inputs, including matching per-source task indexes and normalization stats. Verify file readability and directory traversal (`+x`) permissions from the job user (`0700` local caches will fail on cluster).
-3. **Freeze Code Snapshot:** Copy the exact source and required dependencies into a private, persistent run directory under `~/uflow-operations/` outside Git. Never edit an active run's snapshot.
-4. **Check Runtime & Upload Layout:**
-   - Verify Python, PyTorch/CUDA/NCCL, and required imports in the target image; ensure `PYTHONPATH` includes any separately uploaded dependencies.
-   - Use short, per-job local `/tmp` paths for compilation caches (never JFS or bucket).
-   - Inspect the AIDI upload layout: e.g., if `deployment/H20` uploads as top-level `H20`, create `deployment/` and run `cp -r H20 deployment/H20` (`mv` fails on read-only snapshots). Verify resulting paths and permissions before launch.
+Confirm and record: queue, image, GPU topology, model, data sources, representation, task weights, `GPUs × micro × accumulation`, fixed validation split, checkpoint interval, TensorBoard path, and a **unique run name**.
 
-## 2. Submit & Verify
+## 2. Verify Inputs
 
-1. **Select Entry Point:** Reuse `deployment/H20/submit/submit.py` or the matching platform entry point after checking its recipe. For custom AIDI SDK submissions, use `JobSubmitParamForAIDI`, `AIDIJobSubmitter`, and `protect_launcher` from `deployment/5090/submit/sdk.py`.
-2. **Idempotent Submission:** Use a unique run name and private submission directory. Write a submission-start marker *before* invoking the SDK, and save a sanitized receipt (job ID + settings, zero credentials) after acceptance. If the response is ambiguous, query AIDI for the run name and inspect the receipt before retrying to avoid duplicate jobs.
-3. **Verify Actual Execution:** Queue acceptance (`SUCCESS`/`RUNNING`) is **not** proof of training. Inspect and report separately:
-   - Rank-0 logs and actual allocated CPUs/GPUs.
-   - Source-index reuse and fixed validation split loading.
-   - `tensorboard_ready` and event mapping under `/job_tboard/<run_name>`.
-   - Checkpoint creation and `/job_data` export/persistence policy.
+- Inputs must be published `/horizon-bucket/` paths, including matching per-source task indexes and normalization stats.
+- Check readability and directory traversal (`+x`) as the job user — `0700` local caches fail on the cluster.
+
+## 3. Freeze & Package
+
+1. Copy the exact source, config, and image declaration (plus required dependencies) into a new private directory under `~/uflow-operations/`. Never edit an active run's snapshot. Do **not** generate hash/checksum scripts or sidecar files.
+2. Verify Python, PyTorch/CUDA/NCCL, and imports in the target image; ensure `PYTHONPATH` covers separately uploaded dependencies.
+3. Compilation caches: short per-job paths under node-local `/tmp` (never JFS or bucket).
+4. Inspect the AIDI upload layout. Example: if `deployment/H20` uploads as top-level `H20`, create `deployment/` and `cp -r H20 deployment/H20` (`mv` fails on read-only snapshots). Verify paths and permissions before launch.
+
+## 4. Submit Idempotently
+
+- Entry points: `deployment/H20/submit/submit.py` or the matching platform entry. Custom SDK submissions use `JobSubmitParamForAIDI`, `AIDIJobSubmitter`, `protect_launcher` from `deployment/5090/submit/sdk.py`.
+- Write a submission-start marker **before** calling the SDK; save a sanitized receipt (job ID + settings, zero credentials) after acceptance.
+- Ambiguous response → query AIDI by run name / `job_id` and inspect the receipt. **Never** blindly resubmit.
+
+## 5. Verify Real Execution
+
+Queue status (`SUCCESS` / `RUNNING`) is not proof of training. Check and report separately:
+
+- Rank-0 logs and actually allocated CPUs/GPUs.
+- Source-index reuse and fixed validation split loading.
+- `tensorboard_ready` and event mapping under `/job_tboard/<run_name>`.
+- Checkpoint creation (rank 0) and `/job_data` export/persistence policy.

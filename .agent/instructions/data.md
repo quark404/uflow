@@ -1,73 +1,60 @@
 ---
 name: dataset-onboarding
-description: Standard operating procedure, data contracts, and validation/publication checklist for onboarding, converting, registering, and verifying new or updated VQA, image-text, and robot trajectory datasets into LMDB and dataloader pipelines.
+description: Procedure and data contracts for onboarding, converting, registering, validating, and publishing VQA, captioning, image-text, and robot trajectory datasets into LMDB and the dataloader. Load for any dataset registration, conversion, loader, normalization, or publication work.
 ---
 
 # Dataset Onboarding SOP
 
-Apply this procedure to every new or modified dataset.
-> **Scope Rule:** Store dataset-specific facts, stats, and progress inside `data/`. Keep this file strictly for reusable procedures.
+> **Scope:** reusable procedure only. Dataset-specific facts, counts, and progress live in `data/` (`data/README.md`, `data/vqa/`, `data/trajectory/`). Storage tiers and publishing rules: `runtime.md` §4–5.
 
-## Phase 1: Registration & Preparation
+## 1. Before You Start
 
-1. **Metadata & Split Audit**
-   - Record provenance, license, revision, English annotation coverage, source overlap, and strict `train/val/test` boundaries.
-   - Track counts separately across four stages: **Inventory** → **Converted Rows** → **Accepted Examples** → **Actual Training Exposure**.
-2. **Storage & Path Registration**
-   - **Existing bucket datasets:** Read in place; do not duplicate.
-   - **New datasets:** Download and convert under a new dataset-specific JFS directory (`/jfs-public/smartauto/users/yaoting.huang-labs/<dataset>/`), then register paths in `data/vqa/` or `data/trajectory/`.
-3. **LMDB Conversion & Deduplication**
-   - Convert all new image-text and trajectory inputs into **LMDB** preserving original images and complete text.
-   - **Do NOT** apply the 128-token canvas or 12-token answer window during conversion or deduplication (these belong in the reader).
-   - Deduplicate native supervision using an **independent index**; never mutate the source LMDB.
-4. **Dataloader & Ledger Registration**
-   - **VQA / Caption:** Declare `SOURCE` in `juice/dataloader/vqa/<dataset>/source.py` and add a concise guide in `data/vqa/pretrain/<dataset>/README.md`. Group variants belonging to one source family; use the central registry and progress snapshot as the authoritative paths and status.
-   - **Trajectory:** Declare `SOURCE` in `juice/dataloader/trajectory/<category>/<dataset>.py` and update the matching ledger in `data/trajectory/adaptation/<pretrain|posttrain>/<dataset>/`.
-   - Reuse shared readers, FK (Forward Kinematics), and task builders. **Do not** merge media libraries.
+- Read `data/vqa/processing.json` for active migrations (`bucket_dataset_lmdb_v1`, `cambrian10m_image_count_v1`, `dataset_1k_training_v1.migration_status`). Legacy Cambrian-7M is deprecated.
+- **Registry model:** `data/vqa/datasets.json` (v2) has **one entry per logical dataset**; modality (`images_01` / `images_02` / `video`) and splits are partitions, not separate datasets. Read it via `load_catalog()`. Captioning stays under `vqa/` without changing its supervision type.
+- Check for running conversions/downloads and completion markers before launching anything (`runtime.md` §2).
 
-## Phase 2: Data Contracts & Guardrails
+## 2. Registration & Conversion
 
-### A. VQA & Image-Text Contracts
-- **Schema & Shards:** Use the project's standard `index/meta/labels/image` LMDB databases with `COMPLETED.json`. Preserve all QA pairs/captions per image. Physical shards represent **one logical source**—do not let shard count inflate sampling weight.
-- **Modality Isolation:** Register `images_01` (single-image), `images_02` (all multi-image samples), and `video` separately. Never silently drop extra images, inject multi-image/video into single-image recipes, or treat captions as QA prompts.
-- **Sampling & Manifests:**
-  - Setting `train_dataset_samples=0` filters all candidates (it does *not* guarantee a 1-epoch full pass).
-  - Existing tar manifests are allowed, but **cannot** be mixed with `train_datasets` in the same run.
-- Build and persist an independent deduplication index per dataset using 32 CPU ranks and 16 I/O threads per rank; reuse compatible indexes and combine only the selected datasets.
+1. **Metadata & split audit:** record provenance, license, revision, English annotation coverage, source overlap, and strict `train/val/test` boundaries. Track counts at four separate stages: **inventory → converted rows → accepted examples → actual training exposure**.
+2. **Storage:** existing bucket datasets are read in place (no duplication). New datasets are downloaded/converted under `/jfs-public/smartauto/users/yaoting.huang-labs/<dataset>/`, then registered in `data/vqa/` or `data/trajectory/`.
+3. **LMDB conversion:** convert all new image-text and trajectory inputs to LMDB, keeping original images and complete text. Do **not** apply the 128-token canvas or 12-token answer window here — those belong to the reader.
+4. **Deduplication / indexes:** build and persist an **independent** index per dataset (32 CPU ranks × 16 I/O threads per rank); never mutate the source LMDB. Reuse compatible indexes and combine only selected datasets.
+5. **Dataloader registration:**
+   - VQA / caption: `SOURCE` in `juice/dataloader/vqa/<dataset>/source.py`; concise guide in `data/vqa/pretrain/<dataset>/README.md`. Group variants of one source family.
+   - Trajectory: `SOURCE` in `juice/dataloader/trajectory/<category>/<dataset>.py`; ledger in `data/trajectory/adaptation/<pretrain|posttrain>/<dataset>/`.
+   - Reuse shared readers, FK, and task builders. Never merge media libraries.
 
-### B. Trajectory Contracts
-- **Joint Validation:** Check each new trajectory dataset's action and observed-state joints for nonfinite and anomalous values; use it for training only after reviewing the results and validating the resulting index.
-- **Task Indexes:** Build and persist a separate task index for each trajectory dataset using 32 CPU ranks and 16 I/O threads per rank. **Manually rebuild** affected trajectory task indexes after any change to task-window or filtering logic (source changes are not detected automatically).
-- **Action Provenance:** Document the verified meaning and provenance of actions in `data/trajectory/adaptation/`; mark unknown semantics as `TODO`.
-- **Split Integrity:** Split `train/val` strictly by **complete episode** *before* constructing sliding windows.
-- **Kinematics & Timing Alignment:** Verify camera, language, joint order, units, URDF/TCP, action-vs-observation timing, horizon, padding, and valid-dimension masks against the source contract.
-  - **NEVER** assume `state[t] = action[t-1]`.
-  - **NEVER** infer state from future actions or treat missing labels as targets.
-- **Action/State Normalization:**
-  - Verify `joint` / `EEF7` / `EEF8` and independent state representations.
-  - **EEF XYZ stats** must be fixed per `(source, robot body, arm, axis)`, bound to the matching URDF and `train` split only—**never** fit on validation sets or per batch. Mark any unknown parameter as `TODO`.
+## 3. Data Contracts
 
-## Phase 3: Validation & Publication
+### A. VQA & Image-Text
 
-1. **Offline & Loader Verification**
-   - Run offline unit tests (`make test-data`), then execute source-specific loader checks against the selected catalog, main camera, constructed tasks, and actual tokenizer.
-   - **Trajectory checks:** Verify EEF TCP, quaternion order, unit norm, sign conventions, and inverse normalization.
-   - **Completeness checks:** Audit all intended sources, failed packs, aliases, overlap, and fixed holdout sets *(sampled readability is **not** full-media acceptance)*.
-2. **Bounded Training Smoke Test *(Requires Authorization)***
-   - Run the real training entry point on a bounded sample. Verify accepted example counts, finite losses, fixed validation behavior, TensorBoard logs, checkpoint saving, and normalization contracts. Record test scope and limitations.
-3. **Bucket Publication *(Requires Authorization)***
-   - Publish **only** complete, accepted outputs to a **new owned bucket version** under `/horizon-bucket/`. Read back completion markers and hashes to verify integrity; retain JFS data and the upload receipt, then update the registry. **NEVER** overwrite existing bucket objects.
-4. **Recipe Activation**
-   - Explicitly declare the new sources and their sampling weights in the training recipe *(downloaded, converted, or registered does **not** automatically mean active in training)*.
+- **Schema:** standard `index/meta/labels/image` LMDB databases plus `COMPLETED.json`. Keep every QA pair / caption per image.
+- **Shards:** physical shards are **one logical source**; shard count must not inflate sampling weight.
+- **Modality isolation:** `images_01` (single image), `images_02` (all multi-image samples), `video` are separate. Never silently drop extra images, inject multi-image/video into single-image recipes, or treat captions as QA prompts.
+- **Sampling:** `train_dataset_samples=0` filters all candidates (it does **not** mean one full epoch). Existing tar manifests may be used but never mixed with `train_datasets` in the same run.
 
-### Reference Commands
+### B. Trajectory
+
+- **Per-source contract:** every trajectory source declares its camera(s), language, horizon, and action/state layout in its source config and adaptation ledger; never copy another source's contract. Actions use source-specific HWM affine scaling, zero-padded to 32D; no global `[-1, 1]` clipping.
+- **Timing:** **never** assume `state[t] = action[t-1]`, infer state from future actions, or treat missing labels as targets. Verify camera, language, joint order, units, URDF/TCP, action-vs-observation timing, horizon, padding, and valid-dimension masks against the source contract.
+- **Joint validation:** check action and observed-state joints for nonfinite / anomalous values; train only after reviewing results and validating the resulting index.
+- **Task indexes:** one persisted task index per dataset (32 CPU ranks × 16 I/O threads). Source changes are not auto-detected — **manually rebuild** affected indexes after any task-window or filter change.
+- **Split integrity:** split `train/val` by **complete episode** before building sliding windows.
+- **Normalization:** verify `joint` / `EEF7` / `EEF8` and independent state representations. EEF XYZ stats are fixed per `(source, robot body, arm, axis)`, bound to the matching URDF, fitted on `train` only — never on validation or per batch.
+- **Provenance:** document verified action semantics in `data/trajectory/adaptation/`; mark anything unknown as `TODO`.
+
+## 4. Validation & Publication
+
+1. **Offline & loader checks:** `make test-data`, then source-specific loader checks against the selected catalog, main camera, constructed tasks, and the real tokenizer.
+   - Trajectory: EEF TCP, quaternion order, unit norm, sign conventions, inverse normalization.
+   - Completeness: all intended sources, failed packs, aliases, overlap, fixed holdout. Sampled readability ≠ full-media acceptance.
+2. **Bounded training smoke test** *(authorization required)*: real entry point, bounded sample; verify accepted counts, finite losses, fixed validation, TensorBoard, checkpoint save, normalization. Record scope and limits. Run settings: `training.md`.
+3. **Bucket publication** *(authorization required)*: complete, accepted outputs only, to a **new owned version** (`runtime.md` §5). Read back completion markers and hashes; keep JFS data and the upload receipt; update the registry.
+4. **Recipe activation:** declare new sources and sampling weights explicitly in the training recipe. Downloaded / converted / registered ≠ active.
+
 ```bash
-# 1. Offline unit tests
 make test-data
-
-# 2. VQA loading & dataset checks
 python -m scripts.data.vqa.check_loading --config data/vqa/configs/load.yaml
 python -m scripts.data.vqa.check_dataset --datasets sat infovqa docmatix
-
-# 3. Trajectory source checks
 python -m scripts.data.trajectory.check_sources --config data/trajectory/sources/robotwin.yaml --sources robotwin2_0
+```

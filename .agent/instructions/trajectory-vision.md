@@ -1,16 +1,16 @@
 ---
 name: trajectory-vision
-description: Generate and inspect qualitative model-predicted ABC-130K held-out trajectory images for VL2V and VA2V tasks. Trigger when running trajectory visual rollouts, world-model/goal-prediction image generation, or inspecting VL2V/VA2V overview grids.
+description: Generate and inspect qualitative model-predicted held-out trajectory images for VL2V and VA2V tasks. Trigger when running trajectory visual rollouts, world-model/goal-prediction image generation, or inspecting VL2V/VA2V overview grids.
 ---
 
 # Trajectory Image Generation SOP
 
-> **Script Rule:** Use `examples/predict_abc130k.py` for model predictions (**not** `examples/generate.py`, which only exports ground-truth dataset samples).
+> **Script Rule:** Use `examples/predict_abc130k.py` for model predictions (**not** `examples/generate.py`, which only exports ground-truth dataset samples). Despite its name, pass any trajectory source config the checkpoint was trained on via `--source`; the command below uses ABC-130K only as an example.
 
 ## 1. Pre-Flight & Environment Setup
 
 - **Alignment:** Select an explicit checkpoint, its matching `validation_split.json` (the script verifies split fingerprint and task compatibility), a compatible frozen source snapshot, and the checkpoint's saved action normalization. Sample complete held-out episodes only.
-- **Env Vars & GPU:** Point `JUICE_T5_DIR`, `JUICE_SIGLIP2_DIR`, and `JUICE_SIGLIP2_DECODER_DIR` to local model directories. Check GPU availability first; never disturb active training jobs or modify checkpoints.
+- **Env Vars & GPU:** Point `JUICE_T5_DIR`, `JUICE_SIGLIP2_DIR`, and `JUICE_SIGLIP2_DECODER_DIR` to local model directories. Check GPU availability first (`runtime.md` §2); never disturb active training jobs or modify checkpoints.
 
 ## 2. Run Generation & Manage Artifacts
 

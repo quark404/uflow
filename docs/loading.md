@@ -55,7 +55,7 @@
 | **`prefetch`** | 单个 worker 预取缓冲的 batch 数量 |
 | **`micro` / `accum`** | 单卡单次前向 batch 大小 / 每次参数更新的梯度累计步数 |
 
-- **并发资源评估：** 图文与轨迹拥有各自独立的 DataLoader，验证集评估还可能启动额外 worker，切勿仅按 GPU 数量线性估算 CPU 核数与 `/dev/shm` 共享内存（具体平台基线见 [deployment/5090/](../deployment/5090/README.md) 与 `.agent/instructions/runtime.md`）。
+- **并发资源评估：** 图文与轨迹拥有各自独立的 DataLoader，验证集评估还可能启动额外 worker，切勿仅按 GPU 数量线性估算 CPU 核数与 `/dev/shm` 共享内存（具体平台基线见 [deployment/5090/](../deployment/5090/README.md) 与 `.agent/instructions/training.md`）。
 - **混训 batch 准备：** 默认在 worker 整理轨迹 action/state 和 mask，并省去被编码结果覆盖的视觉、文本占位；性能与回退方式见 [H20 训练优化](../deployment/H20/optimization/README.md)。
 - **长尾耗时拆解：** 复用离线索引可大幅缩短启动时间，但无法消除对象存储/Bucket 首次随机读取、图像解码及 worker 队列排队的长尾延迟。性能排查时需分别统计启动、数据等待、存储取值、解码、GPU 计算与验证保存耗时，避免将热缓存重读误判为全训练加速。
 

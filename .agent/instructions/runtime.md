@@ -1,47 +1,59 @@
 ---
 name: runtime-storage-policy
-description: Infrastructure guardrails, authorization rules, storage hierarchy, and H20/5090 hardware defaults for uflow. Trigger whenever accessing storage paths (/horizon-bucket, JFS, /tmp), configuring batch/loader parameters, or checking operational permissions.
+description: Authorization redlines, live-state checks, credential/integrity policy, storage tiers, bucket publishing rules, and H20/5090 environments for uflow. Load for every change and whenever touching /horizon-bucket, JFS, /tmp, /job_* paths, environments, GPUs, or permissions.
 ---
 
-# Runtime, Storage & Hardware Policy
+# Runtime, Storage & Environment Policy
 
-Global infrastructure rules governing permissions, storage routing, and hardware defaults. For step-by-step cluster submission, see `cluster.md`.
+Training-run settings live in `training.md`; submission steps in `cluster.md`.
 
-## 1. Hard Guardrails (Authorization & Security)
+## 1. Authorization Redlines
 
-- **Strict Authorization Required:** **NEVER** perform the following without explicit user approval:
-  - Submit, restart, or cancel cluster jobs.
-  - Disturb other users' GPUs or active processes.
-  - Publish objects to `/horizon-bucket/` or delete existing model weights/checkpoints.
-  - Install new system or Python dependencies.
-- **Zero-Credential Policy:** **NEVER** hardcode, print, or commit credentials, tokens, or download URLs in code, configs, receipts, docs, or terminal logs.
-- **Immutability:** **NEVER** modify running jobs' frozen snapshots, rewrite historical run outputs, or overwrite existing bucket objects.
-- **No Ad-Hoc Integrity/Hash Tooling:** **NEVER** write custom hash/checksum verification scripts or emit extra `.sha256`/`.md5` sidecar files during local runs, snapshot freezing, or scratch caching (bucket publication verification in `data.md` is the sole exception).
+Repository access is **not** authorization. Get explicit user approval before:
 
-## 2. Storage & Directory Topology
+- Submitting, restarting, or cancelling cluster jobs (including bounded smoke tests).
+- Touching other users' GPUs or processes, or active training jobs.
+- Publishing anything to `/horizon-bucket/`.
+- Modifying training recipes.
+- Installing system/Python packages or creating/changing shared environments.
+- Deleting checkpoints, model weights, or unverified data.
 
-Strictly route files to their designated storage tiers:
+## 2. Live-State Pre-Flight
 
-| Storage / Path | Access Mode | Allowed Contents & Rules |
+- Anchor paths to the current checkout; never act on stale logs or memory.
+- Before acting, verify live PIDs, GPU usage, command lines, and completion markers (`TRANSFER_COMPLETED.json`, `conversion_status.json`, `COMPLETED.json`).
+- Never launch a duplicate download, conversion, or cluster job.
+- **Fail fast:** stop a test run as soon as an issue is confirmed; diagnose before relaunching.
+
+## 3. Security & Integrity
+
+- **Zero credentials:** never hardcode, print, or commit credentials, tokens, or download URLs (code, configs, receipts, docs, terminal logs).
+- **Immutability:** never modify frozen snapshots of running jobs, rewrite historical outputs, or overwrite bucket objects.
+- **No ad-hoc integrity tooling:** no custom hash/checksum scripts and no `.sha256` / `.md5` sidecars for local runs, snapshots, or caches. Sole exception: read-back verification during approved bucket publication (`data.md` §4).
+
+## 4. Storage Tiers
+
+| Location | Mode | Contents & rules |
 | :--- | :--- | :--- |
-| **`/horizon-bucket/`** | **Read-Only** | Shared production datasets. Never overwrite, delete, rename, move, or cross-copy. Publish only to a **new version** under your own bucket directory (with approval) and verify checksums. *(Cluster inputs must be published bucket objects, not JFS-only paths).* |
-| **JFS (Dataset Dir)** | Read / Write | Download and convert raw datasets under `/jfs-public/smartauto/users/yaoting.huang-labs/<dataset>/`. |
-| **`~/uflow-operations/`** | Private Workspace | Submission tools, receipts, and frozen source snapshots outside Git. |
-| **`/tmp/yaoting.huang-labs/uflow/`** | Node Scratch | Short-lived compilation caches and intermediate files. Never move or clean paths used by active jobs. |
-| **`/job_tboard/<run_name>`** | Platform Managed | Target mount path for TensorBoard events during cluster runs. |
-| **`docs/.report/<date>/<run-id>/`** | Local Output | Analysis reports and trend charts (Git-ignored). |
-| **`evaluation/.result/`** | Local Output | Evaluation outputs, simulation videos, and per-seed receipts (Git-ignored). |
+| `/horizon-bucket/robot_lab{,2}/` | **Read-only** | Shared production data. Never overwrite, delete, rename, move, or cross-copy. Readers must not write locks or caches here. Cluster inputs must be published bucket objects, not JFS-only paths. |
+| `/horizon-bucket/` (own user dir) | Append-only, approved | New versioned paths only — see §5. |
+| `<user-labs>/catalog/<collection>/<version>/` | Versioned | Trajectory catalogs; published configs pin immutable bucket versions (never JFS or mutable `latest`). Never run `prepare.py` against live bucket configs. |
+| `/jfs-public/smartauto/users/yaoting.huang-labs/<dataset>/` | Read/write | Downloaded and converted raw datasets. |
+| Personal JFS `uflow-data/`, `uflow-training/` | Read/write | Datasets; training logs and checkpoints. |
+| `~/uflow-operations/` | Private | Submission scripts, sanitized receipts, frozen source snapshots (outside Git). |
+| `/job_data/juice_train/<unique_run_name>/` | Platform | 5090 cluster run output. |
+| `/job_tboard/<run_name>` | Platform | Cluster TensorBoard events. |
+| `/tmp/yaoting.huang-labs/uflow/` (local), short per-job `/tmp` (cluster) | Node scratch | Compilation caches, intermediates. Never JFS or bucket. Never clean paths used by active jobs. |
+| Repo checkout | Git | Code, configs, concise docs. Preserve the `outputs` JFS symlink and `juice.egg-info`. Git-ignored outputs: `evaluation/.result/`, `examples/.vision/`, `docs/.report/`. |
 
-## 3. Hardware & Training Defaults (H20 / 5090)
+## 5. Bucket Publishing (Approved Only)
 
-- **Deployment Ownership:** H20 and 5090 configs live in `deployment/H20/` and `deployment/5090/`.
-- **H20 Environment:** Use PyTorch 2.8.0+cu128 with cuDNN 9.10.2 (`uflow-h20` or the H20 image), **not** the legacy 2.7 `juice` environment.
-- **5090 Settings:**
-  - Set `mmrit_sdpa_backend=cudnn` and `trajectory_checkpoint_every=2`.
-  - Set `num_workers=16` and `prefetch=32` per DataLoader for every training run/test (verify CPU, `/dev/shm`, and `ulimit -n` capacity before launch).
-- **Global Batch Formula:** $\text{Global Batch} = \text{GPUs} \times \text{micro} \times \text{accumulation}$.
-  - **H20 tests:** Explicitly set `micro=64`, `accum=2`.
-  - **5090 tests:** Explicitly set `micro=8`, `accum=16`.
-  - Record Global Batch changes whenever modifying `micro` or `accumulation`.
-- **Mandatory Observability:** Every new training run (including short smoke tests) must enable **TensorBoard** and a **fixed validation set** (excluded from training, typically evaluated every `1,000` steps).
-- **Fail-Fast Debugging:** Stop a test run immediately once an issue is confirmed; diagnose from logs and fix before launching another run.
+- Write only to a **new versioned** path under your user dir: `<dataset>/{images_01,images_02,video}/`.
+- Keep single-image, multi-image (≥2), and video strictly separate — no collages, no first-frame slicing of videos.
+- Never use `rsync --delete`. Publish only complete, accepted outputs; then update the registry.
+
+## 6. Environments
+
+- **Platform ownership:** `deployment/H20/` and `deployment/5090/` (images, configs, submit entry points).
+- **H20:** PyTorch 2.8.0+cu128, cuDNN 9.10.2 (`uflow-h20` env or the H20 image) — **not** the legacy 2.7 `juice` env. Local H20 library paths: `docs/install.md`.
+- **5090:** use the platform image declared in `deployment/5090/`; training defaults in `training.md` §2.

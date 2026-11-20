@@ -1,35 +1,55 @@
 ---
 name: engineering-design
-description: Project engineering standards combining TDD/YAGNI/KISS/SOLID/DRY with uflow codebase boundaries, ML contract safety, and reporting rules. Trigger when writing code, fixing bugs, refactoring, designing interfaces, or reviewing PRs.
+description: Core engineering standards for uflow — TDD/YAGNI/KISS/SOLID/DRY, boundary-only validation, ML contract safety, module ownership, and change reporting. Load for every code, config, or doc change, bug fix, refactor, interface design, or review.
 ---
 
 # Engineering Design & Codebase Standards
 
-## 1. Core Principles & Workflow
+Companion core files: `runtime.md` (permissions, storage) and `git.md` (repo hygiene).
 
-- **Priority Order:** **TDD → YAGNI → KISS → SOLID → DRY**. Prefer the simplest concrete change using existing patterns over premature abstractions or compatibility wrappers.
-- **Read First:** Inspect relevant code (authoritative over docs), configs, callers, and tests before editing. Update affected docs when behavior changes.
-- **TDD Loop:** Baseline existing tests → write a deterministic failing test for observable behavior (Red) → write minimal code to pass (Green) → refactor cleanly → run tests/lint/typechecks.
-- **Validate Once at Boundaries (Zero Internal Boilerplate):**
-  - Validate external inputs and configs **once** at the system entry point, then trust internal types and contracts.
-  - **NEVER** write defensive boilerplate inside internal functions, modules, or training/dataloader loops—specifically **ban** scattered `raise ValueError(...)` / `TypeError(...)` / `RuntimeError(...)`, redundant `isinstance` / `None` / tensor shape guards, silent fallbacks, sample dropping, or error swallowing.
-- **No Unrequested Hash or Fingerprint Checks:**
-  - **NEVER** invent or add custom content hashing (`hashlib.sha256`, `md5`, checksums), manifest signatures, or schema/config fingerprint validation logic in code, configs, or loaders unless explicitly required by an existing interface contract.
+## 1. Workflow
 
-## 2. ML & Contract Guardrails
+1. **Read first:** Inspect the relevant code (authoritative over docs), configs, callers, and tests before editing.
+2. **Baseline:** Run the nearest existing tests (`testing.md`).
+3. **Red → Green → Refactor:** Write a deterministic failing test for the observable behavior, make the minimal change that passes, then clean up.
+4. **Verify:** Re-run tests / lint / type checks; update affected docs when behavior changes.
+5. **Report:** See §5.
 
-- **Never Silently Alter Core Contracts:** Any change to training objectives, sampling weights, train/val isolation, action/state timing alignment, normalization stats, checkpoint formats, or serving interfaces requires explicit justification and focused validation.
+Priority when principles conflict: **TDD → YAGNI → KISS → SOLID → DRY**. Prefer the simplest concrete change that follows existing patterns over new abstractions or compatibility wrappers.
 
-## 3. Codebase Module Boundaries
+## 2. Code Rules
 
-- **Training and platform configs:** Store all training and hardware-platform configuration files under `deployment/H20/` or `deployment/5090/`; never recreate a repository-root `configs/`. Dataset and evaluation modules retain their own configuration directories.
-- **`data/`:** Dataset registration ledgers, YAML configs, and static facts only (**no** Python code or media).
-- **`juice/dataloader/` & `scripts/data/`:**
-  - `vqa/`: Shared infrastructure for VQA and captioning while preserving distinct supervision.
-  - `trajectory/`: Grouped by category (one source module per dataset) sharing LMDB/FK/task builders.
-- **`docs/`:** User-facing guides (`docs/`) and Chinese analysis reports (`docs/.report/`).
+- **Validate once, at boundaries.** Validate external inputs and configs at the entry point, then trust internal types and contracts.
+- **No internal defensive boilerplate.** Inside modules, training loops, and dataloaders, do **not** add scattered `raise ValueError/TypeError/RuntimeError`, redundant `isinstance` / `None` / tensor-shape guards, silent fallbacks, sample dropping, or error swallowing.
+- **No unrequested hashing.** Never add content hashing (`hashlib`, `md5`, checksums), manifest signatures, or schema/config fingerprint checks unless an existing interface contract requires them.
+- **No duplication of infrastructure.** One training engine (`juice/training/`), shared readers / FK / task builders. Never copy a trainer for a single experiment.
+- **No foreign branding.** Adapt HWM ideas, not its names, interfaces, or branding.
 
-## 4. Change Reporting
+## 3. ML Contract Guardrails
 
-- Summarize changes and key design decisions concisely.
-- Report exact validation commands/results and explicitly state any unverified behavior or risks—never claim unexecuted tests passed.
+Never silently change any of the following; each change needs explicit justification plus focused validation:
+
+- Training objectives, loss weights, sampling weights (`training.md`).
+- Train/val isolation, action/state timing alignment, normalization stats (`data.md`).
+- Checkpoint format, serving interfaces (`deployment/model_server/`).
+
+## 4. Module Boundaries
+
+| Path | Owns | Must not contain |
+| :--- | :--- | :--- |
+| `juice/{model,dataloader,tasks,training,eval,utils}/` | Library code | Hardware/platform configs |
+| `juice/dataloader/vqa/<dataset>/` | VQA + caption sources (shared infra, distinct supervision) | Trajectory logic |
+| `juice/dataloader/trajectory/<category>/` | One source module per dataset; shared LMDB / FK / task builders | Media copies |
+| `scripts/{data,train,inference,eval}/` | Reusable CLIs and ETL | Hardware resource configs |
+| `deployment/{H20,5090,model_server}/` | Training & platform configs, images, submit entry points, serving | A repo-root `configs/` (never recreate) |
+| `data/` | Registries, YAML configs, ledgers, static facts | Python code, media |
+| `evaluation/{vqa,simulation}/` | Benchmarks (own configs); results → `evaluation/.result/` | Regression tests |
+| `tests/<subsystem>/` | Unit / regression tests | Training scripts, benchmark outputs, data copies |
+| `docs/` | User guides; Chinese analysis reports in `docs/.report/` | Agent SOPs, experiment logs |
+
+Full directory map: `docs/layout.md`. Never drop temporary scripts at the repo root, in `data/`, or in `tests/` root.
+
+## 5. Change Reporting
+
+- Summarize what changed and the key design decisions, concisely.
+- List exact validation commands and their results. State unverified behavior and residual risk explicitly — never claim unexecuted tests passed.

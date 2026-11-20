@@ -1,6 +1,6 @@
 # 工程布局
 
-模型行为见 [架构](architecture.md)，全局红线与开发规范见 [AGENTS.md](../AGENTS.md) 及 `.agent/instructions/`。
+模型行为见 [架构](architecture.md)，全局红线与开发规范见 [AGENTS.md](../AGENTS.md) 及 [.agent/README.md](../.agent/README.md)（SOP 索引与路由）。
 本页只说明代码和资料放在哪里。
 
 ## 目录职责

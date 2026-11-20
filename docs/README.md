@@ -25,5 +25,5 @@
 - **数据台账与准备状态：** 统一维护于 [data/README.md](../data/README.md)（包含 VQA 与轨迹的 bucket 路径、数量及验收状态）。
 - **硬件部署与集群提交：** 分别维护于 [H20 部署](../deployment/H20/README.md) 与 [5090 部署](../deployment/5090/README.md)。
 - **Benchmark 评测：** VQA 准确率与机器人仿真成功率见 [evaluation/README.md](../evaluation/README.md)。
-- **AI Agent 接管与开发红线：** 见根目录 [AGENTS.md](../AGENTS.md) 及 `.agent/instructions/`。
+- **AI Agent 接管与开发红线：** 见根目录 [AGENTS.md](../AGENTS.md)，专项 SOP 索引与按任务加载表见 [.agent/README.md](../.agent/README.md)。
 - **实验报告与参考资料：** 实验曲线与中文分析报告统一存放于 Git 忽略的 `docs/.report/<date>/<run-id>/`（不混入使用手册）；原论文与历史核查见 [references/juice/](references/juice/README.md)（不替代当前实现说明）。

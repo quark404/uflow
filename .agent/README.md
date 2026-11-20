@@ -1,27 +1,66 @@
 # Agent Guidance Index
 
-This directory contains durable instructions for uflow. `AGENTS.md` is the
-repository entry point; load only the additional instructions relevant to the
-task. Adapt HWM's routing style, not its project-specific names or interfaces.
+`AGENTS.md` (repo root) is the always-loaded entry point: identity, redlines,
+and routing. This directory holds the on-demand detail. Load **only** the
+files your task needs; the user's latest prompt takes precedence.
 
-## Required Reads
+## 1. Layout
 
-- **Every change:** [engineering](instructions/engineering.md) (code & contracts) and [runtime](instructions/runtime.md) (storage, permissions & hardware defaults).
-- **Git & repository hygiene:** [git](instructions/git.md).
-- **Cluster submission, packaging, or job monitoring:** [cluster](instructions/cluster.md).
-- **Dataset registration, conversion, loading, normalization, or publication:** [data](instructions/data.md).
-- **Large-scale training dataset recipe revisions:** [training data versions](instructions/training-data-versions.md).
-- **Tests, integration checks, or performance measurements:** [testing](instructions/testing.md).
-- **Simulation or VQA evaluation and result reporting:** [evaluation](instructions/evaluation.md).
-- **VL2V or VA2V image generation:** [trajectory-vision](instructions/trajectory-vision.md); save generated examples under `examples/.vision/`.
-- **Architecture and ownership:** [project layout](../docs/layout.md); use [architecture](../docs/architecture.md) for model and training behavior.
+```text
+.agent/
+├── README.md                     # this index: tiers, routing, ownership, maintenance
+└── instructions/
+    ├── engineering.md            # [core]     code principles, contracts, module boundaries, reporting
+    ├── runtime.md                # [core]     authorization, live-state checks, storage tiers, environments
+    ├── git.md                    # [core]     working-tree safety and repository hygiene
+    ├── training.md               # [workflow] training-run invariants, batch math, validation, OOM triage
+    ├── cluster.md                # [workflow] package → submit → verify cluster jobs
+    ├── data.md                   # [workflow] dataset onboarding, data contracts, publication
+    ├── training-data-versions.md # [workflow] large-scale recipe ledger (data/readiness.md)
+    ├── testing.md                # [workflow] test design, maintenance, subsystem checklist
+    ├── evaluation.md             # [workflow] VQA / simulation campaigns and result reporting
+    └── trajectory-vision.md      # [workflow] VL2V / VA2V qualitative image generation
+```
 
-## Analysis Skills
+- **Core** files apply to every change. **Workflow** files apply to one task type.
+- File paths are stable: other docs (`data/`, `deployment/`, `docs/`, `tests/`,
+  `.codex/`) link to them. Do not rename or move them without updating those links.
 
-- [debug](../.codex/skills/debug/SKILL.md): investigate a specific failure.
-- [tensorboard](../.codex/skills/tensorboard/SKILL.md): find and read metrics.
-- [results-analysis](../.codex/skills/results-analysis/SKILL.md): report V/L/A training and validation losses while plotting all recorded scalar trends.
+## 2. Routing
 
-Reports are written in Chinese under the ignored `docs/.report/` directory.
-Keep instructions in English, concise, and specific to uflow. Update this index
-when shared guidance moves; do not turn it into an experiment log.
+| If the task involves… | Load |
+| :--- | :--- |
+| Any code, config, or doc change | `engineering.md` + `runtime.md` + `git.md` |
+| Training configs, training loop, or starting any run (incl. smoke tests) | + `training.md` |
+| Packaging, submitting, or monitoring AIDI jobs | + `training.md` + `cluster.md` |
+| Registering, converting, loading, normalizing, or publishing data | + `data.md` |
+| Revising a large-scale training recipe | + `training-data-versions.md` |
+| Writing, running, or cleaning up tests | + `testing.md` |
+| VQA / simulation evaluation or reporting | + `evaluation.md` (+ `cluster.md` if submitting) |
+| VL2V / VA2V image rollouts | + `trajectory-vision.md` |
+| Failure diagnosis, metrics, loss-trend reports | `.codex/skills/{debug,tensorboard,results-analysis}/SKILL.md` |
+
+Diagnostic skills write **Chinese** reports to the Git-ignored
+`docs/.report/<date>/<run-id>/`.
+
+## 3. Where Facts Live (Single Source of Truth)
+
+| Kind of information | Owner | Not here |
+| :--- | :--- | :--- |
+| Reusable agent procedures and redlines | `.agent/instructions/` | dataset stats, progress, run logs |
+| Model / training behavior for humans | `docs/` (`architecture.md`, `train.md`, `loss.md`, `loading.md`, `layout.md`) | agent procedures |
+| Dataset registry, paths, counts, status | `data/` (`datasets.json`, `processing.json`, `readiness.md`, per-source READMEs) | procedures |
+| Platform images, configs, submit entry points | `deployment/{H20,5090}/` | dataset facts |
+| Benchmark protocols | `evaluation/README.md` | training docs |
+
+Code is authoritative over docs. When they disagree, trust the code and fix the doc.
+
+## 4. Maintaining These Files
+
+- English, concise, imperative, uflow-specific. No experiment logs, dates of
+  individual runs, or progress trackers (never create `.planning/`).
+- Each instruction file starts with YAML front matter (`name`, `description`
+  with trigger conditions), then numbered sections. Keep every file under ~80 lines.
+- State each rule **once** in its owning file; other files link instead of
+  restating. `AGENTS.md` keeps only one-line redline summaries.
+- Update this index whenever a file is added, split, or its scope changes.

@@ -1,9 +1,11 @@
 ---
 name: training-data-versions
-description: Maintain the dataset ledger for large-scale training recipe revisions in data/readiness.md.
+description: Maintain the dataset ledger for large-scale training recipe revisions in data/readiness.md. Load when a large-scale training recipe adds, removes, or resizes datasets.
 ---
 
 # Large-Scale Training Dataset Versions
+
+Recipe changes themselves require authorization (`runtime.md` §1); activation rules: `data.md` §4, run settings: `training.md`.
 
 ## 1. Scope & Versioning Rules
 

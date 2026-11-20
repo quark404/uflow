@@ -151,11 +151,10 @@ def select_trajectory_tasks(cfg, tasks, selected=None, weights=None):
     if any(type(value) not in (int, float) for value in adjusted.values()):
         raise ValueError("task weights must be numeric")
     validate_tasks(adjusted)
-    enabled = {name: weight for name, weight in adjusted.items() if weight > 0}
     configured = {name: weight for name, weight in cfg.vla_tasks.items() if name not in available}
-    configured.update(enabled)
+    configured.update(adjusted)
     return replace(cfg, vla_tasks=configured), {
-        **tasks, "tasks": [task for task in tasks["tasks"] if task["name"] in enabled]}
+        **tasks, "tasks": [task for task in tasks["tasks"] if task["name"] in adjusted]}
 
 
 def write_robotwin2_recipe(directory, cfg, collection, tasks, *, allow_jfs=False):

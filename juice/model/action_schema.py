@@ -93,7 +93,9 @@ def validate_action_mode(cfg):
 def check_action_checkpoint(cfg, architecture):
     """Prevent silent semantic corruption even if tensor shapes are identical."""
     defaults = {"action_normalization": "bounded", "action_representation": "continuous",
-                "action_mode": "fixed", "num_objectives": 12}
+                "action_mode": "fixed", "num_objectives": 12, "state_film": False,
+                "action_vision_gate": False, "action_temporal_conv": False,
+                "action_objective_injection": False, "action_frequency_scales": []}
     expected = {key: getattr(cfg, key, default) for key, default in defaults.items()}
     previous = {key: architecture.get(key, default) for key, default in defaults.items()}
     if expected["action_representation"] == "x_tokenizer":

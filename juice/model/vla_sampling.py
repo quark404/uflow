@@ -25,6 +25,14 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
     if "state" in enc:
         action_kwargs.update(state_condition=enc["state"], state_condition_mask=enc["state_mask"])
     dim_mask = enc.get("action_dim_mask")
+    physical_dim_mask = dim_mask
+    frequency_scales = getattr(model.cfg, "action_frequency_scales", [])
+    if frequency_scales:
+        from juice.model.action_frequency import action_channel_mask
+
+        channel_mask = action_channel_mask(enc, model.cfg.action_mode)
+        if dim_mask is not None:
+            dim_mask = channel_mask
     if dim_mask is not None:
         action_kwargs.update(action_dim_mask=dim_mask, action_layout_ids=enc["action_layout_ids"])
     if "action_codec_mask" in enc:
@@ -44,6 +52,17 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
     if dim_mask is not None:
         x["A"] = torch.where(dim_mask, x["A"], torch.zeros_like(x["A"]))
         masks["A"] &= dim_mask.any(-1)
+    if frequency_scales:
+        from juice.model.action_frequency import action_to_frequency
+
+        if "A" in clean:
+            valid = channel_mask & validity["A"][..., None]
+            if physical_dim_mask is not None:
+                valid = valid & physical_dim_mask
+            x["A"] = action_to_frequency(x["A"], valid, frequency_scales)
+            masks["A"] = valid.any((1, 2))[:, None].expand_as(masks["A"])
+        else:
+            x["A"] = torch.where(channel_mask, x["A"], 0)
     instruction_mask = enc["instruction_mask"] if use_instruction else torch.zeros_like(enc["instruction_mask"])
     for i in range(steps):
         times = {m: x[m].new_full(x[m].shape[:2], i / steps if m in targets else 1) for m in "VLA"}
@@ -55,8 +74,16 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
         for m, pred in zip("VLA", outputs):
             if m in targets:
                 x[m] = x[m] + (pred - x[m]) / max(1 - i / steps, .05) / steps
-                if m == "A" and dim_mask is not None:
-                    x[m] = torch.where(dim_mask, x[m], torch.zeros_like(x[m]))
+                if m == "A" and (dim_mask is not None or frequency_scales):
+                    mask = channel_mask if frequency_scales else dim_mask
+                    x[m] = torch.where(mask, x[m], torch.zeros_like(x[m]))
+    if frequency_scales:
+        from juice.model.action_frequency import action_from_frequency
+
+        valid = channel_mask if "A" in targets else channel_mask & validity["A"][..., None]
+        if "A" not in targets and physical_dim_mask is not None:
+            valid = valid & physical_dim_mask
+        x["A"] = action_from_frequency(x["A"], valid, frequency_scales)
     return x
 
 

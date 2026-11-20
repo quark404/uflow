@@ -37,6 +37,7 @@ All random draws use the global torch RNG in a fixed order, so a seed reproduces
 
 from __future__ import annotations
 
+import math
 import torch
 
 from juice.model.representations import TextBatch
@@ -45,6 +46,11 @@ from juice.model.sampling import shift_time
 T_EPS = 0.05
 JOINT, T2I, I2T = 0, 1, 2
 REGIME_CODES = {"product": JOINT, "t2i": T2I, "i2t": I2T}
+
+
+def flow_denominator(time: torch.Tensor, weight_max: float | None) -> torch.Tensor:
+    minimum = T_EPS if weight_max is None else max(T_EPS, 1.0 / math.sqrt(weight_max))
+    return (1.0 - time).clamp_min(minimum)
 
 
 def sample_time(n: int, mu: float, sigma: float, shift: float, device) -> torch.Tensor:
@@ -206,15 +212,17 @@ def joint_flow_loss(
                                **(model_kwargs or {}))
 
     # Image: x0 prediction, velocity-space MSE over noised tokens of image-target rows.
-    img_v = (img_pred - img_xt) / (1.0 - tb_i).clamp_min(T_EPS)
-    img_v_tgt = (img_latents - img_xt) / (1.0 - tb_i).clamp_min(T_EPS)
+    img_denom = flow_denominator(tb_i, getattr(cfg, "flow_time_weight_max", None))
+    img_v = (img_pred - img_xt) / img_denom
+    img_v_tgt = (img_latents - img_xt) / img_denom
     img_tok_active = (t_img_tok < 1.0 - 1e-6).float() * img_target.view(-1, 1)
     img_l2 = (img_v - img_v_tgt).pow(2).mean(dim=-1)
     loss_img = (img_l2 * img_tok_active).sum() / img_tok_active.sum().clamp_min(1.0)
 
     # Text: the same on noised content + EOS slots of text-target rows.
-    v_pred = (txt_pred - txt_zt) / (1.0 - tb_t).clamp_min(T_EPS)
-    v_tgt = (txt_x0 - txt_zt) / (1.0 - tb_t).clamp_min(T_EPS)
+    txt_denom = flow_denominator(tb_t, getattr(cfg, "flow_time_weight_max", None))
+    v_pred = (txt_pred - txt_zt) / txt_denom
+    v_tgt = (txt_x0 - txt_zt) / txt_denom
     l2 = (v_pred - v_tgt).pow(2).mean(dim=-1)
     txt_tok_active = (t_txt_tok < 1.0 - 1e-6).float()
     txt_mask = txt_target.view(-1, 1) * txt_tok_active * text.valid.float()

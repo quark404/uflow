@@ -1,4 +1,4 @@
-"""Static cluster configuration and launcher guards. Last modified: 2026-11-19."""
+"""Static cluster configuration and launcher guards. Last modified: 2026-11-20."""
 
 from __future__ import annotations
 
@@ -133,13 +133,19 @@ class ClusterSmokeTests(unittest.TestCase):
                               image_space='siglip2', action_representation='continuous', action_dim=0,
                               action_adapter='continuous', action_hidden_dim=256, action_mode='fixed',
                               action_fields=[], action_layouts={}, mmrit_sdpa_backend='auto',
-                              trajectory_checkpoint_every=2)
+                              trajectory_checkpoint_every=2, state_film=False, action_vision_gate=False,
+                              action_temporal_conv=False, action_objective_injection=False, action_frequency_scales=[])
         model = namespace['build_model'](cfg)
         result = model.config
         self.assertEqual({name: result[name] for name in names}, {name: getattr(cfg, name) for name in names})
         self.assertEqual(result['image_latent_dim'], 1152)
         self.assertEqual(result['action_dim'], 0)
         self.assertEqual(result['state_dim'], 0)
+        self.assertFalse(result['state_film'])
+        self.assertFalse(result['action_vision_gate'])
+        self.assertFalse(result['action_temporal_conv'])
+        self.assertFalse(result['action_objective_injection'])
+        self.assertEqual(result['action_frequency_scales'], [])
         self.assertEqual(model.trajectory_checkpoint_every, 2)
 
     def test_h20_submissions_share_runtime_setup(self):

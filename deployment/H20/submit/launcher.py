@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--task-weights", nargs="+", default=[], metavar="TASK=WEIGHT")
     parser.add_argument("--episodes-per-source", type=int)
     parser.add_argument("--task-cache-dir", type=Path, help="directory containing per-source task indexes")
+    parser.add_argument("--image-read-mode", choices=("parallel", "serial", "batched"))
     parser.add_argument("--merged-catalog", type=Path, help="optional merged trajectory catalog for runtime reads")
     parser.add_argument("--mixed-vqa", action="store_true", help="use the registered full image-text training mixture")
     parser.add_argument("--gpus", type=int, default=2)
@@ -91,6 +92,7 @@ def main():
         collection["merged_catalog"] = str(args.merged_catalog)
     cfg, tasks = select_trajectory_tasks(cfg, tasks, args.tasks, parse_config_overrides(args.task_weights))
     cfg = replace(cfg, trajectory_task_cache_dir=str(args.task_cache_dir) if args.task_cache_dir else None,
+                  trajectory_image_read_mode=args.image_read_mode or cfg.trajectory_image_read_mode,
                   run_name=args.run_name, output_dir=args.output_root,
                   grad_accum_steps=cfg.grad_accum_steps if accum is None else accum,
                   tensorboard_dir=(cfg.tensorboard_dir if "tensorboard_dir" in overrides

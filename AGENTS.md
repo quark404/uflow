@@ -23,14 +23,14 @@ One line each; the owning file holds the detail.
 | 4 | No credentials, tokens, or download URLs in code, configs, docs, receipts, or logs. | `runtime.md` §3 |
 | 5 | No datasets, checkpoints, traces, TensorBoard events, or `.planning/` in Git. Preserve `outputs` symlink and `juice.egg-info`. | `git.md` |
 | 6 | Validate external inputs **once** at boundaries; no internal defensive boilerplate; no custom hashing / fingerprints / `.sha256` sidecars. | `engineering.md` §2 |
-| 7 | Training invariants: **AdamW**, DDP `gradient_as_bucket_view`, **V/L/A loss weights `1 / 0.25 / 1`**, TensorBoard + fixed holdout validation (every 1,000 steps) on every run, full checkpoints (model + AdamW + dual EMA) on rank 0. | `training.md` |
+| 7 | Training defaults: **AdamW**, DDP `gradient_as_bucket_view`, baseline **V/L/A loss weights `1 / 0.25 / 1`**, TensorBoard + fixed holdout validation (every 1,000 steps) on every run, full checkpoints (model + AdamW + dual EMA) on rank 0. Explicitly requested loss ablations may change weights. | `training.md` |
 | 8 | Never mask OOM by swapping optimizer, shrinking backbone, or dropping modalities — profile first. | `training.md` §5 |
 | 9 | Cluster jobs run from a frozen snapshot in `~/uflow-operations/`; never edit an active snapshot; query by run name / `job_id` instead of resubmitting. | `cluster.md` |
 | 10 | Never assume `state[t] = action[t-1]`; split train/val by complete episode; fit normalization on train only. | `data.md` §3B |
 
 ## 3. Task Routing
 
-All instruction files live in `.agent/instructions/`. **Core** files load for every change.
+All instruction files live in `.agent/instructions/`. **Core** files load for every change; see `.agent/instructions/engineering.md` and `.agent/instructions/testing.md` for engineering and test rules.
 
 | Task | Load |
 | :--- | :--- |

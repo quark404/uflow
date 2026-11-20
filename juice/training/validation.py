@@ -190,6 +190,8 @@ def split_trajectory_holdout(dataset, cfg):
                 anchor = int(anchors[offset])
                 break
             offset -= len(anchors)
+        if getattr(cfg, "vla_tasks", {}).get(dataset.rules[rule].name, 1) == 0:
+            continue
         held.blocks.append((episode, rule, range(anchor, anchor + 1)))
         held.ends.append(len(held.blocks))
         held.counts[held.rules[rule].name] += 1

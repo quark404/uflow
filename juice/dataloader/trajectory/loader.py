@@ -187,9 +187,10 @@ def validate_dataset(dataset, cfg, *, check_episodes=True):
     image_text_tasks = {"vqa_answer"}
     if cfg.mixed_streaming_image_text:
         image_text_tasks.update(CAPTION_TASKS)
-    enabled = {name for name, weight in cfg.vla_tasks.items() if weight > 0 and name not in image_text_tasks}
-    if enabled != set(dataset.counts):
-        raise ValueError("vla_tasks must match generated trajectory tasks with positive weights")
+    configured = {name for name in cfg.vla_tasks if name not in image_text_tasks}
+    enabled = {name for name in configured if cfg.vla_tasks[name] > 0}
+    if not enabled <= set(dataset.counts) <= configured:
+        raise ValueError("vla_tasks must match generated trajectory tasks")
     if check_episodes:
         layouts = {}
         for episode in dataset.episodes:
@@ -236,7 +237,7 @@ class _SharedTaskProposal:
         counts = np.asarray([entry[2] for entry in self.signature], dtype=np.float64)
         used = np.unique(numbers)
         if ((used < 0).any() or (used >= len(weights)).any() or (counts[used] <= 0).any()
-                or (weights[used] <= 0).any() or not np.isfinite(weights[used]).all()):
+                or (weights[used] < 0).any() or not np.isfinite(weights[used]).all()):
             raise ValueError("invalid trajectory task counts or weights")
         self.max_counts = (lengths + stride - 1) // stride
         self.cumulative = np.cumsum(self.max_counts * weights[numbers] / counts[numbers])

@@ -25,7 +25,8 @@ def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
 def load_backbone_weights(model, weights):
     """Reuse V/L weights while reinitializing schema-specific Action weights."""
     def action_key(key):
-        return key.startswith(("action.", "act_", "codec_", "state_projection.")) or ".act_" in key
+        return key.startswith(("action.", "act_", "codec_", "state_projection.", "state_film.",
+                               "state_role_embed", "action_vision_gate.", "action_temporal_conv.")) or ".act_" in key
 
     selected = {key: value for key, value in weights.items() if not action_key(key)}
     if ("objective_embed.weight" in selected and hasattr(model, "objective_embed")

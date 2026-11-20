@@ -78,7 +78,7 @@ class Robotwin2RecipeTests(unittest.TestCase):
             self.assertEqual(cfg.validation_every, 1000)
             self.assertEqual(cfg.validation_trajectory_episodes, 100)
 
-    def test_zero_task_weight_removes_only_that_task_and_keeps_mixed_vqa(self):
+    def test_zero_task_weight_keeps_index_rules_and_mixed_vqa(self):
         from juice.training.recipes.robotwin2 import select_trajectory_tasks
 
         base = TrainConfig.from_yaml(BASE)
@@ -87,9 +87,10 @@ class Robotwin2RecipeTests(unittest.TestCase):
         cfg, selected = select_trajectory_tasks(
             base, tasks, ["action_policy", "world_model_no_language"],
             {"action_policy": 3, "world_model_no_language": 0})
-        self.assertEqual([task["name"] for task in selected["tasks"]], ["action_policy"])
+        self.assertEqual([task["name"] for task in selected["tasks"]],
+                         ["action_policy", "world_model_no_language"])
         self.assertEqual(cfg.vla_tasks["action_policy"], 3)
-        self.assertNotIn("world_model_no_language", cfg.vla_tasks)
+        self.assertEqual(cfg.vla_tasks["world_model_no_language"], 0)
         self.assertEqual(cfg.vla_tasks["vqa_answer"], base.vla_tasks["vqa_answer"])
         self.assertEqual(json.dumps(tasks, sort_keys=True), original)
 

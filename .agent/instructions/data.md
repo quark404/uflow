@@ -35,7 +35,7 @@ description: Procedure and data contracts for onboarding, converting, registerin
 
 ### B. Trajectory
 
-- **Per-source contract:** every trajectory source declares its camera(s), language, horizon, and action/state layout in its source config and adaptation ledger; never copy another source's contract. Actions use source-specific HWM affine scaling, zero-padded to 32D; no global `[-1, 1]` clipping.
+- **Per-source contract:** every trajectory source declares its camera(s), language, horizon, action/state layout, and normalization in its source config and adaptation ledger; never copy another source's contract. Action padding is determined by the recipe (for example 16D or 32D), not a universal dataset property.
 - **Timing:** **never** assume `state[t] = action[t-1]`, infer state from future actions, or treat missing labels as targets. Verify camera, language, joint order, units, URDF/TCP, action-vs-observation timing, horizon, padding, and valid-dimension masks against the source contract.
 - **Joint validation:** check action and observed-state joints for nonfinite / anomalous values; train only after reviewing results and validating the resulting index.
 - **Task indexes:** one persisted task index per dataset (32 CPU ranks × 16 I/O threads). Source changes are not auto-detected — **manually rebuild** affected indexes after any task-window or filter change.

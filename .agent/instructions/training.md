@@ -11,7 +11,7 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 
 - **Optimizer:** AdamW only.
 - **Distributed:** keep DDP `gradient_as_bucket_view`, the matching zero-grad logic, and independent `PrefixStore` process groups.
-- **Loss:** V/L/A modality loss weights **`1 / 0.25 / 1`**; `domain_window_v1` valid-target reduction; independent noise timesteps per modality. Dataset **sampling** weights are a separate knob from modality **loss** weights.
+- **Loss:** Baseline V/L/A modality loss weights are **`1 / 0.25 / 1`**; `domain_window_v1` valid-target reduction and independent noise timesteps per modality. Explicitly requested experiments may change the relevant loss settings; record the recipe. Dataset **sampling** weights are a separate knob from modality **loss** weights.
 - **Checkpoints:** full checkpoints contain model, AdamW states, and both EMAs; save on rank 0 only.
 - **Engine:** one training engine for all routes (image-text + trajectory, trajectory-only); never fork a trainer per experiment.
 

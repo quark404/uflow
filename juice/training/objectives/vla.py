@@ -7,7 +7,7 @@ import math
 from contextlib import nullcontext
 import torch
 import torch.distributed as dist
-from juice.training.objectives.loss import T_EPS, sample_time
+from juice.training.objectives.loss import flow_denominator, sample_time
 
 CAPTION_TASKS = ("caption_joint", "caption_t2i", "caption_i2t")
 
@@ -58,6 +58,8 @@ def active_target_masks(enc, objective, targets=None):
 
 def vla_target_counts(enc, cfg):
     active = active_target_masks(enc, enc["task_ids"])
+    if getattr(cfg, "action_frequency_scales", []):
+        active["A"] = active["A"].any(dim=1, keepdim=True).expand_as(active["A"])
     counts = [active[modality].sum() for modality in "VLA"]
     if cfg.action_mode == "heterogeneous":
         counts[2] = (enc["action_dim_mask"] & active["A"][..., None]).any(-1).any(-1).sum()
@@ -109,6 +111,20 @@ def prepare_task_sampling(enc, cfg):
     }
 
 
+def sample_trajectory_time(modality, batch, cfg, device):
+    if modality == "A" and getattr(cfg, "action_time_distribution", "logit_normal") == "beta_noise":
+        noise_time = torch.rand(batch, device=device).pow(1.0 / 1.5).clamp_max(0.999)
+        return 1.0 - noise_time
+    if modality != "A" and getattr(cfg, "trajectory_non_action_time_distribution", "logit_normal") == "uniform":
+        return torch.rand(batch, device=device)
+    parameters = {
+        "V": (cfg.t_lognorm_mu, cfg.t_lognorm_sigma, cfg.t_shift),
+        "L": (cfg.text_t_mu, cfg.text_t_sigma, cfg.text_t_shift),
+        "A": (cfg.action_t_mu, cfg.action_t_sigma, cfg.action_t_shift),
+    }
+    return sample_time(batch, *parameters[modality], device)
+
+
 def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True, profiler=None,
                   record_eef8_diagnostics=False):
     if enc.get("image_text", False):
@@ -117,11 +133,27 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         return image_text_loss(model, enc, cfg)
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
+    frequency_scales = getattr(cfg, "action_frequency_scales", [])
+    if frequency_scales:
+        from juice.model.action_frequency import action_channel_mask, action_to_frequency
+
+        action_time_mask = (enc["valid"]["A"] & enc["present"]["A"][:, None])[..., None]
+        action_valid = action_channel_mask(enc, getattr(cfg, "action_mode", "fixed")) & action_time_mask
+        if heterogeneous:
+            action_valid = action_valid & enc["action_dim_mask"]
+        physical_action = states["A"]
+        states["A"] = action_to_frequency(physical_action, action_valid, frequency_scales)
+        frequency_mask = action_valid.any(dim=1, keepdim=True).expand_as(action_valid)
     action_kwargs = {}
     if "state" in enc:
-        action_kwargs.update(state_condition=enc["state"], state_condition_mask=enc["state_mask"])
+        state_mask = enc["state_mask"]
+        dropout = getattr(cfg, "state_dropout_prob", 0.0)
+        if dropout and model.training:
+            keep = torch.rand(state_mask.shape[0], device=state_mask.device) >= dropout
+            state_mask = state_mask & keep[:, None]
+        action_kwargs.update(state_condition=enc["state"], state_condition_mask=state_mask)
     if heterogeneous:
-        dim_mask = enc["action_dim_mask"]
+        dim_mask = frequency_mask if frequency_scales else enc["action_dim_mask"]
         action_kwargs.update(action_dim_mask=dim_mask, action_layout_ids=enc["action_layout_ids"])
         states["A"] = torch.where(dim_mask, states["A"], torch.zeros_like(states["A"]))
     if "action_codec_mask" in enc:
@@ -143,33 +175,33 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
                      if sampling is None else sampling["flags"][1])[choices]
     states["V"] = torch.where(goal_rows[:, None, None], enc["goal_vision"].float(), states["V"])
     states["L"] = torch.where(understanding[:, None, None], enc["instruction"].float(), states["L"])
-    time_parameters = {
-        "V": (cfg.t_lognorm_mu, cfg.t_lognorm_sigma, cfg.t_shift),
-        "L": (cfg.text_t_mu, cfg.text_t_sigma, cfg.text_t_shift),
-        "A": (cfg.action_t_mu, cfg.action_t_sigma, cfg.action_t_shift),
-    }
     times, noisy, visible = {}, {}, {}
     active = active_target_masks(enc, objective, None if sampling is None else dict(zip("VLA", sampling["all_targets"])))
+    if frequency_scales:
+        active["A"] = active["A"].any(dim=1, keepdim=True).expand_as(active["A"])
     for m, x in states.items():
         target = (torch.tensor([m in TASKS[t][1] for t in tasks], device=device)
                   if sampling is None else sampling["flags"][3 + "VLA".index(m)])[choices, None]
         condition = (torch.tensor([m in TASKS[t][0] for t in tasks], device=device)
                      if sampling is None else sampling["flags"][6 + "VLA".index(m)])[choices, None]
         valid = enc["valid"][m].bool() & enc["present"][m][:, None]
+        if m == "A" and frequency_scales:
+            valid = valid.any(dim=1, keepdim=True).expand_as(valid)
         if m == "V":
             valid = torch.where(goal_rows[:, None], enc["goal_valid"], valid)
         if m == "L":
             valid = torch.where(understanding[:, None], enc["instruction_mask"], valid)
-        sampled_time = sample_time(b, *time_parameters[m], device)[:, None].expand(x.shape[:2])
+        sampled_time = sample_trajectory_time(m, b, cfg, device)[:, None].expand(x.shape[:2])
         # No target length is exposed through attention or time embeddings.
         times[m] = torch.where(target, sampled_time, torch.ones_like(sampled_time))
         visible[m] = (condition & valid) | target.expand_as(valid)
         scale = {"V": cfg.noise_scale, "L": cfg.text_noise_scale, "A": cfg.action_noise_scale}[m]
         z = times[m][..., None] * x + (1 - times[m][..., None]) * torch.randn_like(x) * scale
         noisy[m] = torch.where(visible[m][..., None], z, torch.zeros_like(z))
-        if m == "A" and heterogeneous:
-            noisy[m] = torch.where(dim_mask, noisy[m], torch.zeros_like(noisy[m]))
-            visible[m] &= dim_mask.any(-1)
+        if m == "A" and (heterogeneous or frequency_scales):
+            mask = frequency_mask if frequency_scales else dim_mask
+            noisy[m] = torch.where(mask, noisy[m], torch.zeros_like(noisy[m]))
+            visible[m] &= mask.any(-1)
     use_instruction = (torch.tensor([TASKS[t][2] for t in tasks], device=device)
                        if sampling is None else sampling["flags"][2])[choices, None]
     instruction_mask = enc["instruction_mask"] & use_instruction
@@ -180,7 +212,8 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
             image_condition_mask=enc["current_vision_mask"], language_condition_mask=instruction_mask, objective=objective, **action_kwargs)
     metrics, numerators, denominators, diagnostics = {}, [], [], {}
     for m, pred in zip("VLA", prediction):
-        delta = (pred - states[m]) / (1 - times[m][..., None]).clamp_min(T_EPS)
+        delta = (pred - states[m]) / flow_denominator(
+            times[m][..., None], getattr(cfg, "flow_time_weight_max", None))
         weight = active[m].float()
         if m == "A" and heterogeneous:
             elements = dim_mask & active[m][..., None]
@@ -189,6 +222,11 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
             row_sums = error.sum((1, 2)) / counts.clamp_min(1)
             row_counts = (counts > 0).float()
             metrics["active_A_elements"] = counts.sum().detach()
+        elif m == "A" and frequency_scales:
+            elements = frequency_mask & active[m][..., None]
+            error = torch.where(elements, delta, 0).square().sum(-1) / elements.sum(-1).clamp_min(1)
+            row_sums = (error * weight).sum(-1)
+            row_counts = weight.sum(-1)
         else:
             error = delta.square().mean(-1)
             row_sums = (error * weight).sum(-1)
@@ -238,7 +276,16 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     if record_eef8_diagnostics:
         from juice.training.monitoring.eef8_diagnostics import eef8_diagnostics
 
-        details = eef8_diagnostics(prediction[2], states["A"], times["A"], active["A"],
+        diagnostic_action = prediction[2]
+        diagnostic_target = states["A"]
+        diagnostic_active = active["A"]
+        if frequency_scales:
+            from juice.model.action_frequency import action_from_frequency
+
+            diagnostic_action = action_from_frequency(diagnostic_action, action_valid, frequency_scales)
+            diagnostic_target = physical_action
+            diagnostic_active = active_target_masks(enc, objective)["A"]
+        details = eef8_diagnostics(diagnostic_action, diagnostic_target, times["A"], diagnostic_active,
                                    enc["action_native_dims"], cfg.eef8_diagnostics,
                                    enc.get("state"), enc.get("state_mask"))
         detail_totals = torch.stack((torch.stack([item[0] for item in details.values()]),

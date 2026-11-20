@@ -24,7 +24,8 @@ deployment/H20/
 ├── scripts/
 │   ├── run_robotwin2_local.sh # 本地 RoboTwin 训练
 │   ├── robotwin2_xyz_stats.py # 训练集 XYZ 范围统计
-│   └── clean2500_lambda/     # Clean2500 图像 loss 双卡消融
+│   ├── clean2500_lambda/     # Clean2500 图像 loss 双卡消融
+│   └── clean2500_sampling/   # Clean2500 任务比例集群消融
 ├── optimization/             # 性能结果及按日期创建实验输出路径
 └── robotwin2_cluster_test/   # 仅历史评测代码，不用于新的评测
 ```

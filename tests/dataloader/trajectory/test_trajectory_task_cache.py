@@ -1,4 +1,4 @@
-"""Trajectory task cache tests. Last modified: 2026-11-18."""
+"""Trajectory task cache tests. Last modified: 2026-11-19."""
 
 import hashlib
 import os
@@ -115,6 +115,27 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
                 self.assert_value_equal(left, right)
         else:
             self.assertEqual(actual, expected)
+
+    def test_zero_weight_reuses_index_and_excludes_task_from_training_and_validation(self):
+        baseline = training(self.task, self.cache)
+        built = TrajectoryStream(baseline, 0, 1, 0, tokenizer(), build_task_cache=True)
+        built.dataset.close()
+        cfg = replace(baseline, vla_tasks={"action_policy": .75, "goal_prediction": 0., "world_model": .25},
+                      validation_every=10, validation_trajectory_episodes=1, mixed_training=True,
+                      trajectory_only_training=True, action_mode="padded", mixed_domain_cycle=["trajectory"])
+        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("index was rescanned")):
+            stream = TrajectoryStream(cfg, 0, 1, 0, tokenizer())
+        self.addCleanup(stream.dataset.close)
+        self.addCleanup(stream.validation.close)
+        self.assertEqual(stream.dataset._index_generation, "loaded_persisted_task_index")
+        self.assertEqual(set(stream.validation.dataset.counts), {"action_policy", "world_model"})
+        self.assertFalse({block[0] for block in stream.validation.dataset.blocks}
+                         & {block[0] for block in stream.dataset.blocks})
+        sampler = _TaskSlotSampler(stream._sampling_proposal, stream.dataset, cfg.vla_tasks,
+                                   range(0, len(stream.dataset), cfg.num_workers), random.Random(42))
+        names = {stream.dataset.rules[stream.dataset.task_reference(sampler.sample()).rule].name
+                 for _ in range(500)}
+        self.assertEqual(names, {"action_policy", "world_model"})
 
     def test_catalog_reuse_checks_data_source_not_config_hash(self):
         from juice.dataloader.trajectory.catalog import CatalogEpisodes

@@ -80,6 +80,7 @@ class TrainConfig(YamlConfig):
     token_t_indep_prob: float = 0.10
     lambda_img: float = 1.0
     lambda_txt: float = 0.25
+    flow_time_weight_max: float | None = None
     qa_answer_window: int = 12
     qa_window_tail_weight: float = 0.1
     qa_span_regimes: list[str] = field(default_factory=lambda: ["i2t"])
@@ -131,6 +132,14 @@ class TrainConfig(YamlConfig):
     action_t_mu: float = 0.0
     action_t_sigma: float = 1.0
     action_t_shift: float = 1.0
+    action_time_distribution: str = "logit_normal"
+    trajectory_non_action_time_distribution: str = "logit_normal"
+    state_dropout_prob: float = 0.0
+    state_film: bool = False
+    action_vision_gate: bool = False
+    action_temporal_conv: bool = False
+    action_objective_injection: bool = False
+    action_frequency_scales: list[float] = field(default_factory=list)
     lambda_action: float = 1.0
     vla_tasks: dict[str, float] = field(default_factory=lambda: {"action_policy": 1.0})
 
@@ -200,6 +209,27 @@ class TrainConfig(YamlConfig):
             raise ValueError("mmrit_sdpa_backend must be auto or cudnn and ddp_bucket_cap_mb must be positive or null")
         if self.language_protocol not in ("pre", "separate_v1"):
             raise ValueError("language_protocol must be pre or separate_v1")
+        if (self.flow_time_weight_max is not None
+                and (isinstance(self.flow_time_weight_max, bool)
+                     or not isinstance(self.flow_time_weight_max, (int, float))
+                     or not math.isfinite(self.flow_time_weight_max) or self.flow_time_weight_max <= 0)):
+            raise ValueError("flow_time_weight_max must be positive and finite or null")
+        if self.action_time_distribution not in ("logit_normal", "beta_noise"):
+            raise ValueError("action_time_distribution must be logit_normal or beta_noise")
+        if self.trajectory_non_action_time_distribution not in ("logit_normal", "uniform"):
+            raise ValueError("trajectory_non_action_time_distribution must be logit_normal or uniform")
+        if (isinstance(self.state_dropout_prob, bool)
+                or not isinstance(self.state_dropout_prob, (int, float))
+                or not math.isfinite(self.state_dropout_prob) or not 0 <= self.state_dropout_prob <= 1):
+            raise ValueError("state_dropout_prob must be between 0 and 1")
+        for name in ("state_film", "action_vision_gate", "action_temporal_conv", "action_objective_injection"):
+            if type(getattr(self, name)) is not bool or (getattr(self, name) and not self.action_dim):
+                raise ValueError(f"{name} requires an action-enabled model")
+        if self.action_frequency_scales and (
+                not self.action_dim or self.action_representation != "continuous"
+                or len(self.action_frequency_scales) != self.action_horizon
+                or any(not math.isfinite(value) or value <= 0 for value in self.action_frequency_scales)):
+            raise ValueError("action_frequency_scales requires one positive scale per continuous action timestep")
         if type(self.profile_image_io) is not bool or (self.profile_image_io and (
                 not self.mixed_training or self.profile_steps <= 0 or self.data_profile_every <= 0)):
             raise ValueError("profile_image_io requires mixed training and sampled step profiling")

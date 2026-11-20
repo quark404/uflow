@@ -88,6 +88,9 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         state_dim=getattr(cfg, "state_dim", 0),
         action_mode=cfg.action_mode, action_fields=cfg.action_fields, action_layouts=cfg.action_layouts,
         action_normalization=getattr(cfg, "action_normalization", "bounded"),
+        state_film=cfg.state_film, action_vision_gate=cfg.action_vision_gate,
+        action_temporal_conv=cfg.action_temporal_conv, action_objective_injection=cfg.action_objective_injection,
+        action_frequency_scales=cfg.action_frequency_scales,
         num_objectives=num_objectives,
         action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}),
         sdpa_backend=cfg.mmrit_sdpa_backend)

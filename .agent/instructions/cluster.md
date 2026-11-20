@@ -25,6 +25,7 @@ Confirm and record: queue, image, GPU topology, model, data sources, representat
 
 ## 4. Submit Idempotently
 
+- Before invoking AIDI, run `unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY` in the submitting shell or remove these variables from the submitter process environment.
 - Entry points: `deployment/H20/submit/submit.py` or the matching platform entry. Custom SDK submissions use `JobSubmitParamForAIDI`, `AIDIJobSubmitter`, `protect_launcher` from `deployment/5090/submit/sdk.py`.
 - Write a submission-start marker **before** calling the SDK; save a sanitized receipt (job ID + settings, zero credentials) after acceptance.
 - Ambiguous response → query AIDI by run name / `job_id` and inspect the receipt. **Never** blindly resubmit.

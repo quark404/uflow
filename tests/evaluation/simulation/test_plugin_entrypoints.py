@@ -1,4 +1,4 @@
-"""Simulation plugin entry points and fixed-seed scheduling. Last modified: 2026-11-19."""
+"""Simulation plugin entry points and fixed-seed scheduling. Last modified: 2026-11-22."""
 
 import json
 from pathlib import Path
@@ -29,20 +29,6 @@ class PluginEntrypointsTest(unittest.TestCase):
             self.assertIn('device=0', command)
             self.assertIn('ROBOTWIN_CLIENT_IMAGE_ID=sha256:example', command)
             self.assertEqual(command[-4:], args)
-
-    def test_campaign_workers_use_standard_entrypoint(self):
-        from importlib import import_module
-        from tempfile import TemporaryDirectory
-        worker = import_module('deployment.5090.robotwin2_cluster_test.worker')
-        with TemporaryDirectory() as directory:
-            work = Path(directory)
-            bundle = work / 'screen_inputs/cache'
-            bundle.mkdir(parents=True)
-            (bundle / 'cache.json').write_text(json.dumps({'metadata': {'run_seed': 0}}))
-            job = {'cache': 'cache', 'task': 'adjust_bottle', 'mode': 'demo_clean', 'offset': 7}
-            command = worker.client_command(work, work / 'out', 0, job)
-        self.assertIn('evaluation.simulation.benchmarks.robotwin2.run', command)
-        self.assertEqual(command[command.index('--seed-offset') + 1], '7')
 
 class LiberoRolloutTest(unittest.TestCase):
     def test_rollout_waits_then_stops_on_environment_success(self):

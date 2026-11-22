@@ -1,0 +1,205 @@
+"""Offline tests for external H20 submission. Last modified: 2026-11-22."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import yaml
+
+from deployment.H20.submit import submit
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def fixture_source(root):
+    source = root / "input_source"
+    for path in ("juice", "scripts/train", "deployment/H20/environment", "data", "runtime_site", "run_recipe"):
+        (source / path).mkdir(parents=True, exist_ok=True)
+    (source / "deployment/H20/environment/install_runtime.py").write_text("")
+    (source / "pyproject.toml").write_text("")
+    (source / "scripts/train/train.py").write_text(
+        "import json\nprint(json.dumps({'world_size': 32, 'global_batch_size': 4096}))\n"
+    )
+    names = [f"source_{index:02d}" for index in range(18)] + ["robotwin2_clean_2500"]
+    held = [{"source": "source_00", "episode_id": str(index)} for index in range(92)]
+    stats = {"validation_seed": 4242, "validation_episodes": held}
+    collection = {
+        "sources": names,
+        "merged_catalog": "/horizon-bucket/user/pretrain19_clean2500/v2/catalog.sqlite",
+        "overrides": {name: {"representations": {"xyz_stats": stats}} for name in names},
+    }
+    recipe = source / "run_recipe"
+    (recipe / "episodes.yaml").write_text(yaml.safe_dump(collection))
+    (recipe / "tasks.yaml").write_text(yaml.safe_dump({"episode_config": "episodes.yaml"}))
+    config = {
+        "run_name": "test_external",
+        "trajectory_config": "run_recipe/tasks.yaml",
+        "trajectory_task_cache_dir": "/horizon-bucket/user/pretrain19_clean2500/v2/indexes",
+        "train_datasets": [f"vqa_{index}" for index in range(20)],
+        "validation_trajectory_episodes": 92,
+        "output_dir": "/job_data/uflow",
+        "tensorboard_dir": "/job_tboard",
+        "batch_size": 4096,
+        "micro_batch_size": 64,
+        "grad_accum_steps": 2,
+        "num_steps": 60000,
+        "learning_rate": 0.0004,
+    }
+    (recipe / "train.yaml").write_text(yaml.safe_dump(config))
+    return source, recipe / "train.yaml", names
+
+
+class ExternalSubmitTests(unittest.TestCase):
+    def test_beijing_external_nodes_override_and_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            base = ["submit", "beijing", "--source-root", str(source), "--config", str(config), "--dry-run"]
+            destination = root / "four_nodes"
+            with patch.object(sys, "argv", base + ["--directory", str(destination), "--nodes", "4"]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+            report = json.loads((destination / "submission_spec.json").read_text())
+            self.assertEqual(report["spec"]["queue_name"], "project-h20-robot-lab-tcloud-bj")
+            self.assertEqual((report["spec"]["num_workers"], report["spec"]["gpu_per_worker"]), (4, 8))
+            self.assertEqual(report["training_config"]["grad_accum_steps"], 2)
+
+            settings = yaml.safe_load(config.read_text())
+            settings["batch_size"] = 2048
+            config.write_text(yaml.safe_dump(settings))
+            destination = root / "default_nodes"
+            with patch.object(sys, "argv", base + ["--directory", str(destination)]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+            report = json.loads((destination / "submission_spec.json").read_text())
+            self.assertEqual((report["spec"]["num_workers"], report["spec"]["gpu_per_worker"]), (2, 8))
+
+    def test_nodes_must_be_positive_and_require_external_config(self):
+        with patch.object(sys, "argv", ["submit", "beijing", "--directory", "/tmp/unused", "--nodes", "0"]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            submit.main()
+        with patch.object(sys, "argv", ["submit", "beijing", "--directory", "/tmp/unused", "--nodes", "4"]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            submit.main()
+
+    def test_external_dry_run_freezes_recipe_and_reports_facts_without_sdk(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, names = fixture_source(root)
+            destination = root / "operation"
+            before = subprocess.check_output(["git", "status", "--short"], cwd=ROOT, text=True)
+            argv = ["submit", "langfang", "--directory", str(destination), "--source-root", str(source),
+                    "--config", str(config), "--dry-run"]
+            sdk = Mock(side_effect=AssertionError("dry run must not contact SDK"))
+            output = io.StringIO()
+            with patch.object(sys, "argv", argv), patch.dict(os.environ, {
+                name: "test-proxy" for name in
+                ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+            }), patch.dict(sys.modules, {"robo_orchard_jobs.job_submit.aidi.submitter": sdk}), \
+                    contextlib.redirect_stdout(output):
+                submit.main()
+                for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+                    self.assertNotIn(name, os.environ)
+            report = json.loads(output.getvalue())
+            saved = json.loads((destination / "submission_spec.json").read_text())
+            self.assertEqual(report, saved)
+            self.assertEqual(report["recipe"]["trajectory_sources"], names)
+            self.assertEqual(report["recipe"]["image_text_sources"], 20)
+            self.assertEqual(report["recipe"]["validation_count"], 92)
+            self.assertEqual(report["recipe"]["validation_by_source"].get("robotwin2_clean_2500", 0), 0)
+            self.assertEqual(report["recipe"]["external_config"], str(config))
+            self.assertEqual(report["recipe"]["remote_config"], "run_recipe/train.yaml")
+            self.assertIn("--config run_recipe/train.yaml", report["spec"]["python_executable"])
+            self.assertNotIn("deployment/H20/configs", report["spec"]["python_executable"])
+            self.assertIn("pretrain19_clean2500/v2", report["recipe"]["merged_catalog"])
+            self.assertIn("pretrain19_clean2500/v2", report["recipe"]["index_root"])
+            self.assertEqual(report["spec"]["queue_name"], "project-h20-robot-lab-acloud-langfang")
+            self.assertEqual((report["spec"]["num_workers"], report["spec"]["gpu_per_worker"]), (4, 8))
+            self.assertEqual(report["output"], "/job_data/uflow/test_external")
+            self.assertEqual(report["tensorboard"], "/job_tboard/test_external")
+            self.assertFalse((destination / "submit_started.json").exists())
+            self.assertNotIn("job_password", report["spec"])
+            self.assertEqual((destination / "source/run_recipe/train.yaml").read_text(), config.read_text())
+            sdk.assert_not_called()
+            self.assertEqual(before, subprocess.check_output(["git", "status", "--short"], cwd=ROOT, text=True))
+
+    def test_external_config_is_never_replaced_by_legacy_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            argv = ["submit", "langfang", "--directory", str(root / "output"),
+                    "--source-root", str(source), "--config", str(config), "--dry-run"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+            spec = json.loads((root / "output/submission_spec.json").read_text())
+            self.assertEqual(spec["recipe"]["external_config"], str(config))
+            self.assertEqual(spec["spec"]["python_executable"], "scripts/train/train.py --config run_recipe/train.yaml")
+
+    def test_submit_requires_preflight_and_uses_same_snapshot_with_sanitized_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            destination = root / "operation"
+            base = ["submit", "langfang", "--directory", str(destination), "--source-root", str(source),
+                    "--config", str(config)]
+            with patch.object(sys, "argv", base), self.assertRaisesRegex(ValueError, "dry-run first"):
+                submit.main()
+            with patch.object(sys, "argv", base + ["--dry-run"]), contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+            submitter = Mock()
+            submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl.return_value = \
+                SimpleNamespace(job_id="fake", job_name="test_external_fake")
+            job_config = Mock()
+            manager = Mock()
+            manager.list_jobs.return_value = []
+            modules = {
+                "robo_orchard_jobs.job_submit.aidi.job_config": SimpleNamespace(JobSubmitParamForAIDI=job_config),
+                "robo_orchard_jobs.job_submit.aidi.submitter": SimpleNamespace(AIDIJobSubmitter=submitter),
+                "sdk": SimpleNamespace(manager=lambda: manager, protect_launcher=Mock()),
+            }
+            with patch.object(sys, "argv", base + ["--reuse-prepared"]), patch.dict(sys.modules, modules), \
+                    patch.object(sys, "path", list(sys.path)), patch.dict(os.environ, {"HTTP_PROXY": "secret-proxy"}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+                self.assertNotIn("HTTP_PROXY", os.environ)
+            receipt = json.loads((destination / "accepted_job.json").read_text())
+            marker = json.loads((destination / "submit_started.json").read_text())
+            self.assertEqual(receipt["job_id"], "fake")
+            self.assertIn("git_head", receipt)
+            self.assertIn("git_status_short", receipt)
+            self.assertEqual(marker["git_head"], receipt["git_head"])
+            self.assertNotIn("job_password", receipt)
+            self.assertEqual(job_config.call_args.kwargs["python_executable"],
+                             "scripts/train/train.py --config run_recipe/train.yaml")
+            submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl.assert_called_once()
+
+    def test_changed_prepared_recipe_cannot_be_submitted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            destination = root / "operation"
+            base = ["submit", "langfang", "--directory", str(destination), "--source-root", str(source),
+                    "--config", str(config)]
+            with patch.object(sys, "argv", base + ["--dry-run"]), contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+            frozen = destination / "source/run_recipe/train.yaml"
+            value = yaml.safe_load(frozen.read_text())
+            value["learning_rate"] = 0.0001
+            frozen.write_text(yaml.safe_dump(value))
+            with patch.object(sys, "argv", base + ["--reuse-prepared"]), \
+                    self.assertRaisesRegex(ValueError, "changed since dry-run"):
+                submit.main()
+            self.assertFalse((destination / "submit_started.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

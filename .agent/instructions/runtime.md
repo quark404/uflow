@@ -1,17 +1,18 @@
 ---
 name: runtime-storage-policy
-description: Authorization redlines, live-state checks, credential/integrity policy, storage tiers, bucket publishing rules, and H20/5090 environments for uflow. Load for every change and whenever touching /horizon-bucket, JFS, /tmp, /job_* paths, environments, GPUs, or permissions.
+description: Authorization redlines, code-freeze on submission, live-state checks, credential/integrity policy, storage tiers, bucket publishing rules, and H20/5090 environments for uflow. Load for every change and whenever touching /horizon-bucket, JFS, /tmp, /job_* paths, environments, GPUs, or permissions.
 ---
 
 # Runtime, Storage & Environment Policy
 
-Training-run settings live in `training.md`; submission steps in `cluster.md`.
+Training-run settings live in `training.md`; submission steps in `cluster.md`; evaluation rules in `evaluation.md`.
 
 ## 1. Authorization Redlines
 
 Repository access is **not** authorization. Get explicit user approval before:
 
 - Submitting, restarting, or cancelling cluster jobs (including bounded smoke tests).
+- Editing any Git-tracked code, config, or template during a submit, smoke-test, resume, or monitoring request (**execution requests are code-read-only by default**).
 - Touching other users' GPUs or processes, or active training jobs.
 - Publishing anything to `/horizon-bucket/`.
 - Modifying training recipes.
@@ -23,12 +24,13 @@ Repository access is **not** authorization. Get explicit user approval before:
 - Anchor paths to the current checkout; never act on stale logs or memory.
 - Before acting, verify live PIDs, GPU usage, command lines, and completion markers (`TRANSFER_COMPLETED.json`, `conversion_status.json`, `COMPLETED.json`).
 - Never launch a duplicate download, conversion, or cluster job.
-- **Fail fast:** stop a test run as soon as an issue is confirmed; diagnose before relaunching.
+- **Fail fast:** stop a test run as soon as an issue is confirmed; diagnose and report before editing code or relaunching.
 
 ## 3. Security & Integrity
 
 - **Zero credentials:** never hardcode, print, or commit credentials, tokens, or download URLs (code, configs, receipts, docs, terminal logs).
 - **Immutability:** never modify frozen snapshots of running jobs, rewrite historical outputs, or overwrite bucket objects.
+- **Immutable repo templates:** never mutate Git-tracked submit templates, base YAMLs, or launchers in-place to parameterize a run (even temporarily with restore). Render per-run configs, overrides, and launch specs strictly under `~/uflow-operations/<run_id>/`.
 - **No ad-hoc integrity tooling:** no custom hash/checksum scripts and no `.sha256` / `.md5` sidecars for local runs, snapshots, or caches. Sole exception: read-back verification during approved bucket publication (`data.md` §4).
 
 ## 4. Storage Tiers
@@ -40,11 +42,11 @@ Repository access is **not** authorization. Get explicit user approval before:
 | `<user-labs>/catalog/<collection>/<version>/` | Versioned | Trajectory catalogs; published configs pin immutable bucket versions (never JFS or mutable `latest`). Never run `prepare.py` against live bucket configs. |
 | `/jfs-public/smartauto/users/yaoting.huang-labs/<dataset>/` | Read/write | Downloaded and converted raw datasets. |
 | Personal JFS `uflow-data/`, `uflow-training/` | Read/write | Datasets; training logs and checkpoints. |
-| `~/uflow-operations/` | Private | Submission scripts, sanitized receipts, frozen source snapshots (outside Git). |
+| `~/uflow-operations/` | Private | Per-run rendered configs/specs, submission scripts, sanitized receipts, frozen source snapshots (outside Git). |
 | `/job_data/juice_train/<unique_run_name>/` | Platform | 5090 cluster run output. |
 | `/job_tboard/<run_name>` | Platform | Cluster TensorBoard events. |
 | `/tmp/yaoting.huang-labs/uflow/` (local), short per-job `/tmp` (cluster) | Node scratch | Compilation caches, intermediates. Never JFS or bucket. Never clean paths used by active jobs. |
-| Repo checkout | Git | Code, configs, concise docs. Preserve the `outputs` JFS symlink and `juice.egg-info`. Git-ignored outputs: `evaluation/.result/`, `examples/.vision/`, `docs/.report/`. |
+| Repo checkout | Git | Code, base configs, concise docs (read-only during submission). Preserve the `outputs` JFS symlink and `juice.egg-info`. Git-ignored outputs: `evaluation/.result/`, `examples/.vision/`, `docs/.report/`. |
 
 ## 5. Bucket Publishing (Approved Only)
 

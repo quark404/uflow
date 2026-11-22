@@ -8,7 +8,7 @@
 
 ## 1. 目录布局
 
-`deployment/5090/` 按“配置配方、集群提交、本地脚本、集群评测、性能文档”五层内聚组织，根目录不散落零碎脚本：
+`deployment/5090/` 按配置、提交、本地工具和性能文档组织：
 
 ```text
 deployment/5090/
@@ -25,10 +25,11 @@ deployment/5090/
 │   ├── run_full_pretrain_smoke.sh  # 全图文 + 多源 RoboTwin Pretrain 双卡验收脚本
 │   ├── prepare_image_text.sh       # JFS 图文去重索引构建工具（不自动发布 bucket）
 │   └── *.py                        # 预检、索引测速和训练结果分析
-├── robotwin2_cluster_test/         # RoboTwin 2.0 集群分布式仿真评测与续跑控制器
 ├── optimization/                   # 5090 性能优化结论
 └── README.md                       # 本使用与布局规范
 ```
+
+RoboTwin 单作业多卡评测入口和验收状态见 [仿真手册](../../evaluation/simulation/README.md)。
 
 ---
 

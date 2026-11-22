@@ -25,14 +25,14 @@ evaluation/
 ├── simulation/             # 机器人仿真环境与策略闭环评测（见 simulation/README.md）
 │   ├── core/               # 环境无关的通信基类、成功率汇总与报告生成
 │   ├── benchmarks/         # 独立仿真环境插件（robotwin2 / robodojo / libero 等）
+│   ├── server/、runners/   # RoboTwin 推理服务、清单、调度与续跑
 │   ├── analysis/           # 离线轨迹与动作分布诊断工具
 │   └── README.md
 └── .result/                # 运行输出产物（Git 忽略；本地软链至 JFS）
 ```
 
 - **外部关联模块（不在此目录重复实现）：**
-  - **模型推理服务：** `deployment/model_server/`（仿真与模型进程解耦，训练环境不混装仿真器依赖）。
-  - **集群分布式调度：** `deployment/5090/robotwin2_cluster_test/`（同时支持 5090 与 H20 队列，见 `.agent/instructions/evaluation.md`）。
+  - **仿真模型服务：** `simulation/server/`；进程间协议等共享组件仍由 `deployment/model_server/` 提供。
   - **单元测试与回归：** 统一存放于仓库顶层 `tests/evaluation/{vqa,simulation}/`（不在 `evaluation/` 内另设 `tests/` 目录）。
 
 ---
@@ -54,24 +54,16 @@ python -m evaluation.vqa.run \
 采用 **Model Server + 独立仿真环境** 架构，动作表示（`joint` / `EEF7` / `EEF8`）、归一化参数与 `state` 维度必须严格匹配 checkpoint 契约（采样器使用 uflow Euler flow，不因历史字段名改用 DDIM）：
 
 ```bash
-# 1. 启动独立模型推理服务
-python -m deployment.model_server.serve \
-  --checkpoint /path/to/checkpoint.pt --unnorm-key robotwin2_0 \
-  --weights ema --device cuda --steps 20 --host 127.0.0.1 --port 5694
-
-# 2. 启动对应仿真基准评估（以 RoboTwin 2.0 为例）
-python -m evaluation.simulation.benchmarks.robotwin2.run \
-  --sim-gpu <仿真卡> --prepared-seeds evaluation/simulation/benchmarks/robotwin2/historical_1000.json \
-  --result-root evaluation/.result/robotwin/<新运行名> \
-  --tasks adjust_bottle --modes demo_clean --episodes 1
+# 验证 RoboTwin 默认 10,000 回合清单，不启动仿真
+python -m evaluation.simulation run --checkpoint /path/to/checkpoint.pt --dry-run
 ```
 
-- 集群批量评估、固定 seed 续跑与各环境详细协议见 [仿真手册](simulation/README.md) 与 [集群评测说明](../deployment/5090/robotwin2_cluster_test/README.md)。
+- 正式启动、集群批量评估、固定 seed 续跑与验收状态见 [仿真手册](simulation/README.md)。
 
 ---
 
 ## 3. 输出、计分与扩展原则
 
-- **输出路径与只读红线：** 结果根目录优先级为 `--result-root` > `UFLOW_EVAL_RESULT_ROOT` > `evaluation/.result/`。集群评估须指定可导出的可写盘，**严禁写回 `/horizon-bucket/` 或覆盖历史运行收据**。
-- **计分完整性：** 每次运行必须完整记录 checkpoint 路径、数据版本、推理参数、逐条收据与完成标记（`COMPLETED.json`）；系统执行异常（Execution error）与策略任务失败（Task failure）分开统计，未完成或重复/缺失样本的组禁止强行汇总成功率。
+- **输出路径与只读红线：** 仿真 `run` 使用 `--result-root` 或新建 `evaluation/.result/robotwin2/<run-name>/`；VQA 的路径规则见其手册。集群须使用可导出的可写盘，**严禁写回 `/horizon-bucket/` 或覆盖历史运行收据**。
+- **计分完整性：** 仿真 campaign 保存冻结 manifest、settings、逐条回执、ledger 和 summary；系统异常与已完成的策略失败分开统计，未完成的标准清单不报告正式成功率。
 - **单一干净架构（拒绝历史双轨）：** 新增或重构评测基准时，严格遵循 `benchmarks/<name>/` 插件规范，**彻底清理旧版兼容转发层（如 `vqa/benchmark/`、`simulation/scripts/`）及内部冗余防御性校验**，同步更新调用方与顶层 `tests/evaluation/` 测试。

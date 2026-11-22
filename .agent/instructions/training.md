@@ -5,7 +5,7 @@ description: Invariants and defaults for configuring, launching, and debugging u
 
 # Training Run SOP
 
-Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster submission: `cluster.md`. Starting any run requires authorization (`runtime.md` §1).
+Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster submission & code-freeze rules: `cluster.md`. Starting any run requires authorization (`runtime.md` §1).
 
 ## 1. Non-Negotiable Invariants
 
@@ -15,9 +15,10 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 - **Checkpoints:** full checkpoints contain model, AdamW states, and both EMAs; save on rank 0 only.
 - **Engine:** one training engine for all routes (image-text + trajectory, trajectory-only); never fork a trainer per experiment.
 
-## 2. Configuration Defaults
+## 2. Configuration Defaults & Parameterized Launches
 
-- Configs live in `deployment/H20/configs/` or `deployment/5090/configs/`.
+- Base configs live in `deployment/H20/configs/` or `deployment/5090/configs/` and act as **read-only baselines during submission**.
+- **No per-experiment submit scripts in Git:** Do not duplicate `submit.py` folders or edit tracked baseline configs in-place just to launch an ablation or post-training sweep. Render per-run merged configs/overrides under `~/uflow-operations/<run_id>/` and pass them to the canonical submitter (`deployment/H20/submit/submit.py` or platform equivalent).
 - **Global batch = GPUs × micro × accumulation.** Recompute and record it whenever `micro` or `accumulation` changes.
 
 | Preset | micro | accumulation | Extra |
@@ -43,7 +44,7 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 ## 5. OOM & Failure Triage
 
 - **OOM:** profile parameters, optimizer states, EMA, gradients, and activations first. Never mask OOM by switching to SGD, shrinking the backbone, or dropping modalities.
-- **Failures:** stop the run once an issue is confirmed, diagnose with `.codex/skills/debug/`, fix, then relaunch.
+- **Failures:** stop the run once an issue is confirmed, diagnose with `.codex/skills/debug/`, and **report root cause before modifying tracked code or relaunching** (no silent hotfix-and-resubmit).
 - Logs/checkpoints go to personal JFS `uflow-training/` or cluster `/job_data`; never into Git.
 
 ## 6. Local Dry Run

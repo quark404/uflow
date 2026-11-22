@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from deployment.H20.scripts.vqav2_posttrain.submit import job_spec
 from deployment.H20.submit.environment import outside_bucket, prepare_environment
 from deployment.H20.environment.install_runtime import (
     bootstrap_runtime, export_build_script, main as install_runtime_main, runtime_requirements, runtime_versions,
@@ -24,6 +25,29 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class ClusterSmokeTests(unittest.TestCase):
+    def test_vqav2_posttrain_recipe_and_submission(self):
+        from juice.training.config import TrainConfig
+        from juice.training.engine import lr_at
+
+        config = TrainConfig.from_yaml(ROOT / "deployment/H20/configs/vqav2_posttrain.yaml")
+        config.validate_batch_size(8)
+        config.validate_training_monitoring()
+        self.assertEqual(config.train_datasets, ["bucket_vqav2_train"])
+        self.assertEqual(config.vla_tasks, {"vqa_answer": 1.0})
+        self.assertTrue(config.image_text_only_training)
+        self.assertEqual((config.num_steps, config.micro_batch_size, config.grad_accum_steps), (15000, 64, 2))
+        self.assertEqual((config.learning_rate, config.lr_schedule, config.warmup_steps), (1e-4, "constant", 250))
+        self.assertAlmostEqual(lr_at(config, 0), 1.396e-6, delta=1e-12)
+        self.assertAlmostEqual(lr_at(config, 249), 1e-4, delta=1e-12)
+        self.assertAlmostEqual(lr_at(config, 250), 1e-4, delta=1e-12)
+        self.assertAlmostEqual(lr_at(config, 14999), 1e-4, delta=1e-12)
+        spec = job_spec("vqa_test", Path("/tmp/operation"))
+        self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (1, 8))
+        self.assertEqual(spec["cpu_per_worker"], 24)
+        self.assertEqual(spec["queue_name"], "project-h20-robot-lab-tcloud-bj")
+        self.assertIn("deployment/H20/configs/vqav2_posttrain.yaml", spec["python_executable"])
+        self.assertNotIn("robotwin", spec["python_executable"])
+
     def test_bucket_paths_and_symlinks_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -134,7 +158,8 @@ class ClusterSmokeTests(unittest.TestCase):
                               action_adapter='continuous', action_hidden_dim=256, action_mode='fixed',
                               action_fields=[], action_layouts={}, mmrit_sdpa_backend='auto',
                               trajectory_checkpoint_every=2, state_film=False, action_vision_gate=False,
-                              action_temporal_conv=False, action_objective_injection=False, action_frequency_scales=[])
+                              action_temporal_conv=False, action_objective_injection=False, action_frequency_scales=[],
+                              num_objectives=None, use_task_embedding=False)
         model = namespace['build_model'](cfg)
         result = model.config
         self.assertEqual({name: result[name] for name in names}, {name: getattr(cfg, name) for name in names})

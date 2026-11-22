@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
 base = importlib.import_module("deployment.H20.scripts.clean2500_sampling.submit")
 EXPERIMENTS = {
-    "film": "state_film=true",
-    "vision": "action_vision_gate=true",
-    "conv": "action_temporal_conv=true",
-    "objective": "action_objective_injection=true",
+    "film": ["state_film=true"],
+    "vision": ["action_vision_gate=true"],
+    "conv": ["action_temporal_conv=true"],
+    "objective": ["use_task_embedding=true", "action_objective_injection=true"],
 }
 WEIGHTS = (0.6, 0.1, 0.1, 0.1, 0.1)
 
@@ -41,12 +41,12 @@ def main():
         if args.psd is None:
             parser.error("freq requires --psd")
         psd = json.loads(args.psd.read_text())
-        experiments["freq"] = "action_frequency_scales=" + json.dumps(psd["scales"], separators=(",", ":"))
+        experiments["freq"] = ["action_frequency_scales=" + json.dumps(psd["scales"], separators=(",", ":"))]
     directory = args.directory.resolve()
     if args.dry_run:
         for label in args.experiments:
             print(json.dumps({"job": f"{args.group}_{label}", "queue": base.QUEUE,
-                              "command": base.command(f"{args.group}_{label}", WEIGHTS) + [experiments[label]]}))
+                              "command": base.command(f"{args.group}_{label}", WEIGHTS) + experiments[label]}))
         return
 
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
@@ -66,7 +66,7 @@ def main():
         slot.mkdir(mode=0o700)
         name = f"{args.group}_{label}"
         spec = base.job_spec(name, WEIGHTS, slot, source)
-        spec["python_executable"] = shlex.join(shlex.split(spec["python_executable"]) + [experiments[label]])
+        spec["python_executable"] = shlex.join(shlex.split(spec["python_executable"]) + experiments[label])
         plan = AIDIJobSubmitter(JobSubmitParamForAIDI(**spec)).prepare_submission(str(slot / "submit.local.json"))
         sdk.protect_launcher(slot / "upload/ssh_launcher.py")
         (slot / "submit_started.json").write_text(json.dumps({"run_name": name, "queue": base.QUEUE}) + "\n")

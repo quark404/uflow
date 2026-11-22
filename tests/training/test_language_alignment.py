@@ -1,4 +1,4 @@
-"""The action extension preserves the original JUICE image/text contract."""
+"""The action extension preserves the original JUICE image/text contract. Last modified: 2026-11-20."""
 
 from dataclasses import replace
 import copy
@@ -44,7 +44,8 @@ def aligned_ddp_worker(rank, rendezvous, final_image_text):
         action["task_ids"] = torch.full((2,), list(TASKS).index("action_policy"))
         optimizer = torch.optim.AdamW(distributed.parameters(), lr=1e-4)
         expected_optimizer = torch.optim.AdamW(reference.parameters(), lr=1e-4)
-        batches = (action, question) if final_image_text else (question, action)
+        batches = ((question, question) if final_image_text == "only"
+                   else (action, question) if final_image_text else (question, action))
         for iteration in range(3):
             optimizer.zero_grad(set_to_none=False)
             expected_optimizer.zero_grad(set_to_none=False)
@@ -59,6 +60,9 @@ def aligned_ddp_worker(rank, rendezvous, final_image_text):
                 expected, _ = vla_flow_loss(reference, batch, config)
                 (expected / 2).backward()
             for parameter, expected_parameter in zip(model.parameters(), reference.parameters()):
+                if expected_parameter.grad is None:
+                    assert parameter.grad is None
+                    continue
                 assert parameter.grad is not None
                 dist.all_reduce(expected_parameter.grad)
                 expected_parameter.grad /= 2
@@ -269,7 +273,7 @@ class AlignedTrainingTest(MixedDataTestCase):
         import torch.multiprocessing as multiprocessing
 
         with tempfile.TemporaryDirectory() as directory:
-            for final_image_text in (False, True):
+            for final_image_text in (False, True, "only"):
                 multiprocessing.spawn(
                     aligned_ddp_worker, args=(str(Path(directory) / str(final_image_text)), final_image_text),
                     nprocs=2, join=True)

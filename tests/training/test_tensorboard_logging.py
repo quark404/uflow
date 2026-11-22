@@ -1,3 +1,5 @@
+"""TensorBoard training and validation logging. Last modified: 2026-11-20."""
+
 import contextlib
 from dataclasses import replace
 import importlib.util
@@ -367,7 +369,7 @@ class TensorBoardTrainerTests(MixedDataTestCase):
             scalars = events.Scalars(tag)
             self.assertEqual([entry.step for entry in scalars], [entry["step"] for entry in records])
             for entry, record in zip(scalars, records):
-                self.assertAlmostEqual(entry.value, record["loss"], places=5)
+                self.assertTrue(math.isclose(entry.value, record["loss"], rel_tol=1e-6, abs_tol=1e-6))
         self.assertEqual([entry.step for entry in events.Scalars("validation/vqa/loss")], [2, 4, 6, 8])
         self.assertEqual([entry.step for entry in events.Scalars("validation/trajectory/loss")], [2, 4, 6, 8])
         validation_records = [json.loads(line) for line in (directory / "validation.jsonl").read_text().splitlines()]

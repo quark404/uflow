@@ -1,7 +1,11 @@
-"""Checkpoint formats, resume compatibility and failure-safe retention."""
+"""Checkpoint formats, resume compatibility and failure-safe retention.
+
+Last modified: 2026-11-20
+"""
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -9,10 +13,81 @@ from unittest.mock import patch
 import torch
 from safetensors.torch import save_file
 
-from juice.training.checkpoint import check_loss_reduction, load_weights, prune_checkpoints, save_checkpoint
+from juice.training.checkpoint import (
+    check_loss_reduction, load_posttrain_weights, load_weights, prune_checkpoints, save_checkpoint,
+)
 
 
 class CheckpointTests(unittest.TestCase):
+    def test_posttrain_inherits_task_embedding_and_loads_every_raw_weight(self):
+        from juice.training.checkpoint import resolve_checkpoint_model_config
+        from juice.training.config import TrainConfig
+        from juice.model.action_schema import check_action_checkpoint
+        from juice.model.backbone import MMRiT, MMRiTConfig
+        from juice.model.export import trainer_release_config
+        from juice.training.objectives.vla import TASKS
+
+        kwargs = dict(image_latent_dim=8, image_grid=2, text_dim=8, text_bottleneck_dim=4,
+                      hidden_size=16, depth=1, text_preamble_depth=1, num_heads=2, head_dim=8,
+                      time_tokens=1, action_dim=3, state_dim=4, num_objectives=17)
+        cfg = TrainConfig(run_name="posttrain", action_dim=3, state_dim=4, posttrain_from="checkpoint.pt")
+        representation = {"action": "eef8", "state": "eef8"}
+        contract = {"clean": {"representations": representation}}
+        values = (torch.randn(2, 4, 8), torch.full((2,), .3),
+                  torch.randn(2, 6, 8), torch.full((2,), .5))
+        arguments = {"action": torch.randn(2, 5, 3), "t_action": torch.full((2,), .7),
+                     "objective": torch.tensor([0, 1])}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "checkpoint.pt"
+            for enabled, legacy in ((True, True), (True, False), (False, False)):
+                with self.subTest(enabled=enabled, legacy=legacy):
+                    source = MMRiT(MMRiTConfig(**kwargs, use_task_embedding=enabled))
+                    architecture = source.cfg.to_dict()
+                    if legacy:
+                        del architecture["use_task_embedding"]
+                    resolved = resolve_checkpoint_model_config(cfg, architecture)
+                    self.assertIs(resolved.use_task_embedding, enabled)
+                    self.assertEqual(resolved.num_objectives, 17)
+                    self.assertIsNone(cfg.use_task_embedding)
+                    self.assertEqual(trainer_release_config(vars(cfg), architecture, "default")
+                                     ["architecture"]["use_task_embedding"], enabled)
+                    payload = {"model": source.state_dict(), "ema": {},
+                               "config": cfg.to_dict(), "architecture": architecture,
+                               "objective_names": list(TASKS)[:17],
+                               "trajectory_normalization": contract}
+                    torch.save(payload, path)
+                    target = MMRiT(MMRiTConfig.from_checkpoint(architecture))
+                    load_posttrain_weights(target, resolved, contract, path)
+                    torch.testing.assert_close(target.state_dict(), source.state_dict(), rtol=0, atol=0)
+                    for expected, actual in zip(source(*values, **arguments), target(*values, **arguments)):
+                        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+                    with self.assertRaisesRegex(ValueError, "use_task_embedding"):
+                        resolve_checkpoint_model_config(replace(cfg, use_task_embedding=not enabled), architecture)
+                    with self.assertRaisesRegex(ValueError, "num_objectives"):
+                        resolve_checkpoint_model_config(replace(cfg, num_objectives=12), architecture)
+                    incompatible = MMRiT(MMRiTConfig(**kwargs, use_task_embedding=not enabled))
+                    with self.assertRaisesRegex(ValueError, "use_task_embedding"):
+                        check_action_checkpoint(incompatible.cfg, architecture)
+                    with self.assertRaisesRegex(ValueError, "use_task_embedding"):
+                        load_posttrain_weights(incompatible, cfg, contract, path)
+                    if enabled:
+                        payload["model"] = dict(payload["model"])
+                        del payload["model"]["objective_embed.weight"]
+                        torch.save(payload, path)
+                        with self.assertRaisesRegex(RuntimeError, "objective_embed.weight"):
+                            load_posttrain_weights(target, resolved, contract, path)
+
+    def test_auto_embedding_resolves_before_objective_injection_validation(self):
+        from juice.training.checkpoint import resolve_checkpoint_model_config
+        from juice.training.config import TrainConfig
+
+        cfg = TrainConfig(run_name="posttrain", action_dim=3, posttrain_from="checkpoint.pt",
+                          action_objective_injection=True)
+        resolved = resolve_checkpoint_model_config(cfg, {"action_dim": 3, "use_task_embedding": True})
+        self.assertTrue(resolved.use_task_embedding)
+        with self.assertRaisesRegex(ValueError, "action_objective_injection"):
+            resolve_checkpoint_model_config(cfg, {"action_dim": 3, "use_task_embedding": False})
+
     def test_only_latest_atomic_checkpoint_remains(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -79,6 +154,40 @@ class CheckpointTests(unittest.TestCase):
             for source in (directory, exported, checkpoint):
                 with self.subTest(source=source):
                     torch.testing.assert_close(load_weights(source), weights)
+
+    def test_posttrain_loads_all_raw_weights_with_new_source_statistics(self):
+        from juice.training.objectives.vla import TASKS
+
+        model = torch.nn.Linear(2, 1)
+        model.cfg = SimpleNamespace(action_mode="padded", action_normalization="hwm_affine")
+        cfg = SimpleNamespace(action_dim=16, state_dim=16, action_horizon=16,
+                              language_protocol="pre", image_space="siglip2",
+                              image_size=224, text_canvas=128)
+        cfg_values = vars(cfg).copy()
+        representation = {"action": "eef8", "state": "eef8"}
+        contract = {"clean": {"representations": representation, "scale": [2]}}
+        payload = {
+            "model": {"weight": torch.full((1, 2), 3.), "bias": torch.full((1,), 4.)},
+            "ema": {"weight": torch.full((1, 2), 30.), "bias": torch.full((1,), 40.)},
+            "config": cfg_values,
+            "architecture": {"action_mode": "padded", "action_normalization": "hwm_affine"},
+            "objective_names": list(TASKS)[:12],
+            "trajectory_normalization": {"pretrain": {"representations": representation, "scale": [1]}},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "checkpoint.pt"
+            torch.save(payload, path)
+            load_posttrain_weights(model, cfg, contract, path)
+            torch.testing.assert_close(model.weight, payload["model"]["weight"])
+            torch.testing.assert_close(model.bias, payload["model"]["bias"])
+
+            incompatible = {"clean": {"representations": {"action": "joint", "state": "joint"}}}
+            with self.assertRaisesRegex(ValueError, "representation"):
+                load_posttrain_weights(model, cfg, incompatible, path)
+            payload["objective_names"] = list(reversed(payload["objective_names"]))
+            torch.save(payload, path)
+            with self.assertRaisesRegex(ValueError, "objective_names"):
+                load_posttrain_weights(model, cfg, contract, path)
 
     def test_loss_reduction_guard_preserves_legacy_and_mixed_contracts(self):
         for mixed in (False, True):

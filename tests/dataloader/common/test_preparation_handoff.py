@@ -1,4 +1,4 @@
-"""CPU preparation helpers exit before training. Last modified: 2026-11-18."""
+"""CPU preparation helpers exit before training. Last modified: 2026-11-22."""
 
 import os
 import socket
@@ -48,14 +48,14 @@ def handoff_worker(rank, port, preparation_world=4, training_world=2):
 
 class PreparationHandoffTests(unittest.TestCase):
     def test_trainer_helper_uses_training_partition_without_starting_workers_or_cuda(self):
-        cfg = Mock(mixed_training=True, trajectory_config=None, data_preparation_ranks=32,
+        cfg = Mock(mixed_training=True, trajectory_config=None, posttrain_from=None, data_preparation_ranks=32,
                    data_preparation_threads=16, data_preparation_readahead=True, text_canvas=8)
         preparation = Mock()
         preparation.checked.side_effect = lambda function: function()
         context = Mock()
         context.__enter__ = Mock(return_value=preparation)
         context.__exit__ = Mock(return_value=False)
-        loader = MagicMock(validation=None)
+        loader = MagicMock(validation=None, loaders={"trajectory": MagicMock()})
         with patch.dict(os.environ, WORLD_SIZE="32", RANK="31", LOCAL_RANK="31"), \
                 patch("juice.training.engine.check_tensorboard_available"), \
                 patch("juice.dataloader.common.preparation.collective_preparation", return_value=context) as collective, \

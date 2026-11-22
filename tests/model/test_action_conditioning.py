@@ -43,6 +43,39 @@ def capture(network, encoded):
 
 
 class ActionConditioningTest(unittest.TestCase):
+    def test_task_embedding_is_opt_in_and_controls_all_time_tokens(self):
+        torch.manual_seed(7)
+        values = inputs()
+        time = torch.full((2,), 0.4)
+
+        def forward(model, objective):
+            captured = {}
+            handle = model.blocks[0].register_forward_pre_hook(
+                lambda module, args, kwargs: captured.update(time=args[1][:, -3:].detach().clone()),
+                with_kwargs=True)
+            output = model(values["V"], time, values["L"], time, action=values["A"], t_action=time,
+                           objective=torch.full((2,), objective, dtype=torch.long))
+            handle.remove()
+            return output, captured["time"]
+
+        baseline = network()
+        self.assertFalse(hasattr(baseline, "objective_embed"))
+        first, first_time = forward(baseline, 0)
+        second, second_time = forward(baseline, 1)
+        for actual, expected in zip(first, second):
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+        torch.testing.assert_close(first_time, second_time, rtol=0, atol=0)
+
+        legacy = network(use_task_embedding=True)
+        with torch.no_grad():
+            legacy.objective_embed.weight[0].zero_()
+            legacy.objective_embed.weight[1].fill_(2)
+        _, legacy_first = forward(legacy, 0)
+        _, legacy_second = forward(legacy, 1)
+        torch.testing.assert_close(legacy_second - legacy_first, torch.full_like(legacy_first, 2))
+        with self.assertRaisesRegex(ValueError, "use_task_embedding"):
+            TrainConfig(run_name="bad", action_dim=3, use_task_embedding=False, action_objective_injection=True)
+
     def test_baseline_weights_load_and_zero_initialized_branches_match(self):
         baseline = network()
         baseline.init_weights()
@@ -63,7 +96,7 @@ class ActionConditioningTest(unittest.TestCase):
         torch.manual_seed(4242)
         baseline = network()
         baseline.init_weights()
-        for flag in FLAGS:
+        for flag in FLAGS[:3]:
             with self.subTest(flag=flag):
                 torch.manual_seed(4242)
                 variant = network(**{flag: True})
@@ -113,8 +146,8 @@ class ActionConditioningTest(unittest.TestCase):
         self.assertGreater(output[:, :, 1:4].abs().sum().item(), 0)
 
     def test_objective_is_injected_into_action_tokens(self):
-        baseline = network()
-        variant = network(action_objective_injection=True)
+        baseline = network(use_task_embedding=True)
+        variant = network(use_task_embedding=True, action_objective_injection=True)
         variant.load_state_dict(baseline.state_dict())
         encoded = inputs()
         baseline_tokens, variant_tokens = capture(baseline, encoded), capture(variant, encoded)
@@ -124,8 +157,9 @@ class ActionConditioningTest(unittest.TestCase):
 
     def test_train_config_is_saved_in_architecture(self):
         for flag in FLAGS:
+            options = {"use_task_embedding": True} if flag == "action_objective_injection" else {}
             cfg = TrainConfig(run_name="test", hidden_size=16, depth=1, num_heads=2, head_dim=8,
-                              action_dim=3, state_dim=4, **{flag: True})
+                              action_dim=3, state_dim=4, **{flag: True}, **options)
             built = build_model(cfg)
             self.assertTrue(built.cfg.to_dict()[flag])
             restored = MMRiT(MMRiTConfig(**built.cfg.to_dict()))
@@ -135,7 +169,8 @@ class ActionConditioningTest(unittest.TestCase):
         for flag in FLAGS:
             for task in ("action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language"):
                 with self.subTest(flag=flag, task=task):
-                    model = network(**{flag: True})
+                    options = {"use_task_embedding": True} if flag == "action_objective_injection" else {}
+                    model = network(**{flag: True}, **options)
                     loss, _ = vla_flow_loss(model, inputs(), config(task))
                     loss.backward()
                     self.assertTrue(all(parameter.grad is not None and torch.isfinite(parameter.grad).all()

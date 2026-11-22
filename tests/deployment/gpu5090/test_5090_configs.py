@@ -1,4 +1,4 @@
-"""CPU-only checks for isolated RTX 5090 mixed-training recipes. Last modified: 2026-11-19."""
+"""CPU-only checks for isolated RTX 5090 mixed-training recipes. Last modified: 2026-11-20."""
 
 from pathlib import Path
 import unittest
@@ -12,7 +12,7 @@ from juice.training.objectives.vla import TASKS
 
 ROOT = Path(__file__).resolve().parents[3]
 ABC_TASKS = {"action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language"}
-RECIPES = {"mixed_338m_smoke.yaml": 338013088, "mixed_1b_smoke.yaml": 998725536}
+RECIPES = {"mixed_338m_smoke.yaml": 337998752, "mixed_1b_smoke.yaml": 998707616}
 
 
 class RTX5090ConfigTests(unittest.TestCase):

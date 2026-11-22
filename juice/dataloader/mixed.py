@@ -158,7 +158,7 @@ class VQAStream(IterableDataset):
 
 class MixedLoader:
     def __init__(self, loaders, cycle, start_micro_step=0):
-        if set(loaders) not in ({"vqa", "trajectory"}, {"trajectory"}) or set(cycle) != set(loaders) or start_micro_step < 0:
+        if set(loaders) not in ({"vqa", "trajectory"}, {"trajectory"}, {"vqa"}) or set(cycle) != set(loaders) or start_micro_step < 0:
             raise ValueError("loader domains must match the cycle and have a nonnegative resume position")
         self.loaders, self.cycle, self.start_micro_step = loaders, tuple(cycle), start_micro_step
 
@@ -204,10 +204,11 @@ class MixedIterator:
 
 
 def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=None):
-    if preparation is None:
-        validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
-    else:
-        preparation.checked(lambda: validate_training_sources(cfg.trajectory_config, cfg.action_normalization))
+    if not cfg.image_text_only_training:
+        if preparation is None:
+            validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+        else:
+            preparation.checked(lambda: validate_training_sources(cfg.trajectory_config, cfg.action_normalization))
     stream = None
     loaders = {}
     if not cfg.trajectory_only_training:
@@ -223,15 +224,18 @@ def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=Non
                                     collate_fn=ImageTextCollator(cfg, tokenizer) if cfg.mixed_worker_tokenize else collate_tasks,
                                     drop_last=True,
                                     prefetch_factor=cfg.prefetch if cfg.num_workers else None)
-    trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
-    loaders["trajectory"] = trajectory
+    trajectory = None
+    if not cfg.image_text_only_training:
+        trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
+        loaders["trajectory"] = trajectory
     loader = MixedLoader(loaders, cfg.mixed_domain_cycle, resume_key * cfg.grad_accum_steps)
     loader.validation = None
     if cfg.validation_every:
         from juice.training.validation import HeldOutValidation
 
         loader.validation = HeldOutValidation(stream.validation if stream is not None else None,
-                                              trajectory.dataset.validation, cfg, rank, world)
+                                              trajectory.dataset.validation if trajectory is not None else None,
+                                              cfg, rank, world)
         if preparation is not None:
             preparation.agree(loader.validation.fingerprint)
         if rank == 0:
@@ -251,7 +255,9 @@ def mixed_window_normalizations(encodings, domains, cfg, device):
     from juice.training.objectives.vla import vla_target_counts
     import torch.distributed as dist
 
-    names = ("trajectory",) if getattr(cfg, "trajectory_only_training", False) else ("vqa", "trajectory")
+    names = (("trajectory",) if getattr(cfg, "trajectory_only_training", False)
+             else ("vqa",) if getattr(cfg, "image_text_only_training", False)
+             else ("vqa", "trajectory"))
     if len(encodings) != cfg.grad_accum_steps or len(domains) != len(encodings) or set(domains) != set(names):
         raise ValueError("loss window must contain a complete accumulation step and all configured domains")
     totals = torch.zeros(len(names), 4)

@@ -98,6 +98,9 @@ def check_action_checkpoint(cfg, architecture):
                 "action_objective_injection": False, "action_frequency_scales": []}
     expected = {key: getattr(cfg, key, default) for key, default in defaults.items()}
     previous = {key: architecture.get(key, default) for key, default in defaults.items()}
+    expected["use_task_embedding"] = getattr(cfg, "use_task_embedding", False)
+    previous["use_task_embedding"] = architecture.get(
+        "use_task_embedding", bool(architecture.get("action_dim", getattr(cfg, "action_dim", 0))))
     if expected["action_representation"] == "x_tokenizer":
         expected["action_codec"], previous["action_codec"] = cfg.action_codec, architecture.get("action_codec")
     if expected["action_mode"] == "heterogeneous":

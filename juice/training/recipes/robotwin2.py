@@ -104,7 +104,7 @@ def robotwin2_recipe(base, collection_path, task_path, *, action, state=None,
     cfg = replace(base, trajectory_task_cache_dir=None, action_dim=16,
                   state_dim=16 if state is not None else 0,
                   action_mode="padded", action_normalization="hwm_affine",
-                  init_backbone_only=True)
+                  init_backbone_only=not bool(base.posttrain_from))
     return cfg, collection, tasks
 
 

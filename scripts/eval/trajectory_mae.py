@@ -64,7 +64,7 @@ class FixedPolicyWindows(Dataset):
 
 def load_model(path, config, device):
     payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
-    architecture = MMRiTConfig(**payload["architecture"])
+    architecture = MMRiTConfig.from_checkpoint(payload["architecture"])
     if (architecture.action_dim != 16 or architecture.state_dim != config.state_dim
             or architecture.action_representation != "continuous"
             or config.vla_tasks != {"action_policy": 1.0}):

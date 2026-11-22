@@ -1,8 +1,9 @@
-"""Training runtime checks. Last modified: 2026-11-19."""
+"""Training runtime checks. Last modified: 2026-11-20."""
 
 import contextlib
 import copy
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -15,11 +16,80 @@ import torch
 
 from juice.training.config import TrainConfig
 from juice.training.monitoring.profiling import check_cuda_headroom
-from juice.training.engine import micro_step_loss, runtime_stop_reason, train, training_summary
+from juice.training.engine import build_model, micro_step_loss, runtime_stop_reason, train, training_summary
 from tests.helpers import vla as flow_fixtures
 
 
 class TrainRuntimeTests(unittest.TestCase):
+    def test_posttrain_preserves_unused_objective_embeddings(self):
+        cfg = TrainConfig(run_name="posttrain", action_dim=16, state_dim=16, hidden_size=32,
+                          depth=1, num_heads=2, head_dim=16, num_objectives=17, use_task_embedding=True,
+                          vla_tasks={"action_policy": 0.6, "world_model_no_language": 0.1})
+        model = build_model(cfg)
+        self.assertEqual(model.objective_embed.num_embeddings, 17)
+        with self.assertRaisesRegex(ValueError, "num_objectives"):
+            build_model(replace(cfg, num_objectives=12))
+
+    def test_posttrain_starts_fresh_optimizer_and_emas(self):
+        copies, optimizers = [], []
+        initial = flow_fixtures.model()
+        real_deepcopy = copy.deepcopy
+
+        class CPUTorch:
+            cuda = Mock()
+
+            def __getattr__(self, name):
+                return getattr(torch, name)
+
+            def device(self, *args):
+                return torch.device("cpu")
+
+        cpu_torch = CPUTorch()
+
+        def clone(model):
+            result = real_deepcopy(model)
+            copies.append(result)
+            return result
+
+        def raw_weights(model, cfg, contract, path, *, payload):
+            self.assertTrue(cfg.use_task_embedding)
+            self.assertEqual(cfg.num_objectives, 17)
+            self.assertTrue(payload["architecture"]["use_task_embedding"])
+            with torch.no_grad():
+                for parameter in model.parameters():
+                    parameter.fill_(3.)
+
+        def optimizer(parameters, **kwargs):
+            kwargs.pop("fused")
+            result = torch.optim.AdamW(parameters, **kwargs)
+            optimizers.append(result)
+            return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = TrainConfig(run_name="posttrain", output_dir=directory, action_dim=3,
+                              batch_size=1, micro_batch_size=1, grad_accum_steps=1, num_steps=1,
+                              posttrain_from="checkpoint.pt", compile_model=False, tensorboard=False)
+            with patch.dict(os.environ, {}, clear=True), \
+                    patch("juice.training.engine.torch", cpu_torch), \
+                    patch.object(cpu_torch, "load", return_value={"architecture": {
+                        "action_dim": 3, "use_task_embedding": True, "num_objectives": 17}}, create=True), \
+                    patch("juice.training.engine.build_model", return_value=initial), \
+                    patch("juice.training.engine.load_posttrain_weights", side_effect=raw_weights), \
+                    patch("juice.training.engine.copy", SimpleNamespace(deepcopy=clone)), \
+                    patch.object(cpu_torch, "optim", SimpleNamespace(AdamW=optimizer), create=True), \
+                    patch("juice.dataloader.vla.make_vla_loader", return_value=[{}]) as loader, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                train(cfg, max_steps=0)
+            self.assertEqual(len(copies), 2)
+            for ema in copies:
+                torch.testing.assert_close(ema.state_dict(), initial.state_dict())
+            self.assertFalse(optimizers[0].state)
+            self.assertEqual(loader.call_args.kwargs["resume_key"], 0)
+            saved_config = json.loads((Path(directory) / "posttrain/config.json").read_text())
+            self.assertTrue(saved_config["use_task_embedding"])
+            self.assertEqual(saved_config["num_objectives"], 17)
+            self.assertEqual(json.loads((Path(directory) / "posttrain/result.json").read_text())["step"], 0)
+
     def test_compiled_cudnn_rejects_torch_27_before_data_preparation(self):
         cfg = TrainConfig(run_name="runtime-check", batch_size=512,
                           compile_model=True, mmrit_sdpa_backend="cudnn")
@@ -67,6 +137,7 @@ class TrainRuntimeTests(unittest.TestCase):
     def test_resume_restores_adamw_after_backward_without_changing_updates_or_ema(self):
         torch.manual_seed(17)
         initial = flow_fixtures.model()
+        initial = type(initial)(replace(initial.cfg, use_task_embedding=True))
         seed_optimizer = torch.optim.AdamW(initial.parameters(), lr=.002)
         for parameter in initial.parameters():
             parameter.grad = torch.full_like(parameter, .1)
@@ -79,6 +150,7 @@ class TrainRuntimeTests(unittest.TestCase):
                    'ema_fast': {name: value - .05 for name, value in initial.state_dict().items()},
                    'optimizer': seed_optimizer.state_dict(), 'architecture': initial.cfg.to_dict(),
                    'loss_reduction': 'micro_v1'}
+        del payload['architecture']['use_task_embedding']
         results = []
         with tempfile.TemporaryDirectory() as directory:
             for eager in (True, False):
@@ -140,6 +212,9 @@ class TrainRuntimeTests(unittest.TestCase):
                 self.assertEqual(events[:len(expected_prefix)], expected_prefix)
                 self.assertEqual(events.count('restore'), 1)
                 self.assertEqual(events.count('update'), 2)
+                saved_config = json.loads((Path(directory) / cfg.run_name / 'config.json').read_text())
+                self.assertTrue(saved_config['use_task_embedding'])
+                self.assertEqual(saved_config['num_objectives'], initial.cfg.num_objectives)
                 result = torch.load(Path(directory) / cfg.run_name / 'checkpoints/checkpoint_000102.pt',
                                     weights_only=True)
                 results.append(result)
@@ -235,9 +310,9 @@ class TrainRuntimeTests(unittest.TestCase):
                 patch("torch.load", side_effect=AssertionError("dry-run must not load weights")):
             summary = training_summary(config, 32)
             fewer_gpus = training_summary(replace(config, batch_size=128), 8)
-        self.assertEqual(summary["parameter_count"], 3_112_149_408)
-        self.assertEqual(summary["parameter_bytes"], 3_112_149_408 * 4)
-        self.assertEqual(summary["minimum_model_state_bytes_per_rank"], 3_112_149_408 * 24)
+        self.assertEqual(summary["parameter_count"], 3_112_126_112)
+        self.assertEqual(summary["parameter_bytes"], 3_112_126_112 * 4)
+        self.assertEqual(summary["minimum_model_state_bytes_per_rank"], 3_112_126_112 * 24)
         self.assertEqual(summary["minimum_model_state_bytes_per_rank"], fewer_gpus["minimum_model_state_bytes_per_rank"])
         self.assertFalse(summary["hardware_validated"])
         self.assertEqual(summary["world_size"], 32)
@@ -247,6 +322,16 @@ class TrainRuntimeTests(unittest.TestCase):
         self.assertIsNone(config.init_from)
         self.assertEqual(config.save_keep, 1)
         self.assertEqual(config.ckpt_milestones, [])
+
+    def test_posttrain_dry_run_does_not_guess_checkpoint_parameters(self):
+        cfg = TrainConfig(run_name="posttrain", action_dim=3, posttrain_from="checkpoint.pt",
+                          batch_size=1, micro_batch_size=1, grad_accum_steps=1)
+        with patch("torch.load", side_effect=AssertionError("dry-run must not load weights")):
+            summary = training_summary(cfg, 1)
+        self.assertTrue(summary["checkpoint_architecture_unresolved"])
+        self.assertIsNone(summary["parameter_count"])
+        self.assertIsNone(summary["parameter_bytes"])
+        self.assertIsNone(summary["minimum_model_state_bytes_per_rank"])
 
     def test_batch_dimensions_must_be_positive_integers(self):
         for name in ("batch_size", "micro_batch_size", "grad_accum_steps", "num_steps"):

@@ -1,4 +1,4 @@
-"""HWM Piper camera-frame conversion tests. Last modified: 2026-11-17."""
+"""HWM Piper camera-frame conversion tests. Last modified: 2026-11-22."""
 
 import hashlib
 import json
@@ -211,7 +211,8 @@ class HWMEgoTests(unittest.TestCase):
                           action_horizon=48, action_normalization="hwm_affine",
                           batch_size=1, micro_batch_size=1, grad_accum_steps=1)
         contracts = {self.source["name"]: self.source["normalization"]}
-        payload = {"step": 1, "trajectory_normalization": contracts, "config": {"action_horizon": 16}}
+        payload = {"step": 1, "trajectory_normalization": contracts, "config": {"action_horizon": 16},
+                   "architecture": MMRiTConfig(action_dim=16, action_normalization="hwm_affine").to_dict()}
         with patch.dict(os.environ, {}, clear=True), \
                 patch("juice.training.engine.torch.load", return_value=payload), \
                 patch("juice.dataloader.trajectory.loader.validate_training_sources", return_value=contracts), \

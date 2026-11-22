@@ -19,6 +19,7 @@ import json
 import math
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import torch
@@ -29,8 +30,9 @@ from juice.utils.distributed import init_process_group
 from juice.model.backbone import MMRiT, MMRiTConfig
 from juice.model.representations import IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, to_unit_range
 from juice.training.checkpoint import (
-    check_loss_reduction, check_trajectory_resume, checkpoint_payload, load_backbone_weights, load_weights,
-    loss_reduction_name, prune_checkpoints, save_checkpoint,
+    check_loss_reduction, check_trajectory_resume, checkpoint_payload, load_backbone_weights, load_posttrain_weights,
+    load_weights,
+    loss_reduction_name, prune_checkpoints, resolve_checkpoint_model_config, save_checkpoint,
 )
 from juice.training.config import TrainConfig
 from juice.dataloader.vqa.webdataset import make_loader
@@ -77,6 +79,10 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         from juice.training.objectives.vla import TASKS
 
         num_objectives = max(12, max(list(TASKS).index(name) + 1 for name in cfg.vla_tasks))
+    if cfg.num_objectives is not None:
+        if cfg.num_objectives < num_objectives:
+            raise ValueError("num_objectives is too small for the selected tasks")
+        num_objectives = cfg.num_objectives
 
     if cfg.action_representation != "x_tokenizer" and action_codec is not None:
         raise ValueError("action codec supplied to a continuous-action model")
@@ -91,7 +97,7 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
         state_film=cfg.state_film, action_vision_gate=cfg.action_vision_gate,
         action_temporal_conv=cfg.action_temporal_conv, action_objective_injection=cfg.action_objective_injection,
         action_frequency_scales=cfg.action_frequency_scales,
-        num_objectives=num_objectives,
+        num_objectives=num_objectives, use_task_embedding=bool(cfg.use_task_embedding),
         action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}),
         sdpa_backend=cfg.mmrit_sdpa_backend)
     model.trajectory_checkpoint_every = cfg.trajectory_checkpoint_every
@@ -166,15 +172,20 @@ def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=No
 def training_summary(cfg: TrainConfig, world_size: int) -> dict:
     """Describe unsharded training state without loading data, weights or CUDA."""
     cfg.validate_batch_size(world_size)
-    with torch.device("meta"):
-        model = build_model(cfg)
-    parameter_count = sum(parameter.numel() for parameter in model.parameters())
-    parameter_bytes = sum(parameter.numel() * parameter.element_size() for parameter in model.parameters())
+    unresolved = bool(cfg.posttrain_from and (cfg.use_task_embedding is None or cfg.num_objectives is None))
+    if unresolved:
+        parameter_count = parameter_bytes = None
+    else:
+        with torch.device("meta"):
+            model = build_model(cfg)
+        parameter_count = sum(parameter.numel() for parameter in model.parameters())
+        parameter_bytes = sum(parameter.numel() * parameter.element_size() for parameter in model.parameters())
     return {
         "architecture": {name: getattr(cfg, name) for name in ("hidden_size", "depth", "num_heads", "head_dim")},
         "parameter_count": parameter_count,
         "parameter_bytes": parameter_bytes,
-        "minimum_model_state_bytes_per_rank": parameter_bytes * 6,
+        "minimum_model_state_bytes_per_rank": parameter_bytes * 6 if parameter_bytes is not None else None,
+        "checkpoint_architecture_unresolved": unresolved,
         "excluded_memory": ["frozen_encoders", "activations", "ddp_buffers", "allocator_workspace"],
         "world_size": world_size,
         "global_batch_size": cfg.batch_size,
@@ -198,7 +209,8 @@ def finish_mixed_preparation(loader, rank, training_world_size):
     if rank >= training_world_size:
         if loader.validation is not None:
             loader.validation.close()
-        loader.loaders["trajectory"].dataset.dataset.close()
+        if "trajectory" in loader.loaders:
+            loader.loaders["trajectory"].dataset.dataset.close()
         print(json.dumps({"event": "preparation_helper_finished", "rank": rank,
                           "cuda_initialized": torch.cuda.is_initialized()}), flush=True)
         return False
@@ -237,8 +249,18 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         raise ValueError("GC diagnostic experiments require a fresh training run")
     if payload is not None:
         check_loss_reduction(cfg, payload)
+    posttrain_payload = (torch.load(cfg.posttrain_from, map_location="cpu", weights_only=True, mmap=True)
+                         if cfg.posttrain_from and not resume else None)
+    checkpoint = payload if resume else posttrain_payload
+    if checkpoint is not None:
+        cfg = resolve_checkpoint_model_config(cfg, checkpoint["architecture"])
+    elif cfg.use_task_embedding is None:
+        cfg = replace(cfg, use_task_embedding=False)
+    del checkpoint
     loader = data = validation = None
     normalization_contract = {}
+    if cfg.image_text_only_training and (payload is not None or posttrain_payload is not None):
+        normalization_contract = (payload if payload is not None else posttrain_payload)["trajectory_normalization"]
     if cfg.trajectory_config:
         from juice.dataloader.trajectory.loader import validate_training_sources
 
@@ -312,7 +334,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             (out_dir / "validation_split.json").write_text(
                 json.dumps({**validation.manifest, "split_sha256": validation.fingerprint}, indent=2))
         print(json.dumps({"event": "initializing", "run_directory": str(out_dir),
-                          "backbone_initialization": "resume" if resume else ("weights" if cfg.init_from else "random")}), flush=True)
+                          "backbone_initialization": ("resume" if resume else "posttrain_raw" if cfg.posttrain_from
+                                                      else "weights" if cfg.init_from else "random")}), flush=True)
     tensorboard_writer = create_tensorboard_writer(cfg, out_dir, rank, start_step)
     if tensorboard_writer is not None:
         resources.callback(tensorboard_writer.close)
@@ -320,8 +343,9 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                           "rank": rank, "flush_seconds": 30}), flush=True)
 
     text_encoder = image_encoder = None
-    if not cfg.action_dim or cfg.trajectory_config:
-        text_encoder = (T5TextEncoder(canvas=cfg.text_canvas) if cfg.trajectory_config else T5TextEncoder()).to(device)
+    if not cfg.action_dim or cfg.trajectory_config or cfg.image_text_only_training:
+        text_encoder = (T5TextEncoder(canvas=cfg.text_canvas)
+                        if cfg.trajectory_config or cfg.image_text_only_training else T5TextEncoder()).to(device)
         image_encoder = build_image_encoder(cfg.image_space).to(device)
     action_codec = None
     if cfg.action_representation == "x_tokenizer":
@@ -339,6 +363,13 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                 raise ValueError("checkpoint objective_names mismatch; task IDs cannot be reordered on resume")
         model.load_state_dict(payload["model"], strict=True)
         start_step, opt_state = int(payload["step"]), payload["optimizer"]
+    elif cfg.posttrain_from:
+        load_posttrain_weights(model, cfg, normalization_contract, cfg.posttrain_from, payload=posttrain_payload)
+        del posttrain_payload
+        if rank == 0:
+            print(json.dumps({"event": "posttrain_raw_loaded", "checkpoint": cfg.posttrain_from,
+                              "use_task_embedding": cfg.use_task_embedding,
+                              "num_objectives": cfg.num_objectives}), flush=True)
     elif cfg.init_from:
         if (cfg.action_mode == "heterogeneous" or cfg.action_representation == "x_tokenizer"
                 or cfg.action_normalization == "hwm_affine" or cfg.state_dim) and not cfg.init_backbone_only:
@@ -349,6 +380,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             load_backbone_weights(model, weights)
         elif cfg.action_dim:
             model.init_weights()
+            if not cfg.use_task_embedding:
+                weights.pop("objective_embed.weight", None)
             missing, unexpected = model.load_state_dict(weights, strict=False)
             allowed = lambda k: k.startswith(("action.", "act_", "visual_role.", "language_role.", "objective_embed.")) or ".act_" in k
             if unexpected or any(not allowed(k) for k in missing):
@@ -620,7 +653,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                 checkpoint_started = time.monotonic()
                 checkpoint_path = ckpt_dir / f"checkpoint_{done:06d}.pt"
                 print(json.dumps({"event": "checkpoint_start", "step": done, "path": str(checkpoint_path)}), flush=True)
-                payload = checkpoint_payload(cfg, raw_model, ema, ema_fast, opt, done)
+                payload = checkpoint_payload(cfg, raw_model, ema, ema_fast, opt, done,
+                                             trajectory_normalization=normalization_contract)
                 if validation is not None:
                     payload["validation_split_sha256"] = validation.fingerprint
                 save_checkpoint(payload, checkpoint_path)

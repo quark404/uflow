@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import torch
@@ -22,6 +23,46 @@ def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
     return torch.load(path, map_location="cpu", weights_only=True, mmap=True)["model"]
 
 
+def resolve_checkpoint_model_config(cfg: TrainConfig, architecture: dict) -> TrainConfig:
+    """Inherit the checkpoint's objective table and embedding without changing either."""
+    enabled = architecture.get("use_task_embedding", bool(architecture.get("action_dim", cfg.action_dim)))
+    count = architecture.get("num_objectives", 12)
+    if cfg.use_task_embedding is not None and cfg.use_task_embedding != enabled:
+        raise ValueError("checkpoint use_task_embedding mismatch; posttraining and resume must preserve it")
+    if cfg.num_objectives is not None and cfg.num_objectives != count:
+        raise ValueError("checkpoint num_objectives mismatch; posttraining and resume must preserve it")
+    return replace(cfg, use_task_embedding=enabled, num_objectives=count)
+
+
+def load_posttrain_weights(model, cfg, normalization_contract, path, *, payload=None):
+    """Initialize every model parameter from the checkpoint's raw weights."""
+    from juice.model.action_schema import check_action_checkpoint
+    from juice.training.objectives.vla import TASKS
+
+    if payload is None:
+        payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    saved = payload["config"]
+    keys = ("action_dim", "state_dim", "action_horizon", "language_protocol",
+            "image_space", "image_size", "text_canvas")
+    mismatches = [key for key in keys if saved.get(key) != getattr(cfg, key)]
+    if mismatches:
+        raise ValueError(f"posttrain checkpoint config mismatch: {', '.join(mismatches)}")
+    check_action_checkpoint(model.cfg, payload["architecture"])
+    if payload["objective_names"] != list(TASKS)[:getattr(model.cfg, "num_objectives", 12)]:
+        raise ValueError("posttrain checkpoint objective_names mismatch")
+
+    def representations(contracts):
+        return {(item["representations"]["action"], item["representations"]["state"])
+                for item in contracts.values()}
+
+    if not getattr(cfg, "image_text_only_training", False):
+        source_representations = representations(payload["trajectory_normalization"])
+        target_representations = representations(normalization_contract)
+        if not source_representations or not target_representations or not target_representations <= source_representations:
+            raise ValueError("posttrain checkpoint action/state representation mismatch")
+    model.load_state_dict(payload["model"], strict=True)
+
+
 def load_backbone_weights(model, weights):
     """Reuse V/L weights while reinitializing schema-specific Action weights."""
     def action_key(key):
@@ -29,8 +70,8 @@ def load_backbone_weights(model, weights):
                                "state_role_embed", "action_vision_gate.", "action_temporal_conv.")) or ".act_" in key
 
     selected = {key: value for key, value in weights.items() if not action_key(key)}
-    if ("objective_embed.weight" in selected and hasattr(model, "objective_embed")
-            and selected["objective_embed.weight"].shape != model.objective_embed.weight.shape):
+    if ("objective_embed.weight" in selected and (not hasattr(model, "objective_embed")
+            or selected["objective_embed.weight"].shape != model.objective_embed.weight.shape)):
         selected.pop("objective_embed.weight")
     missing, unexpected = model.load_state_dict(selected, strict=False)
     allowed = lambda key: action_key(key) or key.startswith(("visual_role.", "language_role.", "objective_embed."))
@@ -70,7 +111,7 @@ def check_trajectory_resume(cfg: TrainConfig, payload: dict, normalization_contr
             raise ValueError("HWM ego checkpoint action_horizon mismatch; resume requires the recorded action_horizon")
 
 
-def checkpoint_payload(cfg: TrainConfig, model, ema, ema_fast, opt, step: int) -> dict:
+def checkpoint_payload(cfg: TrainConfig, model, ema, ema_fast, opt, step: int, *, trajectory_normalization=None) -> dict:
     from juice.training.objectives.vla import TASKS
     from juice.dataloader.trajectory.loader import validate_training_sources
 
@@ -81,7 +122,7 @@ def checkpoint_payload(cfg: TrainConfig, model, ema, ema_fast, opt, step: int) -
         "loss_reduction": loss_reduction_name(cfg),
         "objective_names": list(TASKS)[:model.cfg.num_objectives] if cfg.action_dim else [],
         "trajectory_normalization": validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
-            if cfg.trajectory_config else {},
+            if cfg.trajectory_config else trajectory_normalization or {},
     }
 
 

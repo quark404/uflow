@@ -1,4 +1,4 @@
-"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-18."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-20."""
 
 from collections import Counter
 from dataclasses import replace
@@ -45,6 +45,48 @@ class StreamingImageTextTest(MixedDataTestCase):
 
     def stream(self, cfg=None, rank=0, world=1, resume_key=0):
         return StreamingImageText(cfg or self.cfg, rank, world, self.text_encoder.tokenizer, resume_key)
+
+    def test_vqa_only_posttraining_preserves_checkpoint_and_image_holdout(self):
+        from juice.training.objectives.vla import TASKS
+
+        cfg = replace(
+            self.cfg, language_protocol="pre", text_canvas=32, qa_answer_window=12,
+            trajectory_config=None, image_text_only_training=True, mixed_domain_cycle=["vqa"],
+            train_datasets=["qa"], train_dataset_samples=[0], vla_tasks={"vqa_answer": 1.},
+            validation_every=1, validation_vqa_samples=3, num_steps=2, num_workers=0,
+            compile_model=False, log_every=1, save_checkpoints=True, ckpt_every=1, save_keep=3,
+            output_dir=str(self.root / "runs"), use_task_embedding=True, num_objectives=17)
+        source = build_model(cfg)
+        contract = {"abc": {"mode": "hwm_affine", "fields": ["joint"], "scale": [1.], "shift": [0.]}}
+        checkpoint = {
+            "model": source.state_dict(), "ema": {}, "architecture": source.cfg.to_dict(),
+            "config": cfg.to_dict(), "objective_names": list(TASKS), "trajectory_normalization": contract,
+        }
+        source_path = self.root / "pretrained.pt"
+        torch.save(checkpoint, source_path)
+        cfg = replace(cfg, posttrain_from=str(source_path), use_task_embedding=None, num_objectives=None)
+        loader = make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer)
+        self.addCleanup(loader.validation.close)
+        self.assertEqual(set(loader.loaders), {"vqa"})
+        self.assertEqual(loader.validation.manifest["vqa_isolation"],
+                         "physical_image_within_configured_lmdb_directories")
+        self.assertEqual(loader.validation.manifest["trajectory_episodes"], 0)
+        self.assertEqual(set(loader.validation.datasets), {"vqa"})
+        with cpu_training(self.image_encoder, self.text_encoder):
+            train(cfg)
+        directory = Path(cfg.output_dir) / cfg.run_name
+        validations = [json.loads(line) for line in (directory / "validation.jsonl").read_text().splitlines()]
+        self.assertEqual([entry["step"] for entry in validations], [1, 2])
+        self.assertTrue(all(set(entry["domains"]) == {"vqa"} for entry in validations))
+        saved_path = directory / "checkpoints/checkpoint_000002.pt"
+        saved = torch.load(saved_path, weights_only=True)
+        self.assertEqual(saved["trajectory_normalization"], contract)
+        self.assertTrue(saved["architecture"]["use_task_embedding"])
+        self.assertEqual(saved["architecture"]["num_objectives"], 17)
+        with cpu_training(self.image_encoder, self.text_encoder):
+            train(replace(cfg, num_steps=3), resume=str(saved_path))
+        resumed = torch.load(directory / "checkpoints/checkpoint_000003.pt", weights_only=True)
+        self.assertEqual(resumed["trajectory_normalization"], contract)
 
     def test_training_readers_keep_all_environments(self):
         cfg = replace(self.cfg, train_datasets=["qa"], train_dataset_samples=[0])

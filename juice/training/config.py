@@ -44,6 +44,7 @@ class TrainConfig(YamlConfig):
     # Model and initialization
     image_space: str = "siglip2"         # "siglip2" or "webssl_dino"
     init_from: str | None = None         # model folder (model.safetensors) or a training checkpoint
+    posttrain_from: str | None = None    # full checkpoint; initialize all model weights from raw "model"
     output_dir: str = "outputs/train"
     hidden_size: int = 1792
     depth: int = 26
@@ -100,6 +101,7 @@ class TrainConfig(YamlConfig):
     data_preparation_readahead: bool = True
     mixed_training: bool = False
     trajectory_only_training: bool = False
+    image_text_only_training: bool = False
     mixed_worker_tokenize: bool | None = None
     mixed_worker_prepare: bool | None = None
     mixed_non_blocking: bool = False
@@ -117,6 +119,8 @@ class TrainConfig(YamlConfig):
     vqa_source_weights: list[float] = field(default_factory=list)
     action_adapter: str = "continuous"
     action_hidden_dim: int = 256
+    num_objectives: int | None = None  # preserve a pretrained objective table when selecting fewer tasks
+    use_task_embedding: bool | None = None  # auto: off from scratch, inherit on checkpoint initialization
     init_backbone_only: bool = False  # explicitly discard Action weights when migrating layouts
     action_representation: str = "continuous"  # continuous | x_tokenizer (frozen Q(E(A)))
     x_tokenizer_checkpoint: str | None = None
@@ -187,6 +191,10 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if self.posttrain_from and (self.init_from or self.init_backbone_only):
+            raise ValueError("posttrain_from cannot be combined with init_from or init_backbone_only")
+        if self.num_objectives is not None and (type(self.num_objectives) is not int or self.num_objectives < 12):
+            raise ValueError("num_objectives must be an integer of at least 12")
         if self.mixed_worker_tokenize is None:
             self.mixed_worker_tokenize = self.mixed_training
         if self.mixed_compact_features is None:
@@ -225,6 +233,11 @@ class TrainConfig(YamlConfig):
         for name in ("state_film", "action_vision_gate", "action_temporal_conv", "action_objective_injection"):
             if type(getattr(self, name)) is not bool or (getattr(self, name) and not self.action_dim):
                 raise ValueError(f"{name} requires an action-enabled model")
+        if (self.use_task_embedding is not None and type(self.use_task_embedding) is not bool
+                or self.use_task_embedding and not self.action_dim):
+            raise ValueError("use_task_embedding requires an action-enabled model")
+        if self.action_objective_injection and self.use_task_embedding is False:
+            raise ValueError("action_objective_injection requires use_task_embedding")
         if self.action_frequency_scales and (
                 not self.action_dim or self.action_representation != "continuous"
                 or len(self.action_frequency_scales) != self.action_horizon
@@ -257,7 +270,7 @@ class TrainConfig(YamlConfig):
         if self.mixed_streaming_image_text:
             if self.vqa_compact_index or any(self.train_dataset_samples):
                 raise ValueError("streaming image-text requires unlimited sources without compact indexing")
-            if any(self.vla_tasks.get(name, 0) <= 0 for name in
+            if not self.image_text_only_training and any(self.vla_tasks.get(name, 0) <= 0 for name in
                    ("caption_joint", "caption_t2i", "caption_i2t")):
                 raise ValueError("streaming image-text requires all three caption objectives")
         for name in ("tensorboard", "ema_cache_parameters", "profile_gc_objects", "data_preparation_readahead"):
@@ -338,6 +351,12 @@ class TrainConfig(YamlConfig):
                 raise ValueError("trajectory_config cannot be mixed with feature manifests or VQA datasets")
         if type(self.trajectory_only_training) is not bool or (self.trajectory_only_training and not self.mixed_training):
             raise ValueError("trajectory_only_training requires mixed_training")
+        if (type(self.image_text_only_training) is not bool
+                or (self.image_text_only_training and (
+                    not self.mixed_training or self.trajectory_only_training or self.trajectory_config
+                    or not self.mixed_streaming_image_text or self.language_protocol != "pre"
+                    or not self.action_dim))):
+            raise ValueError("image_text_only_training requires streaming pre-language mixed training with an action model and no trajectory")
         if (self.eef8_diagnostics not in ("off", "action", "action_state")
                 or (self.eef8_diagnostics != "off"
                     and (not self.trajectory_only_training or self.action_dim != 16
@@ -345,7 +364,7 @@ class TrainConfig(YamlConfig):
                 or (self.eef8_diagnostics == "action_state" and self.state_dim != 16)):
             raise ValueError("EEF8 diagnostics require trajectory-only padded EEF8 actions and matching EEF8 state")
         if self.mixed_training:
-            if not self.trajectory_config or self.action_mode != "padded":
+            if (not self.trajectory_config and not self.image_text_only_training) or self.action_mode != "padded":
                 raise ValueError("mixed_training requires trajectory_config, train_datasets and padded actions")
             if self.trajectory_only_training:
                 if (self.train_datasets or self.train_dataset_samples or self.vqa_source_weights
@@ -353,12 +372,17 @@ class TrainConfig(YamlConfig):
                         or any(name in self.vla_tasks for name in
                                ("vqa_answer", "caption_joint", "caption_t2i", "caption_i2t"))):
                     raise ValueError("trajectory_only_training cannot include image-text sources or objectives")
+            elif self.image_text_only_training:
+                if (not self.train_datasets or self.vla_tasks.get("vqa_answer", 0) <= 0
+                        or set(self.vla_tasks) - {"vqa_answer", "caption_joint", "caption_t2i", "caption_i2t"}):
+                    raise ValueError("image_text_only_training requires image-text objectives and vqa_answer")
             elif not self.train_datasets or self.vla_tasks.get("vqa_answer", 0) <= 0 or not any(
                     weight > 0 for name, weight in self.vla_tasks.items() if name != "vqa_answer"):
                 raise ValueError("mixed_training requires vqa_answer and positive trajectory task weights")
             if (not isinstance(self.mixed_domain_cycle, list) or not self.mixed_domain_cycle
                     or any(domain not in ("vqa", "trajectory") for domain in self.mixed_domain_cycle)
                     or set(self.mixed_domain_cycle) != ({"trajectory"} if self.trajectory_only_training
+                                                        else {"vqa"} if self.image_text_only_training
                                                         else {"vqa", "trajectory"})
                     or self.grad_accum_steps % len(self.mixed_domain_cycle)):
                 raise ValueError("mixed_domain_cycle must match selected domains and divide grad_accum_steps")

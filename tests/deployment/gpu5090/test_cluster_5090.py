@@ -1,4 +1,4 @@
-"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-19."""
+"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-20."""
 
 from dataclasses import replace
 import contextlib
@@ -35,7 +35,7 @@ class Cluster5090Test(unittest.TestCase):
         cfg = TrainConfig.from_yaml(ROOT / "deployment/5090/configs/mixed_1b_48gpu_40k.yaml")
         single = TrainConfig.from_yaml(ROOT / "deployment/5090/configs/mixed_1b_full.yaml")
         CLUSTER.validate_recipe(cfg)
-        self.assertEqual(training_summary(cfg, 48)["parameter_count"], 998725536)
+        self.assertEqual(training_summary(cfg, 48)["parameter_count"], 998707616)
         self.assertEqual((cfg.micro_batch_size, cfg.grad_accum_steps, cfg.batch_size), (8, 8, 3072))
         changed = {key for key, value in cfg.to_dict().items() if value != single.to_dict()[key]}
         self.assertEqual(changed, {"run_name", "batch_size", "num_steps", "log_every",
@@ -104,7 +104,7 @@ class Cluster5090Test(unittest.TestCase):
         self.assertEqual(changed, {"train_dataset_samples", "trajectory_config",
                                    "validation_vqa_samples", "validation_trajectory_episodes"})
         self.assertEqual(small.train_dataset_samples, [64] * 5)
-        self.assertEqual(training_summary(small, 4)["parameter_count"], 998725536)
+        self.assertEqual(training_summary(small, 4)["parameter_count"], 998707616)
         task = CLUSTER.yaml.safe_load((ROOT / small.trajectory_config).read_text())
         full_task = CLUSTER.yaml.safe_load((ROOT / full.trajectory_config).read_text())
         self.assertEqual(task, full_task | {"max_episodes": 10})

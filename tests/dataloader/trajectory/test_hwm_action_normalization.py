@@ -1,4 +1,4 @@
-"""HWM scalar-affine contract, without scanning real datasets. Last modified: 2026-11-19."""
+"""HWM scalar-affine contract, without scanning real datasets. Last modified: 2026-11-20."""
 
 from dataclasses import replace
 import unittest
@@ -93,7 +93,7 @@ class HWMAffineTest(unittest.TestCase):
         check_action_checkpoint(cfg, cfg.to_dict())
         with self.assertRaisesRegex(ValueError, "normalization"):
             check_action_checkpoint(cfg, replace(cfg, action_normalization="bounded").to_dict())
-        check_action_checkpoint(MMRiTConfig(action_dim=14), {"action_dim": 14})
+        check_action_checkpoint(MMRiTConfig(action_dim=14, use_task_embedding=True), {"action_dim": 14})
         for settings in ({"action_dim": 0}, {"action_dim": 14, "action_representation": "x_tokenizer"},
                          {"action_dim": 14, "action_mode": "heterogeneous"}):
             with self.assertRaises(ValueError):

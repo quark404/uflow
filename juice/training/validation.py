@@ -238,19 +238,22 @@ def validation_metric_keys(cfg):
 class HeldOutValidation:
     def __init__(self, vqa, trajectory, cfg, rank, world):
         self.cfg, self.rank, self.world = cfg, rank, world
-        self.datasets = ({"vqa": vqa} if vqa is not None else {}) | {"trajectory": trajectory}
+        self.datasets = ({"vqa": vqa} if vqa is not None else {}) | (
+            {"trajectory": trajectory} if trajectory is not None else {})
         self.manifest = {
             "seed": validation_seed(cfg), "vqa_samples": len(vqa) if vqa is not None else 0,
-            "trajectory_episodes": len(trajectory.identities), "trajectory_samples": len(trajectory),
-            "trajectory_tasks": dict(trajectory.dataset.counts),
-            "excluded_training_tasks": trajectory.excluded_tasks,
+            "trajectory_episodes": len(trajectory.identities) if trajectory is not None else 0,
+            "trajectory_samples": len(trajectory) if trajectory is not None else 0,
+            "trajectory_tasks": dict(trajectory.dataset.counts) if trajectory is not None else {},
+            "excluded_training_tasks": trajectory.excluded_tasks if trajectory is not None else {},
             "window_policy": "one_fixed_random_window_per_available_task_per_held_out_episode",
             "vqa_isolation": "QA_identity_not_image_level" if vqa is not None else None,
             "vqa": [{"source": record.dataset, "sample_id": record.source_id}
                     for record in vqa.records] if vqa is not None else [],
-            "trajectory": trajectory.identities,
+            "trajectory": trajectory.identities if trajectory is not None else [],
             "windows": [{"episode_number": episode, "task": trajectory.dataset.rules[rule].name,
-                         "anchor": anchors[0]} for episode, rule, anchors in trajectory.dataset.blocks],
+                         "anchor": anchors[0]} for episode, rule, anchors in (
+                             trajectory.dataset.blocks if trajectory is not None else [])],
         }
         if isinstance(vqa, ImageTextValidationDataset):
             self.manifest["vqa_isolation"] = vqa.isolation

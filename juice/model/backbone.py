@@ -66,6 +66,7 @@ class MMRiTConfig:
     action_mode: str = "fixed"
     action_normalization: str = "bounded"
     num_objectives: int = 12
+    use_task_embedding: bool = False
     action_fields: list[str] = field(default_factory=list)
     action_layouts: dict[str, list[str]] = field(default_factory=dict)
     state_film: bool = False
@@ -76,6 +77,12 @@ class MMRiTConfig:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    @classmethod
+    def from_checkpoint(cls, architecture: dict) -> "MMRiTConfig":
+        values = dict(architecture)
+        values.setdefault("use_task_embedding", bool(values.get("action_dim", 0)))
+        return cls(**values)
 
 
 class RMSNorm(nn.Module):
@@ -298,6 +305,8 @@ class MMRiT(nn.Module):
             raise ValueError("state_dim requires an action-enabled model")
         if cfg.state_film and not cfg.state_dim:
             raise ValueError("state_film requires state_dim")
+        if cfg.action_objective_injection and not cfg.use_task_embedding:
+            raise ValueError("action_objective_injection requires use_task_embedding")
         from juice.model.action_schema import validate_action_mode
         validate_action_mode(cfg)
         self.cfg = cfg
@@ -331,7 +340,8 @@ class MMRiT(nn.Module):
             if cfg.action_representation == "x_tokenizer":
                 self.codec_mask_projection = nn.Linear(cfg.action_codec["raw_dim"], h, bias=False)
                 self.codec_robot_embedding = nn.Embedding(cfg.action_codec["max_robot_types"], h)
-            self.objective_embed = nn.Embedding(cfg.num_objectives, h)
+            if cfg.use_task_embedding:
+                self.objective_embed = nn.Embedding(cfg.num_objectives, h)
             self.visual_role = nn.Embedding(2, h)
             self.language_role = nn.Embedding(2, h)
             self.act_t_embed = TimestepEmbedder(h)
@@ -479,13 +489,13 @@ class MMRiT(nn.Module):
             if action is not None and preamble_mask is not None:
                 preamble_mask = preamble_mask | ~preamble_mask.any(dim=1, keepdim=True)
             txt_tokens = block(txt_tokens, key_mask=preamble_mask)
-        if action is not None:
+        if action is not None and self.cfg.use_task_embedding:
             objective = torch.zeros(txt.shape[0], device=txt.device, dtype=torch.long) if objective is None else objective
             objective_embedding = self.objective_embed(objective)[:, None]
         dtype = txt_tokens.dtype
         img_time = self.img_t_tokens.to(dtype=dtype) + self.t_embed(t_img).to(dtype=dtype)[:, None]
         txt_time = self.txt_t_tokens.to(dtype=dtype) + self.txt_t_embed(t_txt).to(dtype=dtype)[:, None]
-        if action is not None:
+        if action is not None and self.cfg.use_task_embedding:
             img_time = img_time + objective_embedding.to(dtype)
             txt_time = txt_time + objective_embedding.to(dtype)
         b = txt_tokens.shape[0]
@@ -519,7 +529,8 @@ class MMRiT(nn.Module):
             if self.cfg.action_objective_injection:
                 act_tokens = act_tokens + objective_embedding.to(act_tokens.dtype)
             act_time = self.act_t_tokens.to(dtype) + self.act_t_embed(ta.mean(1)).to(dtype)[:, None]
-            act_time = act_time + objective_embedding.to(dtype)
+            if self.cfg.use_task_embedding:
+                act_time = act_time + objective_embedding.to(dtype)
             txt_tokens = torch.cat([txt_tokens, act_time.expand(b, -1, -1)], dim=1)
             if self.cfg.state_dim:
                 if state_condition is None:

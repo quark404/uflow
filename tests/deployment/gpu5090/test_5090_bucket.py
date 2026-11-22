@@ -1,4 +1,4 @@
-"""Bucket-only Docker smoke contracts without real data or GPUs. Last modified: 2026-11-19."""
+"""Bucket-only Docker smoke contracts without real data or GPUs. Last modified: 2026-11-20."""
 
 from pathlib import Path
 import subprocess
@@ -26,7 +26,7 @@ class Bucket5090Tests(unittest.TestCase):
         self.assertEqual((self.config.learning_rate, self.config.warmup_steps), (1e-5, 4))
         self.assertEqual((cluster.learning_rate, cluster.warmup_steps), (4e-4, 5000))
         self.assertEqual((self.config.micro_batch_size, cluster.micro_batch_size), (8, 8))
-        self.assertEqual(training_summary(self.config, 1)["parameter_count"], 998725536)
+        self.assertEqual(training_summary(self.config, 1)["parameter_count"], 998707616)
         self.assertEqual(self.config.batch_size, 64)
         self.assertEqual(self.config.train_dataset_samples, [64] * 5)
         self.assertEqual((self.config.data_preparation_ranks, self.config.data_preparation_threads), (1, 16))

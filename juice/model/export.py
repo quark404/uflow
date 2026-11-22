@@ -102,7 +102,7 @@ def trainer_release_config(train_cfg: dict, architecture: dict, preset: str) -> 
     if "answer" in defaults:
         defaults["answer"]["precision"] = QA_PRECISION[space]
     return {
-        "architecture": MMRiTConfig(**architecture).to_dict(),
+        "architecture": MMRiTConfig.from_checkpoint(architecture).to_dict(),
         "image_space": space,
         "text_latent_std": TEXT_LATENT_STD,
         "language_protocol": train_cfg.get("language_protocol", "separate_v1") if architecture.get("action_dim") else "pre",

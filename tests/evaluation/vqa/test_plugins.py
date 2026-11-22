@@ -1,4 +1,4 @@
-"""VQA plugin and runner contracts. Last modified: 2026-11-19."""
+"""VQA plugin and runner contracts. Last modified: 2026-11-22."""
 
 import json
 import sys
@@ -231,7 +231,7 @@ class CliIntegrationTest(unittest.TestCase):
                 def wait(self):
                     return 0
 
-            with mock.patch('deployment.model_server.policy.CheckpointPolicy.from_checkpoint', return_value=policy), \
+            with mock.patch('juice.model.inference.CheckpointPolicy.from_checkpoint', return_value=policy), \
                     mock.patch.object(runner.subprocess, 'Popen', Process), mock.patch('builtins.print'):
                 run.main(['--config', str(root / 'profile.yaml'), '--checkpoint', str(root / 'checkpoint.pt'),
                           '--result-root', str(root / 'results')])

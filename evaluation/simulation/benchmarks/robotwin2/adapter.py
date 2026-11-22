@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -89,6 +90,13 @@ class ModelClient:
         self.max_joint_step = max_joint_step
         self.blend_steps = int(os.environ.get("UFLOW_ROBOTWIN_CHUNK_BLEND_STEPS", "0"))
         self.executed_actions = 0
+        self.episode_seed = None
+        self.replan_idx = 0
+        self.reset("")
+
+    def start_episode(self, episode_seed):
+        self.episode_seed = episode_seed
+        self.replan_idx = 0
         self.reset("")
 
     def reset(self, task_description=""):
@@ -109,19 +117,34 @@ class ModelClient:
             self.reset(instruction)
         new_chunk = self.chunk is None or self.offset >= self.execute_horizon
         if new_chunk:
+            if callable(example.get("image")):
+                example = {**example, "image": example["image"]()}
             if getattr(self, "proprio_enabled", False):
                 if current_qpos is None:
                     raise ValueError("EEF8 state conditioning requires observed simulator joints")
+                state_qpos = state_qpos() if callable(state_qpos) else state_qpos
                 state_qpos = current_qpos if state_qpos is None else state_qpos
                 example = {**example, "state": self.eef_solver.eef8_from_joints(state_qpos)}
                 self.last_state_input = np.asarray(example["state"]).tolist()
                 self.last_state_qpos = np.asarray(state_qpos).tolist()
-            response = self.client.predict_action({"examples": [example], "unnorm_key": self.unnorm_key})
+            request = {"examples": [example], "unnorm_key": self.unnorm_key}
+            if self.episode_seed is not None:
+                request.update(episode_seed=self.episode_seed, replan_idx=self.replan_idx)
+            started = time.perf_counter()
+            response = self.client.predict_action(request)
+            if hasattr(self, "_simulation_timings"):
+                self._simulation_timings["t_rpc_infer"] += time.perf_counter() - started
+                previous = self._simulation_timings["t_server_forward"]
+                forward = response.get("timings", {}).get("t_server_forward")
+                self._simulation_timings["t_server_forward"] = (
+                    previous + forward if previous is not None and forward is not None else None)
             if response.get("ok") is not True:
                 raise RuntimeError(response.get("error", {}).get("message", "policy server failed"))
             actions = np.asarray(response["data"]["actions"])
             if actions.shape != (1, self.client.metadata["action_chunk_size"], 16 if getattr(self, "eef8", False) else 14) or not np.isfinite(actions).all():
                 raise ValueError("policy server returned invalid physical qpos chunk")
+            if self.episode_seed is not None:
+                self.replan_idx += 1
             self.chunk, self.offset = actions[0], 0
         chunk_offset = self.offset
         action = self.chunk[self.offset].copy()
@@ -374,8 +397,10 @@ def summarize_physics(task_env, step):
 
 
 def eval(task_env, model, observation):
+    get_observation = observation if callable(observation) else lambda: observation
+    image = lambda: [get_observation()["observation"]["head_camera"]["rgb"]]
     example = {"lang": task_env.get_instruction(),
-               "image": [observation["observation"]["head_camera"]["rgb"]]}
+               "image": image if callable(observation) else image()}
     if task_env.take_action_cnt == 0:
         print(f"[POLICY_INSTRUCTION] {json.dumps(example['lang'], ensure_ascii=False)}", flush=True)
     current_qpos = None
@@ -390,7 +415,8 @@ def eval(task_env, model, observation):
                               + task_env.robot.get_right_arm_jointState())
     state_qpos = None
     if model.proprio_enabled and os.environ.get("UFLOW_ROBOTWIN_STATE_SOURCE") == "drive_target":
-        state_qpos = observation["joint_action"]["vector"]
+        state = lambda: get_observation()["joint_action"]["vector"]
+        state_qpos = state if callable(observation) else state()
     step = task_env.take_action_cnt
     action = model.step(example, step, current_qpos=current_qpos, state_qpos=state_qpos)
     if os.environ.get("UFLOW_ROBOTWIN_SELF_COLLISION_GUARD") == "1":
@@ -404,7 +430,12 @@ def eval(task_env, model, observation):
         model.last_action_trace["collision_guard"] = guard
         model.last_action_trace["commanded_qpos"] = action.tolist()
     with summarize_physics(task_env, step), trace_physics(task_env, step):
-        task_env.take_action(action, action_type="qpos")
+        started = time.perf_counter()
+        try:
+            task_env.take_action(action, action_type="qpos")
+        finally:
+            if hasattr(model, "_simulation_timings"):
+                model._simulation_timings["t_env_step_render"] += time.perf_counter() - started
     if action_trace_path and model.last_action_trace is not None:
         trace = {**model.last_action_trace,
                  "planner_start_qpos": np.asarray(planner_start_qpos).tolist(),

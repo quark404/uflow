@@ -274,8 +274,10 @@ def build_vqav2_n1000(src, val2014_dir, val2017_dir, tokenizer, n: int = 1000, s
     fitting, or whose answer reaches past the 12-slot window, is dropped).
     Images are the val2014 files. Returns (items, drops, annotations of the items).
     """
-    questions = json.load(open(Path(src) / "v2_OpenEnded_mscoco_val2014_questions.json"))["questions"]
-    ann = {int(a["question_id"]): a for a in json.load(open(Path(src) / "v2_mscoco_val2014_annotations.json"))["annotations"]}
+    with open(Path(src) / "v2_OpenEnded_mscoco_val2014_questions.json") as source:
+        questions = json.load(source)["questions"]
+    with open(Path(src) / "v2_mscoco_val2014_annotations.json") as source:
+        ann = {int(a["question_id"]): a for a in json.load(source)["annotations"]}
     val2017 = {int(p.stem) for p in Path(val2017_dir).glob("*.jpg") if p.stem.isdigit()}
     population = []
     for q in questions:

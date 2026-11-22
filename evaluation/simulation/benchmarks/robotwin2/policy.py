@@ -8,6 +8,7 @@ from pathlib import Path
 import eval_policy as upstream
 from evaluation.simulation.benchmarks.robotwin2.expert import fix_clutter_bounds
 from evaluation.simulation.benchmarks.robotwin2.embodiment import local_embodiment
+from evaluation.simulation.benchmarks.robotwin2.success_state import initialize_success_state
 
 
 def skip_wrist_rgb(camera):
@@ -24,27 +25,6 @@ def skip_wrist_rgb(camera):
 
     camera.update_picture = without_wrist(camera.update_picture)
     camera.get_rgba = without_wrist(camera.get_rgba)
-
-
-def initialize_success_state(task_name, task_env):
-    """Reproduce pre-motion play_once state in the pinned 20260806 runtime.
-
-    Online expert evaluation leaves these fields on the reused task instance.
-    Cached evaluation has no expert phase. Set them from the fresh initial
-    scene, not from an earlier episode, without changing check_success.
-    """
-    if task_name not in ('put_object_cabinet', 'place_object_scale', 'open_laptop'):
-        return
-    from envs.utils import ArmTag, get_face_prod
-
-    if task_name == 'open_laptop':
-        face = get_face_prod(task_env.laptop.get_pose().q, [1, 0, 0], [1, 0, 0])
-        task_env.arm_tag = ArmTag('left' if face > 0 else 'right')
-    else:
-        pose = task_env.object.get_pose().p
-        task_env.arm_tag = ArmTag('right' if pose[0] > 0 else 'left')
-        if task_name == 'put_object_cabinet':
-            task_env.origin_z = pose[2]
 
 
 def evaluate(task_name, task_env, args, model, st_seed, *, test_num=100,

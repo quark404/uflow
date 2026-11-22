@@ -7,11 +7,11 @@ VQA 评测也直接复用模型推理实现。
 | 文件 | 职责 |
 |---|---|
 | `__init__.py` | Python 包标识 |
-| `policy.py` | `CheckpointPolicy` 加载模型、编码输入、执行采样，处理动作反归一化和文本输出 |
+| `policy.py` | 旧调用方使用的 `juice.model.inference` 临时导入桥 |
 | `protocol.py` | NumPy/MessagePack 消息编解码、请求分发及 WebSocket 客户端 `PolicyConnection` |
 | `serve.py` | WebSocket 服务命令入口，加载策略并向客户端提供推理 |
 | `README.md` | 本目录职责说明 |
 
-调用关系：仿真 adapter 通过 `protocol.py` 连接 `serve.py`；服务通过 `policy.py`
-执行模型推理。`deployment/5090/robotwin2_cluster_test/policy.py` 是自动评测使用的
-多 worker 服务入口，复用本目录的策略和协议，并非可随意删除的重复文件。
+通用模型推理实现位于 `juice/model/inference.py`。新 RoboTwin 服务位于
+`evaluation/simulation/server/`，与客户端共用本目录 `protocol.py`；其他仿真
+适配器也可能使用 `serve.py`。评测入口见 [仿真手册](../../evaluation/simulation/README.md)。

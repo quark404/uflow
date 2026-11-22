@@ -1,0 +1,155 @@
+"""Freeze and submit one single-node AIDI simulation campaign."""
+
+import importlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+
+from evaluation.simulation.runners.manifest import DEFAULT_SEEDS
+
+
+ROOT = Path(__file__).resolve().parents[3]
+DEBUG_QUEUE = "project-5090-robot-lab-debug-bcloud-bj"
+DEFAULT_QUEUE = "project-5090-horizon-labs-aidc"
+CLUSTER_ASSETS = {
+    "JUICE_T5_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small",
+    "JUICE_SIGLIP2_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224",
+    "UFLOW_ROBOTWIN_EEF_URDF": "/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814/robotwin/aloha/arx5_description_isaac.pruned.urdf",
+}
+
+
+def submission_spec(args):
+    if "/" in args.run_name or args.run_name in (".", "..") or not args.run_name:
+        raise ValueError("run name must be a single path component")
+    if not args.checkpoint.startswith("/horizon-bucket/"):
+        raise ValueError("cluster checkpoint must be a published bucket path")
+    queue = args.queue or (DEBUG_QUEUE if args.debug else DEFAULT_QUEUE)
+    if "debug" in queue.lower() and not args.debug:
+        raise ValueError("use --debug for the 240-minute debug queue")
+    if args.debug and (not args.tasks or not args.seeds) and getattr(args, "preset", None) not in (
+            "local-smoke", "cluster-smoke"):
+        raise ValueError("--debug requires explicit --tasks and --seeds for a bounded smoke run")
+    if getattr(args, "preset", None) and (args.tasks or args.modes or args.seeds):
+        raise ValueError("presets cannot be combined with explicit tasks, modes or seeds")
+    if getattr(args, "preset", None) == "cluster-full" and args.debug:
+        raise ValueError("cluster-full cannot run in the debug queue")
+    gpus = args.gpus_per_node or 8
+    command = ["run", "--checkpoint", args.checkpoint, "--gpus-per-node", str(gpus),
+               "--clients-per-gpu", str(args.clients_per_gpu), "--seed-policy", args.seed_policy,
+               "--weights", args.weights, "--steps", str(args.steps), "--execute-horizon",
+               str(args.execute_horizon), "--runtime", args.runtime, "--cached-seed-max-retries",
+               str(args.cached_seed_max_retries), "--episode-shard-size", str(args.episode_shard_size),
+               "--result-root", f"/job_data/uflow/{args.run_name}"]
+    if args.unnorm_key:
+        command += ["--unnorm-key", args.unnorm_key]
+    if args.save_video:
+        command.append("--save-video")
+    if getattr(args, "preset", None):
+        command += ["--preset", args.preset]
+    if getattr(args, "prepared_seed_cache", None):
+        command += ["--prepared-seed-cache", "evaluation/simulation/benchmarks/robotwin2/prepared-cache.json"]
+    if getattr(args, "online_expert_check", False):
+        command.append("--online-expert-check")
+    if getattr(args, "no_defer_observations", False):
+        command.append("--no-defer-observations")
+    for name in ("tasks", "modes"):
+        if getattr(args, name):
+            command += [f"--{name}", *getattr(args, name)]
+    if args.seeds:
+        command += ["--seeds", args.seeds]
+    return {"job_name": args.run_name, "queue_name": queue, "num_workers": 1, "gpu_per_worker": gpus,
+            "cpu_per_worker": min(24, 12 * gpus), "cpu_mem_ratio": 8,
+            "wall_time": 240 if args.debug else 20160, "docker_image": args.image,
+            "output_path": f"/job_data/uflow/{args.run_name}", "command": command}
+
+
+def cache_submission_spec(args):
+    if "/" in args.run_name or args.run_name in (".", "..") or not args.run_name:
+        raise ValueError("run name must be a single path component")
+    if "debug" in args.queue.lower():
+        raise ValueError("cache builds require a long queue")
+    if not args.result_root.is_absolute() or not args.output_file.is_absolute():
+        raise ValueError("cluster cache workspace and output must use absolute persistent paths")
+    command = ["build-cache", "--result-root", str(args.result_root), "--output-file", str(args.output_file),
+               "--clients-per-gpu", str(args.clients_per_gpu), "--seed-policy", args.seed_policy,
+               "--runtime", args.runtime, "--cached-seed-max-retries", str(args.cached_seed_max_retries),
+               "--episode-shard-size", str(args.episode_shard_size), "--tasks", *args.tasks,
+               "--modes", *args.modes]
+    if args.seed_cache.resolve() != DEFAULT_SEEDS.resolve():
+        command += ["--seed-cache", "evaluation/simulation/benchmarks/robotwin2/submitted-cache.json"]
+    if args.seeds:
+        command += ["--seeds", args.seeds]
+    if args.resume:
+        command.append("--resume")
+    return {"job_name": args.run_name, "queue_name": args.queue, "num_workers": 1,
+            "gpu_per_worker": args.gpus_per_node, "cpu_per_worker": min(24, 12 * args.gpus_per_node),
+            "cpu_mem_ratio": 8, "wall_time": 20160, "docker_image": args.image,
+            "output_path": str(args.output_file), "workspace_path": str(args.result_root), "command": command}
+
+
+def submit_cache(args):
+    return submit_campaign(args, plan=cache_submission_spec(args))
+
+
+def submit_campaign(args, *, plan=None):
+    plan = submission_spec(args) if plan is None else plan
+    if args.dry_run:
+        return {**plan, "submitted": False}
+    from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
+    from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
+
+    directory = args.directory.expanduser().resolve()
+    directory.mkdir(parents=True, mode=0o700, exist_ok=False)
+    source = directory / "source"
+    source.mkdir(mode=0o700)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".result", ".git", "*.local.json")
+    for name in ("juice", "evaluation", "deployment/model_server"):
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(ROOT / name, target, ignore=ignore)
+    if getattr(args, "prepared_seed_cache", None):
+        shutil.copy2(args.prepared_seed_cache,
+                     source / "evaluation/simulation/benchmarks/robotwin2/prepared-cache.json")
+    if getattr(args, "seed_cache", DEFAULT_SEEDS).resolve() != DEFAULT_SEEDS.resolve():
+        shutil.copy2(args.seed_cache, source / "evaluation/simulation/benchmarks/robotwin2/submitted-cache.json")
+    shutil.copy2(ROOT / "deployment/__init__.py", source / "deployment/__init__.py")
+    git_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    git_status = subprocess.check_output(["git", "status", "--short"], cwd=ROOT, text=True)
+    (directory / "git-head.txt").write_text(git_head + "\n")
+    (directory / "git-status.txt").write_text(git_status)
+    environment = {"UFLOW_SIMULATION_ARGS": json.dumps(plan["command"]),
+                   "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics",
+                   "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1",
+                   "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+                   "TOKENIZERS_PARALLELISM": "false", "OMP_NUM_THREADS": "2",
+                   "OPENBLAS_NUM_THREADS": "2"}
+    environment.update({name: os.environ.get(name, default) for name, default in CLUSTER_ASSETS.items()})
+    spec = {key: plan[key] for key in ("job_name", "queue_name", "num_workers", "gpu_per_worker",
+                                        "cpu_per_worker", "cpu_mem_ratio", "wall_time", "docker_image")}
+    spec.update(workspace_folder=str(directory / "upload"), clear_workspace=False,
+                input_bucket="robot_lab,robot_lab2", output_bucket=None,
+                max_retries=0,
+                execute=False, project_id="horizon-labs", job_password=secrets.token_urlsafe(24),
+                env=environment, cmd=["set -e",
+                     "unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY",
+                     'cd "${WORKING_PATH}"', 'export PYTHONPATH="${WORKING_PATH}:${PYTHONPATH:-}"'],
+                python_launcher="python3",
+                python_executable="evaluation/simulation/runners/cluster_entry.py",
+                to_upload=[str(source / name) for name in ("juice", "evaluation", "deployment")])
+    proxy_names = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+    proxies = {name: os.environ.pop(name) for name in proxy_names if name in os.environ}
+    try:
+        submission = AIDIJobSubmitter(JobSubmitParamForAIDI(**spec)).prepare_submission(
+            str(directory / "submit.local.json"))
+        importlib.import_module("deployment.5090.submit.sdk").protect_launcher(directory / "upload/ssh_launcher.py")
+        (directory / "submit_started.json").write_text(json.dumps(plan))
+        job = submission.sdk_submit_config.command_impl()
+    finally:
+        os.environ.update(proxies)
+    result = {**plan, "job_id": job.job_id, "job_name": job.job_name, "git_head": git_head,
+              "submitted": True}
+    (directory / "accepted_job.json").write_text(json.dumps(result, indent=2))
+    return result

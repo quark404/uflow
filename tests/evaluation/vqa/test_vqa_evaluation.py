@@ -1,4 +1,4 @@
-"""Standalone VQA suite regression. Last modified: 2026-11-19."""
+"""Standalone VQA suite regression. Last modified: 2026-11-22."""
 
 import json
 import os
@@ -317,7 +317,7 @@ class InferenceTest(unittest.TestCase):
                 {"question_id": 7, "question": "What color?", "image_file": "sample.png"}]}))
             destination = root / "answers.json"
             with mock.patch.dict(os.environ):
-                with mock.patch("deployment.model_server.policy.CheckpointPolicy.from_checkpoint", return_value=policy) as loader:
+                with mock.patch("juice.model.inference.CheckpointPolicy.from_checkpoint", return_value=policy) as loader:
                     with mock.patch("builtins.print"):
                         run_shard(["--checkpoint", "/models/native.pt", "--text-head", "/models/text_head",
                                    "--probe", str(probe), "--image-root", folder, "--out", str(destination),
@@ -335,7 +335,7 @@ class InferenceTest(unittest.TestCase):
 
     def test_reference_scientific_symbols_and_unknown_tokens_are_not_extra_filtered(self):
         from types import SimpleNamespace
-        from deployment.model_server.policy import CheckpointPolicy
+        from juice.model.inference import CheckpointPolicy
         from juice.model.representations import TextBatch
         from tests.helpers.vla import model
 

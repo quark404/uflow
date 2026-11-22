@@ -1,4 +1,4 @@
-"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-19."""
+"""RoboTwin benchmark scope and protocol. Last modified: 2026-11-22."""
 
 import argparse
 import json
@@ -52,7 +52,7 @@ class RoboTwinProtocolTest(unittest.TestCase):
         import numpy as np
         import torch
         from tests.evaluation.simulation.test_simulation_eval import make_policy
-        from deployment.model_server.policy import CheckpointPolicy
+        from juice.model.inference import CheckpointPolicy
         original = make_policy()
         original.model.cfg.state_dim = 3
         contract = dict(original.normalizations["test"])
@@ -63,7 +63,7 @@ class RoboTwinProtocolTest(unittest.TestCase):
                                   original.image_encoder, original.text_encoder, steps=2)
         example = {"image": [np.zeros((224, 224, 3), np.uint8)],
                    "lang": "pick cup", "state": np.array([3., 6., 8.])}
-        with mock.patch("deployment.model_server.policy.sample_vla",
+        with mock.patch("juice.model.inference.sample_vla",
                         return_value={"A": torch.zeros(1, 5, 3)}) as sampler:
             policy.predict_action([example])
         torch.testing.assert_close(sampler.call_args.args[1]["state"], torch.ones(1, 3))

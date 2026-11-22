@@ -1,4 +1,4 @@
-"""Offline evaluation contracts. Last modified: 2026-11-19."""
+"""Offline evaluation contracts. Last modified: 2026-11-22."""
 
 import asyncio
 import json
@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from PIL import Image, ImageOps
 
-from deployment.model_server.policy import CheckpointPolicy
+from juice.model.inference import CheckpointPolicy
 from evaluation.simulation.core.metrics import summarize_episodes
 from deployment.model_server.protocol import dispatch, pack_message, unpack_message
 from evaluation.simulation.benchmarks.robotwin2.adapter import ModelClient, eval as robotwin_eval, reset_model
@@ -63,8 +63,8 @@ class PolicyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "checkpoint.pt"
             torch.save(payload, path)
-            with mock.patch("deployment.model_server.policy.build_image_encoder", return_value=policy.image_encoder), \
-                    mock.patch("deployment.model_server.policy.T5TextEncoder", return_value=policy.text_encoder):
+            with mock.patch("juice.model.inference.build_image_encoder", return_value=policy.image_encoder), \
+                    mock.patch("juice.model.inference.T5TextEncoder", return_value=policy.text_encoder):
                 loaded = CheckpointPolicy.from_checkpoint(path, device="cpu", steps=2)
                 self.assertEqual(loaded.metadata["weight_variant"], "ema")
                 broken = dict(payload, objective_names=list(reversed(payload["objective_names"])))
@@ -82,7 +82,7 @@ class PolicyTest(unittest.TestCase):
             return torch.zeros(1, 4, 8)
 
         policy.image_encoder = image_encoder
-        with mock.patch("deployment.model_server.policy.sample_vla", return_value={"A": torch.ones(1, 5, 3)}):
+        with mock.patch("juice.model.inference.sample_vla", return_value={"A": torch.ones(1, 5, 3)}):
             actions = policy.predict_action([{"image": [pixels], "lang": "pick cup", "state": [999]}])["actions"]
         np.testing.assert_allclose(actions[0], np.tile([3., 5., 7.], (5, 1)))
         expected = np.asarray(ImageOps.pad(Image.fromarray(pixels), (224, 224)))
@@ -106,7 +106,7 @@ class PolicyTest(unittest.TestCase):
                                   policy.image_encoder, policy.text_encoder, steps=2)
         example = {"image": [np.zeros((224, 224, 3), np.uint8)],
                    "lang": "pick cup", "state": np.array([3., 6., 8.])}
-        with mock.patch("deployment.model_server.policy.sample_vla", return_value={"A": torch.zeros(1, 5, 3)}) as sampler:
+        with mock.patch("juice.model.inference.sample_vla", return_value={"A": torch.zeros(1, 5, 3)}) as sampler:
             policy.predict_action([example])
         encoded = sampler.call_args.args[1]
         torch.testing.assert_close(encoded["state"], torch.ones(1, 3))
@@ -135,12 +135,12 @@ class PolicyTest(unittest.TestCase):
         logits = torch.zeros(1, 6, 5)
         logits[0, 0, 2], logits[0, 1, 1] = 1., 1.
         policy.text_head = lambda states: logits
-        with mock.patch("deployment.model_server.policy.sample_vla", return_value={"L": torch.zeros(1, 6, 8)}) as sampler:
+        with mock.patch("juice.model.inference.sample_vla", return_value={"L": torch.zeros(1, 6, 8)}) as sampler:
             self.assertEqual(policy.answer([image], ["What color?"]), ["yes"])
         self.assertEqual(sampler.call_args.kwargs["task"], "vqa_answer")
 
     def test_vqa_empty_diagnostics_distinguish_eos_pad_cleanup_and_nonfinite(self):
-        from deployment.model_server.policy import decode_text_states
+        from juice.model.inference import decode_text_states
 
         states = torch.ones(5, 6, 8)
         states[4, 0, 0] = float("nan")
@@ -268,6 +268,63 @@ class RobotwinTest(unittest.TestCase):
         reset_model(client)
         client.step(example, 0)
         self.assertEqual(transport.predict_action.call_count, 3)
+
+    def test_lazy_image_is_captured_only_when_a_chunk_is_requested(self):
+        client, transport = self.make_client()
+        capture = mock.Mock(return_value=[np.zeros((4, 4, 3), np.uint8)])
+        example = {"image": capture, "lang": "pick cup"}
+        client.step(example, 0)
+        client.step(example, 1)
+        self.assertEqual(capture.call_count, 1)
+        client.step(example, 2)
+        self.assertEqual(capture.call_count, 2)
+        self.assertIsInstance(transport.predict_action.call_args.args[0]["examples"][0]["image"], list)
+
+    def test_partial_ik_forced_replan_captures_fresh_observation(self):
+        client, _ = self.make_client()
+        client.eef_solver = mock.Mock()
+        client.eef_solver.solve_transition.side_effect = [(np.zeros(14), [], 1.0),
+                                                          (np.zeros(14), [], 0.5),
+                                                          (np.zeros(14), [], 1.0)]
+        capture = mock.Mock(return_value=[np.zeros((4, 4, 3), np.uint8)])
+        example = {"image": capture, "lang": "pick cup"}
+        client.step(example, 0, current_qpos=np.zeros(14))
+        client.transition_steps = 8
+        client.step(example, 1, current_qpos=np.zeros(14))
+        self.assertEqual(capture.call_count, 2)
+
+    def test_inference_timings_accumulate_only_on_replan(self):
+        client, transport = self.make_client()
+        transport.predict_action.return_value["timings"] = {"t_server_forward": 0.125}
+        client._simulation_timings = {"t_rpc_infer": 0.0, "t_server_forward": 0.0}
+        client.start_episode(12)
+        client.step({"lang": "pick cup"}, 0)
+        client.step({"lang": "pick cup"}, 1)
+        client.step({"lang": "pick cup"}, 2)
+        self.assertEqual(client._simulation_timings["t_server_forward"], 0.25)
+        self.assertGreaterEqual(client._simulation_timings["t_rpc_infer"], 0)
+
+    def test_missing_server_timing_is_not_reported_as_zero(self):
+        client, _ = self.make_client()
+        client._simulation_timings = {"t_rpc_infer": 0.0, "t_server_forward": 0.0}
+        client.start_episode(12)
+        client.step({"lang": "pick cup"}, 0)
+        self.assertIsNone(client._simulation_timings["t_server_forward"])
+
+    def test_episode_replan_context_survives_chunk_resets(self):
+        client, transport = self.make_client()
+        client.start_episode(100123)
+        client.step({"lang": "pick cup"}, 0)
+        client.step({"lang": "pick cup"}, 1)
+        client.step({"lang": "pick cup"}, 2)
+        client.reset("pick cup")
+        client.step({"lang": "pick cup"}, 3)
+        requests = [call.args[0] for call in transport.predict_action.call_args_list]
+        self.assertEqual([(request["episode_seed"], request["replan_idx"]) for request in requests],
+                         [(100123, 0), (100123, 1), (100123, 2)])
+        client.start_episode(100124)
+        client.step({"lang": "pick cup"}, 0)
+        self.assertEqual(transport.predict_action.call_args.args[0]["replan_idx"], 0)
 
     def test_unsupported_action_semantics_and_server_errors(self):
         client, transport = self.make_client()

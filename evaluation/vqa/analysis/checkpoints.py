@@ -11,7 +11,7 @@ import time
 import torch
 
 from evaluation.outputs import new_output, writable_output_path
-from deployment.model_server.policy import CheckpointPolicy, decode_text_states
+from juice.model.inference import CheckpointPolicy, decode_text_states
 from evaluation.vqa.core.runner import check_inputs, load_profile, predict_probe, runtime_environment
 from evaluation.vqa.core.metrics import score_files
 from juice.model.heads import clean_answer, first_eos_answer

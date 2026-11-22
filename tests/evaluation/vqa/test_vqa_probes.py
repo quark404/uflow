@@ -3,11 +3,15 @@
 Most tests use a character-level stand-in tokenizer. One test checks the real
 Flan-T5 tokenizer against an item of the paper's n1000 probe; it is skipped when the tokenizer
 is not in the local Hugging Face cache.
+
+Last modified: 2026-11-22
 """
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from juice.eval import vqa_probes as vp
 from juice.model.pipeline import SHORT_ANSWER
@@ -51,6 +55,25 @@ class LayoutTest(unittest.TestCase):
 
 
 class ShortAnswerTest(unittest.TestCase):
+    def test_vqav2_closes_question_and_annotation_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "v2_OpenEnded_mscoco_val2014_questions.json").write_text(json.dumps({"questions": []}))
+            (root / "v2_mscoco_val2014_annotations.json").write_text(json.dumps({"annotations": []}))
+            opened = []
+            real_open = open
+
+            def tracked_open(*args, **kwargs):
+                handle = real_open(*args, **kwargs)
+                opened.append(handle)
+                return handle
+
+            with patch("builtins.open", side_effect=tracked_open):
+                result = vp.build_vqav2_n1000(root, root, root, CharTokenizer(), n=0)
+            self.assertEqual(result, ([], [], []))
+            self.assertEqual(len(opened), 2)
+            self.assertTrue(all(handle.closed for handle in opened))
+
     def test_funnel_order_and_annotations(self):
         tok = CharTokenizer()  # one token per character: answers longer than 8 characters are dropped
         rows = [short_row(3, ["no", "yes", "yes", "no"]), short_row(1, ["red"] * 10), short_row(2, ["a long answer"] * 10)]

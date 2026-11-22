@@ -12,6 +12,24 @@ def rate(value):
 
 
 def render_report(report):
+    if "official_success_rate" in report:
+        official = (rate(report["official_success_rate"]) if report["status"] == "complete"
+                    and report["official_success_rate"] is not None
+                    else "非标准协议" if report["status"] == "complete" else "未完成")
+        lines = ["# RoboTwin 评测结果", "",
+                 f"成功 / 已完成：{report['success']} / {report['completed']} "
+                 f"（{rate(report['success_over_completed'])}）",
+                 f"已完成 / 总数：{report['completed']} / {report['total']} "
+                 f"（{rate(report['completed_over_total'])}）",
+                 f"正式成功率：{official}",
+                 f"env_error：{report['env_error']}；execution_error：{report['execution_error']}",
+                 "", "| 场景 | 任务 | 成功 / 已完成 | 已完成 / 总数 |",
+                 "|---|---|---:|---:|"]
+        for key, group in sorted(report["groups"].items()):
+            mode, task = key.split("/", 1)
+            lines.append(f"| {mode} | {task} | {group['success']} / {group['completed']} | "
+                         f"{group['completed']} / {group['total']} |")
+        return "\n".join(lines) + "\n"
     groups = report["groups"] if "groups" in report else report["tasks"]
     overall_rate = report["success_rate"] if "success_rate" in report else report["overall_success_rate"]
     tasks = defaultdict(list)

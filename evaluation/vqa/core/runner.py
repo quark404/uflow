@@ -344,7 +344,7 @@ def shard_main(argv=None):
             args.checkpoint, device=args.device, weights=args.weights, steps=args.steps,
             seed=args.seed, text_head=args.text_head, cfg_scale=args.cfg_scale)
     else:
-        from deployment.model_server.policy import CheckpointPolicy
+        from juice.model.inference import CheckpointPolicy
 
         policy = CheckpointPolicy.from_checkpoint(
             args.checkpoint, device=args.device, weights=args.weights, steps=args.steps,

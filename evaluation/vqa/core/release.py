@@ -2,7 +2,7 @@
 
 import torch
 
-from deployment.model_server.policy import decode_text_states
+from juice.model.inference import decode_text_states
 from juice.model.pipeline import HEAD_CHUNK, JuicePipeline, precision
 from juice.model.representations import TEXT_CANVAS, load_image
 from juice.model.heads import ParallelTextHead

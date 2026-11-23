@@ -1,4 +1,4 @@
-"""H20 trajectory and mixed recipe tests. Last modified: 2026-11-18."""
+"""H20 trajectory and mixed recipe tests. Last modified: 2026-11-23."""
 
 import importlib
 import io
@@ -240,8 +240,10 @@ class TrajectoryOnlyTrainingTests(MixedDataTestCase):
         validation = [json.loads(line) for line in (directory / "validation.jsonl").read_text().splitlines()]
         self.assertEqual([row["step"] for row in training], [1, 3, 4])
         self.assertEqual([row["step"] for row in validation], [1, 2, 3, 4])
-        self.assertTrue(all("eef8_xyz_flow_mse" in row and "eef8_arm0_gripper_prediction_mae" in row
-                            for row in training))
+        core = {f"eef8_{group}_{metric}" for group in ("xyz", "quat", "gripper")
+                for metric in ("flow_mse", "prediction_mae")}
+        for row in training:
+            self.assertEqual({key for key in row if key.startswith("eef8_")}, core)
         self.assertTrue(all("eef8_gripper_flow_mse" in row["domains"]["trajectory"]
                             for row in validation))
 

@@ -106,9 +106,9 @@ class TrainingValidationTests(MixedDataTestCase):
         second = validation.run(model, self.image_encoder, self.text_encoder, "cpu", 20)
         self.assertEqual(first["domains"], second["domains"])
         self.assertEqual(first["loss"], second["loss"])
-        self.assertEqual(first["domains"]["vqa"]["examples"], 3)
-        self.assertEqual(first["domains"]["trajectory"]["examples"], 6)
-        self.assertEqual(first["trajectory_episodes"], 2)
+        self.assertEqual(validation.manifest["vqa_samples"], 3)
+        self.assertEqual(validation.manifest["trajectory_samples"], 6)
+        self.assertEqual(validation.manifest["trajectory_episodes"], 2)
         self.assertFalse(any(seen_modes))
         self.assertTrue(model.training)
         torch.testing.assert_close(torch_state, torch.get_rng_state(), rtol=0, atol=0)
@@ -228,8 +228,8 @@ class TrainingValidationTests(MixedDataTestCase):
 
         with mock.patch("juice.training.validation.vla_flow_loss", side_effect=loss):
             result = validation.run(build_model(self.cfg), self.image_encoder, self.text_encoder, "cpu", 10)
-        self.assertAlmostEqual(result["domains"]["vqa"]["loss_target_L"], 5 / 3)
-        self.assertEqual(result["domains"]["trajectory"]["loss_target_L"], 2.)
+        self.assertAlmostEqual(result["domains"]["vqa"]["loss_L"], 5 / 3)
+        self.assertEqual(result["domains"]["trajectory"]["loss_L"], 2.)
 
     def test_configuration_rejects_invalid_validation_options(self):
         for options in ({"validation_every": -1}, {"validation_every": True}, {"validation_every": 1.5},
@@ -275,8 +275,8 @@ class TrainingValidationTests(MixedDataTestCase):
         results = [json.loads((self.root / f"validation-rank-{rank}.json").read_text()) for rank in range(4)]
         for result in results:
             self.assertEqual(result["domains"], results[0]["domains"])
-            self.assertEqual(result["domains"]["vqa"]["examples"], 3)
-            self.assertEqual(result["domains"]["trajectory"]["examples"], 6)
+            self.assertEqual(result["split_sha256"], results[0]["split_sha256"])
+            self.assertEqual(result["loss"], results[0]["loss"])
 
     def test_trainer_writes_validation_at_completed_optimizer_step_cadence(self):
         cfg = replace(self.cfg, output_dir=str(self.root), run_name="cadence",

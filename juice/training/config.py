@@ -95,6 +95,7 @@ class TrainConfig(YamlConfig):
     action_dim: int = 0
     state_dim: int = 0
     eef8_diagnostics: str = "off"
+    eef8_diagnostics_detailed: bool = False
     action_horizon: int = 16
     trajectory_config: str | None = None
     data_preparation_threads: int = 4
@@ -350,6 +351,9 @@ class TrainConfig(YamlConfig):
                          or self.action_mode != "padded" or self.action_representation != "continuous"))
                 or (self.eef8_diagnostics == "action_state" and self.state_dim != 16)):
             raise ValueError("EEF8 diagnostics require trajectory-only padded EEF8 actions and matching EEF8 state")
+        if (type(self.eef8_diagnostics_detailed) is not bool
+                or (self.eef8_diagnostics_detailed and self.eef8_diagnostics == "off")):
+            raise ValueError("eef8_diagnostics_detailed requires boolean opt-in and enabled EEF8 diagnostics")
         if self.mixed_training:
             if (not self.trajectory_config and not self.image_text_only_training) or self.action_mode != "padded":
                 raise ValueError("mixed_training requires trajectory_config, train_datasets and padded actions")

@@ -37,6 +37,7 @@ from juice.training.checkpoint import (
 from juice.training.config import TrainConfig
 from juice.dataloader.vqa.webdataset import make_loader
 from juice.training.objectives.loss import joint_flow_loss
+from juice.training.monitoring.metrics import training_loss_fields
 from juice.training.monitoring.profiling import check_cuda_headroom
 from juice.training.monitoring.tensorboard import (
     check_tensorboard_available, create_tensorboard_writer, write_training_scalars, write_validation_scalars,
@@ -204,8 +205,7 @@ def finish_mixed_preparation(loader, rank, training_world_size):
             loader.validation.close()
         if "trajectory" in loader.loaders:
             loader.loaders["trajectory"].dataset.dataset.close()
-        print(json.dumps({"event": "preparation_helper_finished", "rank": rank,
-                          "cuda_initialized": torch.cuda.is_initialized()}), flush=True)
+        print(json.dumps({"event": "preparation_helper_finished", "rank": rank}), flush=True)
         return False
     os.environ["WORLD_SIZE"] = str(training_world_size)
     return True
@@ -303,8 +303,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             validation.start()
         if rank == 0:
             print(json.dumps({"event": "data_prefetch_started", "seconds": time.monotonic() - prefetch_started,
-                              "workers_per_domain_per_rank": cfg.num_workers, "prefetch_batches_per_worker": cfg.prefetch,
-                              "cuda_initialized": torch.cuda.is_initialized()}), flush=True)
+                              "workers_per_domain_per_rank": cfg.num_workers,
+                              "prefetch_batches_per_worker": cfg.prefetch}), flush=True)
     distributed = "RANK" in os.environ
     owns_process_group = distributed and not dist.is_initialized()
     if owns_process_group:
@@ -402,8 +402,6 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         (p for p in raw_model.parameters() if p.requires_grad), lr=cfg.learning_rate,
         betas=(0.9, cfg.adam_beta2), weight_decay=cfg.weight_decay, fused=True,
     )
-    if rank == 0:
-        print(json.dumps({"event": "loading_data", "elapsed_seconds": time.monotonic() - run_started}), flush=True)
     # A resumed run reads a new data order (the resume step is part of the stream seed).
     if loader is None:
         if cfg.action_dim:
@@ -590,28 +588,15 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             if distributed:
                 dist.all_reduce(values)
                 values /= world
-            usage = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
-                                  torch.cuda.max_memory_reserved(device) / 2**30], device=device)
+            usage = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30], device=device)
             if distributed:
                 dist.all_reduce(usage, op=dist.ReduceOp.MAX)
             if rank == 0:
                 record = {"step": done, "lr": lr, "grad_norm": float(grad_norm),
                           "sec_per_step": (time.monotonic() - t_start - validation_seconds) / (done - start_step),
-                          "validation_seconds": validation_seconds,
                           "last_step_seconds": float(usage[0]),
-                          "samples_per_second": cfg.batch_size / float(usage[0]),
-                          "peak_allocated_gib": float(usage[1]), "peak_reserved_gib": float(usage[2]),
-                          "elapsed_seconds": time.monotonic() - run_started,
-                          "samples_seen": (done - start_step) * cfg.batch_size}
-                logged_metrics = {key: float(value) for key, value in zip(keys, values)}
-                if cfg.mixed_training:
-                    from juice.dataloader.mixed import summarize_mixed_metrics
-
-                    logged_metrics = summarize_mixed_metrics(logged_metrics, cfg, world)
-                elif cfg.action_dim:
-                    from juice.training.objectives.vla import summarize_vla_metrics
-
-                    logged_metrics = summarize_vla_metrics(logged_metrics, cfg)
+                          "peak_allocated_gib": float(usage[1])}
+                logged_metrics = training_loss_fields(dict(zip(keys, values.tolist())), cfg, world)
                 record.update({key: round(value, 6) for key, value in logged_metrics.items()})
                 if done % cfg.console_every == 0 or done == start_step + 1 or final_step:
                     print(json.dumps(record), flush=True)
@@ -639,7 +624,6 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             if rank == 0:
                 checkpoint_started = time.monotonic()
                 checkpoint_path = ckpt_dir / f"checkpoint_{done:06d}.pt"
-                print(json.dumps({"event": "checkpoint_start", "step": done, "path": str(checkpoint_path)}), flush=True)
                 payload = checkpoint_payload(cfg, raw_model, ema, ema_fast, opt, done,
                                              trajectory_normalization=normalization_contract)
                 if validation is not None:

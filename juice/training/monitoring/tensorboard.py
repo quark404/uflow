@@ -74,30 +74,13 @@ def _write_scalars(writer, values, step):
 def write_training_scalars(writer, record):
     if writer is None:
         return
-    from juice.training.objectives.vla import TASKS
-
     groups = {
         "lr": "optim", "grad_norm": "optim",
         "sec_per_step": "performance", "last_step_seconds": "performance",
-        "samples_per_second": "performance", "elapsed_seconds": "performance",
-        "validation_seconds": "performance", "samples_seen": "performance",
-        "peak_allocated_gib": "memory", "peak_reserved_gib": "memory",
+        "peak_allocated_gib": "memory",
     }
-    excluded = {f"weighted_loss_{modality}" for modality in "VLA" if f"loss_{modality}" in record}
-    if "domain_vqa" in record:
-        excluded.add("domain_trajectory")
-    if "domain_vqa" in record and "loss_vqa" in record:
-        excluded.add("loss_task_vqa_answer")
-    if "last_step_seconds" in record:
-        excluded.add("samples_per_second")
-    for task, (_, targets, _) in TASKS.items():
-        excluded.add(f"rows_{task}")
-        for modality in "VLA":
-            if modality not in targets or (len(targets) == 1 and f"loss_task_{task}" in record):
-                excluded.add(f"loss_task_{task}_{modality}")
     values = {f"{groups.get(name, 'train')}/{name}": value for name, value in record.items()
-              if name != "step" and name not in excluded and not name.startswith("rows_source_")
-              and type(value) in (float, int)}
+              if name != "step"}
     _write_scalars(writer, values, record["step"])
 
 
@@ -106,35 +89,7 @@ def write_validation_scalars(writer, record):
         return
     step = record["step"]
     values = {"validation/loss": record["loss"], "validation/seconds": record["seconds"]}
-    fields = {
-        "vqa": {"loss": "validation/vqa/loss", "loss_target_L": "validation/loss_L"},
-        "trajectory": {
-            "loss": "validation/trajectory/loss",
-            "loss_target_V": "validation/loss_V",
-            "loss_target_A": "validation/loss_A",
-            "loss_A_native": "validation/trajectory/loss_A_native",
-            **{f"loss_task_{task}": f"validation/trajectory/loss_task_{task}"
-               for task in ("action_policy", "goal_prediction", "world_model", "joint_va",
-                            "world_model_no_language")},
-        },
-    }
     for domain, metrics in record["domains"].items():
-        if domain == "trajectory":
-            fields["trajectory"].update({name: f"validation/trajectory/{name}" for name in metrics
-                                         if name.startswith("eef8_")})
-        if domain == "vqa" and any(metrics.get(f"rows_{task}", 0) for task in
-                                    ("caption_joint", "caption_t2i", "caption_i2t")):
-            fields["vqa"] = {
-                "loss": "validation/image_text/loss",
-                "loss_target_L": "validation/image_text/loss_L",
-                "loss_target_V": "validation/image_text/loss_V",
-                **{f"loss_task_{task}": f"validation/image_text/loss_task_{task}"
-                   for task in ("vqa_answer", "caption_joint", "caption_t2i", "caption_i2t")
-                   if metrics.get(f"rows_{task}", 0)},
-            }
-        for name, tag in fields.get(domain, {}).items():
-            value = metrics.get(name)
-            if type(value) in (float, int):
-                values[tag] = value
+        values.update((f"validation/{domain}/{name}", value) for name, value in metrics.items())
     _write_scalars(writer, values, step)
     writer.flush()

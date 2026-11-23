@@ -16,6 +16,7 @@ from torch.utils.data import DataLoader, Dataset, Subset
 from juice.dataloader.common.lmdb_reader import ImageReader
 from juice.dataloader.trajectory.common.schema import EpisodeRef, episode_public_id
 from juice.dataloader.trajectory.loader import collate_tasks
+from juice.training.monitoring.metrics import vla_loss_fields
 from juice.training.objectives.pre_vl import prepare_batch, encode_batch
 from juice.training.objectives.vla import summarize_vla_metrics, vla_flow_loss
 
@@ -354,13 +355,14 @@ class HeldOutValidation:
         domains = {}
         scales = {"V": self.cfg.lambda_img, "L": self.cfg.lambda_txt, "A": self.cfg.lambda_action}
         for domain, values in zip(self.datasets, totals.cpu().tolist()):
-            result = summarize_vla_metrics(dict(zip(keys, values)), self.cfg)
+            reduced = dict(zip(keys, values))
+            result = summarize_vla_metrics(reduced, self.cfg)
             result["loss"] = sum(scales[modality] * result[f"loss_target_{modality}"] for modality in "VLA")
-            domains[domain] = result
             if result["examples"] != len(self.datasets[domain]):
                 raise RuntimeError(f"{domain}: validation sharding omitted or duplicated examples")
+            domains[domain] = vla_loss_fields(result, reduced, validation=True,
+                                             detailed=self.cfg.eef8_diagnostics_detailed)
         loss = sum(self.cfg.mixed_domain_cycle.count(domain) / len(self.cfg.mixed_domain_cycle) * result["loss"]
                    for domain, result in domains.items())
         return {"event": "validation", "step": step, "split_sha256": self.fingerprint,
-                "seconds": time.monotonic() - started, "loss": loss, "domains": domains,
-                "trajectory_episodes": self.manifest["trajectory_episodes"]}
+                "seconds": time.monotonic() - started, "loss": loss, "domains": domains}

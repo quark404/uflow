@@ -1,3 +1,5 @@
+"""Detached EEF8 metrics and output levels. Last modified: 2026-11-23."""
+
 import copy
 from dataclasses import replace
 from pathlib import Path
@@ -167,9 +169,14 @@ class EEF8DiagnosticsTests(unittest.TestCase):
         for mode in ("action", "action_state", "wrong"):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 replace(base, eef8_diagnostics=mode)
+        with self.assertRaisesRegex(ValueError, "eef8_diagnostics_detailed"):
+            replace(base, eef8_diagnostics_detailed=True)
         cfg = TrainConfig(run_name="eef8", action_dim=16, state_dim=16, action_mode="padded",
                           trajectory_config="tasks.yaml", mixed_training=True, trajectory_only_training=True,
                           mixed_domain_cycle=["trajectory"], eef8_diagnostics="action_state")
+        self.assertFalse(cfg.eef8_diagnostics_detailed)
+        with self.assertRaisesRegex(ValueError, "eef8_diagnostics_detailed"):
+            replace(cfg, eef8_diagnostics_detailed="true")
         keys = validation_metric_keys(cfg)
         for label in eef8_diagnostic_labels("action_state"):
             self.assertIn(f"diag_sum_{label}", keys)
@@ -197,6 +204,7 @@ class EEF8DiagnosticsTests(unittest.TestCase):
         encoded["state_mask"] = torch.ones(2, 16, dtype=torch.bool)
         cfg = config("action_policy")
         cfg.action_mode, cfg.eef8_diagnostics = "padded", "action_state"
+        cfg.eef8_diagnostics_detailed = False
         cfg.seed, cfg.validation_seed = 123, None
         validator = HeldOutValidation.__new__(HeldOutValidation)
         validator.cfg, validator.rank = cfg, 0
@@ -211,19 +219,27 @@ class EEF8DiagnosticsTests(unittest.TestCase):
                 mock.patch("juice.training.validation.encode_batch", return_value=encoded):
             first = validator.run(network, None, SimpleNamespace(tokenizer=None), "cpu", 1)
             second = validator.run(network, None, SimpleNamespace(tokenizer=None), "cpu", 2)
+            cfg.eef8_diagnostics_detailed = True
+            detailed = validator.run(network, None, SimpleNamespace(tokenizer=None), "cpu", 3)
         self.assertTrue(torch.equal(random_before, torch.get_rng_state()))
         self.assertTrue(network.training)
         self.assertEqual(first["domains"], second["domains"])
         trajectory = first["domains"]["trajectory"]
-        self.assertIn("eef8_xyz_flow_mse", trajectory)
-        self.assertIn("eef8_arm1_gripper_prediction_step_abs_change", trajectory)
-        self.assertIn("eef8_arm1_gripper_target_state_abs_delta", trajectory)
+        core = {label for label in eef8_diagnostic_labels("action_state") if not label.startswith("eef8_arm")}
+        self.assertEqual({label for label in trajectory if label.startswith("eef8_")}, core)
+        expanded = detailed["domains"]["trajectory"]
+        self.assertEqual({key: expanded[key] for key in trajectory}, trajectory)
+        self.assertIn("eef8_arm1_gripper_prediction_step_abs_change", expanded)
+        self.assertIn("eef8_arm1_gripper_target_state_abs_delta", expanded)
         with mock.patch("juice.training.monitoring.tensorboard._write_scalars") as write:
             writer = mock.Mock()
             write_training_scalars(writer, {"step": 1, "eef8_xyz_flow_mse": .1})
             self.assertEqual(write.call_args.args[1]["train/eef8_xyz_flow_mse"], .1)
             write_validation_scalars(writer, first)
             self.assertIn("validation/trajectory/eef8_xyz_flow_mse", write.call_args.args[1])
+            self.assertFalse(any("eef8_arm" in tag for tag in write.call_args.args[1]))
+            write_validation_scalars(writer, detailed)
+            self.assertIn("validation/trajectory/eef8_arm1_gripper_prediction_step_abs_change", write.call_args.args[1])
 
     def test_two_rank_diagnostics_reduce_even_when_one_rank_has_no_targets(self):
         with tempfile.TemporaryDirectory() as directory:

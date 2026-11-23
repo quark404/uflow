@@ -65,4 +65,6 @@ python -m scripts.train.train \
 - **TensorBoard 排查与耗时估算：**
   - 事件目录优先级：显式 `tensorboard_dir` → 环境变量 `TENSORBOARD_DIR` → 运行输出目录；集群提交器自动挂载至 `/job_tboard/<run_name>`，禁止在配置中硬编码平台内部物理路径。
   - **空面板排查：** 依次核对日志中的 `tensorboard_ready` 真实路径、事件文件是否生成、首条 scalar 是否写入，最后检查平台看板的挂载映射。
-  - **耗时估算：** 日志中的 `sec_per_step` 仅统计纯训练步耗时，**不包含**验证与 checkpoint 保存开销，估算总时长需额外计入这两项。
+  - **标量口径：** stdout、JSONL 和 TensorBoard 共用同一份精简记录。单域训练省略域损失分项；未激活的目标不补零。验证域标量位于 `validation/vqa/`、`validation/trajectory/`；固定样本身份与计数仍以 `validation_split.json` 为准。
+  - **EEF8 诊断：** `eef8_diagnostics` 默认关闭；启用后常规日志仅输出 XYZ、四元数和夹爪的 `flow_mse` 与 `prediction_mae`。需要逐臂夹爪细项时，再显式设置 `eef8_diagnostics_detailed: true`。
+  - **耗时估算：** `last_step_seconds` 是最近一步在各 rank 上的最大训练用时；`sec_per_step` 是扣除验证用时的运行均值，包含此前步的 checkpoint 保存等循环开销。

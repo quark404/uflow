@@ -293,7 +293,8 @@ class StreamingImageTextTest(MixedDataTestCase):
         records = [json.loads(line) for line in (directory / "validation.jsonl").read_text().splitlines()]
         manifest = json.loads((directory / "validation_split.json").read_text())
         self.assertEqual([record["step"] for record in records], [1, 2])
-        self.assertEqual(records[0]["domains"]["vqa"]["examples"], 6)
+        self.assertEqual(manifest["vqa_samples"], 6)
+        self.assertTrue(all(record["split_sha256"] == manifest["split_sha256"] for record in records))
         self.assertEqual(manifest["vqa_isolation"], "physical_image_within_configured_lmdb_directories")
         for step in (1, 2):
             checkpoint = torch.load(directory / "checkpoints" / f"checkpoint_{step:06}.pt",

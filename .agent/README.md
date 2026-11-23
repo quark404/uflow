@@ -14,6 +14,7 @@ files your task needs; the user's latest prompt takes precedence.
     ├── runtime.md                # [core]     authorization, live-state checks, storage tiers, environments
     ├── git.md                    # [core]     working-tree safety and repository hygiene
     ├── training.md               # [workflow] training-run invariants, batch math, validation, OOM triage
+    ├── posttrain.md              # [workflow] raw-weight initialization and posttraining recipe
     ├── cluster.md                # [workflow] package → submit → verify cluster jobs
     ├── data.md                   # [workflow] dataset onboarding, data contracts, publication
     ├── training-data-versions.md # [workflow] large-scale recipe ledger (data/readiness.md)
@@ -32,6 +33,7 @@ files your task needs; the user's latest prompt takes precedence.
 | :--- | :--- |
 | Any code, config, or doc change | `engineering.md` + `runtime.md` + `git.md` |
 | Training configs, training loop, or starting any run (incl. smoke tests) | + `training.md` |
+| Posttraining from a pretrained checkpoint | + `training.md` + `posttrain.md` |
 | Packaging, submitting, or monitoring AIDI jobs | + `training.md` + `cluster.md` |
 | Registering, converting, loading, normalizing, or publishing data | + `data.md` |
 | Revising a large-scale training recipe | + `training-data-versions.md` |

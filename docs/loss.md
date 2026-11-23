@@ -14,7 +14,9 @@ L_M = sum(e * active_mask) / sum(active_mask)    # 无有效目标时记为 0
 ```
 
 - **时间与噪声采样：** V / L / A 三个模态的时间步与噪声独立采样；轨迹域每条目标流共享一个时间步，图文域支持 token 独立时间步与 span 加噪（QA 答案窗口固定不使用 token 独立时间模式）。
-- **可选设置：** `flow_time_weight_max=5.0` 将三模态时间权重截断到 5；轨迹 `action_time_distribution=beta_noise` 对动作噪声比例采样 `Beta(1.5, 1)` 并截断到 `0.999`。V/L 保持 logit-normal，默认动作时间也是 logit-normal，权重不截断。
+- **可选设置：** `flow_time_weight_max=5.0` 将三模态时间权重截断到 5；轨迹 `action_time_distribution=beta_noise` 对动作噪声比例采样 `Beta(1.5, 1)` 并截断到 `0.999`。V/L 保持 logit-normal，默认动作时间也是 logit-normal。
+- **动作时间分母下限：** `action_flow_time_floor` 默认为 `0.05`，可设为 `0.20`，使动作损失的时间权重在 `t >= 0.80` 时封顶为 25。若同时设置全局 `flow_time_weight_max`，取更严格的上限。此配置不改变 V/L 损失、EEF8 诊断口径或推理 ODE。
+- **动作预测目标：** `action_prediction_target: x` 是默认值（历史 checkpoint 也按此解析）。`action_prediction_target: v` 仅让动作分支直接拟合 `a_clean - sigma_A * eps`，用无时间权重的 MSE，忽略动作 `floor` 和全局时间权重上限对 A 的影响。推理按 checkpoint 选择旧的 x-to-v 换算或直接用预测速度做 Euler 步；V/L 不变。续训必须沿用 checkpoint 的预测目标。
 - **State 消融：** `state_dropout_prob=0.25` 在训练时逐样本屏蔽 state token；验证和推理仍使用完整 state。
 - **默认模态权重：** `lambda_img = 1.0`、`lambda_txt = 0.25`、`lambda_action = 1.0`（实际配置以 [TrainConfig](../juice/training/config.py) 为准）。
   - *注：`lambda_txt` 仅加权语言损失项，不改变 QA 文本编码。*

@@ -113,10 +113,13 @@ def evaluate(run, output, checkpoint_steps, device):
         model = load_model(path, config, device)
         captured = {}
 
-        def capture_action(module, inputs, outputs):
-            captured["prediction"] = outputs[2].detach()
+        def capture_action(module, inputs, kwargs, outputs):
+            prediction = outputs[2].detach()
+            if getattr(config, "action_prediction_target", "x") == "v":
+                prediction = kwargs["action"] + (1 - kwargs["t_action"][..., None]) * prediction.float()
+            captured["prediction"] = prediction
 
-        hook = model.register_forward_hook(capture_action)
+        hook = model.register_forward_hook(capture_action, with_kwargs=True)
         absolute_sums = torch.zeros(16, dtype=torch.float64, device=device)
         counts = torch.zeros_like(absolute_sums)
         flow_sum, flow_count = 0.0, 0.0

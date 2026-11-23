@@ -1,6 +1,7 @@
 """Flow ablation contracts. Last modified: 2026-11-23."""
 
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 import torch
@@ -62,6 +63,81 @@ class FlowAblationTests(unittest.TestCase):
         for modality in "VLA":
             self.assertAlmostEqual(baseline[f"loss_{modality}"].item(), 400., places=3)
             self.assertAlmostEqual(capped[f"loss_{modality}"].item(), 5., places=4)
+
+    def test_action_floor_caps_action_policy_and_joint_va_weights(self):
+        encoded = batch()
+        for modality in "VLA":
+            encoded[modality].zero_()
+
+        def prediction(vision, vision_time, language, language_time, **kwargs):
+            return vision, language, torch.ones_like(kwargs["action"])
+
+        for task in ("action_policy", "joint_va"):
+            cfg = TrainConfig(run_name=task, action_dim=3, vla_tasks={task: 1.}, action_flow_time_floor=.20)
+            for time, weight in ((.5, 4.), (.8, 25.), (.95, 25.), (.99, 25.)):
+                with self.subTest(task=task, time=time), mock.patch(
+                        "juice.training.objectives.vla.sample_trajectory_time",
+                        side_effect=lambda modality, size, cfg, device: torch.full((size,), time, device=device)):
+                    _, metrics = vla_flow_loss(prediction, encoded, cfg)
+                    self.assertEqual(metrics["loss_A"].item(), weight)
+                    if time == .99:
+                        _, capped = vla_flow_loss(prediction, encoded, replace(cfg, flow_time_weight_max=4.))
+                        self.assertEqual(capped["loss_A"].item(), 4.)
+
+    def test_action_floor_leaves_active_vision_and_language_bitwise_unchanged(self):
+        encoded = batch()
+        for modality in "VLA":
+            encoded[modality].zero_()
+        tasks = {"joint_va": 1., "joint_la": 1.}
+        encoded["task_ids"] = torch.tensor([list(TASKS).index(task) for task in tasks])
+        cfg = TrainConfig(run_name="mixed_tasks", action_dim=3, vla_tasks=tasks)
+
+        def prediction(vision, vision_time, language, language_time, **kwargs):
+            return torch.ones_like(vision), torch.ones_like(language), torch.ones_like(kwargs["action"])
+
+        with mock.patch("juice.training.objectives.vla.sample_trajectory_time",
+                        side_effect=lambda modality, size, cfg, device: torch.full((size,), .99, device=device)):
+            _, default = vla_flow_loss(prediction, encoded, cfg)
+            _, capped = vla_flow_loss(prediction, encoded, replace(cfg, action_flow_time_floor=.20))
+        for modality in "VL":
+            field = f"loss_{modality}"
+            self.assertGreater(default[field].item(), 0.)
+            self.assertTrue(torch.equal(default[field], capped[field]), field)
+        self.assertAlmostEqual(default["loss_A"].item(), 400., places=3)
+        self.assertEqual(capped["loss_A"].item(), 25.)
+
+    def test_action_velocity_uses_the_same_scaled_noise_without_time_weighting(self):
+        encoded = batch()
+        encoded["V"].zero_()
+        encoded["L"].zero_()
+        encoded["A"].fill_(5.)
+        tasks = {"joint_va": 1., "joint_la": 1.}
+        encoded["task_ids"] = torch.tensor([list(TASKS).index(task) for task in tasks])
+        cfg = TrainConfig(run_name="velocity", action_dim=3, vla_tasks=tasks, action_noise_scale=2.,
+                          action_flow_time_floor=.20, flow_time_weight_max=4.)
+        xt = []
+
+        def prediction(vision, vision_time, language, language_time, **kwargs):
+            xt.append(kwargs["action"])
+            return torch.ones_like(vision), torch.ones_like(language), torch.ones_like(kwargs["action"])
+
+        with mock.patch("juice.training.objectives.vla.sample_trajectory_time",
+                        side_effect=lambda modality, size, cfg, device: torch.full((size,), .75, device=device)), \
+                mock.patch("juice.training.objectives.vla.torch.randn_like", side_effect=torch.ones_like):
+            _, clean = vla_flow_loss(prediction, encoded, cfg)
+            _, velocity = vla_flow_loss(prediction, encoded, replace(cfg, action_prediction_target="v"))
+        self.assertTrue(torch.equal(xt[0], xt[1]))
+        self.assertTrue(torch.equal(xt[1], torch.full_like(xt[1], 4.25)))
+        self.assertEqual(velocity["loss_A"].item(), (1. - (5. - 2.)) ** 2)
+        for modality in "VL":
+            name = f"loss_{modality}"
+            self.assertGreater(clean[name].item(), 0.)
+            self.assertTrue(torch.equal(clean[name], velocity[name]), name)
+
+    def test_action_prediction_target_config(self):
+        self.assertEqual(TrainConfig(run_name="default").action_prediction_target, "x")
+        with self.assertRaisesRegex(ValueError, "action_prediction_target"):
+            TrainConfig(run_name="invalid", action_prediction_target="epsilon")
 
     def test_state_dropout_masks_tokens_only_during_training(self):
         network = MMRiT(MMRiTConfig(image_latent_dim=8, image_grid=2, text_dim=8,
@@ -131,6 +207,13 @@ class FlowAblationTests(unittest.TestCase):
                           {"action_time_distribution": "bad"}, {"state_dropout_prob": 1.1}):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 TrainConfig(run_name="invalid", **overrides)
+
+    def test_action_floor_config_bounds(self):
+        self.assertEqual(TrainConfig(run_name="default").action_flow_time_floor, .05)
+        self.assertEqual(TrainConfig(run_name="valid", action_flow_time_floor=1).action_flow_time_floor, 1)
+        for floor in (0., -.1, 1.01, float("inf"), float("nan"), None, True, "0.20"):
+            with self.subTest(floor=floor), self.assertRaisesRegex(ValueError, "action_flow_time_floor"):
+                TrainConfig(run_name="invalid", action_flow_time_floor=floor)
 
 
 if __name__ == "__main__":

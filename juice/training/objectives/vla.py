@@ -7,7 +7,7 @@ import math
 from contextlib import nullcontext
 import torch
 import torch.distributed as dist
-from juice.training.objectives.loss import flow_denominator, sample_time
+from juice.training.objectives.loss import T_EPS, flow_denominator, sample_time
 
 CAPTION_TASKS = ("caption_joint", "caption_t2i", "caption_i2t")
 
@@ -159,6 +159,7 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     states["V"] = torch.where(goal_rows[:, None, None], enc["goal_vision"].float(), states["V"])
     states["L"] = torch.where(understanding[:, None, None], enc["instruction"].float(), states["L"])
     times, noisy, visible = {}, {}, {}
+    predict_action_velocity = getattr(cfg, "action_prediction_target", "x") == "v"
     active = active_target_masks(enc, objective, None if sampling is None else dict(zip("VLA", sampling["all_targets"])))
     for m, x in states.items():
         target = (torch.tensor([m in TASKS[t][1] for t in tasks], device=device)
@@ -175,7 +176,10 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         times[m] = torch.where(target, sampled_time, torch.ones_like(sampled_time))
         visible[m] = (condition & valid) | target.expand_as(valid)
         scale = {"V": cfg.noise_scale, "L": cfg.text_noise_scale, "A": cfg.action_noise_scale}[m]
-        z = times[m][..., None] * x + (1 - times[m][..., None]) * torch.randn_like(x) * scale
+        noise = torch.randn_like(x)
+        z = times[m][..., None] * x + (1 - times[m][..., None]) * noise * scale
+        if m == "A" and predict_action_velocity:
+            action_velocity = x - noise * scale
         noisy[m] = torch.where(visible[m][..., None], z, torch.zeros_like(z))
         if m == "A" and heterogeneous:
             noisy[m] = torch.where(dim_mask, noisy[m], torch.zeros_like(noisy[m]))
@@ -190,8 +194,12 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
             image_condition_mask=enc["current_vision_mask"], language_condition_mask=instruction_mask, objective=objective, **action_kwargs)
     metrics, numerators, denominators, diagnostics = {}, [], [], {}
     for m, pred in zip("VLA", prediction):
-        delta = (pred - states[m]) / flow_denominator(
-            times[m][..., None], getattr(cfg, "flow_time_weight_max", None))
+        if m == "A" and predict_action_velocity:
+            delta = pred - action_velocity
+        else:
+            floor = getattr(cfg, "action_flow_time_floor", T_EPS) if m == "A" else T_EPS
+            delta = (pred - states[m]) / flow_denominator(
+                times[m][..., None], getattr(cfg, "flow_time_weight_max", None), floor=floor)
         weight = active[m].float()
         if m == "A" and heterogeneous:
             elements = dim_mask & active[m][..., None]
@@ -250,6 +258,8 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         from juice.training.monitoring.eef8_diagnostics import eef8_diagnostics
 
         diagnostic_action = prediction[2]
+        if predict_action_velocity:
+            diagnostic_action = noisy["A"] + (1 - times["A"][..., None]) * diagnostic_action.detach().float()
         diagnostic_target = states["A"]
         diagnostic_active = active["A"]
         details = eef8_diagnostics(diagnostic_action, diagnostic_target, times["A"], diagnostic_active,

@@ -48,8 +48,8 @@ JOINT, T2I, I2T = 0, 1, 2
 REGIME_CODES = {"product": JOINT, "t2i": T2I, "i2t": I2T}
 
 
-def flow_denominator(time: torch.Tensor, weight_max: float | None) -> torch.Tensor:
-    minimum = T_EPS if weight_max is None else max(T_EPS, 1.0 / math.sqrt(weight_max))
+def flow_denominator(time: torch.Tensor, weight_max: float | None, *, floor: float = T_EPS) -> torch.Tensor:
+    minimum = floor if weight_max is None else max(floor, 1.0 / math.sqrt(weight_max))
     return (1.0 - time).clamp_min(minimum)
 
 

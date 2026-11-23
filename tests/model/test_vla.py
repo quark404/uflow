@@ -1,4 +1,4 @@
-"""Small CPU regression tests, without pretrained weights or model downloads."""
+"""Small CPU regression tests, without pretrained weights or model downloads. Last modified: 2026-11-23."""
 import copy
 import unittest
 from types import SimpleNamespace
@@ -138,6 +138,20 @@ class VLATest(unittest.TestCase):
         torch.testing.assert_close(first["A"], second["A"], rtol=0, atol=0)
         self.assertTrue(torch.isfinite(first["A"]).all())
 
+    def test_twenty_euler_steps_match_in_both_action_parameterizations(self):
+        network, encoded = model(), batch()
+        encoded["A"] = encoded["A"].double()
+
+        for target, value in (("x", 30.), ("v", 20.)):
+            def prediction(vision, vision_time, language, language_time, **kwargs):
+                return vision, language, torch.full_like(kwargs["action"], value)
+
+            with self.subTest(target=target), mock.patch.object(network, "forward", side_effect=prediction), \
+                    mock.patch("juice.model.vla_sampling.torch.randn",
+                               side_effect=lambda shape, **kwargs: torch.full(shape, 10., dtype=kwargs["dtype"])):
+                result = sample_vla(network, encoded, steps=20, action_prediction_target=target)
+                self.assertTrue(torch.equal(result["A"], torch.full_like(result["A"], 30.)), result["A"])
+
     def test_understanding_predicts_instruction_not_plan(self):
         m, enc = model(), batch()
         enc["present"]["L"].fill_(False)
@@ -220,7 +234,7 @@ class VLATest(unittest.TestCase):
             loss, metrics = vla_flow_loss(lambda *args, **kwargs: predictions, encoded, cfg)
         summary = summarize_vla_metrics({name: float(value) for name, value in metrics.items()}, cfg)
         expected_action = (14 * 36. + 18 * 64.) / 32
-        self.assertAlmostEqual(float(loss), 4. + .25 * 16. + expected_action)
+        self.assertAlmostEqual(loss.item(), 4. + .25 * 16. + expected_action)
         self.assertAlmostEqual(summary["loss_A_native"], 36.)
         self.assertAlmostEqual(summary["loss_A_padding"], 64.)
         self.assertAlmostEqual(summary["loss_task_joint_lva"], float(loss))

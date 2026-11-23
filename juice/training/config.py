@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
@@ -139,6 +140,8 @@ class TrainConfig(YamlConfig):
     action_t_sigma: float = 1.0
     action_t_shift: float = 1.0
     action_time_distribution: str = "logit_normal"
+    action_flow_time_floor: float = 0.05
+    action_prediction_target: Literal["x", "v"] = "x"
     state_dropout_prob: float = 0.0
     lambda_action: float = 1.0
     vla_tasks: dict[str, float] = field(default_factory=lambda: {"action_policy": 1.0})
@@ -220,6 +223,12 @@ class TrainConfig(YamlConfig):
             raise ValueError("flow_time_weight_max must be positive and finite or null")
         if self.action_time_distribution not in ("logit_normal", "beta_noise"):
             raise ValueError("action_time_distribution must be logit_normal or beta_noise")
+        if (isinstance(self.action_flow_time_floor, bool)
+                or not isinstance(self.action_flow_time_floor, (int, float))
+                or not 0 < self.action_flow_time_floor <= 1):
+            raise ValueError("action_flow_time_floor must be in (0, 1]")
+        if self.action_prediction_target not in ("x", "v"):
+            raise ValueError("action_prediction_target must be x or v")
         if (isinstance(self.state_dropout_prob, bool)
                 or not isinstance(self.state_dropout_prob, (int, float))
                 or not math.isfinite(self.state_dropout_prob) or not 0 <= self.state_dropout_prob <= 1):

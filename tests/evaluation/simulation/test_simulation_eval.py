@@ -71,11 +71,19 @@ class PolicyTest(unittest.TestCase):
                 self.assertEqual(loaded.metadata["weight_variant"], "ema")
                 self.assertEqual((loaded.camera_layout, loaded.cameras), (SINGLE_TOP, ("top",)))
                 self.assertEqual(loaded.metadata["camera_roles"], ["main"])
+                self.assertEqual(loaded.metadata["action_prediction_target"], "x")
                 torch.save({**payload, "config": {**payload["config"], "camera_layout": T_MOSAIC,
-                                                  "cameras": list(MOSAIC_CAMERAS)}}, path)
+                                                  "cameras": list(MOSAIC_CAMERAS),
+                                                  "action_prediction_target": "v"}}, path)
                 loaded = CheckpointPolicy.from_checkpoint(path, device="cpu", steps=2)
                 self.assertEqual((loaded.camera_layout, loaded.cameras), (T_MOSAIC, MOSAIC_CAMERAS))
                 self.assertEqual(loaded.metadata["image_count"], 3)
+                self.assertEqual(loaded.metadata["action_prediction_target"], "v")
+                cameras = {name: np.zeros((20, 20, 3), dtype=np.uint8) for name in MOSAIC_CAMERAS}
+                with mock.patch("juice.model.inference.sample_vla",
+                                return_value={"A": torch.zeros(1, 5, 3)}) as sampler:
+                    loaded.predict_action([{"images_by_camera": cameras, "lang": "pick cup"}])
+                self.assertEqual(sampler.call_args.kwargs["action_prediction_target"], "v")
                 broken = dict(payload, objective_names=list(reversed(payload["objective_names"])))
                 torch.save(broken, path)
                 with self.assertRaisesRegex(ValueError, "objective"):

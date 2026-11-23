@@ -69,6 +69,9 @@ class CheckpointPolicy:
         self.model = model.eval().requires_grad_(False)
         self.device = next(model.parameters()).device
         self.config, self.steps = config, steps
+        self.action_prediction_target = getattr(config, "action_prediction_target", "x")
+        if self.action_prediction_target not in ("x", "v"):
+            raise ValueError("checkpoint action_prediction_target must be x or v")
         self.camera_layout, self.cameras = camera_contract(getattr(config, "camera_layout", SINGLE_TOP),
                                                            getattr(config, "cameras", None))
         layouts = {name: layout for name, layout in getattr(config, "source_camera_layouts", {}).items()
@@ -100,6 +103,7 @@ class CheckpointPolicy:
             "framework": "uflow", "checkpoint": str(checkpoint) if checkpoint else None,
             "weight_variant": weight_variant, "action_chunk_size": config.action_horizon,
             "action_num_inference_steps": steps, "sampler": "euler",
+            "action_prediction_target": self.action_prediction_target,
             "available_unnorm_keys": keys, "default_unnorm_key": keys[0] if len(keys) == 1 else None,
             "proprio_enabled": bool(model.cfg.state_dim),
             "camera_layout": self.camera_layout, "cameras": list(self.cameras),
@@ -261,7 +265,8 @@ class CheckpointPolicy:
             result = sample_vla(self.model, encoded, task="action_policy", steps=steps,
                                 generator=self.generator if generator is None else generator,
                                 noise_scales={"V": self.config.noise_scale, "L": self.config.text_noise_scale,
-                                              "A": self.config.action_noise_scale})
+                                              "A": self.config.action_noise_scale},
+                                action_prediction_target=self.action_prediction_target)
         normalized = result["A"][..., :native].float()
         return {"actions": denormalize_action(normalized, self.normalizations[source]).cpu().numpy()}
 

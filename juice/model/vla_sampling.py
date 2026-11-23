@@ -4,13 +4,16 @@ from juice.training.objectives.vla import TASKS
 
 
 @torch.no_grad()
-def _sample_states(model, enc, task="action_policy", steps=25, generator=None, noise_scales=None):
+def _sample_states(model, enc, task="action_policy", steps=25, generator=None, noise_scales=None,
+                   *, action_prediction_target="x"):
     """Use the same frozen-feature batch as training. Targets are initialized from
     fresh noise; supplied target values only specify shapes, never conditions.
     Returns V/L/A normalized continuous states (no pixel/text/robot decoder).
     """
     if steps <= 0 or task not in TASKS:
         raise ValueError("invalid task or step count")
+    if action_prediction_target not in ("x", "v"):
+        raise ValueError("action_prediction_target must be x or v")
     clean, targets, use_instruction = TASKS[task]
     scales = {"V": 1., "L": 2., "A": 1.} if noise_scales is None else noise_scales
     states = {m: enc[m] for m in "VLA"}
@@ -60,16 +63,20 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
             objective=torch.full((enc["A"].shape[0],), list(TASKS).index(task), device=enc["A"].device, dtype=torch.long), **action_kwargs)
         for m, pred in zip("VLA", outputs):
             if m in targets:
-                x[m] = x[m] + (pred - x[m]) / max(1 - i / steps, .05) / steps
+                velocity = (pred.to(x[m].dtype) if m == "A" and action_prediction_target == "v"
+                            else (pred - x[m]) / max(1 - i / steps, .05))
+                x[m] = x[m] + velocity / steps
                 if m == "A" and dim_mask is not None:
                     x[m] = torch.where(dim_mask, x[m], torch.zeros_like(x[m]))
     return x
 
 
 @torch.no_grad()
-def sample_vla(model, enc, task="action_policy", steps=25, generator=None, noise_scales=None):
+def sample_vla(model, enc, task="action_policy", steps=25, generator=None, noise_scales=None,
+               *, action_prediction_target="x"):
     """Sample normalized trajectory states with continuous actions."""
-    result = _sample_states(model, enc, task, steps, generator, noise_scales)
+    result = _sample_states(model, enc, task, steps, generator, noise_scales,
+                            action_prediction_target=action_prediction_target)
     if getattr(model.cfg, "action_mode", "fixed") == "padded" and "A" in TASKS[task][0] + TASKS[task][1]:
         from juice.model.action import unpad_actions
         result["A_native"] = unpad_actions(result["A"], enc["action_native_dims"])

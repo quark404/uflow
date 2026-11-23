@@ -11,14 +11,50 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import torch
+import yaml
 from safetensors.torch import save_file
 
 from juice.training.checkpoint import (
-    check_loss_reduction, load_posttrain_weights, load_weights, prune_checkpoints, save_checkpoint,
+    check_loss_reduction, checkpoint_payload, load_posttrain_weights, load_weights, prune_checkpoints, save_checkpoint,
 )
+from juice.training.config import TrainConfig
+from tests.helpers.vla import model as vla_model
 
 
 class CheckpointTests(unittest.TestCase):
+    def test_action_prediction_target_checkpoint_and_resume(self):
+        network = vla_model()
+        opt = torch.optim.SGD(network.parameters(), lr=.1)
+        cfg = TrainConfig(run_name="velocity", action_dim=3, action_prediction_target="v")
+        payload = checkpoint_payload(cfg, network, network, network, opt, 1)
+        self.assertEqual(payload["config"]["action_prediction_target"], "v")
+        check_loss_reduction(cfg, payload)
+        legacy = replace(cfg, action_prediction_target="x")
+        with self.assertRaisesRegex(ValueError, "action_prediction_target"):
+            check_loss_reduction(legacy, payload)
+        del payload["config"]["action_prediction_target"]
+        self.assertEqual(TrainConfig(**payload["config"]).action_prediction_target, "x")
+        check_loss_reduction(legacy, payload)
+        with self.assertRaisesRegex(ValueError, "action_prediction_target"):
+            check_loss_reduction(cfg, payload)
+
+    def test_action_floor_serializes_and_legacy_checkpoint_config_defaults(self):
+        model = vla_model()
+        opt = torch.optim.SGD(model.parameters(), lr=.1)
+        cfg = TrainConfig(run_name="action_floor", action_dim=3, action_flow_time_floor=.20)
+        payload = checkpoint_payload(cfg, model, model, model, opt, 1)
+        with tempfile.TemporaryDirectory() as temporary:
+            config_path = Path(temporary) / "train.yaml"
+            config_path.write_text(yaml.safe_dump(cfg.to_dict()), encoding="utf-8")
+            self.assertEqual(TrainConfig.from_yaml(config_path).action_flow_time_floor, .20)
+            checkpoint_path = Path(temporary) / "checkpoint_000001.pt"
+            save_checkpoint(payload, checkpoint_path)
+            self.assertEqual(torch.load(checkpoint_path, weights_only=True)["config"]["action_flow_time_floor"], .20)
+            del payload["config"]["action_flow_time_floor"]
+            save_checkpoint(payload, checkpoint_path)
+            legacy = torch.load(checkpoint_path, weights_only=True)
+            self.assertEqual(TrainConfig(**legacy["config"]).action_flow_time_floor, .05)
+
     def test_posttrain_inherits_task_embedding_and_loads_every_raw_weight(self):
         from juice.training.checkpoint import resolve_checkpoint_model_config
         from juice.training.config import TrainConfig

@@ -238,6 +238,36 @@ class TrainingValidationTests(MixedDataTestCase):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 replace(self.cfg, **options)
 
+    def test_explicit_train_only_saves_and_resumes_without_validation(self):
+        cfg = replace(self.cfg, output_dir=str(self.root), run_name="train-only",
+                      trajectory_only_training=True, mixed_domain_cycle=["trajectory"],
+                      train_datasets=[], train_dataset_samples=[], vqa_source_weights=[],
+                      vla_tasks={name: weight for name, weight in self.cfg.vla_tasks.items()
+                                 if name != "vqa_answer"},
+                      validation_every=0, validation_trajectory_episodes=0,
+                      num_steps=2, compile_model=False, ckpt_every=1, save_checkpoints=True)
+        cfg.validate_training_monitoring()
+        for declared in ({}, {"validation_episodes": [{"source": "abc_fixture", "episode_id": "episode-1"}]}):
+            with self.subTest(declared=declared):
+                trajectory_fixtures.write_config(self.path, {**self.source, **declared})
+                with self.assertRaisesRegex(ValueError, r"validation_episodes: \[\]"):
+                    make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer)
+        trajectory_fixtures.write_config(self.path, {**self.source, "validation_episodes": []})
+        directory = self.root / cfg.run_name
+        first = directory / "checkpoints/checkpoint_000001.pt"
+        with cpu_training(self.image_encoder, self.text_encoder):
+            train(cfg, max_steps=1)
+            train(cfg, resume=str(first))
+        saved = torch.load(directory / "checkpoints/checkpoint_000002.pt", weights_only=True)
+        self.assertEqual(saved["step"], 2)
+        self.assertTrue(saved["optimizer"]["state"])
+        self.assertNotIn("validation_split_sha256", saved)
+        self.assertFalse(list(directory.glob("validation*")))
+        torch.save({**saved, "validation_split_sha256": "previous-holdout"}, first)
+        with cpu_training(self.image_encoder, self.text_encoder):
+            with self.assertRaisesRegex(ValueError, "cannot resume a checkpoint with a validation split"):
+                train(cfg, resume=str(first))
+
     def test_distributed_validation_handles_empty_shards_without_forward_collectives(self):
         rendezvous = (self.root / "rendezvous").as_uri()
         multiprocessing.spawn(distributed_validation_worker, args=(4, self.cfg, rendezvous, str(self.root)),

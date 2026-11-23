@@ -242,6 +242,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         raise ValueError("GC diagnostic experiments require a fresh training run")
     if payload is not None:
         check_loss_reduction(cfg, payload)
+        if cfg.train_only_without_validation and payload.get("validation_split_sha256") is not None:
+            raise ValueError("cannot resume a checkpoint with a validation split as a train-only run")
     posttrain_payload = (torch.load(cfg.posttrain_from, map_location="cpu", weights_only=True, mmap=True)
                          if cfg.posttrain_from and not resume else None)
     checkpoint = payload if resume else posttrain_payload

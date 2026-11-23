@@ -258,9 +258,12 @@ class TrainConfig(YamlConfig):
                 not isinstance(self.tensorboard_dir, str) or not self.tensorboard_dir.strip()):
             raise ValueError("tensorboard_dir must be a nonempty directory or null")
         for name in ("batch_size", "micro_batch_size", "grad_accum_steps", "num_steps",
-                     "validation_vqa_samples", "validation_trajectory_episodes"):
+                     "validation_vqa_samples"):
             if type(getattr(self, name)) is not int or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be a positive integer")
+        if (type(self.validation_trajectory_episodes) is not int or self.validation_trajectory_episodes < 0
+                or (self.validation_trajectory_episodes == 0 and not self.train_only_without_validation)):
+            raise ValueError("validation_trajectory_episodes must be positive except for explicit train-only runs")
         for name in ("log_every", "console_every", "ckpt_every", "save_keep",
                      "hidden_size", "depth", "num_heads", "head_dim"):
             value = getattr(self, name)
@@ -413,9 +416,14 @@ class TrainConfig(YamlConfig):
         if self.qa_answer_window <= 0:
             raise ValueError("qa_answer_window must be positive")
 
+    @property
+    def train_only_without_validation(self) -> bool:
+        return (self.trajectory_only_training and self.validation_every == 0
+                and self.validation_trajectory_episodes == 0)
+
     def validate_training_monitoring(self) -> None:
-        if not self.tensorboard or self.validation_every <= 0:
-            raise ValueError("training requires tensorboard=true and validation_every>0")
+        if not self.tensorboard or (not self.validation_every and not self.train_only_without_validation):
+            raise ValueError("training requires tensorboard=true and validation_every>0 except for explicit train-only runs")
 
     def validate_batch_size(self, world_size: int) -> None:
         if type(world_size) is not int or world_size <= 0:

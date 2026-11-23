@@ -397,6 +397,9 @@ class TrajectoryStream(IterableDataset):
         self.dataset = build_task_dataset(cfg.trajectory_config, dataset_factory=factory, **options)
         self.validation = None
         try:
+            if cfg.train_only_without_validation and any(
+                    source.get("validation_episodes") != [] for source in self.dataset.sources.values()):
+                raise ValueError("training without validation requires validation_episodes: [] for every trajectory source")
             if not cfg.validation_every and any(
                     source.get("validation_episodes")
                     or ((source.get("representations") or {}).get("xyz_stats") or {}).get("validation_episodes")

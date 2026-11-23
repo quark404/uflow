@@ -24,6 +24,7 @@
 | `tests/<subsystem>/` | 按被测模块分类（`model`、`dataloader`、`training`、`deployment`、`evaluation` 等） |
 | `examples/` | 小规模任务与视觉生成样例 |
 | `docs/` | 安装、架构与训练手册；中文分析报告放 `docs/.report/` |
+| [`docs/experiments/`](experiments/README.md) | 轻量实验尝试台账：评测口径、结论和处置，不替代分析报告 |
 
 ## 新内容放置
 

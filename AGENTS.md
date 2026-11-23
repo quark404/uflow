@@ -67,3 +67,4 @@ python -m evaluation.simulation report <summary.json> [--output <report.md>]
 2. Relevant tests added/updated (docstring stamped `Last modified: YYYY-MM-DD`) and executed.
 3. **Execution / Submission Mode:** Git-tracked files remain untouched (`git status --short` verified) and a sanitized receipt (`job_id`, `git rev-parse HEAD`, settings, zero credentials) is saved under `~/uflow-operations/<run_id>/`.
 4. Report lists exact commands + results, anything skipped, and residual risk. Never claim unexecuted checks passed.
+5. When experiment results are finalized or an ineffective ablation is removed, add one index row and one short topic entry in `docs/experiments/` in Dev Mode or with explicit documentation-edit authorization.

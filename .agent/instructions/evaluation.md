@@ -32,6 +32,7 @@ Benchmarks and protocols: `evaluation/README.md`. Job submission & code-freeze r
 
 - Select the queue with `submit --queue` (default 5090 AIDC); one job requests one node and `--gpus-per-node` GPUs (one long-lived Policy Server per GPU).
 - `--clients-per-gpu` defaults to `4` (configurable; do not raise blindly without checking server load/VRAM).
+- Policy Server defaults to `--max-batch-size 4`; use `--max-batch-size 1` for serial inference. Batched and serial floating-point results need not be bitwise identical.
 - Long jobs use `20,160` minutes; `--debug` limits runs to `240` minutes and requires explicit bounded tasks and seeds or a smoke preset. Without `--queue`, debug uses the bcloud debug queue.
 - Multi-node execution is rejected until cross-node receipt aggregation is verified.
 
@@ -40,6 +41,7 @@ Benchmarks and protocols: `evaluation/README.md`. Job submission & code-freeze r
 - Default full protocol uses the built-in frozen HWM 100-seed cache (`50 tasks × clean/randomized × 100 seeds = 10,000 episodes`, `episode_shard_size=10` interleaved). `--seeds` / `--seed-range` / `--seed-file` are for debug/targeted runs only.
 - Default `--seed-policy strict` never silently swaps failed seeds; `--seed-policy hwm_fallback` is opt-in only.
 - The built-in HWM seed list contains no frozen instructions, so its episodes require online expert checks. In `strict` mode, only episodes matching a frozen instruction from `--prepared-seed-cache` skip that check, unless `--online-expert-check` is set.
+- Published 10k prepared cache: `/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json`. It contains 9,804 strict and 196 fallback entries, with 123 seeds actually replaced; this is not the original fixed HWM seed protocol. Verify readability in each cluster location on first use.
 - Preserve deterministic per-episode server RNG `(episode_seed, replan_idx)` and deterministic instruction selection; record checkpoint, training domain, task, scenario, seed policy, and actual instruction in receipts.
 - **Never** change normalization or success criteria to improve scores; do not screen new seeds unless asked.
 - Keep execution/environment errors (`env_error`) strictly separate from policy failures (`policy_fail`); `--resume` only fills pending/interrupted items and **never** reruns completed `policy_fail`.

@@ -70,6 +70,10 @@ python -m evaluation.simulation report /path/to/campaign/summary.json \
 
 - 内置 `benchmarks/robotwin2/robotwin2_100seeds.json` 冻结 HWM 的 100 个 seed，
   不含指令；直接运行仍逐局在线专家检查并确定性选取指令。
+- 已发布的 10,000 条 seed + 指令缓存：
+  `/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json`。
+  其中 strict 9,804 条、fallback 196 条，实际替换 123 个 seed；首次在各机房使用前
+  须核验路径可读。该混合清单并非原 HWM 固定 seed 标准协议。
 - `build-cache` 预先专家检查并冻结实际指令，全部完成后原子发布 `frozen.json`
   和可选的 `--output-file`，不会覆盖不同缓存。`strict` 原 seed 失败不换 seed；
   按相同输入和设置加 `--resume` 重新处理缺口。仅在目标容器确实挂载并可写时才可

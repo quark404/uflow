@@ -1,4 +1,4 @@
-"""Offline tests for external H20 submission. Last modified: 2026-11-22."""
+"""Offline tests for external H20 submission. Last modified: 2026-11-23."""
 
 import contextlib
 import io
@@ -59,6 +59,76 @@ def fixture_source(root):
 
 
 class ExternalSubmitTests(unittest.TestCase):
+    def test_pure_vqa_dry_run_freezes_catalog_and_only_references_checkpoint(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            (source / "data/trajectory").mkdir()
+            (source / "eef_site").mkdir()
+            catalog = source / "data/vqa/datasets.json"
+            catalog.parent.mkdir()
+            catalog.write_text(json.dumps({"version": 1, "datasets": {"bucket_vqav2_train": {}}}))
+            checkpoint = "/horizon-bucket/robot_lab/test/checkpoint_060000.pt"
+            settings = {
+                "run_name": "test_vqa", "dataset_info_path": "data/vqa/datasets.json",
+                "train_datasets": ["bucket_vqav2_train"], "posttrain_from": checkpoint,
+                "output_dir": "/job_data/uflow", "tensorboard_dir": "/job_tboard",
+                "batch_size": 1024, "micro_batch_size": 64, "grad_accum_steps": 2,
+                "num_steps": 30000, "validation_vqa_samples": 1000,
+            }
+            config = root / "recipe/train.yaml"
+            config.parent.mkdir()
+            sdk = Mock(side_effect=AssertionError("dry run must not contact SDK"))
+            is_file = Path.is_file
+            for name, extra in (("missing", {}), ("null", {"trajectory_config": None}),
+                                ("empty", {"trajectory_config": ""})):
+                with self.subTest(name=name):
+                    config.write_text(yaml.safe_dump(settings | extra))
+                    destination = root / name
+                    argv = ["submit", "langfang", "--directory", str(destination), "--source-root", str(source),
+                            "--config", str(config), "--nodes", "1", "--dry-run"]
+                    with patch.object(sys, "argv", argv), \
+                            patch.object(Path, "is_file", lambda path: str(path) == checkpoint or is_file(path)), \
+                            patch.object(os, "access", return_value=True), \
+                            patch.dict(sys.modules, {"robo_orchard_jobs.job_submit.aidi.submitter": sdk}), \
+                            contextlib.redirect_stdout(io.StringIO()):
+                        submit.main()
+                    report = json.loads((destination / "submission_spec.json").read_text())
+                    snapshot = destination / "source"
+                    self.assertEqual(report["recipe"]["trajectory_source_count"], 0)
+                    self.assertEqual(report["recipe"]["image_text_sources"], 1)
+                    self.assertEqual(report["recipe"]["posttrain_from"], checkpoint)
+                    self.assertEqual(report["recipe"]["validation_vqa_samples"], 1000)
+                    self.assertEqual((report["spec"]["num_workers"], report["spec"]["gpu_per_worker"]), (1, 8))
+                    self.assertIn("--config run_recipe/train.yaml", report["spec"]["python_executable"])
+                    self.assertEqual((snapshot / "data/vqa/datasets.json").read_bytes(), catalog.read_bytes())
+                    expected = settings if name == "empty" else settings | extra
+                    self.assertEqual(yaml.safe_load((snapshot / "run_recipe/train.yaml").read_text()), expected)
+                    self.assertFalse((snapshot / "data/trajectory").exists())
+                    self.assertFalse((snapshot / "eef_site").exists())
+                    self.assertFalse((destination / "submit_started.json").exists())
+            sdk.assert_not_called()
+
+    def test_pure_vqa_requires_readable_bucket_checkpoint_and_registered_dataset(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            recipe = source / "run_recipe/train.yaml"
+            recipe.parent.mkdir()
+            catalog = recipe.with_name("catalog.json")
+            catalog.write_text(json.dumps({"version": 1, "datasets": {}}))
+            settings = {"dataset_info_path": "run_recipe/catalog.json", "train_datasets": ["unknown"],
+                        "posttrain_from": "/tmp/checkpoint.pt"}
+            recipe.write_text(yaml.safe_dump(settings))
+            with self.assertRaisesRegex(ValueError, "posttrain_from"):
+                submit.inspect_recipe(source, recipe)
+            settings["posttrain_from"] = "/horizon-bucket/robot_lab/test/missing.pt"
+            recipe.write_text(yaml.safe_dump(settings))
+            with self.assertRaisesRegex(FileNotFoundError, "posttrain_from"):
+                submit.inspect_recipe(source, recipe)
+            with patch.object(Path, "is_file", return_value=True), patch.object(os, "access", return_value=True), \
+                    self.assertRaisesRegex(ValueError, "unregistered image-text"):
+                submit.inspect_recipe(source, recipe)
+
     def test_beijing_external_nodes_override_and_default(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

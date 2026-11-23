@@ -40,9 +40,47 @@ def git_state():
     return {"git_head": git("rev-parse", "HEAD"), "git_status_short": git("status", "--short")}
 
 
+def inspect_image_text_recipe(source, config):
+    from juice.dataloader.common.shard_catalog import collection_members
+    from juice.dataloader.vqa.catalog import load_catalog
+    from juice.training.config import TrainConfig
+
+    checkpoint = config.get("posttrain_from")
+    if checkpoint:
+        path = Path(checkpoint)
+        if not path.is_relative_to("/horizon-bucket") or not path.resolve().is_relative_to("/horizon-bucket"):
+            raise ValueError("posttrain_from must reference a published /horizon-bucket checkpoint")
+        if not path.is_file() or not os.access(path, os.R_OK):
+            raise FileNotFoundError(f"posttrain_from is not a readable checkpoint: {path}")
+    catalog = Path(config.get("dataset_info_path", TrainConfig.dataset_info_path))
+    if catalog.is_absolute() or not any((source / catalog).resolve().is_relative_to(source / root)
+                                        for root in ("data", "run_recipe")):
+        raise ValueError("dataset_info_path must reference a catalog in snapshot data/ or run_recipe/")
+    entries = load_catalog(source / catalog)
+    names = config.get("train_datasets") or []
+    if not names:
+        raise ValueError("A recipe without trajectory_config must select image-text datasets")
+    for name in names:
+        if name not in entries:
+            raise ValueError(f"unregistered image-text dataset: {name}")
+        if config.get("mixed_streaming_image_text"):
+            collection_members(entries[name])
+    return {
+        "trajectory_sources": [], "trajectory_source_count": 0, "validation_count": 0,
+        "image_text_sources": len(names), "image_text_datasets": names, "dataset_info_path": str(catalog),
+        "validation_vqa_samples": config.get("validation_vqa_samples", TrainConfig.validation_vqa_samples),
+        "posttrain_from": checkpoint,
+    }
+
+
 def inspect_recipe(source, external_config):
     config_path = source / "run_recipe/train.yaml"
     config = yaml.safe_load(config_path.read_text())
+    if not config.get("trajectory_config"):
+        return config, {
+            "external_config": str(external_config), "remote_config": "run_recipe/train.yaml",
+            **inspect_image_text_recipe(source, config),
+        }
     task_path = source / config["trajectory_config"]
     tasks = yaml.safe_load(task_path.read_text())
     collection_path = task_path.parent / tasks["episode_config"]
@@ -97,7 +135,18 @@ def external_submission(args):
     else:
         directory.mkdir(parents=True, mode=0o700)
         source.mkdir(mode=0o700)
+        shutil.copytree(config_path.parent, source / "run_recipe", ignore=IGNORE)
+        frozen_config = source / "run_recipe/train.yaml"
+        if config_path.name != "train.yaml":
+            shutil.copy2(config_path, frozen_config)
+        settings = yaml.safe_load(frozen_config.read_text())
+        if settings.get("trajectory_config") == "":
+            del settings["trajectory_config"]
+            frozen_config.write_text(yaml.safe_dump(settings, sort_keys=False))
+        has_trajectory = bool(settings.get("trajectory_config"))
         for relative in ("juice", "scripts", "deployment/H20", "data", "runtime_site", "eef_site"):
+            if relative == "eef_site" and not has_trajectory:
+                continue
             origin = source_root / relative
             if relative == "runtime_site" and not origin.exists() and source_root == ROOT:
                 origin = RUNTIME_SITE
@@ -107,11 +156,13 @@ def external_submission(args):
                 raise FileNotFoundError(f"Snapshot input missing: {origin}")
             destination = source / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(origin, destination, ignore=IGNORE)
+            ignore = IGNORE
+            if relative == "data" and not has_trajectory:
+                ignore = lambda path, names: IGNORE(path, names) | (
+                    {"trajectory"} if Path(path) == origin else set()
+                )
+            shutil.copytree(origin, destination, ignore=ignore)
         shutil.copy2(source_root / "pyproject.toml", source / "pyproject.toml")
-        shutil.copytree(config_path.parent, source / "run_recipe", ignore=IGNORE)
-        if config_path.name != "train.yaml":
-            shutil.copy2(config_path, source / "run_recipe/train.yaml")
 
     config, recipe = inspect_recipe(source, config_path)
     if args.steps is not None and args.steps != config["num_steps"]:

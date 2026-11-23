@@ -12,6 +12,14 @@ from juice.dataloader.trajectory.task_cache import index_path, read_index, write
 from juice.dataloader.trajectory.tasks import TrajectoryTaskDataset
 
 
+def source_task_index_path(source, cache_dir):
+    if "task_index" in source:
+        return Path(source["task_index"])
+    if cache_dir is None:
+        raise ValueError(f"{source['name']}: specify task_index or trajectory_task_cache_dir")
+    return index_path(Path(cache_dir) / source["name"])
+
+
 def prepare_collection_task_index(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
                                   preparation, episode_validator, text_filter, *, build=False, layouts=None):
     if cfg.action_mode != "padded":
@@ -26,14 +34,7 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
         name = source_episodes.config["name"]
         source = {name: sources[name]}
         started = time.monotonic()
-        def resolve_path():
-            if "task_index" in source_episodes.config:
-                return source_episodes.config["task_index"]
-            if cfg.trajectory_task_cache_dir is None:
-                raise ValueError(f"{name}: specify task_index or trajectory_task_cache_dir")
-            return str(index_path(Path(cfg.trajectory_task_cache_dir) / name))
-
-        path = Path(read_once(preparation, resolve_path))
+        path = read_once(preparation, lambda: source_task_index_path(source_episodes.config, cfg.trajectory_task_cache_dir))
 
         def load():
             if not path.is_file():

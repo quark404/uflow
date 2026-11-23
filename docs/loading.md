@@ -44,10 +44,49 @@
   - `overrides.<source>.validation_episodes` 独立声明该源 `{source, episode_id}` 列表，`episode_number` 只是可选位置提示，`[]` 表示该源全训。需使用 EEF8 拟合统计时，在 `representations.xyz_stats` 设 `validation_scope: source`，声明拟合实际排除的本源身份；它必须与留出声明一致。
   - 新模式取所选源留出并集，不另按 `validation_trajectory_episodes` 抽样。运行时从训练窗口中移除全部留出 episode，`validation_split.json` 结构不变。旧配方全局内嵌清单仍按原全局计数、seed 和匹配规则验证。
 - **合并 Catalog 查询（`merged_catalog`）：** 可选。指定时来源筛选、包别名解析和留出身份回查复用合并库；否则直接使用各源独立 Catalog。
+- **单源资产包（`source.yaml`）：** 新配方可只列资产包路径。`inventory` 仍提供原始数据路径模式和机器人适配信息，不再承载任务索引、归一化统计或留出。旧配方仍可使用 `catalog_root` / `overrides`；混合选源时用 `sources` 显式列出顺序，`overrides` 可补充包未声明的字段，不可覆盖包已固定的字段。
 - **在线读取与缓存特性：**
   - 命中窗口后仅按需读取当前样本所需帧与动作切片（注：未分片的 LMDB 数组仍需整块读出后再切片），并在进入模型前完成动作/state 转换与固定归一化（见 [动作契约](actions.md)）。
   - **批读事务优化：** `trajectory_image_read_mode=batched` 模式下，当前帧与目标帧共用同一次图像 LMDB 事务（兼容 ABC 与 HWM 多来源），在不改变返回顺序与语义的前提下降低 I/O 次数。
   - **资源上限评估：** 训练 worker 不按来源淘汰轨迹读取器，图文 worker 不限制已打开的 LMDB 数量；轨迹每个 HWM 来源的 LMDB 缓存上限为 `64`，大规模混训前需评估文件句柄（`ulimit -n`）与内存开销。
+
+### 单源包与组合配方
+
+```yaml
+# bundles/robotwin2_clean_2500/source.yaml
+schema_version: 1
+source: robotwin2_clean_2500
+catalog: catalog.sqlite
+task_index: tasks.sqlite
+validation_episodes: []
+representations:
+  xyz_stats: xyz.json
+cameras: [top]
+```
+
+包内相对路径以 `source.yaml` 所在目录为基准，绝对路径保持原样；相对引用的文件可随目录一起移动，不会改写 Catalog 内已记录的 LMDB 路径。`validation_episodes` 也可指向含本源身份列表的 JSON/YAML 文件；`xyz.json` 是单源 EEF8 拟合统计对象。仅声明 `xyz_stats` 时默认 action/state 都使用 EEF8；需要关闭 state 归一化可声明 `state: null`。`cameras` 仅用于记录，不改变实际读取相机。
+
+```yaml
+# collection.yaml
+version: 1
+kind: collection
+inventory: inventory.json
+source_bundles:
+  - bundles/robotwin2_clean_2500/source.yaml
+```
+
+`source_bundles` 也支持 `{源名: 包路径}`；路径相对 `collection.yaml`。训练任务配置用 `episode_config: collection.yaml` 引用组合。
+
+```bash
+python -m scripts.data.trajectory.bundle build --source robotwin2_clean_2500 --catalog catalog.sqlite \
+  --task-index tasks.sqlite --xyz-stats xyz.json --train-only --output source.yaml
+python -m scripts.data.trajectory.bundle compose --inventory inventory.json --output collection.yaml source.yaml
+python -m scripts.data.trajectory.bundle verify collection.yaml --tasks tasks.yaml
+```
+
+有留出时用 `--holdout holdout.yaml` 替代 `--train-only`。`build` 和 `compose` 只创建新的 `--output`；`verify` 既接受单包也接受组合，不写文件、不读媒体，按训练规则核对留出身份并统计移除的窗口。组合验证直接读取单源 Catalog，不以可选的 `merged_catalog` 为依据。新索引校验身份摘要；旧索引会显示 `legacy_lengths_only`（兼容读取，仅验证位置/长度，不证明等长顺序），未记录规则的索引显示 `not_recorded`。
+
+若历史索引是对旧组合去重后的视图生成的，`build --from-collection <旧组合.yaml>` 可将该源的整包排除范围固化为 `excluded_packs`。生成后不再依赖旧组合；不会修改 Catalog 或索引。若旧组合只移除了某个包的部分轨迹，命令拒绝推断，须提供独立索引。
 
 ## 4. 并发配置与性能诊断
 

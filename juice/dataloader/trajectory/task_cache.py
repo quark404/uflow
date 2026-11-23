@@ -130,10 +130,29 @@ def write_index(path, dataset):
 
 
 def read_index(path, episodes, rules, *, allow_empty=False):
+    cached, _ = _read_index(path, episodes, rules, allow_empty)
+    return cached
+
+
+def inspect_index(path, episodes, rules=None):
+    return _read_index(path, episodes, rules, True)
+
+
+def _read_index(path, episodes, rules, allow_empty):
     with read_index_connection(path) as connection:
         metadata = dict(connection.execute("SELECT key,value FROM metadata"))
-        if "rules" in metadata and json.loads(metadata["rules"]) != [asdict(rule) for rule in rules]:
-            raise ValueError("trajectory task rules differ; prepare a separate index")
+        rule_status = "not_recorded"
+        if "rules" in metadata:
+            stored_rules = json.loads(metadata["rules"])
+            if rules is None:
+                from juice.dataloader.trajectory.tasks import TaskRule
+
+                rules = [TaskRule(**rule) for rule in stored_rules]
+                rule_status = "stored"
+            elif stored_rules != [asdict(rule) for rule in rules]:
+                raise ValueError("trajectory task rules differ; prepare a separate index")
+            else:
+                rule_status = "verified"
         if ("episode_identity_sha256" in metadata
                 and metadata["episode_identity_sha256"] != episode_identity_sha256(episodes)):
             raise ValueError("trajectory task cache episode identity or order differs; prepare a separate index")
@@ -142,6 +161,7 @@ def read_index(path, episodes, rules, *, allow_empty=False):
             print(json.dumps({"event": "trajectory_task_index_legacy", "path": str(path),
                               "missing_metadata": missing}), flush=True)
         counters = json.loads(metadata["counters"])
+        rule_count = len(rules) if rules is not None else None
         lengths, language, contexts = [], [], []
         for position, length, identity, context in connection.execute(
                 "SELECT position,length,language,context FROM episodes ORDER BY position"):
@@ -156,7 +176,8 @@ def read_index(path, episodes, rules, *, allow_empty=False):
         blocks, ends, counts = [], [], Counter()
         for position, episode, rule, start, stop, stride, raw in connection.execute(
                 "SELECT position,episode,rule,start,stop,stride,anchors FROM blocks ORDER BY position"):
-            if position != len(blocks) or not 0 <= episode < len(episodes) or not 0 <= rule < len(rules):
+            if (position != len(blocks) or not 0 <= episode < len(episodes)
+                    or rule < 0 or (rule_count is not None and rule >= rule_count)):
                 raise ValueError("invalid trajectory task cache block")
             if raw is None:
                 if any(type(value) is not int for value in (start, stop, stride)) or stride <= 0:
@@ -172,11 +193,15 @@ def read_index(path, episodes, rules, *, allow_empty=False):
                 raise ValueError("trajectory task cache anchors out of range")
             blocks.append((episode, rule, anchors))
             ends.append((ends[-1] if ends else 0) + len(anchors))
-            counts[rules[rule].name] += len(anchors)
-        if (not ends and not allow_empty) or counts != Counter(counters["counts"]):
+            counts[rules[rule].name if rules is not None else rule] += len(anchors)
+        expected = Counter(counters["counts"])
+        counts_match = counts == expected if rules is not None else sorted(counts.values()) == sorted(expected.values())
+        if (not ends and not allow_empty) or not counts_match:
             raise ValueError("trajectory task cache counts mismatch")
-    return {"blocks": blocks, "ends": ends, "episode_lengths": lengths,
-            "language_identities": language, "episode_contexts": contexts,
-            "prepared_packs": defaultdict(set, {name: set(paths) for name, paths in counters["packs"].items()}),
-            "counts": counts, "filtered_counts": Counter(counters["filtered"]),
-            "source_counts": Counter(counters["sources"])}
+    return ({"blocks": blocks, "ends": ends, "episode_lengths": lengths,
+             "language_identities": language, "episode_contexts": contexts,
+             "prepared_packs": defaultdict(set, {name: set(paths) for name, paths in counters["packs"].items()}),
+             "counts": counts, "filtered_counts": Counter(counters["filtered"]),
+             "source_counts": Counter(counters["sources"])},
+            {"identity": "verified" if "episode_identity_sha256" in metadata else "legacy_lengths_only",
+             "rules": rule_status})

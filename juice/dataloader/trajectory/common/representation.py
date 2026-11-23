@@ -82,6 +82,17 @@ def representation_normalization(source, representation, native_semantics, *, ob
     return result
 
 
+def validate_xyz_statistics(name, action, state, statistics):
+    expected = ("train_catalog_full_frame_xyz_minmax_v1", name, "base", "eef8")
+    actual = tuple(statistics.get(field) for field in ("method", "source", "frame", "representation"))
+    scope = statistics.get("validation_scope")
+    if (action != "eef8" or state not in (None, "eef8") or actual != expected or statistics.get("version") != 1
+            or type(statistics.get("validation_seed")) is not int or scope not in (None, "source")
+            or statistics.get("urdf_sha256") != _source_contract(name)["kinematics"]["urdf_sha256"]):
+        raise ValueError(f"{name}: XYZ statistics require the matching EEF8 source, FK and validation split")
+    validate_holdout_entries(statistics.get("validation_episodes"), name if scope == "source" else None)
+
+
 def training_representation_source(source, action, state=None, *, calibration_provenance, rotation_branch=None,
                                    xyz_stats=None):
     from copy import deepcopy
@@ -96,15 +107,7 @@ def training_representation_source(source, action, state=None, *, calibration_pr
     if rotation_branch is not None and (action != "eef7" or rotation_branch != "window_continuous_v1"):
         raise ValueError("rotation_branch=window_continuous_v1 requires EEF7 actions")
     if xyz_stats is not None:
-        expected = ("train_catalog_full_frame_xyz_minmax_v1", source["name"], "base", "eef8")
-        actual = (xyz_stats.get("method"), xyz_stats.get("source"), xyz_stats.get("frame"),
-                  xyz_stats.get("representation"))
-        scope = xyz_stats.get("validation_scope")
-        if (action != "eef8" or state not in (None, "eef8") or actual != expected or xyz_stats.get("version") != 1
-                or type(xyz_stats.get("validation_seed")) is not int or scope not in (None, "source")
-                or xyz_stats.get("urdf_sha256") != _source_contract(source["name"])["kinematics"]["urdf_sha256"]):
-            raise ValueError("XYZ statistics require the matching EEF8 source, FK and validation split")
-        validate_holdout_entries(xyz_stats.get("validation_episodes"), source["name"] if scope == "source" else None)
+        validate_xyz_statistics(source["name"], action, state, xyz_stats)
     source["adapter"] = "hwm_representation_lmdb"
     source["representations"] = {
         "action": action, "state": state or "joint", "frame": "base",

@@ -16,6 +16,7 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, connect_readonly, load_source_config, scan_catalog, writable_output
 from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
+from juice.dataloader.trajectory.source_bundle import load_source_bundles
 from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
 
@@ -23,7 +24,8 @@ from juice.dataloader.trajectory.sources.base import native_options
 def collection_sources(config_path, selected_sources=None):
     path = Path(config_path).resolve()
     config = yaml.safe_load(path.read_text())
-    fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization", "overrides", "representations", "merged_catalog"}
+    fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization",
+              "overrides", "representations", "merged_catalog", "source_bundles"}
     if not isinstance(config, dict) or config.get("version") != 1 or config.get("kind") != "collection" or set(config) - fields:
         raise ValueError("invalid trajectory collection configuration")
     inventory_path = Path(config["inventory"])
@@ -31,11 +33,14 @@ def collection_sources(config_path, selected_sources=None):
         inventory_path = path.parent / inventory_path
     payload = inventory_path.read_bytes()
     inventory = json.loads(payload)
-    names = config.get("sources", list(inventory["sources"]))
+    bundles = load_source_bundles(config["source_bundles"], path.parent) if "source_bundles" in config else {}
+    names = config.get("sources", list(bundles or inventory["sources"]))
     if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names) or len(set(names)) != len(names):
         raise ValueError("collection sources must be a distinct nonempty list")
-    if set(names) - set(inventory["sources"]):
+    if (set(names) | bundles.keys()) - set(inventory["sources"]):
         raise ValueError("unknown collection source")
+    if bundles.keys() - set(names):
+        raise ValueError("source_bundles must refer to configured collection sources")
     if selected_sources is not None:
         if (not isinstance(selected_sources, list) or not selected_sources
                 or not all(isinstance(name, str) for name in selected_sources)
@@ -47,8 +52,8 @@ def collection_sources(config_path, selected_sources=None):
         config = {**config, "sources": names}
     if set(config.get("overrides", {})) - set(inventory["sources"]):
         raise ValueError("unknown source override")
-    root = Path(config["catalog_root"])
-    if not root.is_absolute():
+    root = Path(config["catalog_root"]) if "catalog_root" in config else None
+    if root is not None and not root.is_absolute():
         raise ValueError("catalog_root must be absolute")
     sources = []
     for name in names:
@@ -68,10 +73,14 @@ def collection_sources(config_path, selected_sources=None):
         options = (profile.options(entry, inventory.get("data_base")) if profile is not None else
                    native_options(entry, inventory.get("data_base")))
         override = config.get("overrides", {}).get(name, {})
+        bundle = bundles.get(name, {})
         if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy",
                             "identity_policy", "action_conversion", "episode_manifest", "representations",
                             "task_index", "validation_episodes"}:
             raise ValueError("unsupported source override; paths/splits live in the inventory")
+        if overlap := set(override) & set(bundle):
+            raise ValueError(f"{name}: overrides cannot replace bundled fields: {sorted(overlap)}")
+        override = {**bundle, **override}
         if "camera" in override:
             options["camera"] = override["camera"]
         if "index_length_policy" in override:
@@ -83,20 +92,24 @@ def collection_sources(config_path, selected_sources=None):
                 raise ValueError("identity_policy must be uuid or pack_uuid")
             options["identity_policy"] = override["identity_policy"]
         source = {"version": 1, "name": name, "adapter": "hwm_lmdb", "options": options,
-                  "primary_camera": "top", "splits": splits, "catalog": str(root / name / "catalog.sqlite"),
+                  "primary_camera": "top", "splits": splits,
                   "normalization": override.get("normalization", config.get("normalization", {"mode": "deferred"}))}
         if "catalog" in override:
             catalog = override["catalog"]
             if not isinstance(catalog, str) or not Path(catalog).is_absolute():
                 raise ValueError("source catalog override must be an absolute path")
             source["catalog"] = catalog
+        elif root is not None:
+            source["catalog"] = str(root / name / "catalog.sqlite")
+        else:
+            raise ValueError(f"{name}: specify a catalog in its source bundle, override, or catalog_root")
         if "annotations" in override:
             source["annotations"] = override["annotations"]
         if "action_conversion" in override:
             source["action_conversion"] = override["action_conversion"]
         if "episode_manifest" in override:
             source["episode_manifest"] = override["episode_manifest"]
-        for key in ("task_index", "validation_episodes"):
+        for key in ("task_index", "validation_episodes", "cameras", "excluded_packs"):
             if key in override:
                 source[key] = override[key]
         representations = override.get("representations", config.get("representations"))
@@ -105,6 +118,8 @@ def collection_sources(config_path, selected_sources=None):
             if (not isinstance(representations, dict) or not required <= set(representations)
                     or set(representations) - required - {"rotation_branch", "xyz_stats"}):
                 raise ValueError("Collection representations require action, state (or null), calibration_provenance")
+            if bundle and "normalization" not in override and "normalization" not in config:
+                source["normalization"] = get_source(name).native_normalization()
             source = get_source(name).represent(source, **representations)
         sources.append(load_source_config(source))
     return config, sources, hashlib.sha256(payload).hexdigest()
@@ -176,7 +191,7 @@ class MergedCatalog:
 
 class CollectionEpisodes(Sequence):
     def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,
-                 selected_sources=None):
+                 selected_sources=None, *, use_merged_catalog=True):
         config, sources, inventory_hash = collection_sources(config_path, selected_sources)
         if max_episodes is not None and (type(max_episodes) is not int or max_episodes < 1):
             raise ValueError("max_episodes must be positive")
@@ -187,9 +202,10 @@ class CollectionEpisodes(Sequence):
         self.skipped_splits = [source["name"] for source in sources if split not in source["splits"]]
         self.duplicate_alias_rows = 0
         selected = [source for source in sources if split in source["splits"]]
-        self.merged_catalog = MergedCatalog(config["merged_catalog"], selected) if config.get("merged_catalog") else None
+        self.merged_catalog = (MergedCatalog(config["merged_catalog"], selected)
+                               if use_merged_catalog and config.get("merged_catalog") else None)
         if (max_episodes is not None or max_episodes_per_source is not None) and any(
-                source.get("episode_manifest") is not None for source in selected):
+                source.get("episode_manifest") is not None or source.get("excluded_packs") for source in selected):
             raise ValueError("manifest-pinned episode selection cannot be truncated")
         try:
             for source in selected:
@@ -211,7 +227,8 @@ class CollectionEpisodes(Sequence):
             total = 0
             for dataset in self.datasets:
                 drop = set()
-                eligible_ids = set(dataset.ids.tolist()) if dataset.config.get("episode_manifest") else None
+                pinned = dataset.config.get("episode_manifest") or dataset.config.get("excluded_packs")
+                eligible_ids = set(dataset.ids.tolist()) if pinned else None
                 if shared:
                     reader = (closing(connect_readonly(dataset.config["catalog"])) if self.merged_catalog is None
                               else nullcontext(self.merged_catalog.get()))

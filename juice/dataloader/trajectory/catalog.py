@@ -29,7 +29,7 @@ def load_source_config(path):
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
     fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options",
               "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization",
-              "task_index", "validation_episodes"}
+              "task_index", "validation_episodes", "cameras", "excluded_packs"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
     if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb"):
@@ -47,6 +47,8 @@ def load_source_config(path):
             raise ValueError("task_index must be an absolute tasks*.sqlite file path")
     if "validation_episodes" in config:
         validate_holdout_entries(config["validation_episodes"], config["name"])
+    if config.get("excluded_packs") and config.get("episode_manifest") is not None:
+        raise ValueError("excluded_packs and episode_manifest cannot both select catalog rows")
     if not isinstance(config.get("splits"), dict) or not config["splits"]:
         raise ValueError("explicit split roots required")
     roots = []
@@ -124,6 +126,33 @@ def connect_readonly(path):
     connection = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     connection.row_factory = sqlite3.Row
     return connection
+
+
+def completed_catalog_report(connection, source, *, merged=False, camera=None):
+    query = "SELECT value FROM metadata WHERE key='report'"
+    row = (connection.execute(query + " AND source=?", (source,)) if merged
+           else connection.execute(query)).fetchone()
+    if row is None:
+        raise ValueError(f"{source}: catalog has not completed scanning")
+    report = json.loads(row["value"] if isinstance(row, dict) else row[0])
+    if report.get("source") != source:
+        raise ValueError(f"{source}: catalog source differs from the selected dataset")
+    if camera is not None and report.get("primary_camera", camera) != camera:
+        raise ValueError(f"{source}: catalog camera differs from the selected dataset")
+    if report["pack_failures"] or report.get("status") != "complete":
+        raise ValueError(f"{source}: catalog has failed packs or is incomplete; rescan before loading")
+    return report
+
+
+def exclude_catalog_packs(rows, excluded, pack_column):
+    found = set()
+    for row in rows:
+        if row[pack_column] in excluded:
+            found.add(row[pack_column])
+        else:
+            yield row
+    if missing := excluded - found:
+        raise ValueError(f"excluded pack is not in the ready train catalog: {min(missing)}")
 
 
 def initialize(connection, config):
@@ -340,20 +369,8 @@ class CatalogEpisodes(Sequence):
         reader = (read_index_connection(self.config["catalog"], named_rows=True) if self.merged_catalog is None
                   else nullcontext(self.merged_catalog.get()))
         with reader as connection:
-            if self.merged_catalog is None:
-                report = connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
-            else:
-                report = connection.execute("SELECT value FROM metadata WHERE source=? AND key='report'",
-                                            (self.config["name"],)).fetchone()
-            if not report:
-                raise ValueError("catalog has not completed scanning")
-            self.report = json.loads(report["value"])
-            if self.report.get("source") != self.config["name"]:
-                raise ValueError("catalog source differs from the selected dataset")
-            if self.report.get("primary_camera", self.config["primary_camera"]) != self.config["primary_camera"]:
-                raise ValueError("catalog camera differs from the selected dataset")
-            if self.report["pack_failures"] or self.report.get("status") != "complete":
-                raise ValueError("catalog has failed packs or is incomplete; rescan before loading")
+            self.report = completed_catalog_report(connection, self.config["name"], merged=self.merged_catalog is not None,
+                                                   camera=self.config["primary_camera"])
             query = "SELECT id,length,pack,uuid FROM episodes WHERE "
             parameters = []
             if self.merged_catalog is not None:
@@ -389,6 +406,11 @@ class CatalogEpisodes(Sequence):
                         found.add(key)
                 if found != wanted:
                     raise ValueError("episode_manifest has episodes missing from ready train catalog")
+            elif split == "train" and (excluded := set(self.config.get("excluded_packs", ()))):
+                if max_episodes is not None:
+                    raise ValueError("pack-pinned episode selection cannot be truncated")
+                rows = [(row["id"], row["length"]) for row in exclude_catalog_packs(
+                    connection.execute(query, parameters), excluded, "pack")]
             else:
                 if max_episodes is not None:
                     query += " LIMIT ?"

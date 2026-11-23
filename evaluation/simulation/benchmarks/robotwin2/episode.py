@@ -42,10 +42,13 @@ def run_episode(task, args, model, upstream, episode, *, episode_index, count, v
     receipt = {key: episode[key] for key in ("mode", "task", "seed", "shard_id")}
     receipt.update(actual_seed=episode["seed"], instruction=None)
     timings = {name: 0.0 for name in ("t_worker_startup", "t_env_setup", "t_expert_check",
-                                      "t_env_step_render", "t_rpc_infer", "t_server_forward",
+                                      "t_env_step_render", "t_rpc_infer", "t_server_forward", "t_server_queue_wait",
                                       "t_episode_total")}
     receipt["timings"] = timings
+    receipt["inference_metrics"] = {"rpc_count": 0, "get_obs_count": 0,
+                                    "server_batch_size_sum": 0, "server_batch_size_max": 0}
     model._simulation_timings = timings
+    model._simulation_metrics = receipt["inference_metrics"]
     render_freq = args["render_freq"]
     phase = "env_error"
     error_phase = "expert"
@@ -111,6 +114,7 @@ def run_episode(task, args, model, upstream, episode, *, episode_index, count, v
 
             def get_observation():
                 if not observations:
+                    receipt["inference_metrics"]["get_obs_count"] += 1
                     with timed(timings, "t_env_step_render"):
                         observations.append(task.get_obs())
                 return observations[0]
@@ -138,4 +142,7 @@ def run_episode(task, args, model, upstream, episode, *, episode_index, count, v
         if errors:
             receipt.update(status="env_error", error_phase="cleanup", cleanup_error="; ".join(errors))
         timings["t_episode_total"] = time.perf_counter() - episode_start
+        metrics = receipt["inference_metrics"]
+        metrics["server_batch_size_mean"] = (
+            metrics["server_batch_size_sum"] / metrics["rpc_count"] if metrics["rpc_count"] else None)
     return receipt

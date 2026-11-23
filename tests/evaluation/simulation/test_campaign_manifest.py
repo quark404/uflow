@@ -1,4 +1,4 @@
-"""Frozen RoboTwin campaign plans and receipts. Last modified: 2026-11-22."""
+"""Frozen RoboTwin campaign plans and receipts. Last modified: 2026-11-23."""
 
 import json
 import os
@@ -26,6 +26,30 @@ def cache(tasks, modes, count):
 
 
 class CampaignManifestTest(unittest.TestCase):
+    def test_receipt_metrics_are_persisted_and_aggregated(self):
+        manifest = build_manifest(cache(["one"], ["demo_clean"], 100),
+                                  tasks=["one"], modes=["clean"], seeds=[100000])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ledger.sqlite"
+            queue = ShardQueue(directory, [])
+            receipt = queue.write_receipt("worker", 0, {
+                "mode": "demo_clean", "task": "one", "seed": 100000,
+                "status": "policy_fail", "instruction": "pick",
+                "timings": {"t_server_forward": 1.5, "t_server_queue_wait": .2, "t_rpc_infer": 2.0},
+                "inference_metrics": {"rpc_count": 2, "get_obs_count": 3,
+                                      "server_batch_size_sum": 6, "server_batch_size_max": 4,
+                                      "server_batch_size_mean": 3},
+            })
+            with Ledger(path, manifest) as ledger:
+                ledger.apply_receipt(receipt)
+            with Ledger(path, manifest) as ledger:
+                report = summarize(ledger.rows(), manifest)
+            metrics = report["inference_metrics"]
+            self.assertEqual((metrics["rpc_count"], metrics["get_obs_count"]), (2, 3))
+            self.assertEqual((metrics["server_batch_size_mean"], metrics["server_batch_size_max"]), (3, 4))
+            self.assertEqual((metrics["t_server_forward"], metrics["t_server_queue_wait"]), (1.5, .2))
+            self.assertEqual(report["groups"]["demo_clean/one"]["inference_metrics"], metrics)
+
     def test_interleaved_shards_and_complete_frozen_episodes(self):
         tasks = [f"task_{index}" for index in range(50)]
         modes = ["demo_clean", "demo_randomized"]

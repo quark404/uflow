@@ -22,7 +22,8 @@ class Ledger:
             "actual_seed INTEGER, error TEXT, PRIMARY KEY(mode, task, seed))"
         )
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(episodes)")}
-        for name, kind in (("actual_seed", "INTEGER"), ("error", "TEXT")):
+        for name, kind in (("actual_seed", "INTEGER"), ("error", "TEXT"),
+                           ("timings", "TEXT"), ("inference_metrics", "TEXT")):
             if name not in columns:
                 self.db.execute(f"ALTER TABLE episodes ADD COLUMN {name} {kind}")
         self.db.execute("CREATE TABLE IF NOT EXISTS receipts (name TEXT PRIMARY KEY)")
@@ -72,13 +73,18 @@ class Ledger:
             if not inserted:
                 return
             updated = self.db.execute(
-                "UPDATE episodes SET status=?, instruction=?, actual_seed=?, error=? "
+                "UPDATE episodes SET status=?, instruction=?, actual_seed=?, error=?, timings=?, inference_metrics=? "
                 "WHERE mode=? AND task=? AND seed=? AND status IN ('pending', 'running')",
                 (receipt["status"], instruction, actual_seed,
-                 receipt.get("error"), *key),
+                 receipt.get("error"), json.dumps(receipt.get("timings")),
+                 json.dumps(receipt.get("inference_metrics")), *key),
             ).rowcount
             if updated != 1:
                 raise ValueError(f"Receipt would overwrite a completed episode: {path}")
 
     def rows(self):
-        return [dict(row) for row in self.db.execute("SELECT * FROM episodes ORDER BY rowid")]
+        rows = [dict(row) for row in self.db.execute("SELECT * FROM episodes ORDER BY rowid")]
+        for row in rows:
+            for name in ("timings", "inference_metrics"):
+                row[name] = json.loads(row[name]) if row[name] else None
+        return rows

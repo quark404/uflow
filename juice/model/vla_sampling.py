@@ -33,7 +33,15 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
             raise ValueError(f"missing clean condition {m}")
         ref = states[m]
         if m in targets:
-            x[m] = torch.randn(ref.shape, generator=generator, device=ref.device, dtype=ref.dtype) * scales[m]
+            if isinstance(generator, (list, tuple)):
+                if len(generator) != ref.shape[0]:
+                    raise ValueError("one generator is required per batch element")
+                noise = torch.cat([torch.randn(ref[index:index + 1].shape, generator=item,
+                                               device=ref.device, dtype=ref.dtype)
+                                   for index, item in enumerate(generator)])
+            else:
+                noise = torch.randn(ref.shape, generator=generator, device=ref.device, dtype=ref.dtype)
+            x[m] = noise * scales[m]
             masks[m] = torch.ones(ref.shape[:2], device=ref.device, dtype=torch.bool)
         elif m in clean:
             x[m], masks[m] = ref.clone(), validity[m]

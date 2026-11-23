@@ -90,7 +90,42 @@ def dispatch(policy, request, timer=None):
         return {**response, "status": "error", "ok": False, "error": {"message": str(error)}}
 
 
-async def serve_policy(policy, host, port):
+def dispatch_batch(policy, requests, timer=None):
+    if len(requests) == 1:
+        return [dispatch(policy, requests[0], timer)]
+    started = time.perf_counter()
+    try:
+        if timer is not None:
+            timer.start()
+        try:
+            data = policy.predict_batch(requests)
+        finally:
+            forward = timer.finish() if timer is not None else None
+        elapsed = time.perf_counter() - started
+        timings = {"t_server_inference_wall": elapsed}
+        if forward is not None:
+            timings["t_server_forward"] = forward
+        return [{"type": "inference_result", "request_id": request.get("request_id", "default"),
+                 "status": "ok", "ok": True,
+                 "data": {key: value[index:index + 1] for key, value in data.items()},
+                 "timings": {**timings, "server_batch_size": len(requests)}}
+                for index, request in enumerate(requests)]
+    except (ValueError, TypeError, KeyError, RuntimeError):
+        return [dispatch(policy, request, timer) for request in requests]
+
+
+def batch_key(request):
+    allowed = {"request_id", "examples", "episode_seed", "replan_idx",
+               "unnorm_key", "num_ddim_steps", "do_sample", "use_ddim"}
+    if (not isinstance(request, dict) or set(request) - allowed
+            or not isinstance(request.get("examples"), list) or len(request["examples"]) != 1
+            or type(request.get("episode_seed")) is not int or request["episode_seed"] < 0
+            or type(request.get("replan_idx")) is not int or request["replan_idx"] < 0):
+        return None
+    return tuple(request.get(key) for key in ("unnorm_key", "num_ddim_steps", "do_sample", "use_ddim"))
+
+
+async def serve_policy(policy, host, port, *, max_batch_size=4, batch_wait_ms=15):
     from websockets.asyncio.server import serve
     import torch
 
@@ -98,23 +133,63 @@ async def serve_policy(policy, host, port):
     model = getattr(policy, "model", None)
     timer = ForwardTimer(model, policy.device) if isinstance(model, torch.nn.Module) else None
     with ThreadPoolExecutor(max_workers=1) as executor:
+        queue = asyncio.Queue()
+
+        async def batcher():
+            deferred = []
+            loop = asyncio.get_running_loop()
+            while True:
+                first = deferred.pop(0) if deferred else await queue.get()
+                batch = [first]
+                key = batch_key(first[0])
+                deadline = first[2] + batch_wait_ms / 1000
+                while key is not None and len(batch) < max_batch_size:
+                    timeout = deadline - loop.time()
+                    if timeout <= 0 and queue.empty():
+                        break
+                    try:
+                        item = queue.get_nowait() if not queue.empty() else await asyncio.wait_for(queue.get(), timeout)
+                    except asyncio.TimeoutError:
+                        break
+                    if batch_key(item[0]) == key:
+                        batch.append(item)
+                    else:
+                        deferred.append(item)
+                started = loop.time()
+                results = await loop.run_in_executor(
+                    executor, partial(dispatch_batch, wrapped, [item[0] for item in batch], timer))
+                for (_, future, entered), result in zip(batch, results):
+                    result.setdefault("timings", {}).update(
+                        t_server_queue_wait=max(0.0, started - entered))
+                    result["timings"].setdefault("server_batch_size", 1)
+                    if not future.done():
+                        future.set_result(result)
+
         async def handler(connection):
             await connection.send(pack_message(policy.metadata))
             async for message in connection:
                 try:
                     request = unpack_message(message)
-                    result = await asyncio.get_running_loop().run_in_executor(
-                        executor, partial(dispatch, wrapped, request, timer))
+                    loop = asyncio.get_running_loop()
+                    future = loop.create_future()
+                    await queue.put((request, future, loop.time()))
+                    result = await future
                 except (ValueError, TypeError) as error:
                     result = {"status": "error", "ok": False, "error": {"message": str(error)}}
                 await connection.send(pack_message(result))
 
+        task = asyncio.create_task(batcher())
         try:
             async with serve(handler, host, port, compression=None, max_size=64 * 1024 * 1024,
                              ping_interval=None):
                 print(f"POLICY_READY host={host} port={port}", flush=True)
                 await asyncio.Future()
         finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
             if timer is not None:
                 timer.close()
 
@@ -128,14 +203,19 @@ def main():
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5694)
+    parser.add_argument("--max-batch-size", type=int, default=4)
+    parser.add_argument("--batch-wait-ms", type=float, default=15)
     args = parser.parse_args()
+    if args.max_batch_size < 1 or args.batch_wait_ms < 0:
+        parser.error("max batch size must be positive and batch wait nonnegative")
     configure_determinism()
     from juice.model.inference import CheckpointPolicy
 
     policy = CheckpointPolicy.from_checkpoint(args.checkpoint, device=args.device,
                                               weights=args.weights, steps=args.steps,
                                               unnorm_key=args.unnorm_key)
-    asyncio.run(serve_policy(policy, args.host, args.port))
+    asyncio.run(serve_policy(policy, args.host, args.port, max_batch_size=args.max_batch_size,
+                             batch_wait_ms=args.batch_wait_ms))
 
 
 if __name__ == "__main__":

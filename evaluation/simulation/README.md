@@ -42,6 +42,13 @@ python -m evaluation.simulation build-cache --submit --run-name <cache-name> \
   --gpus-per-node 8 --result-root /path/to/new-cache-work \
   --output-file /path/to/frozen.json --dry-run
 
+# 使用隔离的原 strict 回执副本，debug 队列仅补未成功项；不覆盖原目录
+python -m evaluation.simulation build-cache --submit --resume --resume-fallback-failed \
+  --resume-inspection-root /path/to/local-strict-receipts --run-name <patch-name> \
+  --directory ~/uflow-operations/<patch-name> --queue project-5090-horizon-labs-aidc \
+  --debug --gpus-per-node 4 --result-root /job_data/uflow/<new-patch-work> \
+  --output-file /job_data/uflow/<new-patch-cache>.json --dry-run
+
 # 消费完整冻结缓存；续跑使用相同 checkpoint、推理参数与原目录
 python -m evaluation.simulation run --checkpoint <ckpt> --gpus 0,1 \
   --prepared-seed-cache /path/to/frozen.json --result-root /path/to/new-campaign
@@ -68,6 +75,11 @@ python -m evaluation.simulation report /path/to/campaign/summary.json \
   按相同输入和设置加 `--resume` 重新处理缺口。仅在目标容器确实挂载并可写时才可
   将输出指向 JFS。评测传入 `--prepared-seed-cache` 后，命中冻结指令的 `strict`
   回合跳过在线专家检查，只 setup 一次；`--online-expert-check` 可显式重验。
+- `--resume-fallback-failed` 仅用于续建原 `strict` 清单：成功回执不重跑，
+  未成功条目使用 fallback；冻结文件逐项记录 planned/actual seed 和筛选策略，
+  顶部记录 strict/fallback/replaced 数量。`--resume-inspection-root` 指向原回执的
+  独立本地副本；集群提交时将其放进新快照，并只在新工作目录不存在时复制，续跑仍
+  使用同一工作目录。补齐后的混合 seed 缓存并非原 HWM 固定 seed 标准协议。
 - `--seed-policy strict` 默认不替换 seed，初始化或专家异常为 `env_error`；
   `hwm_fallback` 显式开启后可重试并更换 seed，不再属于原固定 seed 标准协议。
   回执记录 planned/actual/model seed 与实际指令。模型随机流按
@@ -90,6 +102,10 @@ python -m evaluation.simulation report /path/to/campaign/summary.json \
 debug 队列。按单卡每分钟 2–5 局估计，全量约 33–83 GPU 小时，实际墙钟受卡数、
 并发及任务长尾影响。此前 5090 四 client/卡采样约 29.7–30.7 GiB/卡，容量与端口
 需预留余量，具体以环境和模型实测为准。
+Server 默认 `--max-batch-size 4 --batch-wait-ms 15`，按独立回合随机流合批；
+`--max-batch-size 1` 禁用合批。合批与串行的浮点算子可能存在数值差异，
+不可假定逐位相同。旧版无合批配置的 campaign 续跑须指定 `--max-batch-size 1`，
+以免在同一 campaign 中混用执行协议。
 
 需要 uflow 推理依赖、RoboTwin/SAPIEN 和 Vulkan/EGL；默认运行时 `/opt/RoboTwin`，
 可指定 `--runtime`、`--server-python`、`--client-python`。服务使用
@@ -108,4 +124,6 @@ debug 队列。按单卡每分钟 2–5 局估计，全量约 33–83 GPU 小时
 本地同一 Server 的两个 clean seed 已验证优化前后输入与动作逐位一致；跨 GPU 或
 Server 重启仍观察到数值差异，randomized 和完整真实 campaign 尚未获得同等价性验收。
 分段耗时写入回执 `timings`，其中 `t_server_forward` 是 `t_rpc_infer` 的子集，
-不能相加；未完成的 CUDA 事件可能为 `null`。
+不能相加；未完成的 CUDA 事件可能为 `null`。`inference_metrics` 含 RPC、
+观测次数及 batch size；summary 汇总排队、前向和 RPC 耗时，合批前向时间按请求
+重复计入，不代表 GPU 总占用时间。

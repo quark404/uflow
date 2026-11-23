@@ -16,6 +16,10 @@ def _arguments(parser):
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--seed-policy", choices=("strict", "hwm_fallback"), default="strict")
     parser.add_argument("--clients-per-gpu", type=int, default=4)
+    parser.add_argument("--max-batch-size", type=int, default=4,
+                        help="maximum server microbatch size; 1 disables batching")
+    parser.add_argument("--batch-wait-ms", type=float, default=15,
+                        help="maximum time in milliseconds to fill a server microbatch")
     parser.add_argument("--nodes", "--num-workers", type=int, default=1)
     parser.add_argument("--gpus-per-node", "--gpu-per-worker", type=int)
     parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="model")
@@ -39,6 +43,20 @@ def _visible_gpus(value):
     import torch
 
     return [str(index) for index in range(torch.cuda.device_count())]
+
+
+def _cache_settings(args, seed_cache, manifest):
+    reserved = {key: [item["seed"] if isinstance(item, dict) else item for item in entries]
+                for key, entries in seed_cache["tasks"].items()}
+    for episode in manifest["episodes"]:
+        key = f'{episode["mode"]}/{episode["task"]}'
+        if episode["seed"] not in reserved[key]:
+            reserved[key].append(episode["seed"])
+    settings = {"runtime": args.runtime, "cached_seed_max_retries": args.cached_seed_max_retries,
+                "reserved": reserved}
+    if args.output_file is not None:
+        settings["output_file"] = str(args.output_file)
+    return settings
 
 
 def main(argv=None):
@@ -102,11 +120,16 @@ def main(argv=None):
     cache.add_argument("--client-python", default=sys.executable)
     cache.add_argument("--skip-render-check", action="store_true")
     cache.add_argument("--resume", action="store_true")
+    cache.add_argument("--resume-fallback-failed", action="store_true",
+                       help="patch only incomplete strict entries using HWM fallback")
+    cache.add_argument("--resume-inspection-root", type=Path,
+                       help="local receipt copy to inspect when using --submit --dry-run")
     cache.add_argument("--output-file", type=Path, help="publish completed cache to this existing directory")
     cache.add_argument("--submit", action="store_true", help="submit one single-node cache build")
     cache.add_argument("--run-name")
     cache.add_argument("--directory", type=Path, help="new private submission snapshot directory")
     cache.add_argument("--queue", default="project-5090-robot-lab-bcloud-bj")
+    cache.add_argument("--debug", action="store_true", help="use the 240-minute debug queue")
     cache.add_argument("--gpus-per-node", type=int, default=8)
     cache.add_argument("--image", default="docker.hobot.cc/imagesys/starvla-robotwin:20260806")
     cache.add_argument("--dry-run", action="store_true")
@@ -128,6 +151,11 @@ def main(argv=None):
             seeds = [int(value) for value in args.seeds.split(",")] if args.seeds else None
             manifest = build_manifest(seed_cache, tasks=args.tasks, modes=args.modes, seeds=seeds,
                                       shard_size=args.episode_shard_size, seed_policy=args.seed_policy)
+            settings = _cache_settings(args, seed_cache, manifest)
+            if args.resume_fallback_failed and not args.resume:
+                parser.error("--resume-fallback-failed requires --resume")
+            if args.resume_fallback_failed and args.seed_policy != "strict":
+                parser.error("--resume-fallback-failed requires the original strict seed policy")
             if args.submit:
                 if not args.run_name or args.directory is None or args.output_file is None:
                     parser.error("--submit requires --run-name, --directory and --output-file")
@@ -138,29 +166,23 @@ def main(argv=None):
                 print(json.dumps(submit_cache(args), ensure_ascii=False))
                 return
             if args.dry_run:
-                print(json.dumps({"episodes": len(manifest["episodes"]), "shards": len(manifest["shards"]),
-                                  "clients_per_gpu": args.clients_per_gpu, "simulation_started": False}))
+                result = {"episodes": len(manifest["episodes"]), "shards": len(manifest["shards"]),
+                          "clients_per_gpu": args.clients_per_gpu, "simulation_started": False}
+                if args.resume_fallback_failed:
+                    from evaluation.simulation.runners.cache import inspect_resume
+                    result.update(inspect_resume(args.result_root, manifest, settings))
+                print(json.dumps(result))
                 return
             gpus = _visible_gpus(args.gpus)
             if not gpus or len(set(gpus)) != len(gpus) or any(not gpu for gpu in gpus):
                 parser.error("--gpus must identify distinct visible GPUs")
-            reserved = {key: [item["seed"] if isinstance(item, dict) else item for item in entries]
-                        for key, entries in seed_cache["tasks"].items()}
-            for episode in manifest["episodes"]:
-                key = f'{episode["mode"]}/{episode["task"]}'
-                if episode["seed"] not in reserved[key]:
-                    reserved[key].append(episode["seed"])
-            settings = {"runtime": args.runtime, "cached_seed_max_retries": args.cached_seed_max_retries,
-                        "reserved": reserved}
-            if args.output_file is not None:
-                settings["output_file"] = str(args.output_file)
             from evaluation.simulation.runners.cache import build_cache
             from evaluation.simulation.runners.renderer import preflight_renderer
 
             result = build_cache(args.result_root, manifest, settings, gpus, clients_per_gpu=args.clients_per_gpu,
                                  resume=args.resume, client_python=args.client_python,
                                  preflight=None if args.skip_render_check else preflight_renderer,
-                                 output_file=args.output_file)
+                                 output_file=args.output_file, resume_fallback_failed=args.resume_fallback_failed)
             print(json.dumps(result, ensure_ascii=False))
             if result["failed"]:
                 raise SystemExit(1)
@@ -170,6 +192,7 @@ def main(argv=None):
     if args.nodes != 1:
         parser.error("multi-node receipt collection is not yet supported; use --nodes 1")
     if (args.clients_per_gpu <= 0 or args.steps <= 0 or args.execute_horizon <= 0
+            or args.max_batch_size <= 0 or args.batch_wait_ms < 0
             or args.cached_seed_max_retries < 0 or args.episode_shard_size <= 0
             or (args.gpus_per_node is not None and args.gpus_per_node <= 0)):
         parser.error("GPU/client counts and inference steps must be positive; retries must be nonnegative")
@@ -204,6 +227,7 @@ def main(argv=None):
                               "episodes": len(manifest["episodes"]), "shards": len(manifest["shards"]),
                               "episode_shard_size": manifest["shard_size"], "gpus": gpus,
                               "clients_per_gpu": args.clients_per_gpu, "nodes": args.nodes,
+                              "max_batch_size": args.max_batch_size, "batch_wait_ms": args.batch_wait_ms,
                               "gpus_per_node": args.gpus_per_node, "example_episode": manifest["episodes"][0],
                               "simulation_started": False}, ensure_ascii=False))
             return
@@ -224,7 +248,8 @@ def main(argv=None):
                                     (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]))
         settings = {"checkpoint": args.checkpoint, "weights": args.weights, "unnorm_key": args.unnorm_key,
                     "steps": args.steps, "execute_horizon": args.execute_horizon, "runtime": args.runtime,
-                    "save_video": args.save_video, "cached_seed_max_retries": args.cached_seed_max_retries}
+                    "save_video": args.save_video, "cached_seed_max_retries": args.cached_seed_max_retries,
+                    "max_batch_size": args.max_batch_size, "batch_wait_ms": args.batch_wait_ms}
         if args.online_expert_check:
             settings["online_expert_check"] = True
         if args.no_defer_observations:

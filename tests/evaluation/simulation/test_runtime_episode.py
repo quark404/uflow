@@ -1,4 +1,4 @@
-"""RoboTwin runtime episode protocol. Last modified: 2026-11-22."""
+"""RoboTwin runtime episode protocol. Last modified: 2026-11-23."""
 
 import importlib.util
 import json
@@ -89,8 +89,10 @@ class RuntimeEpisodeTest(unittest.TestCase):
             "adjust_bottle", [{"object": "bottle"}], 100)
         self.assertEqual(set(receipt["timings"]), {
             "t_worker_startup", "t_env_setup", "t_expert_check", "t_env_step_render",
-            "t_rpc_infer", "t_server_forward", "t_episode_total"})
+            "t_rpc_infer", "t_server_forward", "t_server_queue_wait", "t_episode_total"})
         self.assertTrue(all(value >= 0 for value in receipt["timings"].values()))
+        self.assertEqual(receipt["inference_metrics"]["get_obs_count"], task.get_obs.call_count)
+        self.assertEqual(receipt["inference_metrics"]["rpc_count"], 0)
 
     def test_frozen_instruction_skips_expert_and_initializes_success_state(self):
         task, model, upstream, args, episode = self.make_runtime()

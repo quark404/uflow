@@ -102,6 +102,9 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                 raise ValueError("resume manifest differs from the frozen campaign")
             manifest = frozen
             frozen_settings = json.loads(settings_path.read_text())
+            for name, default in (("max_batch_size", 1), ("batch_wait_ms", 15)):
+                if name in settings:
+                    frozen_settings.setdefault(name, default)
             if settings != frozen_settings:
                 raise ValueError("resume settings differ from the frozen campaign")
         else:
@@ -141,6 +144,9 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                                "--device", "cuda", "--host", "127.0.0.1", "--port", str(port)]
                     if settings["unnorm_key"]:
                         command += ["--unnorm-key", settings["unnorm_key"]]
+                    if "max_batch_size" in settings:
+                        command += ["--max-batch-size", str(settings["max_batch_size"]),
+                                    "--batch-wait-ms", str(settings["batch_wait_ms"])]
                     servers.append(subprocess.Popen(
                         command, env={**environment, "CUDA_VISIBLE_DEVICES": str(gpu)},
                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True,

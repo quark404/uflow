@@ -138,6 +138,15 @@ class ModelClient:
                 forward = response.get("timings", {}).get("t_server_forward")
                 self._simulation_timings["t_server_forward"] = (
                     previous + forward if previous is not None and forward is not None else None)
+                if "t_server_queue_wait" in self._simulation_timings:
+                    self._simulation_timings["t_server_queue_wait"] += response.get("timings", {}).get(
+                        "t_server_queue_wait", 0.0)
+            if hasattr(self, "_simulation_metrics"):
+                metrics = self._simulation_metrics
+                size = response.get("timings", {}).get("server_batch_size", 1)
+                metrics["rpc_count"] += 1
+                metrics["server_batch_size_sum"] += size
+                metrics["server_batch_size_max"] = max(metrics["server_batch_size_max"], size)
             if response.get("ok") is not True:
                 raise RuntimeError(response.get("error", {}).get("message", "policy server failed"))
             actions = np.asarray(response["data"]["actions"])

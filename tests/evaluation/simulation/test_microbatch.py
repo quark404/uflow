@@ -1,0 +1,167 @@
+"""Policy microbatch scheduling and independent streams. Last modified: 2026-11-23."""
+
+import asyncio
+import socket
+import unittest
+from unittest import mock
+
+import numpy as np
+import torch
+from websockets.asyncio.client import connect
+
+from deployment.model_server.protocol import pack_message, unpack_message
+from evaluation.simulation.server.server_policy import serve_policy
+from evaluation.simulation.server.policy_wrapper import EpisodePolicy
+
+
+class BatchPolicy:
+    device = torch.device("cpu")
+    metadata = {"mock": True}
+
+    def __init__(self):
+        self.batches = []
+
+    def predict_action(self, examples, *, generator, **kwargs):
+        self.batches.append([example["lang"] for example in examples])
+        generators = generator if isinstance(generator, list) else [generator]
+        return {"actions": np.stack([torch.randn(3, generator=item).numpy() for item in generators])}
+
+
+class MicrobatchTest(unittest.IsolatedAsyncioTestCase):
+    async def exercise_server(self, maximum):
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        policy = BatchPolicy()
+        server = asyncio.create_task(serve_policy(policy, "127.0.0.1", port,
+                                                   max_batch_size=maximum, batch_wait_ms=80))
+        connections = []
+        try:
+            for attempt in range(100):
+                try:
+                    connections.append(await connect(f"ws://127.0.0.1:{port}", proxy=None))
+                    break
+                except OSError:
+                    await asyncio.sleep(.01)
+            else:
+                self.fail("server did not start")
+            for _ in range(3):
+                connections.append(await connect(f"ws://127.0.0.1:{port}", proxy=None))
+            await asyncio.gather(*(connection.recv() for connection in connections))
+            requests = [{"request_id": str(index), "episode_seed": 100 + index, "replan_idx": index,
+                         "examples": [{"lang": "pick " + "object " * (index + 1)}]}
+                        for index in range(4)]
+            await asyncio.gather(*(connection.send(pack_message(request))
+                                   for connection, request in zip(connections, requests)))
+            responses = [unpack_message(data) for data in await asyncio.gather(
+                *(connection.recv() for connection in connections))]
+            for index, response in enumerate(responses):
+                seed = (100 + index + index * 0x9E3779B97F4A7C15) % (1 << 63)
+                expected = torch.randn(3, generator=torch.Generator().manual_seed(seed)).numpy()
+                np.testing.assert_array_equal(response["data"]["actions"][0], expected)
+                self.assertEqual(response["request_id"], str(index))
+                self.assertEqual(response["timings"]["server_batch_size"], maximum)
+                self.assertGreaterEqual(response["timings"]["t_server_queue_wait"], 0)
+            self.assertEqual([len(batch) for batch in policy.batches], [maximum] * (4 // maximum))
+        finally:
+            await asyncio.gather(*(connection.close() for connection in connections))
+            server.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await server
+
+    async def test_full_batch_preserves_independent_streams(self):
+        await self.exercise_server(4)
+
+    async def test_batch_size_one_is_serial(self):
+        await self.exercise_server(1)
+
+    async def test_partial_batch_leaves_after_timeout(self):
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
+        policy = BatchPolicy()
+        server = asyncio.create_task(serve_policy(policy, "127.0.0.1", port, batch_wait_ms=30))
+        try:
+            for _ in range(100):
+                try:
+                    connection = await connect(f"ws://127.0.0.1:{port}", proxy=None)
+                    break
+                except OSError:
+                    await asyncio.sleep(.01)
+            async with connection:
+                await connection.recv()
+                await connection.send(pack_message({"examples": [{"lang": "short"}],
+                                                    "episode_seed": 1, "replan_idx": 0}))
+                result = unpack_message(await asyncio.wait_for(connection.recv(), 1))
+                self.assertEqual(result["timings"]["server_batch_size"], 1)
+                self.assertGreaterEqual(result["timings"]["t_server_queue_wait"], .02)
+        finally:
+            server.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await server
+
+
+class EncodingTest(unittest.TestCase):
+    def test_batch_keeps_each_state_with_its_request(self):
+        from tests.evaluation.simulation.test_simulation_eval import make_policy
+
+        policy = make_policy()
+        policy.model.cfg.state_dim = 3
+        contract = dict(policy.normalizations["test"])
+        contract["state_normalization"] = {
+            **contract, "scale": [2., 4., 5.], "shift": [1., 2., 3.],
+            "semantics": "actual_observed_state_at_t_not_master_or_command"}
+        policy.normalizations["test"] = contract
+        requests = [{"episode_seed": index, "replan_idx": 0,
+                     "examples": [{"lang": "pick cup", "image": [np.zeros((8, 8, 3), np.uint8)],
+                                   "state": [1 + 2 * index, 2 + 4 * index, 3 + 5 * index]}]}
+                    for index in range(4)]
+        result = {"A": torch.zeros(4, 5, 3)}
+        with mock.patch("juice.model.inference.sample_vla", return_value=result) as sampler:
+            EpisodePolicy(policy).predict_batch(requests)
+        states = sampler.call_args.args[1]["state"]
+        torch.testing.assert_close(states, torch.arange(4).float()[:, None].expand(4, 3))
+
+    def test_variable_length_tokens_and_images_remain_isolated(self):
+        from juice.model.representations import TextBatch
+        from tests.evaluation.simulation.test_simulation_eval import make_policy
+
+        policy = make_policy()
+        requests = [{"episode_seed": 13 + index, "replan_idx": index,
+                     "examples": [{"lang": "pick " * (index + 1),
+                                   "image": [np.full((8, 8, 3), index * 30, dtype=np.uint8)]}]}
+                    for index in range(4)]
+
+        def tokenize(texts):
+            ids = torch.zeros(len(texts), 6, dtype=torch.long)
+            for index, text in enumerate(texts):
+                length = len(text.split())
+                ids[index, :length] = torch.arange(2, 2 + length)
+                ids[index, length] = 1
+            return TextBatch.from_ids(ids, ids.ne(0))
+
+        def image_encoder(pixels):
+            return pixels.mean((1, 2, 3))[:, None, None].expand(-1, 4, 8)
+
+        policy.text_encoder.tokenize = tokenize
+        policy.image_encoder = image_encoder
+        captured = []
+        from juice.model.inference import sample_vla
+
+        def observe(model, encoded, **kwargs):
+            captured.append((encoded["instruction_mask"].clone(), encoded["current_vision"].clone()))
+            return sample_vla(model, encoded, **kwargs)
+
+        wrapped = EpisodePolicy(policy)
+        with mock.patch("juice.model.inference.sample_vla", side_effect=observe):
+            batched = wrapped.predict_batch(requests)["actions"]
+            singles = [wrapped.predict_action(**request)["actions"][0] for request in requests]
+        self.assertEqual(captured[0][0].sum(1).tolist(), [2, 3, 4, 5])
+        for index in range(4):
+            torch.testing.assert_close(captured[0][0][index], captured[index + 1][0][0])
+            torch.testing.assert_close(captured[0][1][index], captured[index + 1][1][0])
+            np.testing.assert_allclose(batched[index], singles[index], atol=1e-5, rtol=1e-5)
+
+
+if __name__ == "__main__":
+    unittest.main()

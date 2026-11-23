@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from juice.model.representations import IMAGE_SPACES, TEXT_CANVAS
+from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract
 
 
 class YamlConfig:
@@ -53,6 +54,9 @@ class TrainConfig(YamlConfig):
 
     # Data
     image_size: int = 224
+    camera_layout: str = SINGLE_TOP
+    cameras: tuple[str, ...] | None = None
+    source_camera_layouts: dict[str, str] = field(default_factory=dict)
     text_canvas: int = TEXT_CANVAS
     shuffle_buffer: int = 1000
     num_workers: int = 8                 # data workers per GPU
@@ -324,6 +328,15 @@ class TrainConfig(YamlConfig):
                 raise ValueError("raw trajectory tasks require fixed or padded continuous actions")
             if self.train_manifests or self.train_manifest_counts or (self.train_datasets and not self.mixed_training):
                 raise ValueError("trajectory_config cannot be mixed with feature manifests or VQA datasets")
+        self.camera_layout, self.cameras = camera_contract(self.camera_layout, self.cameras)
+        if not isinstance(self.source_camera_layouts, dict) or any(
+                not isinstance(name, str) or not name for name in self.source_camera_layouts):
+            raise ValueError("source_camera_layouts must map source names to camera layouts")
+        for layout in self.source_camera_layouts.values():
+            camera_contract(layout)
+        if T_MOSAIC in (self.camera_layout, *self.source_camera_layouts.values()) and (
+                not self.trajectory_config or self.image_space != "siglip2" or self.image_size != MOSAIC_SIZE):
+            raise ValueError("t_mosaic_3view requires trajectory_config and 224px SigLIP2")
         if self.trajectory_color_jitter is not None:
             defaults = {"prob": 0.8, "brightness": 0.3, "contrast": 0.3, "saturation": 0.3, "hue": 0.05}
             jitter = self.trajectory_color_jitter

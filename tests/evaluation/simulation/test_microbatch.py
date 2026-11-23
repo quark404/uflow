@@ -12,6 +12,8 @@ from websockets.asyncio.client import connect
 from deployment.model_server.protocol import pack_message, unpack_message
 from evaluation.simulation.server.server_policy import serve_policy
 from evaluation.simulation.server.policy_wrapper import EpisodePolicy
+from juice.model.inference import CheckpointPolicy
+from juice.utils.mosaic import MOSAIC_CAMERAS, T_MOSAIC
 
 
 class BatchPolicy:
@@ -27,12 +29,23 @@ class BatchPolicy:
         return {"actions": np.stack([torch.randn(3, generator=item).numpy() for item in generators])}
 
 
+class MosaicBatchPolicy(BatchPolicy):
+    camera_layout = T_MOSAIC
+    metadata = {"camera_layout": T_MOSAIC, "cameras": list(MOSAIC_CAMERAS)}
+
+    def predict_action(self, examples, *, generator, **kwargs):
+        result = super().predict_action(examples, generator=generator, **kwargs)
+        images = CheckpointPolicy.trajectory_images(self, examples)
+        result["pixels"] = np.stack([image[180, [56, 168], 0] for image in images])
+        return result
+
+
 class MicrobatchTest(unittest.IsolatedAsyncioTestCase):
-    async def exercise_server(self, maximum):
+    async def exercise_server(self, maximum, *, mosaic=False):
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
-        policy = BatchPolicy()
+        policy = MosaicBatchPolicy() if mosaic else BatchPolicy()
         server = asyncio.create_task(serve_policy(policy, "127.0.0.1", port,
                                                    max_batch_size=maximum, batch_wait_ms=80))
         connections = []
@@ -47,10 +60,17 @@ class MicrobatchTest(unittest.IsolatedAsyncioTestCase):
                 self.fail("server did not start")
             for _ in range(3):
                 connections.append(await connect(f"ws://127.0.0.1:{port}", proxy=None))
-            await asyncio.gather(*(connection.recv() for connection in connections))
+            headers = await asyncio.gather(*(connection.recv() for connection in connections))
+            self.assertTrue(all(unpack_message(header) == policy.metadata for header in headers))
             requests = [{"request_id": str(index), "episode_seed": 100 + index, "replan_idx": index,
                          "examples": [{"lang": "pick " + "object " * (index + 1)}]}
                         for index in range(4)]
+            if mosaic:
+                for index, request in enumerate(requests):
+                    request["examples"][0]["images_by_camera"] = {
+                        "right_wrist": np.full((30, 40, 3), 100 + index, np.uint8),
+                        "left_wrist": np.full((30, 40, 3), 80 + index, np.uint8),
+                        "top": np.full((30, 40, 3), 10, np.uint8)}
             await asyncio.gather(*(connection.send(pack_message(request))
                                    for connection, request in zip(connections, requests)))
             responses = [unpack_message(data) for data in await asyncio.gather(
@@ -59,6 +79,8 @@ class MicrobatchTest(unittest.IsolatedAsyncioTestCase):
                 seed = (100 + index + index * 0x9E3779B97F4A7C15) % (1 << 63)
                 expected = torch.randn(3, generator=torch.Generator().manual_seed(seed)).numpy()
                 np.testing.assert_array_equal(response["data"]["actions"][0], expected)
+                if mosaic:
+                    np.testing.assert_array_equal(response["data"]["pixels"][0], [80 + index, 100 + index])
                 self.assertEqual(response["request_id"], str(index))
                 self.assertEqual(response["timings"]["server_batch_size"], maximum)
                 self.assertGreaterEqual(response["timings"]["t_server_queue_wait"], 0)
@@ -71,6 +93,9 @@ class MicrobatchTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_full_batch_preserves_independent_streams(self):
         await self.exercise_server(4)
+
+    async def test_named_rgb_can_microbatch_four_requests(self):
+        await self.exercise_server(4, mosaic=True)
 
     async def test_batch_size_one_is_serial(self):
         await self.exercise_server(1)

@@ -6,7 +6,9 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from evaluation.simulation.benchmarks.robotwin2.camera import configure_camera_capture
+from evaluation.simulation.benchmarks.robotwin2.camera import (
+    can_defer_observations, configure_camera_capture, policy_camera_args, selected_camera_metadata,
+)
 from evaluation.simulation.benchmarks.robotwin2.success_state import initialize_success_state
 
 
@@ -75,9 +77,11 @@ def run_episode(task, args, model, upstream, episode, *, episode_index, count, v
         args["render_freq"] = render_freq
         error_phase = "policy_setup"
         active = True
+        metadata = selected_camera_metadata(model.client.metadata, getattr(model, "unnorm_key", None))
+        policy_args = policy_camera_args(args, metadata)
         with timed(timings, "t_env_setup"):
-            task.setup_demo(now_ep_num=episode_index, seed=episode["seed"], is_test=True, **args)
-        configure_camera_capture(task.cameras, model.client.metadata, args.get("data_type", {}))
+            task.setup_demo(now_ep_num=episode_index, seed=episode["seed"], is_test=True, **policy_args)
+        configure_camera_capture(task.cameras, metadata, policy_args.get("data_type", {}))
         if episode.get("instruction") and not online_expert_check:
             initialize_success_state(episode["task"], task)
         receipt["instruction"] = instruction
@@ -102,12 +106,10 @@ def run_episode(task, args, model, upstream, episode, *, episode_index, count, v
         model.start_episode(episode["model_seed"])
         upstream.eval_function_decorator(args["policy_name"], "reset_model")(model)
         evaluate = upstream.eval_function_decorator(args["policy_name"], "eval")
-        metadata = model.client.metadata
-        defer = (defer_observations and metadata.get("camera_roles") == ["main"]
-                 and metadata.get("image_count") == 1
+        defer = (defer_observations and can_defer_observations(metadata)
                  and task.eval_video_path is None and not task.render_freq
                  and not task.crazy_random_light and not any(
-                     args.get("data_type", {}).get(name) for name in
+                     policy_args.get("data_type", {}).get(name) for name in
                      ("third_view", "depth", "mesh_segmentation", "actor_segmentation", "pointcloud")))
         while task.take_action_cnt < task.step_lim:
             observations = []

@@ -1,4 +1,4 @@
-"""RoboTwin2 adapter: head RGB, language and absolute dual-arm joint controls."""
+"""RoboTwin2 adapter: named RGB observations, language and absolute dual-arm controls."""
 
 import json
 import os
@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from deployment.model_server.protocol import PolicyConnection
+from evaluation.simulation.benchmarks.robotwin2.camera import SINGLE_TOP, T_MOSAIC, camera_input_contract, named_rgb
 from evaluation.simulation.core.base import PolicyClient
 
 
@@ -22,6 +23,7 @@ class ModelClient:
         self.unnorm_key = unnorm_key or metadata.get("default_unnorm_key")
         if self.unnorm_key not in keys:
             raise ValueError("select an explicit RoboTwin unnorm_key from server metadata")
+        self.camera_layout, self.cameras = camera_input_contract(metadata, self.unnorm_key)
         contract = metadata.get("action_contracts", {}).get(self.unnorm_key)
         action_format, width = metadata.get("action_format"), metadata.get("action_native_dim")
         self.smoke_abc = smoke_abc
@@ -117,8 +119,9 @@ class ModelClient:
             self.reset(instruction)
         new_chunk = self.chunk is None or self.offset >= self.execute_horizon
         if new_chunk:
-            if callable(example.get("image")):
-                example = {**example, "image": example["image"]()}
+            image_key = "images_by_camera" if self.camera_layout == T_MOSAIC else "image"
+            if callable(example.get(image_key)):
+                example = {**example, image_key: example[image_key]()}
             if getattr(self, "proprio_enabled", False):
                 if current_qpos is None:
                     raise ValueError("EEF8 state conditioning requires observed simulator joints")
@@ -407,9 +410,14 @@ def summarize_physics(task_env, step):
 
 def eval(task_env, model, observation):
     get_observation = observation if callable(observation) else lambda: observation
-    image = lambda: [get_observation()["observation"]["head_camera"]["rgb"]]
+    if getattr(model, "camera_layout", SINGLE_TOP) == T_MOSAIC:
+        image_key = "images_by_camera"
+        image = lambda: named_rgb(get_observation(), model.cameras)
+    else:
+        image_key = "image"
+        image = lambda: [get_observation()["observation"]["head_camera"]["rgb"]]
     example = {"lang": task_env.get_instruction(),
-               "image": image if callable(observation) else image()}
+               image_key: image if callable(observation) else image()}
     if task_env.take_action_cnt == 0:
         print(f"[POLICY_INSTRUCTION] {json.dumps(example['lang'], ensure_ascii=False)}", flush=True)
     current_qpos = None

@@ -3,7 +3,7 @@
 from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, closing, nullcontext
 from contextvars import copy_context
 from datetime import datetime
 import fcntl
@@ -23,17 +23,21 @@ from juice.dataloader.common.trajectory_cache_io import read_index_connection
 from juice.dataloader.trajectory.abc130k import dataset as abc130k
 from juice.dataloader.trajectory.common import hwm
 from juice.dataloader.trajectory.common.schema import EpisodeRef, EpisodeWindow, make_adapter, validate_holdout_entries
+from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION
 
 
 def load_source_config(path):
+    from juice.dataloader.trajectory.source_bundle import validate_source_cameras, validate_source_layout
+
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
     fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options",
               "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization",
-              "task_index", "validation_episodes", "cameras", "excluded_packs"}
+              "task_index", "validation_episodes", "cameras", "excluded_packs", "camera_layout"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
-    if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb"):
-        raise ValueError("this catalog scanner requires an ABC or HWM LMDB adapter")
+    if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb",
+                                     RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION):
+        raise ValueError("unsupported trajectory catalog adapter")
     if config.get("options", {}).get("identity_policy", "uuid") not in ("uuid", "pack_uuid"):
         raise ValueError("identity_policy must be uuid or pack_uuid")
     if config.get("adapter") == "abc130k_lmdb" and config.get("options", {}).get("identity_policy", "uuid") != "uuid":
@@ -47,6 +51,12 @@ def load_source_config(path):
             raise ValueError("task_index must be an absolute tasks*.sqlite file path")
     if "validation_episodes" in config:
         validate_holdout_entries(config["validation_episodes"], config["name"])
+    if "cameras" in config:
+        validate_source_cameras(config["cameras"], config["name"])
+    validate_source_layout(config)
+    if config["adapter"] in (RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION) and (
+            config["name"] != "robotwin2_clean_2500" or config.get("camera_layout") != "t_mosaic_3view"):
+        raise ValueError("the Clean2500 raw adapter requires t_mosaic_3view")
     if config.get("excluded_packs") and config.get("episode_manifest") is not None:
         raise ValueError("excluded_packs and episode_manifest cannot both select catalog rows")
     if not isinstance(config.get("splits"), dict) or not config["splits"]:
@@ -81,6 +91,8 @@ def signature(config):
     identity = {key: config[key] for key in ("version", "name", "adapter", "splits", "primary_camera")}
     if identity["adapter"] == "hwm_representation_lmdb":
         identity["adapter"] = "hwm_lmdb"
+    if identity["adapter"] == RAW_CLEAN_REPRESENTATION:
+        identity["adapter"] = RAW_CLEAN_ADAPTER
     if "options" in config:
         identity["options"] = config["options"]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
@@ -268,6 +280,8 @@ def scan_catalog(config_path, work_dir, workers=4):
     if type(workers) is not int or not 1 <= workers <= 8:
         raise ValueError("workers must be between 1 and 8")
     config = load_source_config(config_path)
+    if config["adapter"] in (RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION):
+        raise ValueError("use bundle index-raw for Clean2500 Parquet and video catalogs")
     requested_workers = workers
     if config.get("options", {}).get("instruction_paths"):
         workers = 1
@@ -371,6 +385,11 @@ class CatalogEpisodes(Sequence):
         with reader as connection:
             self.report = completed_catalog_report(connection, self.config["name"], merged=self.merged_catalog is not None,
                                                    camera=self.config["primary_camera"])
+            self.raw = self.config["adapter"] in (RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION)
+            if self.raw != (self.report.get("storage") == RAW_CLEAN_ADAPTER):
+                raise ValueError("catalog storage does not match the selected trajectory adapter")
+            if self.raw and self.report["raw_root"] != self.config["splits"][split]:
+                raise ValueError("catalog raw root does not match the selected trajectory source")
             query = "SELECT id,length,pack,uuid FROM episodes WHERE "
             parameters = []
             if self.merged_catalog is not None:
@@ -421,7 +440,7 @@ class CatalogEpisodes(Sequence):
         if not len(self.ids):
             raise ValueError("catalog split contains no eligible episodes")
         self.split, self.cache_episodes = split, cache_episodes
-        self.cameras = (self.config["primary_camera"],)
+        self.cameras = tuple(dict.fromkeys((self.config["primary_camera"], *self.config.get("cameras", ()))))
         self.sources = {self.config["name"]: {**self.config, "split": split}}
         self.config_signature = json.dumps({"source": self.config, "catalog_signature": self.report, "episode_manifest_sha256": manifest_hash,
                                             "split": split, "max_episodes": max_episodes}, sort_keys=True)
@@ -493,7 +512,13 @@ class CatalogEpisodes(Sequence):
             else:
                 row = self.connection.execute("SELECT * FROM episodes WHERE source=? AND id=?",
                                               (self.config["name"], identity)).fetchone()
-            reference = EpisodeRef(self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
+            fields = (self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
+            if self.raw:
+                from juice.dataloader.trajectory.common.robotwin_clean_raw import RawEpisodeRef
+
+                reference = RawEpisodeRef(*fields, row["header"])
+            else:
+                reference = EpisodeRef(*fields)
             self.references[identity] = reference, row["header"]
             while len(self.references) > self.cache_episodes:
                 self.references.popitem(last=False)
@@ -566,10 +591,21 @@ class CatalogEpisodes(Sequence):
         return result
 
     def read_image(self, index, step, camera=None):
-        if camera is not None and camera != self.cameras[0]:
+        camera = self.cameras[0] if camera is None else camera
+        if self.config["adapter"] == "abc130k_lmdb" and camera != self.cameras[0]:
             raise ValueError("only the configured primary camera may be read")
         reference, _ = self.reference_data(index)
-        return self.adapter.read_image(reference, step, self.cameras[0])
+        return self.adapter.read_image(reference, step, camera)
+
+    def read_views(self, index, step, cameras):
+        reference, _ = self.reference_data(index)
+        if self.raw and self.image_read_mode != "serial":
+            return self.adapter.read_views(reference, step, cameras)
+        with ExitStack() as stack:
+            views = {camera: stack.enter_context(self.adapter.read_image(reference, step, camera))
+                     for camera in cameras}
+            stack.pop_all()
+            return views
 
     def set_image_read_mode(self, mode):
         if mode not in ("parallel", "serial", "batched"):

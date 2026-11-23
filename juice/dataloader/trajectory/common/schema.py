@@ -149,6 +149,8 @@ def register_adapter(name, factory):
 def make_adapter(name, source=None):
     if name == "hwm_representation_lmdb":
         from juice.dataloader.trajectory.common import representation
+    if name in ("robotwin_clean_raw", "robotwin_clean_raw_representation"):
+        from juice.dataloader.trajectory.common import robotwin_clean_raw
 
     if name not in ADAPTERS:
         raise ValueError(f"unknown trajectory adapter: {name}; available: {sorted(ADAPTERS)}")

@@ -257,7 +257,12 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
     if cfg.trajectory_config:
         from juice.dataloader.trajectory.loader import validate_training_sources
 
-        normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+        source_layouts = {}
+        normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
+                                                           camera_layouts=source_layouts)
+        if cfg.source_camera_layouts and cfg.source_camera_layouts != source_layouts:
+            raise ValueError("training source_camera_layouts must match the selected source declarations")
+        cfg.source_camera_layouts = source_layouts
         if cfg.eef8_diagnostics != "off":
             from juice.training.monitoring.eef8_diagnostics import validate_eef8_diagnostic_sources
 

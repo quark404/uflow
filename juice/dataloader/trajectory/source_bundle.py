@@ -8,10 +8,13 @@ import re
 import yaml
 
 from juice.dataloader.trajectory.common.schema import validate_holdout_entries
+from juice.utils.mosaic import T_MOSAIC, camera_contract
 
 
 EEF8_REPRESENTATIONS = {"action": "eef8", "state": "eef8",
                         "calibration_provenance": "hwm_pinned_urdf_source_base_not_world_calibrated"}
+RAW_CLEAN_ADAPTER = "robotwin_clean_raw"
+RAW_CLEAN_REPRESENTATION = "robotwin_clean_raw_representation"
 
 
 def asset_path(base, value):
@@ -21,9 +24,26 @@ def asset_path(base, value):
     return value if path.is_absolute() else os.path.abspath(base / path)
 
 
+def validate_source_cameras(cameras, source):
+    """Declare stored camera names, not the model's selected input layout."""
+    if (not isinstance(cameras, list) or not cameras
+            or any(not isinstance(camera, str) or not camera for camera in cameras)
+            or len(set(cameras)) != len(cameras)):
+        raise ValueError(f"{source}: cameras must be a distinct nonempty list")
+
+
+def validate_source_layout(source):
+    if "camera_layout" in source:
+        layout, cameras = camera_contract(source["camera_layout"])
+        if "cameras" in source and not set(cameras) <= set(source["cameras"]):
+            raise ValueError(f"{layout}: required cameras are not declared in the source")
+        source.setdefault("cameras", list(cameras))
+
+
 def parse_source_bundle(document, directory):
     required = {"schema_version", "source", "catalog", "task_index", "validation_episodes"}
-    optional = {"representations", "cameras", "identity_policy", "index_length_policy", "excluded_packs"}
+    optional = {"representations", "cameras", "identity_policy", "index_length_policy", "excluded_packs",
+                "camera_layout", "raw_root"}
     if (not isinstance(document, dict) or type(document.get("schema_version")) is not int
             or document["schema_version"] != 1 or not required <= document.keys()
             or document.keys() - required - optional):
@@ -50,11 +70,13 @@ def parse_source_bundle(document, directory):
     validate_holdout_entries(entries, name)
     source["validation_episodes"] = entries
     if "cameras" in source:
-        cameras = source["cameras"]
-        if (not isinstance(cameras, list) or not cameras
-                or any(not isinstance(camera, str) or not camera for camera in cameras)
-                or len(set(cameras)) != len(cameras)):
-            raise ValueError(f"{name}: cameras must be a distinct nonempty list")
+        validate_source_cameras(source["cameras"], name)
+    validate_source_layout(source)
+    if "raw_root" in source:
+        source["raw_root"] = asset_path(directory, source["raw_root"])
+        if (name != "robotwin2_clean_2500" or source.get("camera_layout") != T_MOSAIC
+                or not (Path(source["raw_root"]) / "meta/episodes.jsonl").is_file()):
+            raise ValueError("raw_root requires the Clean2500 LeRobot inventory and t_mosaic_3view")
     if "representations" in source:
         representations = source["representations"]
         if not isinstance(representations, dict):

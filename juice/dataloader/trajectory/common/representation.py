@@ -11,6 +11,7 @@ from juice.dataloader.trajectory.common.conversion import (
 )
 from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
 from juice.dataloader.trajectory.common.schema import register_adapter, validate_holdout_entries
+from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION
 
 
 def target_joint_semantics(source, native_semantics="absolute_observed_joint_target"):
@@ -99,7 +100,7 @@ def training_representation_source(source, action, state=None, *, calibration_pr
     from juice.dataloader.trajectory.common.normalization import resolve_normalization
 
     source = deepcopy(source)
-    if source.get("adapter") != "hwm_lmdb" or source.get("action_conversion") is not None:
+    if source.get("adapter") not in ("hwm_lmdb", RAW_CLEAN_ADAPTER) or source.get("action_conversion") is not None:
         raise ValueError("Select representations on an unconverted native HWM source")
     native = resolve_normalization(source["normalization"])
     if native["mode"] != "hwm_affine":
@@ -108,7 +109,7 @@ def training_representation_source(source, action, state=None, *, calibration_pr
         raise ValueError("rotation_branch=window_continuous_v1 requires EEF7 actions")
     if xyz_stats is not None:
         validate_xyz_statistics(source["name"], action, state, xyz_stats)
-    source["adapter"] = "hwm_representation_lmdb"
+    source["adapter"] = RAW_CLEAN_REPRESENTATION if source["adapter"] == RAW_CLEAN_ADAPTER else "hwm_representation_lmdb"
     source["representations"] = {
         "action": action, "state": state or "joint", "frame": "base",
         "common_from_base": np.eye(4).tolist(),

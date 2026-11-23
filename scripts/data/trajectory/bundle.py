@@ -14,11 +14,14 @@ from juice.dataloader.common.trajectory_cache_io import read_index_connection
 from juice.dataloader.trajectory.catalog import completed_catalog_report, exclude_catalog_packs, writable_output
 from juice.dataloader.trajectory.collection import CollectionEpisodes
 from juice.dataloader.trajectory.collection_task_cache import source_task_index_path
-from juice.dataloader.trajectory.source_bundle import EEF8_REPRESENTATIONS, load_source_bundles, parse_source_bundle
+from juice.dataloader.trajectory.source_bundle import (
+    EEF8_REPRESENTATIONS, RAW_CLEAN_ADAPTER, load_source_bundles, parse_source_bundle,
+)
 from juice.dataloader.trajectory.sources import get_source
 from juice.dataloader.trajectory.task_cache import inspect_index
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.training.validation import pinned_trajectory_indices, trajectory_holdout_entries
+from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC
 from scripts.data.trajectory.fit_robotwin_xyz import file_sha256
 
 
@@ -30,7 +33,10 @@ class CatalogRows:
     def __init__(self, source):
         self.config = source
         with read_index_connection(source["catalog"]) as connection:
-            completed_catalog_report(connection, source["name"])
+            report = completed_catalog_report(connection, source["name"])
+            if (report.get("raw_root") != source.get("raw_root")
+                    or (report.get("storage") == RAW_CLEAN_ADAPTER) != ("raw_root" in source)):
+                raise ValueError("catalog storage/root does not match the source bundle")
             rows = connection.execute("SELECT id,pack,key,uuid,length FROM episodes "
                                       "WHERE split='train' AND status='ready' ORDER BY pack,key")
             self.rows = list(exclude_catalog_packs(rows, set(source.get("excluded_packs", ())), 1))
@@ -87,8 +93,10 @@ def verify_source(name, assets, rules=None):
     representations = source.get("representations")
     if representations is not None:
         profile = get_source(name)
-        source["adapter"] = "hwm_lmdb"
+        source["adapter"] = RAW_CLEAN_ADAPTER if "raw_root" in source else "hwm_lmdb"
         source["options"]["family"] = profile.family
+        if "raw_root" in source:
+            source["options"]["setting_type"] = "aloha_v2"
         source["normalization"] = profile.native_normalization()
         source = profile.represent(source, **representations)
     expected = holdout_identities({name: source})
@@ -173,6 +181,8 @@ def main(argv=None):
     build.add_argument("--xyz-stats", type=Path)
     build.add_argument("--state", choices=("eef8", "none"), default="eef8")
     build.add_argument("--cameras", nargs="+")
+    build.add_argument("--camera-layout", choices=(SINGLE_TOP, T_MOSAIC))
+    build.add_argument("--raw-root", type=Path)
     build.add_argument("--identity-policy", choices=("uuid", "pack_uuid"))
     build.add_argument("--index-length-policy", choices=("strict", "actual_records"))
     build.add_argument("--from-collection", type=Path, help="freeze whole-pack alias exclusions from this recipe")
@@ -187,6 +197,12 @@ def main(argv=None):
     verify.add_argument("manifest", type=Path)
     verify.add_argument("--tasks", type=Path, help="compare with the rules in this task config")
     verify.add_argument("--task-cache-dir", type=Path, help="fallback root for legacy collection sources")
+    index = subparsers.add_parser("index-raw", help="index original Clean2500 Parquet and video assets without conversion")
+    index.add_argument("--raw-root", type=Path, required=True)
+    index.add_argument("--output", type=Path, required=True)
+    index.add_argument("--tasks", type=Path, required=True)
+    index.add_argument("--limit-episodes", type=int)
+    index.add_argument("--validation-seed", type=int, default=4242)
     args = parser.parse_args(argv)
     try:
         if args.command == "build":
@@ -198,9 +214,11 @@ def main(argv=None):
                 document["representations"] = {**EEF8_REPRESENTATIONS,
                                                "state": None if args.state == "none" else args.state,
                                                "xyz_stats": reference(args.xyz_stats, directory)}
-            for key in ("cameras", "identity_policy", "index_length_policy"):
+            for key in ("cameras", "identity_policy", "index_length_policy", "camera_layout"):
                 if (value := getattr(args, key)) is not None:
                     document[key] = value
+            if args.raw_root is not None:
+                document["raw_root"] = reference(args.raw_root, directory)
             if args.from_collection is not None:
                 excluded = freeze_alias_exclusions(args.from_collection, args.source, args.catalog)
                 if excluded:
@@ -208,6 +226,10 @@ def main(argv=None):
             result = build_bundle(document, args.output)
         elif args.command == "compose":
             result = compose(args.output, args.inventory, args.bundles)
+        elif args.command == "index-raw":
+            from scripts.data.trajectory.index_robotwin_clean_raw import index_raw
+
+            result = index_raw(args.raw_root, args.output, args.tasks, args.limit_episodes, args.validation_seed)
         else:
             manifest = args.manifest.absolute()
             document = yaml.safe_load(manifest.read_text())

@@ -97,6 +97,14 @@ python -m evaluation.simulation report /path/to/campaign/summary.json \
   动态随机灯光时，延迟中间步观测至策略实际需要，物理步进和成功判定不变。
   否则保持原路径。`--no-defer-observations` 用于对照，`--save-video` 启用视频。
 
+RoboTwin2 按 checkpoint 的 `source_camera_layouts` 和 `unnorm_key` 选择观测协议，
+未声明的源沿用 checkpoint 的默认布局。旧 checkpoint
+默认 `single_top`，请求仍为 `examples[].image: [head_rgb]`。`t_mosaic_3view` 请求使用
+`examples[].images_by_camera`（`top`、`left_wrist`、`right_wrist` → `uint8` RGB `[H,W,3]`，
+三路必须齐备且非空），对应环境的 `head_camera`、`left_camera`、`right_camera`。Server 用
+训练共用的拼图器合成一张 `224×224` 再编码；每个重规划请求仍可独立入队并合批，延迟观测
+只在执行到重规划时采集三路 RGB。LIBERO 和 RoboDojo 仍要求单相机策略。
+
 ## 环境与输出
 
 `--gpus auto` 使用全部可见 GPU；每卡启动一个长驻 Server、一个本地空闲端口和默认

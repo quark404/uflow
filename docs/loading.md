@@ -64,7 +64,7 @@ representations:
 cameras: [top]
 ```
 
-包内相对路径以 `source.yaml` 所在目录为基准，绝对路径保持原样；相对引用的文件可随目录一起移动，不会改写 Catalog 内已记录的 LMDB 路径。`validation_episodes` 也可指向含本源身份列表的 JSON/YAML 文件；`xyz.json` 是单源 EEF8 拟合统计对象。仅声明 `xyz_stats` 时默认 action/state 都使用 EEF8；需要关闭 state 归一化可声明 `state: null`。`cameras` 仅用于记录，不改变实际读取相机。
+包内相对路径以 `source.yaml` 所在目录为基准，绝对路径保持原样；相对引用的文件可随目录一起移动，不会改写 Catalog 内已记录的 LMDB 路径。`validation_episodes` 也可指向含本源身份列表的 JSON/YAML 文件；`xyz.json` 是单源 EEF8 拟合统计对象。仅声明 `xyz_stats` 时默认 action/state 都使用 EEF8；需要关闭 state 归一化可声明 `state: null`。`cameras` 声明资产可用视角，不决定模型输入布局；实际相机键来自每局 LMDB `camera_mapping`。
 
 ```yaml
 # collection.yaml
@@ -87,6 +87,41 @@ python -m scripts.data.trajectory.bundle verify collection.yaml --tasks tasks.ya
 有留出时用 `--holdout holdout.yaml` 替代 `--train-only`。`build` 和 `compose` 只创建新的 `--output`；`verify` 既接受单包也接受组合，不写文件、不读媒体，按训练规则核对留出身份并统计移除的窗口。组合验证直接读取单源 Catalog，不以可选的 `merged_catalog` 为依据。新索引校验身份摘要；旧索引会显示 `legacy_lengths_only`（兼容读取，仅验证位置/长度，不证明等长顺序），未记录规则的索引显示 `not_recorded`。
 
 若历史索引是对旧组合去重后的视图生成的，`build --from-collection <旧组合.yaml>` 可将该源的整包排除范围固化为 `excluded_packs`。生成后不再依赖旧组合；不会修改 Catalog 或索引。若旧组合只移除了某个包的部分轨迹，命令拒绝推断，须提供独立索引。
+
+### 轨迹三视角
+
+默认 `single_top`，沿用原主相机预处理。推荐在 `source.yaml` 或
+`collection.yaml` 的 `overrides.<source>` 按源声明布局；`tasks.yaml` 可保留
+`cameras: [top]` 作为未声明源的默认值，单视角与三视角源可以混训。可选的 `cameras`
+声明记录源内可读相机；拼图顺序始终如下：
+
+```yaml
+camera_layout: t_mosaic_3view
+cameras: [top, left_wrist, right_wrist]
+```
+
+布局要求 `224×224` SigLIP2。顶部 `224×140`，左右腕各 `112×84`；原始 RGB
+分别用双三次插值铺满槽位，缺相机或空帧直接报错。当前帧与目标帧分别拼成一张图，
+只有轨迹训练才在拼图后应用同样本共享参数的 ColorJitter。旧单视角的预处理和双帧
+批读不变。Checkpoint 保存 `source_camera_layouts` 和默认布局；续训检查每源的有效布局，
+推理按 `unnorm_key` 选用对应布局。历史 checkpoint 缺省为 `single_top`。
+
+Clean2500 也可直读 LeRobot v2.1 原始 `Parquet + MP4`，无需重转 LMDB。
+需要 `robotwin-raw` 额外依赖（PyArrow、PyAV）。以下命令只在新的输出目录写
+SQLite、统计 JSON 和清单；离线索引核验三路文件路径，读取 Parquet 建窗口并拟合
+训练集 XYZ，不解码视频。Worker 在取样时按精确时间戳解码，视频句柄在进程内限量复用。
+
+```bash
+python -m scripts.data.trajectory.bundle index-raw --raw-root "$RAW" --tasks tasks.yaml --output "$OUT"
+python -m scripts.data.trajectory.bundle build --source robotwin2_clean_2500 --raw-root "$RAW" \
+  --camera-layout t_mosaic_3view --train-only --catalog "$OUT/catalog.sqlite" \
+  --task-index "$OUT/tasks.sqlite" --xyz-stats "$OUT/xyz.json" --output "$OUT/source.yaml"
+python -m scripts.data.trajectory.bundle verify "$OUT/source.yaml" --tasks tasks.yaml
+```
+
+`index-raw --limit-episodes 10` 仅用于本地冒烟，输出的统计只覆盖该子集。
+若仍需三视角 LMDB，可用 `convert_robotwin_clean --camera-layout t_mosaic_3view`，
+并用 `bundle build --camera-layout t_mosaic_3view` 声明其布局。
 
 ## 4. 并发配置与性能诊断
 

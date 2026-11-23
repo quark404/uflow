@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from bisect import bisect_right
+from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass
 import json
@@ -21,6 +22,7 @@ from juice.dataloader.trajectory.common.schema import EpisodeWindow, episode_ide
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.common.preparation import trajectory_chunks
 from juice.dataloader.common.profiling import data_phase
+from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract, t_mosaic
 
 
 LANGUAGE_TASKS = frozenset(("joint_la", "joint_lv", "joint_lva"))
@@ -90,7 +92,7 @@ class TaskRef:
 
 class TrajectoryTaskDataset(Dataset):
     def __init__(self, episodes, sources, rules, cameras, image_size=224, *, episode_validator=None, text_filter=None,
-                 preparation=None, _allow_empty=False, _prepared_index=None):
+                 preparation=None, _allow_empty=False, _prepared_index=None, camera_layout=SINGLE_TOP):
         if type(image_size) is not int or image_size < 1:
             raise ValueError("image_size must be positive")
         if not rules or len({rule.name for rule in rules}) != len(rules):
@@ -98,6 +100,14 @@ class TrajectoryTaskDataset(Dataset):
         self.episodes, self.sources, self.rules = episodes, sources, rules
         self.image_size = image_size
         self.cameras = tuple(cameras)
+        self.camera_layout = camera_layout
+        self.source_camera_layouts = {name: source["camera_layout"] for name, source in sources.items()
+                                      if "camera_layout" in source}
+        if camera_layout != SINGLE_TOP:
+            camera_contract(camera_layout, self.cameras)
+        if T_MOSAIC in (camera_layout, *self.source_camera_layouts.values()):
+            if image_size != MOSAIC_SIZE:
+                raise ValueError("t_mosaic_3view requires image_size=224")
         if not self.cameras or len(set(self.cameras)) != len(self.cameras):
             raise ValueError("select distinct cameras explicitly")
         self.blocks, self.ends = [], []
@@ -147,9 +157,10 @@ class TrajectoryTaskDataset(Dataset):
             if identity in seen:
                 raise ValueError(f"duplicate selected episode: {identity}")
             seen.add(identity)
-            if not set(self.cameras) <= set(episode.cameras):
+            _, required = self.camera_selection(episode.ref.source)
+            if not set(required) <= set(episode.cameras):
                 raise ValueError(f"requested camera is absent in {identity}")
-            selected = [episode.cameras.index(camera) for camera in self.cameras]
+            selected = [episode.cameras.index(camera) for camera in required]
             frame_valid = episode.frame_valid[:, selected].all(axis=1)
             length = episode.ref.length
             complete_frames = bool(frame_valid.all())
@@ -216,7 +227,7 @@ class TrajectoryTaskDataset(Dataset):
             raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
 
     def _prepare_distributed(self, preparation, episode_validator, text_filter):
-        preparation.agree((len(self.episodes), self.sources, self.rules, self.cameras, self.image_size,
+        preparation.agree((len(self.episodes), self.sources, self.rules, self.cameras, self.image_size, self.camera_layout,
                            getattr(self.episodes, "config_signature", None)))
 
         def prepare_chunk(bounds):
@@ -226,7 +237,8 @@ class TrajectoryTaskDataset(Dataset):
             else:
                 episodes = [self.episodes[index] for index in range(*bounds)]
             chunk = TrajectoryTaskDataset(episodes, self.sources, self.rules, self.cameras, self.image_size,
-                                          episode_validator=episode_validator, text_filter=text_filter, _allow_empty=True)
+                                          episode_validator=episode_validator, text_filter=text_filter,
+                                          _allow_empty=True, camera_layout=self.camera_layout)
             return {"blocks": chunk.blocks, "lengths": chunk.episode_lengths, "language": chunk.language_identities,
                     "contexts": chunk.episode_contexts,
                     "packs": dict(chunk.prepared_packs),
@@ -290,7 +302,12 @@ class TrajectoryTaskDataset(Dataset):
             self.adapters[source_name] = make_adapter(self.sources[source_name]["adapter"], self.sources[source_name])
         return self.adapters[source_name]
 
-    def vision(self, episode_number, step, *, image=None):
+    def camera_selection(self, source):
+        if source in self.source_camera_layouts:
+            return camera_contract(self.source_camera_layouts[source])
+        return self.camera_layout, self.cameras
+
+    def vision(self, episode_number, step, *, image=None, available_cameras=None, source=None):
         if image is not None:
             with data_phase("image_resize"), ImageOps.pad(image, (self.image_size, self.image_size)) as resized:
                 return torch.from_numpy(np.array(resized, copy=True)).permute(2, 0, 1)[None]
@@ -300,8 +317,27 @@ class TrajectoryTaskDataset(Dataset):
             episode = self.episodes[episode_number]
             adapter = self._adapter(episode.ref.source)
             read_image = lambda camera: adapter.read_image(episode.ref, step, camera)
+        if source is None and self.source_camera_layouts:
+            source = (self.episodes.descriptor(episode_number)[0] if hasattr(self.episodes, "descriptor")
+                      else self.episodes[episode_number].ref).source
+        layout, cameras = self.camera_selection(source)
+        if layout == T_MOSAIC:
+            if available_cameras is None:
+                available_cameras = self.episodes[episode_number].cameras
+            if not set(cameras) <= set(available_cameras):
+                raise ValueError("t_mosaic_3view requires top, left_wrist and right_wrist camera slots")
+            with ExitStack() as stack:
+                with data_phase("trajectory_image_read_decode"):
+                    if hasattr(self.episodes, "read_views"):
+                        views = self.episodes.read_views(episode_number, step, cameras)
+                        for view in views.values():
+                            stack.enter_context(view)
+                    else:
+                        views = {camera: stack.enter_context(read_image(camera)) for camera in cameras}
+                with data_phase("image_resize"):
+                    return torch.from_numpy(t_mosaic(views)).permute(2, 0, 1)[None]
         views = []
-        for camera in self.cameras:
+        for camera in cameras:
             with data_phase("trajectory_image_read_decode"):
                 image = read_image(camera)
             with image:
@@ -315,6 +351,11 @@ class TrajectoryTaskDataset(Dataset):
         future_vision = None
         images = None
         if hasattr(self.episodes, "read_window_and_images") and len(self.cameras) == 1:
+            source_ref = self.episodes.descriptor(reference.episode)[0] if self.source_camera_layouts else None
+            use_single_read = source_ref is None or self.camera_selection(source_ref.source)[0] == SINGLE_TOP
+        else:
+            use_single_read = False
+        if use_single_read:
             image_steps = ((reference.anchor, reference.target_step) if reference.target_step is not None
                            else (reference.anchor,))
             episode, images = self.episodes.read_window_and_images(
@@ -346,7 +387,8 @@ class TrajectoryTaskDataset(Dataset):
                                if segment.start_step <= reference.anchor < reference.anchor + rule.horizon < segment.end_step_exclusive)
                 target["language_plan"] = require_english_text(segment.text, "trajectory language_plan")
             if images is None:
-                current_vision = self.vision(reference.episode, reference.anchor)
+                current_vision = self.vision(reference.episode, reference.anchor, available_cameras=episode.cameras,
+                                             source=episode.ref.source)
             else:
                 current_vision = self.vision(reference.episode, reference.anchor, image=images[0])
                 if reference.target_step is not None:
@@ -378,11 +420,14 @@ class TrajectoryTaskDataset(Dataset):
         if reference.target_step is not None:
             destination = condition if rule.name == "inverse_dynamics" else target
             destination["future_vision"] = (future_vision if future_vision is not None
-                                            else self.vision(reference.episode, reference.target_step))
-        return {"task": rule.name, "source": episode.ref.source,
+                                            else self.vision(reference.episode, reference.target_step,
+                                                             available_cameras=episode.cameras, source=episode.ref.source))
+        camera_layout, cameras = self.camera_selection(episode.ref.source)
+        layout = {"camera_layout": camera_layout} if camera_layout == T_MOSAIC else {}
+        return {**layout, "task": rule.name, "source": episode.ref.source,
                 "episode_id": episode_public_id(episode.ref, self.sources[episode.ref.source]),
                 "anchor_step": reference.anchor, "target_step": reference.target_step,
-                "action_steps": tuple(episode.metadata.get("action_steps", reference.action_steps)), "cameras": self.cameras,
+                "action_steps": tuple(episode.metadata.get("action_steps", reference.action_steps)), "cameras": cameras,
                 "condition": condition, "target": target, "action_fields": episode.action_fields,
                 "action_semantics": episode.action_semantics, "temporal_unit": episode.metadata.get("temporal_unit"),
                 "action_metadata": episode.metadata,
@@ -390,7 +435,10 @@ class TrajectoryTaskDataset(Dataset):
                 "goal_kind": episode.metadata.get("goal_kind") if rule.name == "goal_prediction" else None}
 
     def summary(self):
-        return {"episodes": getattr(self, "episode_count", len(self.episodes)), "candidate_tasks": len(self), "tasks": dict(self.counts),
+        layout = {"camera_layout": self.camera_layout} if self.camera_layout != SINGLE_TOP else {}
+        if self.source_camera_layouts:
+            layout["source_camera_layouts"] = self.source_camera_layouts
+        return {**layout, "episodes": getattr(self, "episode_count", len(self.episodes)), "candidate_tasks": len(self), "tasks": dict(self.counts),
                 "episodes_per_source": dict(self.source_counts),
                 "filtered_tasks": dict(self.filtered_counts),
                 "image_size": self.image_size, "cameras": self.cameras,
@@ -418,10 +466,14 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
     if not isinstance(config, dict) or config.get("version") != 1:
         raise ValueError("trajectory config requires version=1")
     unknown = set(config) - {"version", "sources", "tasks", "cameras", "image_size", "episode_config", "episode_sources",
-                             "max_episodes", "cache_episodes", "max_episodes_per_source"}
+                             "max_episodes", "cache_episodes", "max_episodes_per_source", "camera_layout"}
     if unknown:
         raise ValueError(f"unknown trajectory settings: {sorted(unknown)}")
     rules = [TaskRule(**rule) for rule in config["tasks"]]
+    layout = config.get("camera_layout", SINGLE_TOP)
+    if "camera_layout" in config:
+        camera_contract(layout, config["cameras"])
+    layout_options = {"camera_layout": layout} if layout != SINGLE_TOP else {}
     configured_sources = config.get("episode_sources")
     if "episode_sources" in config and configured_sources is None:
         raise ValueError("episode_sources must be a distinct nonempty list")
@@ -441,9 +493,11 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
             config.get("max_episodes_per_source"), selected_sources))
         try:
             cameras = list(preparation.exchange(episodes.cameras))
-            if any(tuple(config["cameras"]) != value for value in cameras):
+            if any(not set(("top",) if layout == T_MOSAIC else config["cameras"]) <= set(value)
+                   for value in cameras):
                 raise ValueError("task cameras must match the source primary camera")
-            dataset = dataset_factory(episodes, episodes.sources, rules, config["cameras"], config.get("image_size", 224))
+            dataset = dataset_factory(episodes, episodes.sources, rules, config["cameras"],
+                                      config.get("image_size", 224), **layout_options)
             dataset.config_signature = json.dumps(config, sort_keys=True) + episodes.config_signature
             episodes.set_contexts(dataset.episode_contexts)
             if hasattr(episodes, "datasets"):
@@ -480,6 +534,6 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
                 episodes.append(adapter.read_episode(reference))
         finally:
             adapter.close()
-    dataset = dataset_factory(episodes, sources, rules, config["cameras"], config.get("image_size", 224))
+    dataset = dataset_factory(episodes, sources, rules, config["cameras"], config.get("image_size", 224), **layout_options)
     dataset.config_signature = json.dumps(config, sort_keys=True)
     return dataset

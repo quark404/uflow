@@ -16,6 +16,9 @@ import lmdb
 import numpy as np
 import pyarrow.parquet as parquet
 
+from juice.dataloader.trajectory.common.robotwin_clean_raw import CAMERA_STREAMS, source_paths, validate_alignment
+from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
+
 
 SOURCE = "robotwin2_clean_2500"
 SOURCE_ROOT = Path("/horizon-bucket/robot_lab/users/wenhao01.hu-labs/exp/hwm/"
@@ -85,32 +88,17 @@ def png_frames(video):
                 process.wait()
 
 
-def source_paths(root, episode):
-    index = episode["episode_index"]
-    chunk = index // 1000
-    name = f"episode_{index:06d}"
-    return (root / f"data/chunk-{chunk:03d}/{name}.parquet",
-            root / f"videos/chunk-{chunk:03d}/observation.images.cam_high/{name}.mp4")
-
-
-def validate_alignment(table, episode, parquet_path, video_path):
-    length = episode["length"]
-    original = episode["source_episode_index"]
-    if (parquet_path.resolve().name != f"episode_{original:06d}.parquet"
-            or video_path.resolve().name != f"episode_{original:06d}.mp4"
-            or table["frame_index"].to_pylist() != list(range(length))
-            or set(table["episode_index"].to_pylist()) != {original}
-            or not np.allclose(table["timestamp"].to_numpy(), np.arange(length) / 50, atol=1e-5)):
-        raise ValueError(f"Parquet/video alignment mismatch: {parquet_path}")
-
-
-def convert_pack(root, output, task, episodes, retry_incomplete=False):
+def convert_pack(root, output, task, episodes, retry_incomplete=False, camera_layout=SINGLE_TOP):
     output = Path(output)
+    _, cameras = camera_contract(camera_layout)
+    camera_mapping = {name: CAMERA_STREAMS[name][0] for name in cameras}
     completed = output / "COMPLETED.json"
     if completed.exists():
         result = json.loads(completed.read_text())
         if result["episode_indices"] != [item["episode_index"] for item in episodes]:
             raise ValueError(f"existing pack has a different episode selection: {output}")
+        if result.get("camera_layout", SINGLE_TOP) != camera_layout:
+            raise ValueError(f"existing pack has a different camera layout: {output}")
         return result
     if output.exists() and retry_incomplete:
         shutil.rmtree(output)
@@ -130,23 +118,28 @@ def convert_pack(root, output, task, episodes, retry_incomplete=False):
             length = item["length"]
             if state.shape != (length, 14) or action.shape != (length, 14):
                 raise ValueError(f"Parquet alignment mismatch: {parquet_path}")
-            validate_alignment(table, item, parquet_path, video_path)
             descriptions = item["tasks"]
             if not descriptions or not isinstance(descriptions[0], str) or not descriptions[0].strip():
                 raise ValueError(f"missing episode-level task description: {parquet_path}")
             identity = f"clean_{item['episode_index']:06d}"
             with environments["image"].begin(write=True) as images:
-                count = 0
-                for count, image in enumerate(png_frames(video_path), start=1):
-                    if count > length:
-                        raise ValueError(f"video has more frames than Parquet: {video_path}")
-                    put(images, f"{identity}/head_camera/{count - 1}", image)
-                if count != length:
-                    raise ValueError(f"video has {count} frames, expected {length}: {video_path}")
+                for physical, stream in (CAMERA_STREAMS[name] for name in cameras):
+                    _, video_path = source_paths(root, item, stream)
+                    validate_alignment(table, item, parquet_path, video_path)
+                    count = 0
+                    for count, image in enumerate(png_frames(video_path), start=1):
+                        if count > length:
+                            raise ValueError(f"video has more frames than Parquet: {video_path}")
+                        put(images, f"{identity}/{physical}/{count - 1}", image)
+                    if count != length:
+                        raise ValueError(f"video has {count} frames, expected {length}: {video_path}")
             with environments["meta"].begin(write=True) as meta:
                 put(meta, f"{identity}/meta_data", {"num_steps": length, "source_task": task,
                                                      "source_episode_index": item["source_episode_index"]})
-                put(meta, f"{identity}/camera_names", ["head_camera"])
+                put(meta, f"{identity}/camera_names", list(camera_mapping.values()))
+                if camera_layout == T_MOSAIC:
+                    put(meta, f"{identity}/cameras", list(cameras))
+                    put(meta, f"{identity}/camera_mapping", camera_mapping)
                 put(meta, f"{identity}/instructions", descriptions[0].strip())
                 put(meta, f"{identity}/source_instruction_variants", descriptions)
                 write_episode(meta, identity, state, action)
@@ -163,6 +156,10 @@ def convert_pack(root, output, task, episodes, retry_incomplete=False):
                   "action_next_state_different_frames": different_next_state,
                   "language": "first source episode-level task description, fixed over the episode",
                   "images": "cam_high decoded to lossless PNG without resizing"}
+        if camera_layout == T_MOSAIC:
+            streams = ", ".join(CAMERA_STREAMS[name][1] for name in cameras)
+            result.update(camera_layout=camera_layout, cameras=list(cameras), camera_mapping=camera_mapping,
+                          images=f"{streams} decoded to lossless PNG without resizing")
         with completed.open("x") as stream:
             json.dump(result, stream, indent=2)
             stream.write("\n")
@@ -178,12 +175,14 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit-episodes", type=int)
+    parser.add_argument("--camera-layout", choices=(SINGLE_TOP, T_MOSAIC), default=SINGLE_TOP)
     parser.add_argument("--retry-incomplete", action="store_true",
                         help="replace only incomplete packs in the selected JFS output")
     args = parser.parse_args()
     output = args.output.resolve()
-    if not output.is_relative_to(JFS_ROOT) or output == JFS_ROOT or args.workers < 1:
-        parser.error("output must be a dedicated JFS directory and workers must be positive")
+    base = Path("/tmp") if args.limit_episodes is not None and output.is_relative_to("/tmp") else JFS_ROOT
+    if not output.is_relative_to(base) or output == base or args.workers < 1:
+        parser.error("output must be a dedicated JFS directory (or /tmp for a limited run), with positive workers")
     episodes = [json.loads(line) for line in (args.source / "meta/episodes.jsonl").open()]
     if (len(episodes) != 2500 or {item["episode_index"] for item in episodes} != set(range(2500))
             or sum(item["length"] for item in episodes) != 549787):
@@ -202,7 +201,7 @@ def main():
     results = []
     with ProcessPoolExecutor(max_workers=args.workers) as executor:
         futures = {executor.submit(convert_pack, args.source, output / "packs" / task, task, group,
-                                   args.retry_incomplete): task
+                                   args.retry_incomplete, args.camera_layout): task
                    for task, group in groups.items()}
         for future in as_completed(futures):
             result = future.result()
@@ -212,6 +211,9 @@ def main():
                "frames": sum(x["frames"] for x in results),
                "action_next_state_different_frames": sum(x["action_next_state_different_frames"] for x in results),
                "complete_full_source": len(episodes) == 2500 and len(groups) == 50}
+    if args.camera_layout == T_MOSAIC:
+        summary.update(camera_layout=args.camera_layout, cameras=results[0]["cameras"],
+                       camera_mapping=results[0]["camera_mapping"])
     marker = output / "COMPLETED.json"
     if marker.exists():
         if json.loads(marker.read_text()) != summary:

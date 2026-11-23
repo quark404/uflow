@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 
 import eval_policy as upstream
+from evaluation.simulation.benchmarks.robotwin2.camera import (
+    SINGLE_TOP, T_MOSAIC, policy_camera_args, selected_camera_metadata,
+)
 from evaluation.simulation.benchmarks.robotwin2.expert import fix_clutter_bounds
 from evaluation.simulation.benchmarks.robotwin2.embodiment import local_embodiment
 from evaluation.simulation.benchmarks.robotwin2.success_state import initialize_success_state
@@ -31,7 +34,8 @@ def evaluate(task_name, task_env, args, model, st_seed, *, test_num=100,
              video_size=None, instruction_type=None):
     if args.get('eval_video_log'):
         raise ValueError('prepared seed evaluation does not support video')
-    optimize_images = os.environ.get('UFLOW_ROBOTWIN_SKIP_WRIST_RGB') == '1'
+    mosaic = getattr(model, "camera_layout", SINGLE_TOP) == T_MOSAIC
+    optimize_images = not mosaic and os.environ.get('UFLOW_ROBOTWIN_SKIP_WRIST_RGB') == '1'
     if optimize_images and any(args['data_type'].get(name) for name in
                                ('depth', 'mesh_segmentation', 'actor_segmentation', 'pointcloud')):
         raise ValueError('skip-wrist RGB evaluation does not support additional camera modalities')
@@ -45,6 +49,8 @@ def evaluate(task_name, task_env, args, model, st_seed, *, test_num=100,
         raise ValueError('prepared seed count does not match test count')
     task_env.suc = task_env.test_num = 0
     args['eval_mode'] = True
+    policy_args = (policy_camera_args(args, selected_camera_metadata(model.client.metadata, model.unnorm_key))
+                   if mosaic else args)
     eval_func = upstream.eval_function_decorator(args['policy_name'], 'eval')
     reset_func = upstream.eval_function_decorator(args['policy_name'], 'reset_model')
     for number, item in enumerate(episodes, 1):
@@ -52,7 +58,7 @@ def evaluate(task_name, task_env, args, model, st_seed, *, test_num=100,
         print(f'[EPISODE_START] episode={number}/{test_num} seed={seed} '
               f'source=cached cache_index={offset} attempt=1/1', flush=True)
         try:
-            task_env.setup_demo(now_ep_num=offset, seed=seed, is_test=True, **args)
+            task_env.setup_demo(now_ep_num=offset, seed=seed, is_test=True, **policy_args)
             if optimize_images:
                 skip_wrist_rgb(task_env.cameras)
             initialize_success_state(task_name, task_env)

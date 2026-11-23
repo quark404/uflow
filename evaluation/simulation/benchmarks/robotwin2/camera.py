@@ -1,8 +1,46 @@
 """Use the declared observation contract to avoid unnecessary camera capture."""
 
+from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, source_camera_contract
+
+
+ROBOTWIN_RGB = {"top": "head_camera", "left_wrist": "left_camera", "right_wrist": "right_camera"}
+
+
+def named_rgb(observation, cameras):
+    views = observation["observation"]
+    if missing := [name for name in cameras if "rgb" not in views.get(ROBOTWIN_RGB[name], {})]:
+        raise ValueError(f"RoboTwin is missing RGB camera slots: {missing}")
+    return {name: views[ROBOTWIN_RGB[name]]["rgb"] for name in cameras}
+
+
+def camera_input_contract(metadata, source=None):
+    return source_camera_contract(metadata, source)
+
+
+def selected_camera_metadata(metadata, source):
+    if source not in metadata.get("source_camera_layouts", {}):
+        return metadata
+    layout, cameras = camera_input_contract(metadata, source)
+    return {**metadata, "camera_layout": layout, "cameras": list(cameras),
+            "camera_roles": ["main", *cameras[1:]], "image_count": len(cameras)}
+
+
+def can_defer_observations(metadata):
+    return (metadata.get("camera_layout") == T_MOSAIC
+            or (metadata.get("camera_roles") == ["main"] and metadata.get("image_count") == 1))
+
+
+def policy_camera_args(args, metadata):
+    if metadata.get("camera_layout") != T_MOSAIC:
+        return args
+    return {**args,
+            "camera": {**args.get("camera", {}), "collect_head_camera": True, "collect_wrist_camera": True},
+            "data_type": {**args.get("data_type", {}), "rgb": True}}
+
 
 def configure_camera_capture(camera, metadata, data_type):
-    if (metadata.get("camera_roles") != ["main"] or metadata.get("image_count") != 1
+    if (metadata.get("camera_layout") == T_MOSAIC or metadata.get("camera_roles") != ["main"]
+            or metadata.get("image_count") != 1
             or any(data_type.get(name) for name in
                    ("third_view", "depth", "mesh_segmentation", "actor_segmentation", "pointcloud"))):
         return

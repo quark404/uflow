@@ -231,6 +231,14 @@ class HWMTrajectoryAdapter:
             camera = preferred or next(iter(candidates), None)
         if camera not in cameras:
             raise ValueError("no verified primary camera; provide an explicit source camera override")
+        camera_mapping = get("camera_mapping")
+        if camera_mapping is None:
+            camera_mapping = {"top": camera}
+        elif (not isinstance(camera_mapping, dict) or camera_mapping.get("top") != camera
+              or any(not isinstance(name, str) or not isinstance(value, str) or value not in cameras
+                     for name, value in camera_mapping.items())
+              or len(set(camera_mapping.values())) != len(camera_mapping)):
+            raise ValueError("invalid LMDB camera_mapping")
         instruction, origin = None, None
         task_name = reference.task or self.options.get("task_name_prefix_map", {}).get(reference.uuid.split("/", 1)[0])
         for key in ("instructions", "instruction"):
@@ -266,7 +274,7 @@ class HWMTrajectoryAdapter:
             raise ValueError("episode has neither a usable instruction nor an explicit task label")
         names = self.store.get(meta, "transform_names", optional=True) if self.family == "egodex" else None
         metadata = {"temporal_unit": "retained_observation_step", "num_steps_per_shard": shard_size,
-                    "camera_mapping": {"top": camera}, "instruction_origin": origin,
+                    "camera_mapping": camera_mapping, "instruction_origin": origin,
                     "family": self.family, "setting_type": self.options.get("setting_type"),
                     "task_name": task_name or info.get("task_name", ""),
                     "normalization": "deferred_raw_native_values", "goal_kind": "episode_end_not_verified_success"}
@@ -278,7 +286,7 @@ class HWMTrajectoryAdapter:
             if not isinstance(names, (list, tuple)) or not names or len(set(names)) != len(names):
                 raise ValueError("EgoDex requires distinct transform_names at the global meta key")
             metadata["transform_names"] = list(names)
-        header = {"instruction": instruction, "cameras": ("top",), "metadata": metadata}
+        header = {"instruction": instruction, "cameras": tuple(camera_mapping), "metadata": metadata}
         with self.header_lock:
             self.headers[identity] = header
             while len(self.headers) > 8:
@@ -412,16 +420,16 @@ class HWMTrajectoryAdapter:
             self._eef_metadata(metadata)
             if self.action_conversion["type"] == "hwm_piper_ego_v1":
                 metadata["camera_anchor"] = "each_observation_step_for_episode_validation"
-        frame_valid = np.ones((reference.length, 1), dtype=bool)
+        frame_valid = np.ones((reference.length, len(header["cameras"])), dtype=bool)
         if self.family == "rh20t":
             info = self.store.get(Path(reference.path) / "meta", f"{reference.uuid}/meta_data")
             camera = metadata["camera_mapping"]["top"]
             shifts = np.asarray(info.get("image_time_shift", {}).get(camera, []), dtype=np.float64)
             if shifts.shape != (reference.length,):
                 raise ValueError("RH20T primary camera needs per-frame timestamp offsets")
-            frame_valid[:, 0] = np.isfinite(shifts) & (np.abs(shifts) < 200)
+            frame_valid[:, header["cameras"].index("top")] = np.isfinite(shifts) & (np.abs(shifts) < 200)
             metadata["image_time_shift_limit_ms"] = 200
-        episode = Episode(reference, header["instruction"], ("top",), actions, valid, frame_valid,
+        episode = Episode(reference, header["instruction"], header["cameras"], actions, valid, frame_valid,
                           fields, semantics, metadata, observations=observations)
         if self.annotations is not None:
             from juice.dataloader.trajectory.abc130k.annotations import attach_annotations
@@ -645,20 +653,18 @@ class HWMTrajectoryAdapter:
                              HWM_TCP_FIELDS, eef_semantics(self.action_conversion), metadata)
 
     def read_image(self, reference, step, camera):
-        if camera != "top":
-            raise ValueError("only the primary camera 'top' may be read")
         if not 0 <= step < reference.length:
             raise IndexError("image step outside episode")
-        original = self.read_metadata(reference)["metadata"]["camera_mapping"][camera]
+        original = self.image_camera(reference, camera)
         image_camera = f"rgb_{original}" if self.family == "behavior" else original
         payload = self.store.get(Path(reference.path) / "image", f"{reference.uuid}/{image_camera}/{step}")
         return self.decode_image(payload, reference, step, camera)
 
     def read_images(self, reference, steps, camera):
         steps = tuple(steps)
-        if camera != "top" or not steps or any(not 0 <= step < reference.length for step in steps):
-            raise ValueError("batched images require valid steps and the primary camera 'top'")
-        original = self.read_metadata(reference)["metadata"]["camera_mapping"][camera]
+        if not steps or any(not 0 <= step < reference.length for step in steps):
+            raise ValueError("batched images require valid steps")
+        original = self.image_camera(reference, camera)
         image_camera = f"rgb_{original}" if self.family == "behavior" else original
         payloads = self.store.get_many(
             Path(reference.path) / "image", [f"{reference.uuid}/{image_camera}/{step}" for step in steps])
@@ -671,6 +677,14 @@ class HWMTrajectoryAdapter:
                 image.close()
             raise
         return images
+
+    def image_camera(self, reference, camera):
+        mapping = self.read_metadata(reference)["metadata"]["camera_mapping"]
+        if camera not in mapping:
+            if tuple(mapping) == ("top",):
+                raise ValueError("only the primary camera 'top' may be read")
+            raise ValueError(f"camera {camera!r} is not mapped for {reference.uuid}")
+        return mapping[camera]
 
     def decode_image(self, payload, reference, step, camera):
         if isinstance(payload, np.ndarray):

@@ -95,7 +95,15 @@ def check_loss_reduction(cfg: TrainConfig, payload: dict) -> None:
 
 
 def check_trajectory_resume(cfg: TrainConfig, payload: dict, normalization_contract: dict) -> None:
-    if payload.get("config", {}).get("state_dim", 0) != getattr(cfg, "state_dim", 0):
+    from juice.utils.mosaic import source_camera_contract
+
+    saved = payload.get("config", {})
+    current = {key: getattr(cfg, key) for key in ("camera_layout", "cameras", "source_camera_layouts")
+               if hasattr(cfg, key)}
+    if any(source_camera_contract(saved, name) != source_camera_contract(current, name)
+           for name in (normalization_contract or {None: None})):
+        raise ValueError("checkpoint camera layout/order mismatch; resume requires the recorded camera contract")
+    if saved.get("state_dim", 0) != getattr(cfg, "state_dim", 0):
         raise ValueError("checkpoint state_dim mismatch; state conditioning requires explicit backbone migration")
     if cfg.action_normalization == "hwm_affine" or "trajectory_normalization" in payload:
         if payload.get("trajectory_normalization") != normalization_contract:
@@ -106,7 +114,6 @@ def check_trajectory_resume(cfg: TrainConfig, payload: dict, normalization_contr
         return isinstance(conversion, dict) and conversion.get("type") == "hwm_piper_ego_v1"
 
     if any(is_hwm_ego(item) for item in normalization_contract.values()):
-        saved = payload.get("config")
         if (not isinstance(saved, dict) or type(saved.get("action_horizon")) is not int
                 or saved["action_horizon"] != cfg.action_horizon):
             raise ValueError("HWM ego checkpoint action_horizon mismatch; resume requires the recorded action_horizon")

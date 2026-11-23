@@ -13,6 +13,7 @@ from juice.model.backbone import MMRiT, MMRiTConfig
 from juice.model.representations import T5TextEncoder, build_image_encoder
 from juice.training.objectives.vla import TASKS
 from juice.model.vla_sampling import sample_vla
+from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract, source_camera_contract, t_mosaic
 
 
 def decode_text_states(states, logits, text_encoder, answer_window, diagnostics=None, spans=None):
@@ -68,6 +69,15 @@ class CheckpointPolicy:
         self.model = model.eval().requires_grad_(False)
         self.device = next(model.parameters()).device
         self.config, self.steps = config, steps
+        self.camera_layout, self.cameras = camera_contract(getattr(config, "camera_layout", SINGLE_TOP),
+                                                           getattr(config, "cameras", None))
+        layouts = {name: layout for name, layout in getattr(config, "source_camera_layouts", {}).items()
+                   if name in normalizations}
+        for layout in layouts.values():
+            camera_contract(layout)
+        if T_MOSAIC in (self.camera_layout, *layouts.values()) and (
+                config.image_size != MOSAIC_SIZE or config.image_space != "siglip2"):
+            raise ValueError("t_mosaic_3view checkpoint requires 224px SigLIP2")
         self.language_protocol = getattr(config, "language_protocol", "separate_v1")
         self.cfg_scale = (3. if self.language_protocol == "pre" else 1.) if cfg_scale is None else cfg_scale
         if self.language_protocol == "separate_v1" and self.cfg_scale != 1.:
@@ -84,16 +94,22 @@ class CheckpointPolicy:
             self.normalizations[source] = resolved
         self.generator = torch.Generator(device=self.device).manual_seed(seed)
         keys = list(self.normalizations)
+        if len(keys) == 1 and keys[0] in layouts:
+            self.camera_layout, self.cameras = camera_contract(layouts[keys[0]])
         self.metadata = {
             "framework": "uflow", "checkpoint": str(checkpoint) if checkpoint else None,
             "weight_variant": weight_variant, "action_chunk_size": config.action_horizon,
             "action_num_inference_steps": steps, "sampler": "euler",
             "available_unnorm_keys": keys, "default_unnorm_key": keys[0] if len(keys) == 1 else None,
-            "proprio_enabled": bool(model.cfg.state_dim), "camera_roles": ["main"], "image_count": 1,
+            "proprio_enabled": bool(model.cfg.state_dim),
+            "camera_layout": self.camera_layout, "cameras": list(self.cameras),
+            "camera_roles": ["main", *self.cameras[1:]], "image_count": len(self.cameras),
             "observation_image_size": [config.image_size, config.image_size],
             "text_canvas": config.text_canvas, "action_model_dim": model.cfg.action_dim,
             "action_contracts": self.normalizations,
         }
+        if layouts:
+            self.metadata["source_camera_layouts"] = layouts
         if len(keys) == 1:
             self.metadata.update(self.action_metadata(keys[0]))
 
@@ -201,6 +217,18 @@ class CheckpointPolicy:
             encoded["action_native_dims"] = torch.full((count,), native_dim, device=self.device, dtype=torch.long)
         return encoded
 
+    def trajectory_images(self, examples, source=None):
+        layout = self.camera_layout
+        if source is not None:
+            layout = source_camera_contract(self.metadata, source)[0]
+        if layout == T_MOSAIC:
+            if not examples or any("images_by_camera" not in example or "image" in example for example in examples):
+                raise ValueError("t_mosaic_3view requires images_by_camera with named RGB slots")
+            return [t_mosaic(example["images_by_camera"]) for example in examples]
+        if not examples or any(len(example.get("image", [])) != 1 for example in examples):
+            raise ValueError("uflow policy requires a single main-camera image per example")
+        return [example["image"][0] for example in examples]
+
     @torch.inference_mode()
     def predict_action(self, examples, unnorm_key=None, num_ddim_steps=None, do_sample=False, use_ddim=True,
                        generator=None):
@@ -212,10 +240,8 @@ class CheckpointPolicy:
         source = unnorm_key or self.metadata["default_unnorm_key"]
         if source not in self.normalizations:
             raise ValueError("select an explicit unnorm_key from checkpoint normalization contracts")
-        if not examples or any(len(example.get("image", [])) != 1 for example in examples):
-            raise ValueError("uflow policy requires a single main-camera image per example")
         native = normalization_parameters(self.normalizations[source])[1].numel()
-        encoded = self._encode([example["image"][0] for example in examples],
+        encoded = self._encode(self.trajectory_images(examples, source),
                                [example["lang"] for example in examples], domain="trajectory", native_dim=native)
         if self.model.cfg.state_dim:
             contract = self.normalizations[source].get("state_normalization")

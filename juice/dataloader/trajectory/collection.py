@@ -16,7 +16,7 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, connect_readonly, load_source_config, scan_catalog, writable_output
 from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
-from juice.dataloader.trajectory.source_bundle import load_source_bundles
+from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, load_source_bundles
 from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
 
@@ -76,7 +76,7 @@ def collection_sources(config_path, selected_sources=None):
         bundle = bundles.get(name, {})
         if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy",
                             "identity_policy", "action_conversion", "episode_manifest", "representations",
-                            "task_index", "validation_episodes"}:
+                            "task_index", "validation_episodes", "cameras", "camera_layout"}:
             raise ValueError("unsupported source override; paths/splits live in the inventory")
         if overlap := set(override) & set(bundle):
             raise ValueError(f"{name}: overrides cannot replace bundled fields: {sorted(overlap)}")
@@ -94,6 +94,8 @@ def collection_sources(config_path, selected_sources=None):
         source = {"version": 1, "name": name, "adapter": "hwm_lmdb", "options": options,
                   "primary_camera": "top", "splits": splits,
                   "normalization": override.get("normalization", config.get("normalization", {"mode": "deferred"}))}
+        if "raw_root" in bundle:
+            source.update(adapter=RAW_CLEAN_ADAPTER, splits={"train": bundle["raw_root"]})
         if "catalog" in override:
             catalog = override["catalog"]
             if not isinstance(catalog, str) or not Path(catalog).is_absolute():
@@ -109,7 +111,7 @@ def collection_sources(config_path, selected_sources=None):
             source["action_conversion"] = override["action_conversion"]
         if "episode_manifest" in override:
             source["episode_manifest"] = override["episode_manifest"]
-        for key in ("task_index", "validation_episodes", "cameras", "excluded_packs"):
+        for key in ("task_index", "validation_episodes", "cameras", "camera_layout", "excluded_packs"):
             if key in override:
                 source[key] = override[key]
         representations = override.get("representations", config.get("representations"))
@@ -198,10 +200,11 @@ class CollectionEpisodes(Sequence):
         if max_episodes_per_source is not None and (type(max_episodes_per_source) is not int or max_episodes_per_source < 1):
             raise ValueError("max_episodes_per_source must be positive")
         self.datasets, self.ends, self.sources = [], [], {}
-        self.cameras = ("top",)
         self.skipped_splits = [source["name"] for source in sources if split not in source["splits"]]
         self.duplicate_alias_rows = 0
         selected = [source for source in sources if split in source["splits"]]
+        self.cameras = tuple(dict.fromkeys(("top", *(camera for source in selected
+                                                     for camera in source.get("cameras", ())))))
         self.merged_catalog = (MergedCatalog(config["merged_catalog"], selected)
                                if use_merged_catalog and config.get("merged_catalog") else None)
         if (max_episodes is not None or max_episodes_per_source is not None) and any(
@@ -322,6 +325,10 @@ class CollectionEpisodes(Sequence):
     def read_image(self, index, step, camera=None):
         dataset, local = self.locate(index)
         return dataset.read_image(local, step, camera)
+
+    def read_views(self, index, step, cameras):
+        dataset, local = self.locate(index)
+        return dataset.read_views(local, step, cameras)
 
     def read_images(self, index, steps, camera=None):
         dataset, local = self.locate(index)

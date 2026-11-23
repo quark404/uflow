@@ -178,6 +178,7 @@ def write_json(path, payload):
 
 def run_benchmark(args, plan, seed_cache, driver):
     from evaluation.simulation.benchmarks.robotwin2.adapter import ModelClient
+    from evaluation.simulation.benchmarks.robotwin2.camera import T_MOSAIC, camera_input_contract
 
     runtime = Path(args.runtime).resolve()
     runtime_driver = runtime / "script/eval_policy.py"
@@ -206,6 +207,8 @@ def run_benchmark(args, plan, seed_cache, driver):
                              execute_horizon=args.execute_horizon, max_joint_step=args.max_joint_step)
         try:
             metadata = client.client.metadata
+            if camera_input_contract(metadata, metadata.get("default_unnorm_key"))[0] == T_MOSAIC:
+                skip_wrist_rgb = manifest["skip_wrist_rgb"] = False
             if metadata.get("proprio_enabled"):
                 manifest["simulator_state_source"] = args.experimental_state_source
                 if metadata.get("default_unnorm_key") == "robotwin2_clean_2500":

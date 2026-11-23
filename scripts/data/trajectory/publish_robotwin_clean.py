@@ -12,6 +12,8 @@ import numpy as np
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.storage import HWMStore
+from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
+from scripts.data.trajectory.convert_robotwin_clean import CAMERA_STREAMS
 
 
 JFS_ROOT = Path("/jfs-public/smartauto/users/yaoting.huang-labs")
@@ -20,6 +22,10 @@ BUCKET_ROOT = Path("/horizon-bucket/robot_lab/users/yaoting.huang-labs/robotwin2
 
 def audit_pack(pack):
     marker = json.loads((pack / "COMPLETED.json").read_text())
+    layout, cameras = camera_contract(marker.get("camera_layout", SINGLE_TOP), marker.get("cameras"))
+    mapping = {name: CAMERA_STREAMS[name][0] for name in cameras}
+    if layout == T_MOSAIC and marker.get("camera_mapping") != mapping:
+        raise ValueError(f"invalid completion marker camera mapping: {pack}")
     store = HWMStore()
     expected_images = set()
     frames = 0
@@ -39,7 +45,13 @@ def audit_pack(pack):
                     or not np.isfinite(state).all() or not np.isfinite(action).all()
                     or not np.isnan(target[0]).all() or not np.array_equal(target[1:], action[:-1])):
                 raise ValueError(f"invalid state/action alignment: {pack}::{identity}")
-            expected_images.update(f"{identity}/head_camera/{step}".encode() for step in range(length))
+            if layout == T_MOSAIC and (
+                    store.get(pack / "meta", f"{identity}/cameras") != list(cameras)
+                    or store.get(pack / "meta", f"{identity}/camera_mapping") != mapping
+                    or store.get(pack / "meta", f"{identity}/camera_names") != list(mapping.values())):
+                raise ValueError(f"invalid episode camera mapping: {pack}::{identity}")
+            expected_images.update(f"{identity}/{camera}/{step}".encode()
+                                   for camera in mapping.values() for step in range(length))
             frames += length
         with store.environment(pack / "image").begin() as images:
             keys = set(images.cursor().iternext(keys=True, values=False))
@@ -47,7 +59,8 @@ def audit_pack(pack):
             raise ValueError(f"image keys or frame count mismatch: {pack}")
     finally:
         store.close()
-    return {"task": marker["task"], "episodes": len(records), "frames": frames}
+    result = {"task": marker["task"], "episodes": len(records), "frames": frames}
+    return {**result, "camera_layout": layout} if layout == T_MOSAIC else result
 
 
 def sha256(path):
@@ -90,6 +103,11 @@ def publish(source, destination, workers):
         raise ValueError("source must contain exactly 50 complete task packs")
     with ThreadPoolExecutor(max_workers=workers) as pool:
         audits = list(pool.map(audit_pack, packs))
+    layout, cameras = camera_contract(summary.get("camera_layout", SINGLE_TOP), summary.get("cameras"))
+    if (any(item.get("camera_layout", SINGLE_TOP) != layout for item in audits)
+            or (layout == T_MOSAIC and summary.get("camera_mapping") != {
+                name: CAMERA_STREAMS[name][0] for name in cameras})):
+        raise ValueError("audited pack camera layouts differ from source inventory")
     if (sum(item["episodes"] for item in audits), sum(item["frames"] for item in audits)) != (2500, 549787):
         raise ValueError("audited pack counts differ from source inventory")
     print(json.dumps({"event": "audit_complete", "packs": len(audits), "episodes": 2500,

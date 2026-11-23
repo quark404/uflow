@@ -65,6 +65,7 @@ class RuntimeEpisodeTest(unittest.TestCase):
         task.eval_success = False
         task.eval_video_path = None
         model = mock.Mock()
+        model.client.metadata = {}
         evaluator = mock.Mock(side_effect=lambda env, *_: setattr(env, "eval_success", True))
         upstream = SimpleNamespace(
             np=np,

@@ -10,6 +10,7 @@ from juice.dataloader.common.trajectory_cache_io import read_once
 from juice.dataloader.trajectory.catalog import writable_output
 from juice.dataloader.trajectory.task_cache import index_path, read_index, write_index
 from juice.dataloader.trajectory.tasks import TrajectoryTaskDataset
+from juice.utils.mosaic import SINGLE_TOP
 
 
 def source_task_index_path(source, cache_dir):
@@ -21,7 +22,8 @@ def source_task_index_path(source, cache_dir):
 
 
 def prepare_collection_task_index(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
-                                  preparation, episode_validator, text_filter, *, build=False, layouts=None):
+                                  preparation, episode_validator, text_filter, *, build=False, layouts=None,
+                                  camera_layout=SINGLE_TOP):
     if cfg.action_mode != "padded":
         raise ValueError("per-source collection task indexes require padded action mode")
     combined = {"blocks": [], "ends": [], "episode_lengths": [], "language_identities": [],
@@ -52,7 +54,7 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
             preparation.checked(lambda: writable_output(path) if preparation.rank == 0 else None)
             part = TrajectoryTaskDataset(
                 source_episodes, source, rules, cameras, image_size, episode_validator=episode_validator,
-                text_filter=text_filter, preparation=preparation, _allow_empty=True)
+                text_filter=text_filter, preparation=preparation, _allow_empty=True, camera_layout=camera_layout)
             if layouts is not None:
                 for peer in preparation.exchange(layouts):
                     for layout_name, layout in peer.items():
@@ -80,6 +82,7 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
         offset += len(source_episodes)
     if not combined["ends"]:
         raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
-    result = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size, _prepared_index=combined)
+    result = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size, _prepared_index=combined,
+                                   camera_layout=camera_layout)
     result._index_generation = "loaded_per_source_task_indexes"
     return result

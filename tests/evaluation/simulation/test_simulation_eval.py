@@ -1,4 +1,4 @@
-"""Offline evaluation contracts. Last modified: 2026-11-22."""
+"""Offline evaluation contracts. Last modified: 2026-11-23."""
 
 import asyncio
 import json
@@ -14,9 +14,11 @@ import torch
 from PIL import Image, ImageOps
 
 from juice.model.inference import CheckpointPolicy
+from juice.utils.mosaic import MOSAIC_CAMERAS, SINGLE_TOP, T_MOSAIC, t_mosaic
 from evaluation.simulation.core.metrics import summarize_episodes
 from deployment.model_server.protocol import dispatch, pack_message, unpack_message
 from evaluation.simulation.benchmarks.robotwin2.adapter import ModelClient, eval as robotwin_eval, reset_model
+from evaluation.simulation.benchmarks.robotwin2.camera import can_defer_observations, policy_camera_args
 from tests.helpers.vla import model
 
 
@@ -67,10 +69,109 @@ class PolicyTest(unittest.TestCase):
                     mock.patch("juice.model.inference.T5TextEncoder", return_value=policy.text_encoder):
                 loaded = CheckpointPolicy.from_checkpoint(path, device="cpu", steps=2)
                 self.assertEqual(loaded.metadata["weight_variant"], "ema")
+                self.assertEqual((loaded.camera_layout, loaded.cameras), (SINGLE_TOP, ("top",)))
+                self.assertEqual(loaded.metadata["camera_roles"], ["main"])
+                torch.save({**payload, "config": {**payload["config"], "camera_layout": T_MOSAIC,
+                                                  "cameras": list(MOSAIC_CAMERAS)}}, path)
+                loaded = CheckpointPolicy.from_checkpoint(path, device="cpu", steps=2)
+                self.assertEqual((loaded.camera_layout, loaded.cameras), (T_MOSAIC, MOSAIC_CAMERAS))
+                self.assertEqual(loaded.metadata["image_count"], 3)
                 broken = dict(payload, objective_names=list(reversed(payload["objective_names"])))
                 torch.save(broken, path)
                 with self.assertRaisesRegex(ValueError, "objective"):
                     CheckpointPolicy.from_checkpoint(path, device="cpu")
+
+    def test_robotwin_named_observation_is_assembled_lazily_and_served_as_one_image(self):
+        original = make_policy()
+        cfg = SimpleNamespace(**vars(original.config), camera_layout=T_MOSAIC, cameras=MOSAIC_CAMERAS)
+        policy = CheckpointPolicy(original.model, cfg, original.normalizations, original.image_encoder,
+                                  original.text_encoder, steps=2)
+        frames = {"top": np.full((30, 40, 3), 65, np.uint8),
+                  "left_wrist": np.full((30, 40, 3), 123, np.uint8),
+                  "right_wrist": np.full((30, 40, 3), 194, np.uint8)}
+        capture = mock.Mock(return_value=torch.zeros(1, 4, 8))
+        policy.image_encoder = capture
+        requests = []
+
+        class Connection:
+            metadata = {**policy.metadata, "available_unnorm_keys": ["robotwin2_fixture"],
+                        "default_unnorm_key": "robotwin2_fixture", "action_contracts": {},
+                        "action_format": "holobrain_joint_qpos", "action_native_dim": 14}
+
+            def predict_action(self, request):
+                request = unpack_message(pack_message(request))
+                requests.append(request)
+                response = dispatch(policy, {"examples": request["examples"]})
+                if response["ok"]:
+                    response["data"]["actions"] = np.zeros((1, 5, 14))
+                return response
+
+        client = ModelClient(connection=Connection())
+        observation = mock.Mock(return_value={
+            "observation": {"head_camera": {"rgb": frames["top"]},
+                            "left_camera": {"rgb": frames["left_wrist"]},
+                            "right_camera": {"rgb": frames["right_wrist"]}}})
+        env = SimpleNamespace(get_instruction=lambda: "pick cup", take_action_cnt=0, take_action=mock.Mock())
+        with mock.patch("juice.model.inference.sample_vla", return_value={"A": torch.zeros(1, 5, 3)}):
+            robotwin_eval(env, client, observation)
+            env.take_action_cnt += 1
+            robotwin_eval(env, client, observation)
+        observation.assert_called_once()
+        self.assertEqual(set(requests[0]["examples"][0]["images_by_camera"]), set(frames))
+        expected = torch.from_numpy(t_mosaic(frames)).permute(2, 0, 1)[None].float() / 255
+        torch.testing.assert_close(capture.call_args.args[0], expected, atol=0, rtol=0)
+        self.assertTrue(can_defer_observations(policy.metadata))
+        options = {"camera": {"collect_wrist_camera": False}, "data_type": {"rgb": False}}
+        self.assertIs(policy_camera_args(options, {"camera_layout": SINGLE_TOP}), options)
+        selected = policy_camera_args(options, policy.metadata)
+        self.assertTrue(selected["camera"]["collect_wrist_camera"])
+        self.assertTrue(selected["camera"]["collect_head_camera"])
+        self.assertTrue(selected["data_type"]["rgb"])
+        self.assertFalse(options["camera"]["collect_wrist_camera"])
+        with self.assertRaisesRegex(ValueError, "images_by_camera"):
+            policy.trajectory_images([{"image": [frames["top"]]}])
+
+    def test_training_checkpoint_persists_layout_and_resume_keeps_it(self):
+        from juice.training.checkpoint import checkpoint_payload, check_trajectory_resume
+        from juice.training.config import TrainConfig
+
+        config = {"run_name": "mosaic", "trajectory_config": "tasks.yaml", "action_dim": 3}
+        mosaic = TrainConfig(**config, camera_layout=T_MOSAIC, cameras=list(MOSAIC_CAMERAS))
+        single = TrainConfig(**config)
+        network = make_policy().model
+        with mock.patch("juice.dataloader.trajectory.loader.validate_training_sources", return_value={}):
+            payload = checkpoint_payload(mosaic, network, network, network, mock.Mock(), 10)
+        self.assertEqual(payload["config"]["camera_layout"], T_MOSAIC)
+        self.assertEqual(payload["config"]["cameras"], MOSAIC_CAMERAS)
+        check_trajectory_resume(mosaic, payload, {})
+        with self.assertRaisesRegex(ValueError, "camera layout"):
+            check_trajectory_resume(single, payload, {})
+        old_payload = {**payload, "config": {"state_dim": 0}}
+        check_trajectory_resume(single, old_payload, {})
+        with self.assertRaisesRegex(ValueError, "camera layout"):
+            check_trajectory_resume(mosaic, old_payload, {})
+
+    def test_mixed_checkpoint_selects_layout_by_unnorm_key(self):
+        from evaluation.simulation.benchmarks.robotwin2.camera import selected_camera_metadata
+        from juice.training.checkpoint import check_trajectory_resume
+
+        original = make_policy()
+        config = {**vars(original.config), "source_camera_layouts": {"three": T_MOSAIC}}
+        normalizations = {name: original.normalizations["test"] for name in ("three", "single")}
+        policy = CheckpointPolicy(original.model, SimpleNamespace(**config), normalizations,
+                                  original.image_encoder, original.text_encoder)
+        views = {name: np.full((12, 16, 3), 15 + number, dtype=np.uint8)
+                 for number, name in enumerate(MOSAIC_CAMERAS)}
+        np.testing.assert_array_equal(policy.trajectory_images([{"images_by_camera": views}], "three")[0],
+                                      t_mosaic(views))
+        self.assertIs(policy.trajectory_images([{"image": [views["top"]]}], "single")[0], views["top"])
+        self.assertEqual(selected_camera_metadata(policy.metadata, "three")["image_count"], 3)
+        self.assertEqual(selected_camera_metadata(policy.metadata, "single")["image_count"], 1)
+        payload = {"config": config, "trajectory_normalization": normalizations}
+        current = SimpleNamespace(**config, action_normalization="hwm_affine")
+        check_trajectory_resume(current, payload, normalizations)
+        with self.assertRaisesRegex(ValueError, "camera layout"):
+            check_trajectory_resume(SimpleNamespace(action_normalization="hwm_affine"), payload, normalizations)
 
     def test_actions_are_physical_and_images_follow_training_padding(self):
         policy = make_policy()

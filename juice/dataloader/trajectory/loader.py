@@ -21,6 +21,7 @@ from juice.dataloader.common.profiling import attach_data_timings, data_phase, s
 from juice.dataloader.trajectory.tasks import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import normalize_action, normalization_parameters, validate_normalization_contract
+from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_REPRESENTATION
 from juice.model.representations import IMAGE_SPACES, TextBatch
 from juice.training.objectives.vla import CAPTION_TASKS, TASKS
 from juice.dataloader.vla import prepare_record
@@ -43,7 +44,7 @@ def load_training_sources(config_path):
     return sources
 
 
-def validate_training_sources(config_path, expected_mode=None):
+def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None):
     """Reject unresolved normalization before opening catalogs, encoders or CUDA."""
     contracts, manifest_sets = {}, []
     sources = load_training_sources(config_path)
@@ -55,7 +56,8 @@ def validate_training_sources(config_path, expected_mode=None):
             if expected_mode is not None:
                 validate_normalization_contract(bounds, expected_mode)
             conversion = source.get("action_conversion")
-            if source.get("adapter") == "hwm_representation_lmdb" and source.get("representations") is None:
+            representation_adapter = source.get("adapter") in ("hwm_representation_lmdb", RAW_CLEAN_REPRESENTATION)
+            if representation_adapter and source.get("representations") is None:
                 raise ValueError("Representation adapter requires explicit action/state coordinates")
             if source.get("representations") is not None:
                 from juice.dataloader.trajectory.common.conversion import validate_source_conversion
@@ -63,7 +65,7 @@ def validate_training_sources(config_path, expected_mode=None):
 
                 representations = source["representations"]
                 required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
-                if (source.get("adapter") != "hwm_representation_lmdb" or conversion is not None
+                if (not representation_adapter or conversion is not None
                         or not isinstance(representations, dict) or not required <= set(representations)
                         or set(representations) - required - {"rotation_branch", "xyz_stats"}
                         or (representations.get("rotation_branch") is not None
@@ -148,6 +150,9 @@ def validate_training_sources(config_path, expected_mode=None):
                != (first["provenance"]["manifest_sha256"], first["scale"], first["shift"], first["semantics"])
                for item in fitted[1:]):
             raise ValueError("selected sources disagree on shared EEF statistics")
+    if camera_layouts is not None:
+        camera_layouts.update({source["name"]: source["camera_layout"]
+                               for source in sources if "camera_layout" in source})
     return contracts
 
 
@@ -180,10 +185,21 @@ def validate_episode(episode, cfg, sources, layouts):
 
 
 def validate_dataset(dataset, cfg, *, check_episodes=True):
+    from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract
+
     if cfg.action_mode not in ("fixed", "padded") or cfg.action_representation != "continuous":
         raise ValueError("raw trajectory training requires fixed or padded continuous actions")
     if dataset.image_size != cfg.image_size:
         raise ValueError("trajectory and training image_size must agree")
+    if (getattr(dataset, "camera_layout", SINGLE_TOP) != getattr(cfg, "camera_layout", SINGLE_TOP)
+            or (getattr(cfg, "camera_layout", SINGLE_TOP) != SINGLE_TOP
+                and tuple(dataset.cameras) != camera_contract(cfg.camera_layout, cfg.cameras)[1])):
+        raise ValueError("trajectory and training camera layout/order must agree")
+    source_layouts = getattr(dataset, "source_camera_layouts", {})
+    if getattr(cfg, "source_camera_layouts", {}) and cfg.source_camera_layouts != source_layouts:
+        raise ValueError("training source_camera_layouts must match the selected source declarations")
+    if T_MOSAIC in source_layouts.values() and (cfg.image_space != "siglip2" or cfg.image_size != MOSAIC_SIZE):
+        raise ValueError("t_mosaic_3view requires 224px SigLIP2")
     image_text_tasks = {"vqa_answer"}
     if cfg.mixed_streaming_image_text:
         image_text_tasks.update(CAPTION_TASKS)
@@ -321,7 +337,7 @@ class TrajectoryStream(IterableDataset):
                 return "unknown_token"
             return "text_canvas" if len(tokens) > cfg.text_canvas else None
 
-        def factory(episodes, sources, rules, cameras, image_size):
+        def factory(episodes, sources, rules, cameras, image_size, **layout_options):
             cache_path = None
             cache_preparation = preparation
             cache_root = getattr(cfg, "trajectory_task_cache_dir", None)
@@ -333,7 +349,8 @@ class TrajectoryStream(IterableDataset):
                 return prepare_collection_task_index(
                     episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation or DataPreparation(),
                     lambda episode: validate_episode(episode, cfg, sources, layouts),
-                    text_filter if tokenizer is not None else None, build=build_task_cache, layouts=layouts)
+                    text_filter if tokenizer is not None else None, build=build_task_cache, layouts=layouts,
+                    **layout_options)
             if cache_root is not None or explicit_index is not None:
                 from juice.dataloader.common.preparation import DataPreparation
                 from juice.dataloader.trajectory.catalog import writable_output
@@ -358,7 +375,7 @@ class TrajectoryStream(IterableDataset):
                 reasons = list(cache_preparation.exchange(reason))
                 if all(value is None for value in reasons):
                     dataset = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size,
-                                                    _prepared_index=cached)
+                                                    _prepared_index=cached, **layout_options)
                     dataset._index_generation = "loaded_persisted_task_index"
                     if cache_preparation.rank == 0:
                         print(json.dumps({"event": "trajectory_task_cache", "status": "hit",
@@ -377,7 +394,7 @@ class TrajectoryStream(IterableDataset):
             dataset = TrajectoryTaskDataset(
                 episodes, sources, rules, cameras, image_size,
                 episode_validator=lambda episode: validate_episode(episode, cfg, sources, layouts),
-                text_filter=text_filter if tokenizer is not None else None, preparation=preparation)
+                text_filter=text_filter if tokenizer is not None else None, preparation=preparation, **layout_options)
             if preparation is not None:
                 all_layouts = list(preparation.exchange(layouts))
                 for peer in all_layouts:

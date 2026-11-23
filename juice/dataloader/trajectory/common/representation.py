@@ -10,7 +10,7 @@ from juice.dataloader.trajectory.common.conversion import (
     HWMJointConverter, _source_contract, source_contract, tcp_fields, validate_source_conversion,
 )
 from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
-from juice.dataloader.trajectory.common.schema import register_adapter
+from juice.dataloader.trajectory.common.schema import register_adapter, validate_holdout_entries
 
 
 def target_joint_semantics(source, native_semantics="absolute_observed_joint_target"):
@@ -99,10 +99,12 @@ def training_representation_source(source, action, state=None, *, calibration_pr
         expected = ("train_catalog_full_frame_xyz_minmax_v1", source["name"], "base", "eef8")
         actual = (xyz_stats.get("method"), xyz_stats.get("source"), xyz_stats.get("frame"),
                   xyz_stats.get("representation"))
+        scope = xyz_stats.get("validation_scope")
         if (action != "eef8" or state not in (None, "eef8") or actual != expected or xyz_stats.get("version") != 1
-                or type(xyz_stats.get("validation_seed")) is not int or not xyz_stats.get("validation_episodes")
+                or type(xyz_stats.get("validation_seed")) is not int or scope not in (None, "source")
                 or xyz_stats.get("urdf_sha256") != _source_contract(source["name"])["kinematics"]["urdf_sha256"]):
             raise ValueError("XYZ statistics require the matching EEF8 source, FK and validation split")
+        validate_holdout_entries(xyz_stats.get("validation_episodes"), source["name"] if scope == "source" else None)
     source["adapter"] = "hwm_representation_lmdb"
     source["representations"] = {
         "action": action, "state": state or "joint", "frame": "base",

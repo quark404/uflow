@@ -1,7 +1,8 @@
-"""Persist trajectory task indexes without runtime-dependent fingerprints."""
+"""Persist trajectory task indexes with rules and ordered episode identities."""
 
 from collections import Counter, defaultdict
 from dataclasses import asdict
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -72,8 +73,25 @@ def _decode_context(value):
     return context
 
 
+def episode_identity_sha256(episodes):
+    digest = hashlib.sha256()
+    if hasattr(episodes, "index_rows"):
+        name = episodes.config["name"]
+        selected = set(episodes.ids)
+        rows = {identity: (name, pack, key, uuid, length)
+                for identity, pack, key, uuid, length in episodes.index_rows() if identity in selected}
+        identities = (rows[identity] for identity in episodes.ids)
+    else:
+        identities = ((ref.source, ref.path, ref.key, ref.uuid, ref.length)
+                      for ref in (episode.ref for episode in episodes))
+    for identity in identities:
+        digest.update((_json(identity) + "\n").encode("utf-8"))
+    return digest.hexdigest()
+
+
 def write_index(path, dataset):
     path = writable_output(path)
+    identity_sha256 = episode_identity_sha256(dataset.episodes)
     descriptor, temporary = tempfile.mkstemp(prefix=".trajectory-index-", suffix=".tmp", dir=path.parent)
     os.close(descriptor)
     try:
@@ -101,6 +119,7 @@ def write_index(path, dataset):
             connection.executemany("INSERT INTO blocks VALUES (?,?,?,?,?,?,?)", blocks())
             connection.executemany("INSERT INTO metadata VALUES (?,?)", [
                 ("counters", _json(counters)), ("rules", _json([asdict(rule) for rule in dataset.rules])),
+                ("episode_identity_sha256", identity_sha256),
             ])
         with open(temporary, "rb") as stream:
             os.fsync(stream.fileno())
@@ -115,6 +134,13 @@ def read_index(path, episodes, rules, *, allow_empty=False):
         metadata = dict(connection.execute("SELECT key,value FROM metadata"))
         if "rules" in metadata and json.loads(metadata["rules"]) != [asdict(rule) for rule in rules]:
             raise ValueError("trajectory task rules differ; prepare a separate index")
+        if ("episode_identity_sha256" in metadata
+                and metadata["episode_identity_sha256"] != episode_identity_sha256(episodes)):
+            raise ValueError("trajectory task cache episode identity or order differs; prepare a separate index")
+        missing = sorted({"rules", "episode_identity_sha256"} - metadata.keys())
+        if missing:
+            print(json.dumps({"event": "trajectory_task_index_legacy", "path": str(path),
+                              "missing_metadata": missing}), flush=True)
         counters = json.loads(metadata["counters"])
         lengths, language, contexts = [], [], []
         for position, length, identity, context in connection.execute(

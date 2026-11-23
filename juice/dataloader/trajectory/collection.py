@@ -68,7 +68,9 @@ def collection_sources(config_path, selected_sources=None):
         options = (profile.options(entry, inventory.get("data_base")) if profile is not None else
                    native_options(entry, inventory.get("data_base")))
         override = config.get("overrides", {}).get(name, {})
-        if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy", "identity_policy", "action_conversion", "episode_manifest", "representations"}:
+        if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy",
+                            "identity_policy", "action_conversion", "episode_manifest", "representations",
+                            "task_index", "validation_episodes"}:
             raise ValueError("unsupported source override; paths/splits live in the inventory")
         if "camera" in override:
             options["camera"] = override["camera"]
@@ -94,6 +96,9 @@ def collection_sources(config_path, selected_sources=None):
             source["action_conversion"] = override["action_conversion"]
         if "episode_manifest" in override:
             source["episode_manifest"] = override["episode_manifest"]
+        for key in ("task_index", "validation_episodes"):
+            if key in override:
+                source[key] = override[key]
         representations = override.get("representations", config.get("representations"))
         if representations is not None:
             required = {"action", "state", "calibration_provenance"}

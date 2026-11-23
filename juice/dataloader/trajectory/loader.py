@@ -324,7 +324,9 @@ class TrajectoryStream(IterableDataset):
         def factory(episodes, sources, rules, cameras, image_size):
             cache_path = None
             cache_preparation = preparation
-            if getattr(cfg, "trajectory_task_cache_dir", None) is not None and hasattr(episodes, "datasets"):
+            cache_root = getattr(cfg, "trajectory_task_cache_dir", None)
+            explicit_index = next((source["task_index"] for source in sources.values() if "task_index" in source), None)
+            if hasattr(episodes, "datasets") and (cache_root is not None or explicit_index is not None):
                 from juice.dataloader.common.preparation import DataPreparation
                 from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
 
@@ -332,7 +334,7 @@ class TrajectoryStream(IterableDataset):
                     episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation or DataPreparation(),
                     lambda episode: validate_episode(episode, cfg, sources, layouts),
                     text_filter if tokenizer is not None else None, build=build_task_cache, layouts=layouts)
-            if getattr(cfg, "trajectory_task_cache_dir", None) is not None:
+            if cache_root is not None or explicit_index is not None:
                 from juice.dataloader.common.preparation import DataPreparation
                 from juice.dataloader.trajectory.catalog import writable_output
                 from juice.dataloader.trajectory.task_cache import index_path, read_index, write_index
@@ -340,8 +342,8 @@ class TrajectoryStream(IterableDataset):
 
                 cache_preparation = preparation or DataPreparation()
                 started = time.monotonic()
-                cache_path = Path(read_once(cache_preparation, lambda: str(
-                    index_path(cfg.trajectory_task_cache_dir, "abc-tasks"))))
+                cache_path = Path(read_once(cache_preparation, lambda: explicit_index or str(
+                    index_path(cache_root, "abc-tasks"))))
 
                 def load_cache():
                     if not cache_path.is_file():
@@ -396,7 +398,8 @@ class TrajectoryStream(IterableDataset):
         self.validation = None
         try:
             if not cfg.validation_every and any(
-                    (source.get("representations") or {}).get("xyz_stats") is not None
+                    source.get("validation_episodes")
+                    or ((source.get("representations") or {}).get("xyz_stats") or {}).get("validation_episodes")
                     for source in self.dataset.sources.values()):
                 raise ValueError("XYZ statistics require the matching held-out validation split")
             if cfg.trajectory_image_read_mode != "parallel":

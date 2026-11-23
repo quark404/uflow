@@ -26,7 +26,14 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
         name = source_episodes.config["name"]
         source = {name: sources[name]}
         started = time.monotonic()
-        path = Path(read_once(preparation, lambda: str(index_path(Path(cfg.trajectory_task_cache_dir) / name))))
+        def resolve_path():
+            if "task_index" in source_episodes.config:
+                return source_episodes.config["task_index"]
+            if cfg.trajectory_task_cache_dir is None:
+                raise ValueError(f"{name}: specify task_index or trajectory_task_cache_dir")
+            return str(index_path(Path(cfg.trajectory_task_cache_dir) / name))
+
+        path = Path(read_once(preparation, resolve_path))
 
         def load():
             if not path.is_file():

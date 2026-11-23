@@ -22,12 +22,14 @@ from juice.dataloader.common.profiling import captured_data_call, data_phase, me
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
 from juice.dataloader.trajectory.abc130k import dataset as abc130k
 from juice.dataloader.trajectory.common import hwm
-from juice.dataloader.trajectory.common.schema import EpisodeRef, EpisodeWindow, make_adapter
+from juice.dataloader.trajectory.common.schema import EpisodeRef, EpisodeWindow, make_adapter, validate_holdout_entries
 
 
 def load_source_config(path):
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
-    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options", "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization"}
+    fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options",
+              "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization",
+              "task_index", "validation_episodes"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
     if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb"):
@@ -39,6 +41,12 @@ def load_source_config(path):
     for key in ("name", "primary_camera", "catalog"):
         if not isinstance(config.get(key), str) or not config[key]:
             raise ValueError(f"source config requires {key}")
+    if "task_index" in config:
+        value = config["task_index"]
+        if not isinstance(value, str) or not Path(value).is_absolute() or not Path(value).match("tasks*.sqlite"):
+            raise ValueError("task_index must be an absolute tasks*.sqlite file path")
+    if "validation_episodes" in config:
+        validate_holdout_entries(config["validation_episodes"], config["name"])
     if not isinstance(config.get("splits"), dict) or not config["splits"]:
         raise ValueError("explicit split roots required")
     roots = []
@@ -406,6 +414,25 @@ class CatalogEpisodes(Sequence):
 
     def __len__(self):
         return len(self.ids)
+
+    def index_rows(self, uuids=None):
+        if self.merged_catalog is not None:
+            reader = nullcontext(self.merged_catalog.get())
+        elif uuids is None:
+            reader = read_index_connection(self.config["catalog"])
+        else:
+            reader = closing(connect_readonly(self.config["catalog"]))
+        query = "SELECT id,pack,key,uuid,length FROM episodes WHERE split=? AND status='ready'"
+        parameters = [self.split]
+        if self.merged_catalog is not None:
+            query += " AND source=?"
+            parameters.append(self.config["name"])
+        with reader as connection:
+            if uuids is None:
+                yield from connection.execute(query, parameters)
+            else:
+                for uuid in sorted(uuids):
+                    yield from connection.execute(query + " AND uuid=?", (*parameters, uuid))
 
     def set_contexts(self, contexts):
         if contexts is not None and len(contexts) != len(self):

@@ -1,4 +1,4 @@
-"""Source-specific XYZ normalization. Last modified: 2026-11-17."""
+"""Source-specific XYZ normalization. Last modified: 2026-11-23."""
 
 from copy import deepcopy
 import hashlib
@@ -77,7 +77,8 @@ class MultisourceXYZTests(unittest.TestCase):
                     "source": name, "frame": "base", "representation": "eef8",
                     "minimum": [[-1 - number, -2, -3], [-4, -5 - number, -6]],
                     "maximum": [[1 + number, 2, 3], [4, 5 + number, 6]],
-                    "validation_seed": 4242, "validation_episodes": [{"episode_number": 0}],
+                    "validation_seed": 4242, "validation_scope": "source",
+                    "validation_episodes": ([{"source": name, "episode_id": "held"}] if number else []),
                     "catalog_sha256": hashlib.sha256(catalog.read_bytes()).hexdigest(),
                     "urdf_sha256": contracts[name]["kinematics"]["urdf_sha256"]}
                 sources[name] = {

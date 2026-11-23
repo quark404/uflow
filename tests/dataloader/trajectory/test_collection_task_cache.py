@@ -1,4 +1,4 @@
-"""Per-source trajectory task indexes. Last modified: 2026-11-19."""
+"""Per-source trajectory task indexes. Last modified: 2026-11-23."""
 
 import contextlib
 import importlib
@@ -31,6 +31,7 @@ from tests.helpers.trajectories import write_pack
 
 def distributed_collection_index(rank, port, source_paths, cache):
     from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
+    from juice.dataloader.trajectory.task_cache import read_index
 
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
     sources = [yaml.safe_load(Path(path).read_text()) for path in source_paths]
@@ -45,12 +46,14 @@ def distributed_collection_index(rank, port, source_paths, cache):
     cfg.action_mode = "padded"
     layouts = {}
     with collective_preparation(rank, 2, io_threads=2) as preparation:
-        for build in (True, False):
-            dataset = prepare_collection_task_index(
-                collection, collection.sources, [TaskRule("action_policy", 2)], ["top"], 8, cfg, tokenizer(),
-                preparation, lambda episode: validate_episode(episode, cfg, collection.sources, layouts),
-                None, build=build, layouts=layouts)
-            assert len(dataset) == 20
+        with patch("juice.dataloader.trajectory.collection_task_cache.read_index", wraps=read_index) as reads:
+            for build in (True, False):
+                dataset = prepare_collection_task_index(
+                    collection, collection.sources, [TaskRule("action_policy", 2)], ["top"], 8, cfg, tokenizer(),
+                    preparation, lambda episode: validate_episode(episode, cfg, collection.sources, layouts),
+                    None, build=build, layouts=layouts)
+                assert len(dataset) == 20
+            assert reads.call_count == (2 if rank == 0 else 0)
     collection.close()
 
 
@@ -134,14 +137,40 @@ class CollectionTaskCacheTest(unittest.TestCase):
         directory = self.root / "cache" / "first"
         index = directory / "tasks.sqlite"
         with sqlite3.connect(index) as connection:
-            connection.execute("DELETE FROM metadata WHERE key='rules'")
+            connection.execute("DELETE FROM metadata WHERE key IN ('rules', 'episode_identity_sha256')")
             connection.execute("INSERT INTO metadata VALUES ('sha256', 'old-runtime-hash')")
         index.rename(directory / "tasks-legacy-runtime-hash.sqlite")
         collection = self.collection(1)
         self.addCleanup(collection.close)
-        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")):
+        output = io.StringIO()
+        with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")), \
+                contextlib.redirect_stdout(output):
             actual = self.build(collection, False)
         self.assertEqual(expected, [actual.task_reference(index) for index in range(len(actual))])
+        self.assertIn("trajectory_task_index_legacy", output.getvalue())
+
+    def test_index_identity_rejects_equal_length_reordering(self):
+        collection = self.collection(1)
+        self.addCleanup(collection.close)
+        self.build(collection, True)
+        source = collection.datasets[0]
+        self.assertEqual(len(set(source.lengths)), 1)
+        source.ids = source.ids[::-1]
+        with self.assertRaisesRegex(RuntimeError, "episode identity"):
+            self.build(collection, False)
+
+    def test_explicit_indexes_do_not_need_a_shared_root(self):
+        paths = [self.root / name / "version" / "tasks-pinned.sqlite" for name in ("first", "second")]
+        self.cfg.trajectory_task_cache_dir = None
+        for source, path in zip(self.sources, paths):
+            source["task_index"] = str(path)
+        collection = self.collection(2)
+        self.addCleanup(collection.close)
+        expected = self.build(collection, True)
+        actual = self.build(collection, False)
+        self.assertTrue(all(path.is_file() for path in paths))
+        self.assertEqual(actual.counts, expected.counts)
+        self.assertEqual(actual[0]["episode_id"], expected[0]["episode_id"])
 
     def test_multiple_source_indexes_require_explicit_directory(self):
         from juice.dataloader.trajectory.task_cache import index_path
@@ -194,19 +223,29 @@ class CollectionTaskCacheTest(unittest.TestCase):
 
     def test_existing_holdout_identity_survives_source_insertion(self):
         collection = self.collection(2)
+        self.addCleanup(collection.close)
         dataset = self.build(collection, True)
+        merged_path = self.root / "merged.sqlite"
+        merge_catalogs(self.sources, merged_path)
+        collection.merged_catalog = MergedCatalog(merged_path, self.sources)
+        for part in collection.datasets:
+            part.merged_catalog = collection.merged_catalog
         expected = {"episode_number": 0, "source": "second", "episode_id": "second-0"}
         stats = {"validation_seed": 42, "validation_episodes": [expected]}
         for source in collection.sources.values():
             source["representations"] = {"xyz_stats": stats}
-        held = split_trajectory_holdout(
-            dataset, SimpleNamespace(seed=42, validation_seed=None, validation_trajectory_episodes=1))
+        with patch("juice.dataloader.common.trajectory_cache_io.read_index_connection",
+                   side_effect=AssertionError("holdout reopened single-source SQLite")):
+            held = split_trajectory_holdout(
+                dataset, SimpleNamespace(seed=42, validation_seed=None, validation_trajectory_episodes=1))
+        self.addCleanup(held.close)
         self.assertEqual(held.identities, [{**expected, "episode_number": 2}])
         self.assertNotIn(2, {block[0] for block in dataset.blocks})
-        collection.close()
 
     def test_two_rank_preparation_and_reuse(self):
         source_paths = []
+        explicit = self.root / "alternate" / "tasks-pinned.sqlite"
+        self.sources[0]["task_index"] = str(explicit)
         for source in self.sources:
             path = self.root / f"{source['name']}.yaml"
             path.write_text(yaml.safe_dump(source))
@@ -216,7 +255,9 @@ class CollectionTaskCacheTest(unittest.TestCase):
             port = listener.getsockname()[1]
         multiprocessing.spawn(distributed_collection_index, args=(port, source_paths, str(self.root / "cache")),
                               nprocs=2, join=True)
-        self.assertEqual(len(list((self.root / "cache").glob("*/*.sqlite"))), 2)
+        self.assertTrue(explicit.is_file())
+        self.assertEqual(list((self.root / "cache").glob("*/*.sqlite")),
+                         [self.root / "cache" / "second" / "tasks.sqlite"])
 
     def test_full_training_entry_requires_task_cache(self):
         for module in ("deployment.H20.submit.launcher", "deployment.5090.submit.launcher"):

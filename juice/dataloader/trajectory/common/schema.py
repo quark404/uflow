@@ -30,6 +30,19 @@ def episode_public_id(reference, source):
     return hashlib.sha256(identity[1].encode()).hexdigest() + ":" + reference.uuid
 
 
+def validate_holdout_entries(entries, source=None):
+    if not isinstance(entries, list) or any(
+            not isinstance(item, dict)
+            or any(not isinstance(item.get(key), str) or not item[key] for key in ("source", "episode_id"))
+            or (source is not None and item["source"] != source)
+            or ("episode_number" in item
+                and (type(item["episode_number"]) is not int or item["episode_number"] < 0))
+            for item in entries):
+        raise ValueError("validation_episodes must list valid episode identities in the declared scope")
+    if len({(item["source"], item["episode_id"]) for item in entries}) != len(entries):
+        raise ValueError("duplicate validation episode identity")
+
+
 @dataclass
 class LanguageSegment:
     start_step: int

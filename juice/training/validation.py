@@ -14,6 +14,7 @@ import torch.distributed as dist
 from torch.utils.data import DataLoader, Dataset, Subset
 
 from juice.dataloader.common.lmdb_reader import ImageReader
+from juice.dataloader.trajectory.common.schema import EpisodeRef, episode_public_id
 from juice.dataloader.trajectory.loader import collate_tasks
 from juice.training.objectives.pre_vl import prepare_batch, encode_batch
 from juice.training.objectives.vla import summarize_vla_metrics, vla_flow_loss
@@ -90,12 +91,9 @@ class TrajectoryValidationDataset(Dataset):
 
 
 def pinned_trajectory_indices(dataset, eligible, expected):
-    from juice.dataloader.common.trajectory_cache_io import read_index_connection
-    from juice.dataloader.trajectory.common.schema import EpisodeRef, episode_public_id
-
     episodes = dataset.episodes
     parts = getattr(episodes, "datasets", [episodes])
-    if not all(hasattr(part, "ids") and hasattr(part, "config") for part in parts):
+    if not all(hasattr(part, "index_rows") for part in parts):
         return {index for index in eligible
                 if (dataset.episodes[index].ref.source,
                     episode_public_id(dataset.episodes[index].ref,
@@ -105,41 +103,76 @@ def pinned_trajectory_indices(dataset, eligible, expected):
         name = part.config["name"]
         wanted = {identity for source, identity in expected if source == name}
         if wanted:
+            source = dataset.sources[name]
+            pack_uuid = source.get("options", {}).get("identity_policy") == "pack_uuid"
+            uuids = {identity.partition(":")[2] for identity in wanted} if pack_uuid else wanted
             positions = {int(identity): offset + index for index, identity in enumerate(part.ids)
                          if offset + index in eligible}
-            with read_index_connection(part.config["catalog"]) as connection:
-                for identity, pack, uuid in connection.execute(
-                        "SELECT id,pack,uuid FROM episodes WHERE split=? AND status='ready'", (part.split,)):
-                    position = positions.get(identity)
-                    if position is None:
-                        continue
-                    reference = EpisodeRef(name, part.split, pack, "", uuid, "", 0)
-                    if episode_public_id(reference, dataset.sources[name]) in wanted:
-                        selected.add(position)
+            for identity, pack, key, uuid, length in part.index_rows(uuids):
+                if identity in positions:
+                    reference = EpisodeRef(name, part.split, pack, key, uuid, "", length)
+                    if episode_public_id(reference, source) in wanted:
+                        selected.add(positions[identity])
         offset += len(part)
     return selected
 
 
+def trajectory_holdout_entries(sources, cfg):
+    declared = {name: source["validation_episodes"] for name, source in sources.items()
+                if "validation_episodes" in source}
+    fitted = {name: stats for name, source in sources.items()
+              if (stats := (source.get("representations") or {}).get("xyz_stats")) is not None}
+    if not declared and not fitted:
+        return None
+
+    local = {name for name, stats in fitted.items()
+             if all(item["source"] == name for item in stats["validation_episodes"])}
+    autonomous = bool(declared or len(local) > 1 or any(
+        stats.get("validation_scope") == "source" or not stats["validation_episodes"] for stats in fitted.values()))
+    if not autonomous:
+        local.clear()
+
+    def identities(entries):
+        return {(item["source"], item["episode_id"]) for item in entries}
+
+    entries = [item for rows in declared.values() for item in rows]
+    entries.extend(item for name, stats in fitted.items() if name not in declared or name not in local
+                   for item in stats["validation_episodes"])
+    expected = identities(entries)
+    if (any(name not in sources for name, _ in expected)
+            or (not autonomous and len(expected) != cfg.validation_trajectory_episodes)):
+        raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
+
+    for name, source in sources.items():
+        own = {identity for identity in expected if identity[0] == name}
+        if name in declared and identities(declared[name]) != own:
+            raise ValueError(f"{name}: declared holdout conflicts with the fitted XYZ statistics")
+        stats = fitted.get(name)
+        if stats is not None:
+            excluded = identities(stats["validation_episodes"])
+            required = own if name in local else expected
+            if (validation_seed(cfg) != stats["validation_seed"] or excluded != required
+                    or (name in local and stats.get("excluded_validation_episodes", len(own)) != len(own))):
+                raise ValueError(f"{name}: XYZ statistics require the exact held-out validation trajectories used when fitting")
+        elif autonomous and own and "eef8" in ((source.get("representations") or {}).get(key)
+                                               for key in ("action", "state")):
+            raise ValueError(f"{name}: EEF8 holdout requires XYZ statistics fitted without those episodes")
+    return entries, expected
+
+
 def split_trajectory_holdout(dataset, cfg):
-    count = cfg.validation_trajectory_episodes
+    pinned = trajectory_holdout_entries(dataset.sources, cfg)
+    count = cfg.validation_trajectory_episodes if pinned is None else len(pinned[1])
+    if not count:
+        return None
     eligible = sorted({block[0] for block in dataset.blocks})
     if len(eligible) <= count:
         raise ValueError(f"trajectory validation needs {count} eligible episodes plus training episodes; got {len(eligible)}")
     rng = random.Random(validation_seed(cfg) + 1)
     selected = set(rng.sample(eligible, count))
-    pinned = [(source, source["representations"]["xyz_stats"]) for source in dataset.sources.values()
-              if (source.get("representations") or {}).get("xyz_stats")]
-    if pinned:
-        expected = {(item["source"], item["episode_id"]) for _, stats in pinned
-                    for item in stats["validation_episodes"]}
-        if (len(expected) != count
-                or any(validation_seed(cfg) != stats["validation_seed"]
-                       or {(item["source"], item["episode_id"]) for item in stats["validation_episodes"]} != expected
-                       for _, stats in pinned)):
-            raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
-        from juice.dataloader.trajectory.common.schema import episode_public_id
-
-        selected = {item["episode_number"] for _, stats in pinned for item in stats["validation_episodes"]}
+    if pinned is not None:
+        entries, expected = pinned
+        selected = {item["episode_number"] for item in entries if "episode_number" in item}
         observed = set()
         if len(selected) == count and selected.issubset(eligible):
             for index in selected:
@@ -171,18 +204,12 @@ def split_trajectory_holdout(dataset, cfg):
         for index in sorted(selected):
             reference = (dataset.episodes.descriptor(index)[0] if hasattr(dataset.episodes, "descriptor")
                          else dataset.episodes[index].ref)
-            from juice.dataloader.trajectory.common.schema import episode_public_id
-
             identities.append({"episode_number": index, "source": reference.source,
                                "episode_id": episode_public_id(reference, dataset.sources[reference.source])})
     finally:
         dataset.close()
-    for source in dataset.sources.values():
-        stats = (source.get("representations") or {}).get("xyz_stats")
-        observed = {(item["source"], item["episode_id"]) for item in identities}
-        expected = {(item["source"], item["episode_id"]) for item in stats["validation_episodes"]} if stats else None
-        if stats is not None and (validation_seed(cfg) != stats["validation_seed"] or observed != expected):
-            raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
+    if pinned is not None and {(item["source"], item["episode_id"]) for item in identities} != expected:
+        raise ValueError("XYZ statistics require the exact held-out validation trajectories used when fitting")
     for (episode, rule), groups in sorted(candidates.items()):
         offset = rng.randrange(sum(len(anchors) for anchors in groups))
         for anchors in groups:

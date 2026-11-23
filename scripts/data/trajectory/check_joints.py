@@ -322,7 +322,7 @@ def clean_index(original, output, episodes, rules, work):
     filtered = Counter(cached["filtered_counts"])
     filtered["bad_joint"] += removed
     dataset = SimpleNamespace(
-        rules=rules, blocks=blocks, episode_lengths=cached["episode_lengths"],
+        episodes=episodes, rules=rules, blocks=blocks, episode_lengths=cached["episode_lengths"],
         language_identities=cached["language_identities"], episode_contexts=cached["episode_contexts"],
         counts=counts, filtered_counts=filtered, source_counts=cached["source_counts"],
         prepared_packs=cached["prepared_packs"],
@@ -330,12 +330,7 @@ def clean_index(original, output, episodes, rules, work):
     output = Path(output)
     if output.exists():
         raise FileExistsError(f"refusing to overwrite an existing task index: {output}")
-    with read_index_connection(original) as connection:
-        has_rules = connection.execute("SELECT 1 FROM metadata WHERE key='rules'").fetchone() is not None
     write_index(output, dataset)
-    if not has_rules:
-        with sqlite3.connect(output) as connection:
-            connection.execute("DELETE FROM metadata WHERE key='rules'")
     read_index(output, episodes, rules, allow_empty=True)
     progress.update(status="indexed", old_index=str(original), new_index=str(output),
                     removed_windows=removed, remaining_windows=sum(counts.values()))

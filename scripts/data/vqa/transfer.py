@@ -10,9 +10,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
 import time
 
+from scripts.data.trajectory.publish import copy_file, digest, file_stat
 from scripts.data.vqa.pretrain.download import write_json
 from scripts.data.vqa.media_groups import GROUPS, classify, media_group, partition
 from juice.dataloader.vqa.adapters.lmdb_vqa import COMPONENTS, checked_source, read_episode
@@ -21,14 +21,6 @@ from juice.dataloader.common.lmdb_reader import ImageReader, LMDBImage
 
 SOURCE_ROOT = Path("/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data")
 BUCKET_ROOT = Path("/horizon-bucket/robot_lab/users/yaoting.huang-labs")
-
-
-def digest(path):
-    checksum = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(8 << 20), b""):
-            checksum.update(chunk)
-    return checksum.hexdigest()
 
 
 def within(path, root, *, exists):
@@ -108,7 +100,8 @@ def copy_one(job, bandwidth_kib, *, reservation=None):
     source_spec, target_spec = job["source_spec"], job["target_spec"]
     source, marker = checked_source(source_spec, training=False)
     marker_path = source / "COMPLETED.json"
-    if digest(marker_path) != job["marker_sha256"]:
+    marker_payload = marker_path.read_bytes()
+    if hashlib.sha256(marker_payload).hexdigest() != job["marker_sha256"] or json.loads(marker_payload) != marker:
         raise ValueError(f"source completion marker changed: {source}")
     if marker["images"] != job["images"] or marker["questions"] != job["pairs"]:
         raise ValueError(f"source counts differ from plan: {source}")
@@ -117,8 +110,7 @@ def copy_one(job, bandwidth_kib, *, reservation=None):
     source_stats = {}
     for relative in files:
         path = within(source / relative, SOURCE_ROOT, exists=True)
-        info = path.stat()
-        source_stats[relative] = (info.st_size, info.st_mtime_ns)
+        source_stats[relative] = file_stat(path)
     if reservation is None:
         destination.mkdir(parents=True, exist_ok=False)
     else:
@@ -130,24 +122,20 @@ def copy_one(job, bandwidth_kib, *, reservation=None):
         if not destination.is_dir() or any(destination.iterdir()):
             raise FileExistsError("reserved destination must still be empty; never reuse partial data")
         create_json(reservation.with_suffix(".started.json"), {"pid": os.getpid()})
-    command = ["rsync", "-r", "--inplace", "--ignore-existing", "--no-perms",
-               "--no-owner", "--no-group", "--omit-dir-times", "--stats",
-               f"--bwlimit={bandwidth_kib}"]
-    subprocess.run(command + ["--include=*/", "--include=data.mdb", "--exclude=*",
-                             str(source) + "/", str(destination) + "/"], check=True, timeout=7200)
+    deadline = time.monotonic() + 7200
     verified = []
     for relative in files:
         original, copied = source / relative, destination / relative
-        expected = marker["files"][relative]["bytes"]
-        original_sha = digest(original)
-        if copied.stat().st_size != expected or digest(copied) != original_sha:
-            raise ValueError(f"copy size/SHA256 differs: {copied}")
-        info = original.stat()
-        if (info.st_size, info.st_mtime_ns) != source_stats[relative] or info.st_size != expected:
+        expected = marker["files"][relative]
+        copied.parent.mkdir(exist_ok=False)
+        checksum = copy_file(original, copied, bandwidth_kib=bandwidth_kib, deadline=deadline)
+        if file_stat(original) != source_stats[relative] or source_stats[relative][0] != expected["bytes"]:
             raise ValueError(f"source changed during transfer: {original}")
-        verified.append({"file": relative, "bytes": expected, "sha256": original_sha})
-    if digest(marker_path) != job["marker_sha256"]:
-        raise ValueError(f"source completion marker changed during transfer: {source}")
+        if "sha256" in expected and checksum != expected["sha256"]:
+            raise ValueError(f"source SHA256 differs from completion marker: {original}")
+        if copied.stat().st_size != expected["bytes"] or digest(copied) != checksum:
+            raise ValueError(f"copy size/SHA256 differs: {copied}")
+        verified.append({"file": relative, "bytes": expected["bytes"], "sha256": checksum})
     with ImageReader() as reader:
         entry, pairs, image, frames = read_episode(reader, destination, 0, target_spec)
         if media_group(len(image.keys), frames is not None) not in destination.relative_to(
@@ -157,8 +145,15 @@ def copy_one(job, bandwidth_kib, *, reservation=None):
             with reader.read(LMDBImage(image.directory, (key,))) as decoded:
                 if min(decoded.size) < 1:
                     raise ValueError("empty decoded image")
-    subprocess.run(command + [str(marker_path), str(destination) + "/"], check=True, timeout=120)
-    if digest(destination / "COMPLETED.json") != job["marker_sha256"]:
+    for relative, expected in source_stats.items():
+        if file_stat(source / relative) != expected:
+            raise ValueError(f"source changed during transfer: {source / relative}")
+    if marker_path.read_bytes() != marker_payload:
+        raise ValueError(f"source completion marker changed during transfer: {source}")
+    copied_marker = destination / "COMPLETED.json"
+    with copied_marker.open("xb") as stream:
+        stream.write(marker_payload)
+    if copied_marker.read_bytes() != marker_payload:
         raise ValueError(f"copied completion marker differs: {destination}")
     checked_source(target_spec, training=False)
     return {"family": job["family"], "name": job["name"], "source_spec": source_spec,

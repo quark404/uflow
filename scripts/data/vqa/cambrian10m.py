@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
+from scripts.data.trajectory.publish import copy_file
 from scripts.data.vqa.plan import checked_path
 from scripts.data.vqa.repack import Package, now, publish_metadata, validate_package
 from scripts.data.vqa.normalization import digest
@@ -47,6 +48,11 @@ def connection(path, readonly=False):
     return database
 
 
+def annotation_stat(path):
+    info = path.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
 def index_annotations(annotation, work, scratch=None):
     annotation = checked_path(annotation)
     work = checked_path(work)
@@ -72,6 +78,7 @@ def index_annotations(annotation, work, scratch=None):
     """)
     counts, prefixes = Counter(), Counter()
     checksum = hashlib.sha256()
+    snapshot = annotation_stat(annotation)
     started = time.monotonic()
     try:
         with annotation.open("rb") as stream, (work / "rejected.jsonl").open("x") as rejected:
@@ -128,7 +135,7 @@ def index_annotations(annotation, work, scratch=None):
                     write_json(work / "progress.json", progress)
                     print(json.dumps(progress), flush=True)
         database.commit()
-        if checksum.hexdigest() != ANNOTATION_SHA256:
+        if checksum.hexdigest() != ANNOTATION_SHA256 or annotation_stat(annotation) != snapshot:
             raise ValueError("Cambrian10M annotation SHA256 mismatch")
         database.executescript("""
             CREATE INDEX pairs_asset ON pairs(asset,kind,line,turn);
@@ -141,6 +148,7 @@ def index_annotations(annotation, work, scratch=None):
                       "SELECT prefix,image_count,COUNT(*),SUM(heldout) FROM groups GROUP BY prefix,image_count")]
         kinds = dict(database.execute("SELECT kind,COUNT(*) FROM pairs GROUP BY kind"))
         report = {"status": "complete", "annotation": str(annotation), "sha256": checksum.hexdigest(),
+                  "annotation_stat": snapshot,
                   "revision": REVISION, "counts": dict(counts), "prefix_rows": dict(prefixes),
                   "image_groups": groups, "unique_pairs_by_kind": kinds,
                   "text_only_dialogues": database.execute("SELECT COUNT(*) FROM text_only").fetchone()[0],
@@ -369,6 +377,23 @@ def write_text_only(package, database):
     return {"directory": str(directory), "dialogues": count, "image_count": 0}
 
 
+def package_annotation(annotation, destination):
+    source = checked_path(annotation["annotation"])
+    snapshot = annotation_stat(source)
+    recorded = annotation.get("annotation_stat")
+    if recorded is not None and snapshot != recorded:
+        raise ValueError("native annotation changed since indexing")
+    try:
+        os.link(source, destination)
+    except OSError:
+        checksum = copy_file(source, destination)
+    else:
+        checksum = annotation["sha256"] if recorded is not None else digest_file(source)
+    if checksum != annotation["sha256"] or annotation_stat(source) != snapshot:
+        raise ValueError("the packaged native annotation SHA256 differs")
+    return snapshot
+
+
 def build_package(work, output, inventory_path, repository_path, metadata_scratch="/tmp", workers=4, shard_count=64):
     work = checked_path(work)
     annotation = json.loads((work / "ANNOTATIONS_COMPLETED.json").read_text())
@@ -388,10 +413,7 @@ def build_package(work, output, inventory_path, repository_path, metadata_scratc
     annotation_directory = package.root / "annotation"
     annotation_directory.mkdir()
     native_annotation = annotation_directory / "Cambrian10M.jsonl"
-    try:
-        os.link(checked_path(annotation["annotation"]), native_annotation)
-    except OSError:
-        shutil.copyfile(checked_path(annotation["annotation"]), native_annotation)
+    snapshot = package_annotation(annotation, native_annotation)
     prefixes = sorted({row["prefix"] for row in annotation["image_groups"]})
     train_prefixes = TRAIN_PREFIXES
     completed, active = set(), {}
@@ -455,8 +477,8 @@ def build_package(work, output, inventory_path, repository_path, metadata_scratc
             if counts.get(0, 0):
                 raise ValueError("native image groups remain unaccounted for")
             text = write_text_only(package, database)
-            if digest_file(native_annotation) != ANNOTATION_SHA256:
-                raise ValueError("the packaged native annotation SHA256 differs")
+            if annotation_stat(Path(annotation["annotation"])) != snapshot:
+                raise ValueError("native annotation changed during packaging")
             report = package.finish()
             write_json(package.root / "native_coverage.json", {
                 "status": "complete", "annotation_rows": annotation["counts"]["rows"],

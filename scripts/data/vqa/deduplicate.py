@@ -434,14 +434,14 @@ def publish_index(path, destination):
         if index.connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("Dedup index failed SQLite integrity verification")
         report = index.report
-    checksum = digest(Path(path))
     target.mkdir(parents=True, exist_ok=False)
     copied = target / "dedup.sqlite"
-    copy_file(Path(path), copied)
+    checksum = copy_file(Path(path), copied)
     if digest(copied) != checksum:
         raise ValueError("Published dedup index failed SHA256 readback")
-    with DedupIndex(copied):
-        pass
+    with DedupIndex(copied) as index:
+        if index.report != report:
+            raise ValueError("Published dedup index report differs")
     create_json(target / "PUBLISHED.json", {"status": "complete", "sha256": checksum, "report": report})
     return copied
 

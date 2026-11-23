@@ -2,7 +2,6 @@
 
 import argparse
 import ast
-import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -108,22 +107,11 @@ def probe(root):
         })
         if paths:
             presets[path.name] = {
-                "sha256": hashlib.sha256(source.encode()).hexdigest(),
                 "literal_urdf_paths": {value: (root / value).is_file() for value in paths},
             }
     return {
         "hwm_root": str(root),
         "scope": "synthetic CPU checks using actual HWM modules; no real episodes or robot calibration checked",
-        "source_sha256": {
-            path: hashlib.sha256((root / path).read_bytes()).hexdigest()
-            for path in (
-                "starVLA/utils/rotation_convert.py",
-                "starVLA/dataloader/common/kinematics.py",
-                "starVLA/dataloader/holobrain_dataset/robocasa/utils.py",
-                "examples/simBenchmarks/LIBERO/train_files/libero_eef10_codec.py",
-                "starVLA/dataloader/holobrain_dataset/horizon_ego/transforms.py",
-            )
-        },
         "regular_pose_roundtrip": {"translation_max_abs": translation_error, "matrix_max_abs": rotation_error},
         "rpy_gimbal_lock_matrix_max_abs": singular_errors,
         "warnings": [

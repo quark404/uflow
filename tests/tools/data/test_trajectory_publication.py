@@ -1,4 +1,4 @@
-"""Trajectory catalog publication checks. Last modified: 2026-11-18."""
+"""Trajectory catalog publication checks. Last modified: 2026-11-23."""
 
 import json
 from pathlib import Path
@@ -137,9 +137,10 @@ class TrajectoryPublicationTest(unittest.TestCase):
         copy = publication.copy_file
 
         def change_source(source, destination):
-            copy(source, destination)
+            checksum = copy(source, destination)
             if source.name == "catalog.json":
                 source.write_text(source.read_text() + "\n")
+            return checksum
 
         with patch.object(publication, "copy_file", side_effect=change_source):
             with self.assertRaisesRegex(ValueError, "changed"):
@@ -150,9 +151,10 @@ class TrajectoryPublicationTest(unittest.TestCase):
         copy = publication.copy_file
 
         def corrupt_copy(source, destination):
-            copy(source, destination)
+            checksum = copy(source, destination)
             if destination.name == "catalog.json":
                 destination.write_bytes(b"corrupt")
+            return checksum
 
         with patch.object(publication, "copy_file", side_effect=corrupt_copy):
             with self.assertRaisesRegex(ValueError, "SHA256"):
@@ -163,14 +165,24 @@ class TrajectoryPublicationTest(unittest.TestCase):
         copy = publication.copy_file
 
         def change_inventory(source, destination):
-            copy(source, destination)
+            checksum = copy(source, destination)
             if destination.name == "inventory.json":
                 source.write_text(source.read_text() + "\n")
+            return checksum
 
         with patch.object(publication, "copy_file", side_effect=change_inventory):
             with self.assertRaisesRegex(ValueError, "inventory SHA256"):
                 publication.publish(self.path, self.target)
         self.assertFalse((self.target / "PUBLISHED.json").exists())
+
+    def test_only_published_files_are_reopened_for_hashing(self):
+        with patch.object(publication, "digest", wraps=publication.digest) as digest:
+            manifest = publication.publish(self.path, self.target)
+        paths = [call.args[0] for call in digest.call_args_list]
+        expected = [self.target / "inventory.json"]
+        for source in manifest["sources"].values():
+            expected.extend(Path(source["catalog"]).parent / name for name in source["files"])
+        self.assertCountEqual(paths, expected)
 
     def test_active_trajectory_configs_use_pinned_bucket_versions(self):
         root = Path(__file__).resolve().parents[3]

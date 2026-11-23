@@ -1,4 +1,4 @@
-"""Offline conversion fixtures, split safety and bucket-loader round trips."""
+"""Offline conversion and bucket-loader round trips. Last modified: 2026-11-23."""
 
 import hashlib
 import importlib.util
@@ -167,10 +167,14 @@ class CambrianConversionTest(unittest.TestCase):
 
     def test_pending_archive_captions_are_preserved_not_declared_loadable(self):
         prepared = self.fixture([row(image="unavailable/image.png", question="Describe the following image.")])
-        result = conversion.export_captions(self.root, self.output, prepared)
+        with mock.patch.object(conversion, "digest_file", side_effect=AssertionError("unexpected reread")):
+            result = conversion.export_captions(self.root, self.output, prepared)
         self.assertEqual(result["counts"]["caption_archive_not_downloaded"], 1)
         exported = json.loads((self.output / "captions/caption.jsonl").read_text())
         self.assertEqual(exported["media"]["state"], "archive_not_downloaded")
+        for filename, entry in result["files"].items():
+            payload = (self.output / "captions" / filename).read_bytes()
+            self.assertEqual(entry, {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
         pending = conversion.export_source(self.root, self.output, "unavailable", prepared)
         self.assertEqual(pending["state"], "awaiting_archive")
 

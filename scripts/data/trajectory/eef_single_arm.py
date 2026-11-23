@@ -103,7 +103,6 @@ def sampled_arrays(store, path, record, frames):
             "key": prefix + suffix, "stored_shape": list(values.shape),
             "sampled_shape": list(selected.shape), "finite_elements": int(np.isfinite(selected).sum()),
             "min": float(finite.min()) if finite.size else None, "max": float(finite.max()) if finite.size else None,
-            "sample_sha256": hashlib.sha256(selected.tobytes()).hexdigest(),
         }
     return result, evidence
 
@@ -185,8 +184,6 @@ def audit(root, base, output, frames=32, episodes=2, packs=2):
         "checked_at": datetime.now(timezone.utc).isoformat(), "hwm_root": str(root), "data_base": str(base),
         "scope": "bounded deterministic first records/first temporal shard; numeric data only, no media or training",
         "bounds": {"frames": frames, "episodes_per_source": episodes, "packs_per_source": packs, "index_records_per_pack": 128},
-        "source_sha256": {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest() for path in (root / "starVLA/config/dataset_specs.py", module_path)},
-        "probe_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "sources": {},
     }
     for source in current_specs(root, base):

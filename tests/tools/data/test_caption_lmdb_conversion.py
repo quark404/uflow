@@ -1,6 +1,7 @@
-"""Caption conversion is restricted to self-downloaded media, never bucket copies."""
+"""Caption conversion uses self-downloaded media. Last modified: 2026-11-23."""
 
 from collections import Counter
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ import unittest
 
 from PIL import Image
 
-from scripts.data.vqa.pretrain.prepare_captions import convert_source, publish_catalog, specification
+from scripts.data.vqa.pretrain.prepare_captions import caption_sources, convert_source, publish_catalog, specification
 from juice.dataloader.vqa.adapters.lmdb_vqa import checked_source, episode_records, read_episode
 from juice.dataloader.vqa.catalog import load_image_captions
 from juice.dataloader.common.lmdb_reader import ImageReader
@@ -48,6 +49,16 @@ class CaptionConversionTest(unittest.TestCase):
     def convert(self, rows):
         (self.collection / "captions/caption.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         return convert_source(self.root, self.collection, self.source, "signature", io_workers=2)
+
+    def test_source_discovery_verifies_exact_annotation_bytes(self):
+        path = self.collection / "captions/caption.jsonl"
+        payload = b'\xef\xbb\xbf{"source":"coco"}\r\n\n{"source":"fixture"}\n'
+        path.write_bytes(payload)
+        checksum = hashlib.sha256(payload).hexdigest()
+        self.assertEqual(caption_sources(path, checksum), ["fixture", "coco"])
+        path.write_bytes(payload + b"\n")
+        with self.assertRaisesRegex(ValueError, "completion marker"):
+            caption_sources(path, checksum)
 
     def test_roundtrip_grouping_and_dedup_without_changing_original_images(self):
         before = (self.media / "one.png").stat().st_mtime_ns

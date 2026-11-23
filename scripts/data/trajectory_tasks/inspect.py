@@ -2,7 +2,6 @@
 
 import argparse
 from datetime import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -55,7 +54,7 @@ def inspect(config, output, all_frames=False):
     dataset = build_task_dataset(config)
     try:
         report = {"checked_at": datetime.now().astimezone().isoformat(), **dataset.summary(),
-                  "config_sha256": hashlib.sha256(dataset.config_signature.encode()).hexdigest(),
+                  "config": str(Path(config).resolve()),
                   "episode_details": [], "task_examples": [], "checks": {}}
         for episode_number, episode in enumerate(dataset.episodes):
             positions = sorted({0, min(63, episode.ref.length - 1), episode.ref.length // 2, episode.ref.length - 1})

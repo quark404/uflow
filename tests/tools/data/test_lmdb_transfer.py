@@ -1,10 +1,8 @@
-"""Immutable bucket publishing preserves multi-image records and usage guards."""
+"""Immutable bucket publishing preserves multi-image records. Last modified: 2026-11-23."""
 
 import hashlib
 import json
 from pathlib import Path
-import shutil
-import subprocess
 import tempfile
 import threading
 import unittest
@@ -18,7 +16,6 @@ from juice.dataloader.common.lmdb_writer import Writer
 from tests.helpers.vqa_lmdb import ImageTextFixture
 
 
-@unittest.skipUnless(shutil.which("rsync"), "rsync is required")
 class TransferTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -86,21 +83,42 @@ class TransferTest(unittest.TestCase):
         self.assertFalse((self.bucket / "docmatix/TRANSFER_COMPLETED.json").exists())
 
     def test_corrupted_copy_never_publishes_marker(self):
-        original_run = subprocess.run
+        copy_file = transfer.copy_file
 
-        def corrupt(command, **kwargs):
-            result = original_run(command, **kwargs)
-            if "--exclude=*" in command:
-                path = Path(self.target["root"]) / "train/index/data.mdb"
-                payload = path.read_bytes()
-                path.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
-            return result
+        def corrupt(source, destination, **kwargs):
+            checksum = copy_file(source, destination, **kwargs)
+            if destination.parent.name == "index":
+                payload = destination.read_bytes()
+                destination.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+            return checksum
 
-        with mock.patch.object(transfer.subprocess, "run", side_effect=corrupt):
+        with mock.patch.object(transfer, "copy_file", side_effect=corrupt):
             with self.assertRaisesRegex(ValueError, "SHA256 differs"):
                 transfer.transfer(self.path)
         self.assertFalse((Path(self.target["root"]) / "train/COMPLETED.json").exists())
         self.assertFalse((self.bucket / "docmatix/TRANSFER_COMPLETED.json").exists())
+
+    def test_legacy_marker_hashes_data_only_during_copy_and_target_readback(self):
+        marker = json.loads(self.marker.read_text())
+        self.assertTrue(all("sha256" not in item for item in marker["files"].values()))
+        with mock.patch.object(transfer, "digest", wraps=transfer.digest) as digest:
+            receipt = transfer.copy_one(self.plan["jobs"][0], 65536)
+        target = Path(self.target["root"]) / "train"
+        self.assertCountEqual([call.args[0] for call in digest.call_args_list if call.args[0].suffix == ".mdb"],
+                              [target / relative for relative in marker["files"]])
+        self.assertEqual({item["file"]: item["sha256"] for item in receipt["files"]},
+                         {relative: hashlib.sha256((target / relative).read_bytes()).hexdigest()
+                          for relative in marker["files"]})
+
+    def test_existing_source_digest_is_enforced(self):
+        marker = json.loads(self.marker.read_text())
+        marker["files"]["index/data.mdb"]["sha256"] = "0" * 64
+        self.marker.write_text(json.dumps(marker))
+        job = self.plan["jobs"][0]
+        job["marker_sha256"] = hashlib.sha256(self.marker.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "source SHA256"):
+            transfer.copy_one(job, 65536)
+        self.assertFalse((Path(self.target["root"]) / "train/COMPLETED.json").exists())
 
     def test_rejects_duplicate_destination(self):
         self.plan["jobs"].append(dict(self.plan["jobs"][0]))

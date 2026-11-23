@@ -267,7 +267,8 @@ def export_captions(root, output, prepared, index_path=None):
         for kind in ("caption", "review"):
             filename = f"{kind}.jsonl"
             temporary = directory / (filename + ".tmp")
-            with temporary.open("w") as stream:
+            checksum = hashlib.sha256()
+            with temporary.open("wb") as stream:
                 for record in connection.execute("""SELECT pair_id, source, image, question, answer, line, turn,
                     origin, original_id, occurrences, image IN (SELECT image FROM heldout)
                     FROM pairs WHERE kind=? ORDER BY source, image, line, turn""", (kind,)):
@@ -282,10 +283,12 @@ def export_captions(root, output, prepared, index_path=None):
                              "line": line, "turn": turn, "occurrences": occurrences,
                              "usage": "not_selected", "probe_image": bool(heldout), "coco_review": source == "coco",
                              "media": {"state": media_state, "root": str(root), "archive": archive, "member": image}}
-                    stream.write(json.dumps(value, ensure_ascii=False) + "\n")
+                    payload = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
+                    stream.write(payload)
+                    checksum.update(payload)
             temporary.replace(directory / filename)
             files[filename] = {"bytes": (directory / filename).stat().st_size,
-                               "sha256": digest_file(directory / filename)}
+                               "sha256": checksum.hexdigest()}
     finally:
         connection.close()
     completed = {"status": "complete", "signature": prepared["signature"], "completed_at": now(),
@@ -416,8 +419,8 @@ def export_source(root, output, source, prepared, index_path=None):
             with reader.read(image) as decoded:
                 if decoded.mode != "RGB":
                     raise ValueError("round-trip image mode mismatch")
-    files = {f"{component}/data.mdb": {"bytes": (staging / component / "data.mdb").stat().st_size,
-                                     "sha256": digest_file(staging / component / "data.mdb")} for component in COMPONENTS}
+    files = {f"{component}/data.mdb": {"bytes": (staging / component / "data.mdb").stat().st_size}
+             for component in COMPONENTS}
     completed = {"status": "complete", "format": FORMAT, "dataset": spec["source"], "split": spec["split"],
                  "usage": spec["usage"], "signature": prepared["signature"], "completed_at": now(), **counts,
                  "source_questions": source_questions, "excluded_probe_questions": source_questions - expected_questions,

@@ -1,4 +1,4 @@
-"""The full native annotation, not a relabelled Cambrian7M subset, is authoritative."""
+"""Verify the full native annotation path. Last modified: 2026-11-23."""
 
 import hashlib
 import io
@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from scripts.data.vqa.cambrian10m import ArchiveParts, REVISION, build_package, connection, index_annotations
+from scripts.data.vqa.cambrian10m import (
+    ArchiveParts, REVISION, annotation_stat, build_package, connection, index_annotations, package_annotation,
+)
 from juice.dataloader.common.lmdb_reader import ImageReader
 
 
@@ -102,8 +104,9 @@ class Cambrian10MTest(unittest.TestCase):
                 database.execute("UPDATE groups SET heldout=1")
                 database.commit()
                 database.close()
-                report = build_package(root / "work", root / "package", inventory, repository_path,
-                                       metadata_scratch=root)
+                with patch("scripts.data.vqa.cambrian10m.digest_file", side_effect=AssertionError("unexpected reread")):
+                    report = build_package(root / "work", root / "package", inventory, repository_path,
+                                           metadata_scratch=root)
             self.assertEqual(sum(part["questions"] for part in report["partitions"]), 2)
             splits = {part["spec"]["split"]: part["questions"] for part in report["partitions"]}
             self.assertEqual(splits, {"review": 1, "train": 1})
@@ -122,7 +125,28 @@ class Cambrian10MTest(unittest.TestCase):
             self.assertEqual(text["dialogues"], 1)
             coverage = json.loads((root / "package/native_coverage.json").read_text())
             self.assertEqual(coverage["annotation_rows"], 4)
+            self.assertEqual(coverage["annotation_sha256"], hashlib.sha256(payload).hexdigest())
+            self.assertEqual((root / "package/annotation/Cambrian10M.jsonl").read_bytes(), payload)
             self.assertEqual(coverage["image_groups_by_status"], {"1": 3})
+
+    def test_annotation_copy_fallback_reuses_digest_and_preserves_legacy_verification(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            source = root / "input.jsonl"
+            payload = b'{"id":"one"}\n'
+            source.write_bytes(payload)
+            receipt = {"annotation": str(source), "sha256": hashlib.sha256(payload).hexdigest()}
+            with patch("scripts.data.vqa.plan.ALLOWED_ROOT", root):
+                with patch("scripts.data.vqa.cambrian10m.os.link", side_effect=OSError):
+                    package_annotation(receipt, root / "copied.jsonl")
+                self.assertEqual((root / "copied.jsonl").read_bytes(), payload)
+                package_annotation(receipt, root / "legacy.jsonl")
+                snapshot = annotation_stat(source)
+                source.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "changed since indexing"):
+                    package_annotation(dict(receipt, annotation_stat=snapshot), root / "rejected.jsonl")
+                with self.assertRaisesRegex(ValueError, "SHA256"):
+                    package_annotation(receipt, root / "legacy-rejected.jsonl")
 
     def test_archive_parts_hash_every_part_and_preserve_order(self):
         with tempfile.TemporaryDirectory() as temporary:

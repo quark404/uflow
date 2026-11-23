@@ -1,8 +1,9 @@
+"""Exercise isolated transfers and receipts. Last modified: 2026-11-23."""
+
 import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,7 +12,6 @@ from scripts.data.vqa import parallel_transfer, transfer
 from tests.helpers.vqa_lmdb import ImageTextFixture
 
 
-@unittest.skipUnless(shutil.which("rsync"), "rsync is required")
 class ParallelTransferTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -77,6 +77,10 @@ class ParallelTransferTest(unittest.TestCase):
             self.assertEqual(state["status"], "complete")
             self.assertEqual(state["completed_members"], 1)
             self.assertTrue((self.bucket / family / "TRANSFER_COMPLETED.json").exists())
+            result = json.loads((Path(path).parent / "verified.jsonl").read_text())
+            target = Path(result["target_spec"]["root"]) / result["target_spec"]["split"]
+            for item in result["files"]:
+                self.assertEqual(item["sha256"], hashlib.sha256((target / item["file"]).read_bytes()).hexdigest())
             with self.assertRaises(FileExistsError):
                 parallel_transfer.run_family(path)
 

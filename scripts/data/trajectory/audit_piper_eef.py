@@ -13,7 +13,6 @@ from scipy.spatial.transform import Rotation
 import torch
 
 from juice.dataloader.common.lmdb_reader import unpack
-from juice.dataloader.trajectory.piper import eef as piper_eef
 from juice.dataloader.trajectory.piper.eef import piper_cartesian_to_eef
 from juice.dataloader.trajectory.common.schema import EpisodeRef
 from juice.dataloader.trajectory.common.storage import HWMStore
@@ -42,13 +41,9 @@ def audit(hwm, base, packs, episodes_per_pack, frames):
         finger_keys=[[f"{side}_link6_tcp"] for side in ("left", "right")],
     ) for key, path in urdfs.items()}
     result = {"scope": "index-selected whole episodes; FK on evenly sampled frames, no image or physical calibration",
+              "hwm_root": str(hwm), "data_base": str(base),
               "bounds": {"packs_per_source": packs, "episodes_per_pack": episodes_per_pack,
                          "frames_per_episode": frames},
-              "code_sha256": {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in {
-                  "audit": Path(__file__), "converter": Path(piper_eef.__file__),
-                  "hwm_specs": hwm / "starVLA/config/dataset_specs.py",
-                  "hwm_kinematics": hwm / "starVLA/dataloader/common/kinematics.py",
-              }.items()},
               "urdf_sha256": {key: hashlib.sha256(path.read_bytes()).hexdigest() for key, path in urdfs.items()},
               "sources": {}}
     for spec in specs:

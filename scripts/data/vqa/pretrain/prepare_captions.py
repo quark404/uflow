@@ -15,7 +15,7 @@ import time
 
 from PIL import Image
 
-from scripts.data.vqa.pretrain.prepare_lmdb import FORMAT, digest_file, now, write_json
+from scripts.data.vqa.pretrain.prepare_lmdb import FORMAT, now, write_json
 from juice.dataloader.vqa.adapters.lmdb_vqa import COMPONENTS, checked_source, read_episode
 from juice.dataloader.vqa.catalog import source_path
 from juice.dataloader.common.json_reader import iter_annotations
@@ -163,6 +163,20 @@ def publish_catalog(collection):
     return merged
 
 
+def caption_sources(path, expected_hash):
+    checksum, sources = hashlib.sha256(), set()
+    with path.open("rb") as stream:
+        for line_number, payload in enumerate(stream, start=1):
+            checksum.update(payload)
+            if line_number == 1:
+                payload = payload.removeprefix(b"\xef\xbb\xbf")
+            if payload.strip():
+                sources.add(json.loads(payload)["source"])
+    if checksum.hexdigest() != expected_hash:
+        raise ValueError("caption annotations do not match their completion marker")
+    return sorted(sources, key=lambda source: (source == "coco", source))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -178,13 +192,13 @@ def main(argv=None):
         parser.error("io-workers must be in [1,32]")
     completed = json.loads((collection / "captions/COMPLETED.json").read_text())
     expected_hash = completed["files"]["caption.jsonl"]["sha256"]
-    if digest_file(collection / "captions/caption.jsonl") != expected_hash:
-        parser.error("caption annotations do not match their completion marker")
     signature = hashlib.sha256(f"caption-lmdb-v1:{completed['signature']}:{expected_hash}".encode()).hexdigest()
     with (collection / ".caption_conversion.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        sources = sorted({row["source"] for row in iter_annotations(collection / "captions/caption.jsonl")},
-                         key=lambda source: (source == "coco", source))
+        try:
+            sources = caption_sources(collection / "captions/caption.jsonl", expected_hash)
+        except ValueError as error:
+            parser.error(str(error))
         states = {}
         for source in sources:
             try:

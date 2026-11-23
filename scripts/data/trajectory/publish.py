@@ -6,7 +6,7 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
-import shutil
+import time
 
 import yaml
 
@@ -25,9 +25,28 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def copy_file(source, destination):
+def copy_file(source, destination, *, bandwidth_kib=None, deadline=None):
+    checksum = hashlib.sha256()
+    started = time.monotonic()
+    copied_bytes = 0
     with source.open("rb") as original, destination.open("xb") as copied:
-        shutil.copyfileobj(original, copied, length=8 << 20)
+        for block in iter(lambda: original.read(8 << 20), b""):
+            copied.write(block)
+            checksum.update(block)
+            if bandwidth_kib is not None:
+                copied_bytes += len(block)
+                now = time.monotonic()
+                next_block = started + copied_bytes / (bandwidth_kib * 1024)
+                if deadline is not None and max(now, next_block) > deadline:
+                    raise TimeoutError(f"copy timed out: {destination}")
+                if next_block > now:
+                    time.sleep(next_block - now)
+    return checksum.hexdigest()
+
+
+def file_stat(path):
+    info = path.stat()
+    return info.st_size, info.st_mtime_ns
 
 
 def checked_report(source, path):
@@ -67,27 +86,21 @@ def publish(config_path, destination):
     collection = config.get("kind") == "collection"
     inventory = None
     if collection:
-        _, sources, inventory_hash = collection_sources(config_path)
         inventory = Path(config["inventory"])
         if not inventory.is_absolute():
             inventory = config_path.parent / inventory
-        if digest(inventory) != inventory_hash:
-            raise ValueError("source inventory changed during publication checks")
+        inventory_stat = file_stat(inventory)
+        _, sources, inventory_hash = collection_sources(config_path)
     else:
         sources = [load_source_config(config_path)]
     prepared = []
     for source in sources:
         original = Path(source["catalog"]).resolve()
-        report = checked_report(source, original)
         report_path = original.with_suffix(".json")
+        files = {path.name: file_stat(path) for path in (original, report_path)}
+        report = checked_report(source, original)
         if json.loads(report_path.read_text()) != report:
             raise ValueError(f"catalog JSON report differs from SQLite report: {original}")
-        files = {}
-        for path in (original, report_path):
-            info = path.stat()
-            files[path.name] = {
-                "bytes": info.st_size, "sha256": digest(path), "mtime_ns": info.st_mtime_ns,
-            }
         relative = Path(source["name"]) if collection else Path(".")
         prepared.append((source, report, original, relative, files))
     target.mkdir(parents=True, exist_ok=False)
@@ -101,23 +114,24 @@ def publish(config_path, destination):
     }
     if inventory is not None:
         copied_inventory = target / "inventory.json"
-        copy_file(inventory, copied_inventory)
-        if digest(inventory) != inventory_hash or digest(copied_inventory) != inventory_hash:
+        copied_hash = copy_file(inventory, copied_inventory)
+        if (file_stat(inventory) != inventory_stat or copied_hash != inventory_hash
+                or digest(copied_inventory) != inventory_hash):
             raise ValueError("source or copied inventory SHA256 changed during publication")
         manifest["inventory"] = {"path": str(copied_inventory), "sha256": inventory_hash}
     for source, report, original, relative, files in prepared:
         member_root = target / relative
         if collection:
             member_root.mkdir(exist_ok=False)
+        published = {}
         for filename, expected in files.items():
             origin, copied = original.parent / filename, member_root / filename
-            copy_file(origin, copied)
-            info = origin.stat()
-            if ((info.st_size, info.st_mtime_ns) != (expected["bytes"], expected["mtime_ns"])
-                    or digest(origin) != expected["sha256"]):
+            checksum = copy_file(origin, copied)
+            if file_stat(origin) != expected:
                 raise ValueError(f"catalog source changed during publication: {origin}")
-            if copied.stat().st_size != expected["bytes"] or digest(copied) != expected["sha256"]:
+            if copied.stat().st_size != expected[0] or digest(copied) != checksum:
                 raise ValueError(f"published catalog size/SHA256 mismatch: {copied}")
+            published[filename] = {"bytes": expected[0], "sha256": checksum}
         copied_catalog = member_root / original.name
         if checked_report(source, copied_catalog) != report:
             raise ValueError(f"copied SQLite report changed: {copied_catalog}")
@@ -125,14 +139,13 @@ def publish(config_path, destination):
             "catalog": str(copied_catalog), "origin": str(original),
             "signature": report["signature"], "splits": report["splits"],
             "normalization": source.get("normalization"),
-            "files": {name: {"bytes": values["bytes"], "sha256": values["sha256"]}
-                      for name, values in files.items()},
+            "files": published,
         }
     for _, _, original, _, files in prepared:
         for filename, expected in files.items():
-            if digest(original.parent / filename) != expected["sha256"]:
+            if file_stat(original.parent / filename) != expected:
                 raise ValueError(f"catalog source changed before completion: {original.parent / filename}")
-    if inventory is not None and digest(inventory) != inventory_hash:
+    if inventory is not None and file_stat(inventory) != inventory_stat:
         raise ValueError("source inventory changed before completion")
     with (target / "PUBLISHED.json").open("x", encoding="utf-8") as stream:
         stream.write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")

@@ -242,8 +242,8 @@ class Package:
                 origin = {"root": spec["root"], "source": spec["source"], "split": spec["split"],
                           "index": index, "uuid": entry["uuid"], "subset": member.get("subset")}
                 pairs = []
+                hashes = [hashlib.sha256(payload).hexdigest() for payload in payloads]
                 if family in {"sat", "infovqa"}:
-                    hashes = [hashlib.sha256(payload).hexdigest() for payload in payloads]
                     if metadata.get("image_sha256") != hashes:
                         raise ValueError("encoded image hashes differ from source metadata")
                     known = {}
@@ -274,7 +274,6 @@ class Package:
                               "provenance": [{**origin, "question_index": question_index,
                                               "annotation": native[question_index] if question_index < len(native) else {}}]}
                              for question_index, pair in source_pairs]
-                hashes = [hashlib.sha256(payload).hexdigest() for payload in payloads]
                 self.partition(family, len(payloads), kind, split, uuid=digest(hashes)).add(
                     payloads, shapes, pairs, origin, image_hashes=hashes)
                 seen_pairs += len(source_pairs)

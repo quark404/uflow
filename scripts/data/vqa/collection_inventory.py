@@ -121,8 +121,7 @@ def audit(path, expected_sha256, *, allowed_root=ALLOWED_ROOT, bytes_per_second=
     if index_snapshot(path) != snapshot:
         raise ValueError("collection snapshot changed during inventory")
     result.update({"collection": {"path": str(path), "sha256": expected_sha256, "bytes": len(payload)},
-                   "target_bytes_per_second": bytes_per_second,
-                   "implementation_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()})
+                   "target_bytes_per_second": bytes_per_second})
     return result
 
 

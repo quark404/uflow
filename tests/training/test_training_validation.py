@@ -1,4 +1,7 @@
-"""Fixed run-local holdouts, loss aggregation and training-state isolation."""
+"""Fixed run-local holdouts, loss aggregation and training-state isolation.
+
+Last modified: 2026-11-23.
+"""
 
 import copy
 from dataclasses import replace
@@ -15,6 +18,7 @@ import torch.multiprocessing as multiprocessing
 
 from juice.dataloader.mixed import make_mixed_loader
 from juice.training.engine import build_model, train
+from juice.training.objectives.pre_vl import prepare_batch
 from juice.training.validation import validation_metric_keys, validation_random_state
 from tests.helpers import trajectories as trajectory_fixtures
 from tests.helpers.mixed_training import MixedDataTestCase, TextEncoder, cpu_training
@@ -129,6 +133,44 @@ class TrainingValidationTests(MixedDataTestCase):
         self.assertEqual(results[0]["split_sha256"], results[1]["split_sha256"])
         self.assertEqual(results[0]["loss"], results[1]["loss"])
         self.assertEqual(results[0]["domains"], results[1]["domains"])
+
+    def test_color_jitter_changes_only_training_trajectory_pixels(self):
+        cfg = replace(self.cfg, language_protocol="pre", num_workers=0)
+        enabled_cfg = replace(cfg, trajectory_color_jitter={"prob": 1.0})
+        enabled = self.loader(enabled_cfg)
+        disabled = self.loader(replace(cfg, trajectory_color_jitter={"prob": 0.0}))
+        baseline = self.loader(cfg)
+
+        def training_items(loader, domain):
+            batch = next(iter(loader.loaders[domain]))
+            return batch["items"] if isinstance(batch, dict) else batch
+
+        def vqa_pixels(loader, config):
+            return prepare_batch(training_items(loader, "vqa"), config, self.text_encoder.tokenizer)["pixel_values"]
+
+        self.assertTrue(torch.equal(vqa_pixels(enabled, enabled_cfg), vqa_pixels(baseline, cfg)))
+        model = build_model(cfg)
+        validation_records = []
+        for loader in (baseline, enabled):
+            validation = loader.validation
+            validation.start()
+            validation_records.append(validation.run(model, self.image_encoder, self.text_encoder, "cpu", 10))
+            validation.close()
+        for key in ("split_sha256", "loss", "domains"):
+            self.assertEqual(validation_records[0][key], validation_records[1][key])
+
+        trajectory = training_items(baseline, "trajectory")
+        not_jittered = training_items(disabled, "trajectory")
+        jittered = training_items(enabled, "trajectory")
+        changed = False
+        for expected, unchanged, actual in zip(trajectory, not_jittered, jittered):
+            for key in ("task", "episode_id", "anchor_step", "target_step"):
+                self.assertEqual((unchanged[key], actual[key]), (expected[key], expected[key]))
+            for group, key in (("condition", "vision"), ("target", "future_vision")):
+                if key in expected[group]:
+                    self.assertTrue(torch.equal(unchanged[group][key], expected[group][key]))
+                    changed |= not torch.equal(actual[group][key], expected[group][key])
+        self.assertTrue(changed)
 
     def test_failure_restores_rng_and_model_mode(self):
         validation = self.loader().validation

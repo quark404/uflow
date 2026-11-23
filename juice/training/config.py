@@ -66,6 +66,7 @@ class TrainConfig(YamlConfig):
     profile_image_io: bool = False
     trajectory_image_read_mode: str = "parallel"
     trajectory_task_cache_dir: str | None = None
+    trajectory_color_jitter: dict[str, float] | None = None
 
     # Objective (juice/training/objectives/loss.py)
     task_mixture: list[float] = field(default_factory=lambda: [0.556, 0.222, 0.222])  # joint, t2i, i2t
@@ -319,6 +320,19 @@ class TrainConfig(YamlConfig):
                 raise ValueError("raw trajectory tasks require fixed or padded continuous actions")
             if self.train_manifests or self.train_manifest_counts or (self.train_datasets and not self.mixed_training):
                 raise ValueError("trajectory_config cannot be mixed with feature manifests or VQA datasets")
+        if self.trajectory_color_jitter is not None:
+            defaults = {"prob": 0.8, "brightness": 0.3, "contrast": 0.3, "saturation": 0.3, "hue": 0.05}
+            jitter = self.trajectory_color_jitter
+            if not isinstance(jitter, dict) or jitter.keys() - defaults.keys():
+                raise ValueError("trajectory_color_jitter must map prob, brightness, contrast, saturation or hue")
+            jitter = defaults | jitter
+            for name, value in jitter.items():
+                maximum = {"prob": 1.0, "hue": 0.5}.get(name, math.inf)
+                if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= maximum:
+                    raise ValueError(f"trajectory_color_jitter.{name} must be finite and in [0, {maximum:g}]")
+            if not self.trajectory_config:
+                raise ValueError("trajectory_color_jitter requires trajectory_config")
+            self.trajectory_color_jitter = jitter
         if type(self.trajectory_only_training) is not bool or (self.trajectory_only_training and not self.mixed_training):
             raise ValueError("trajectory_only_training requires mixed_training")
         if (type(self.image_text_only_training) is not bool

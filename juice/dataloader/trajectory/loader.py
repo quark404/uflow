@@ -444,7 +444,14 @@ class TrajectoryStream(IterableDataset):
         indices = self.indices_for_slot(worker, workers)
         if not indices:
             raise ValueError("empty trajectory worker partition")
-        rng = random.Random(self.seed + 104729 * (self.rank * workers + worker + 1))
+        worker_seed = self.seed + 104729 * (self.rank * workers + worker + 1)
+        rng = random.Random(worker_seed)
+        jitter = None
+        options = self.cfg.trajectory_color_jitter
+        if options is not None and options["prob"]:
+            from juice.dataloader.trajectory.color_jitter import TrajectoryColorJitter
+
+            jitter = TrajectoryColorJitter(options, seed=worker_seed)
         proposal = getattr(self, "_sampling_proposal", None)
         sampler = (_TaskSlotSampler(proposal, self.dataset, self.cfg.vla_tasks, indices, rng)
                    if proposal is not None and proposal.matches(self.dataset, self.cfg.vla_tasks, indices.step) else None)
@@ -463,6 +470,9 @@ class TrajectoryStream(IterableDataset):
                         else:
                             index = sampler.sample()
                     item = self.dataset[index]
+                    if jitter is not None:
+                        with data_phase("trajectory_color_jitter"):
+                            jitter(item)
                     item["normalization"] = self.dataset.sources[item["source"]].get("normalization")
                 attach_data_timings(item, timings, sampled=enabled, image_io=self.cfg.profile_image_io,
                                     worker=worker, sample_number=sample_number)

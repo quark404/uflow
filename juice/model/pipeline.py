@@ -62,10 +62,11 @@ class JuicePipeline:
         self.flow = self.config["flow"]
         self.defaults = self.config["defaults"]
         self.space = self.config["image_space"]
-        self.model = MMRiT(MMRiTConfig.from_checkpoint(self.config["architecture"]))
+        weights = load_file(str(self.folder / "model.safetensors"))
+        self.model = MMRiT(MMRiTConfig.from_checkpoint(self.config["architecture"], weights))
         if self.model.cfg.action_dim and self.config.get("language_protocol", "separate_v1") != "pre":
             raise ValueError("this action checkpoint uses separate QA; evaluate it with CheckpointPolicy")
-        self.model.load_state_dict(load_file(str(self.folder / "model.safetensors")), strict=True)
+        self.model.load_state_dict(weights, strict=True)
         self.model.to(self.device).eval().requires_grad_(False)
         self.text = T5TextEncoder().to(self.device)
         self._image_encoder = self._decoder = self._text_head = None

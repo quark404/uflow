@@ -1,6 +1,6 @@
 """Checkpoint formats, resume compatibility and failure-safe retention.
 
-Last modified: 2026-11-20
+Last modified: 2026-11-23
 """
 
 import tempfile
@@ -39,54 +39,57 @@ class CheckpointTests(unittest.TestCase):
                      "objective": torch.tensor([0, 1])}
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "checkpoint.pt"
-            for enabled, legacy in ((True, True), (True, False), (False, False)):
+            for enabled, legacy in ((True, True), (True, False), (False, True), (False, False)):
                 with self.subTest(enabled=enabled, legacy=legacy):
-                    source = MMRiT(MMRiTConfig(**kwargs, use_task_embedding=enabled))
+                    source = MMRiT(MMRiTConfig(**kwargs, use_objective_embedding=enabled))
                     architecture = source.cfg.to_dict()
                     if legacy:
-                        del architecture["use_task_embedding"]
-                    resolved = resolve_checkpoint_model_config(cfg, architecture)
-                    self.assertIs(resolved.use_task_embedding, enabled)
+                        del architecture["use_objective_embedding"]
+                    resolved = resolve_checkpoint_model_config(cfg, architecture, source.state_dict())
+                    self.assertIs(resolved.use_objective_embedding, enabled)
                     self.assertEqual(resolved.num_objectives, 17)
-                    self.assertIsNone(cfg.use_task_embedding)
-                    self.assertEqual(trainer_release_config(vars(cfg), architecture, "default")
-                                     ["architecture"]["use_task_embedding"], enabled)
+                    self.assertFalse(cfg.use_objective_embedding)
+                    self.assertEqual(trainer_release_config(vars(cfg), architecture, "default", source.state_dict())
+                                     ["architecture"]["use_objective_embedding"], enabled)
                     payload = {"model": source.state_dict(), "ema": {},
                                "config": cfg.to_dict(), "architecture": architecture,
                                "objective_names": list(TASKS)[:17],
                                "trajectory_normalization": contract}
                     torch.save(payload, path)
-                    target = MMRiT(MMRiTConfig.from_checkpoint(architecture))
+                    target = MMRiT(MMRiTConfig.from_checkpoint(architecture, source.state_dict()))
                     load_posttrain_weights(target, resolved, contract, path)
                     torch.testing.assert_close(target.state_dict(), source.state_dict(), rtol=0, atol=0)
                     for expected, actual in zip(source(*values, **arguments), target(*values, **arguments)):
                         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-                    with self.assertRaisesRegex(ValueError, "use_task_embedding"):
-                        resolve_checkpoint_model_config(replace(cfg, use_task_embedding=not enabled), architecture)
+                    if not enabled:
+                        with self.assertRaisesRegex(ValueError, "use_objective_embedding"):
+                            resolve_checkpoint_model_config(replace(cfg, use_objective_embedding=True),
+                                                            architecture, source.state_dict())
                     with self.assertRaisesRegex(ValueError, "num_objectives"):
                         resolve_checkpoint_model_config(replace(cfg, num_objectives=12), architecture)
-                    incompatible = MMRiT(MMRiTConfig(**kwargs, use_task_embedding=not enabled))
-                    with self.assertRaisesRegex(ValueError, "use_task_embedding"):
-                        check_action_checkpoint(incompatible.cfg, architecture)
-                    with self.assertRaisesRegex(ValueError, "use_task_embedding"):
+                    incompatible = MMRiT(MMRiTConfig(**kwargs, use_objective_embedding=not enabled))
+                    with self.assertRaisesRegex(ValueError, "use_objective_embedding"):
+                        check_action_checkpoint(incompatible.cfg, architecture, source.state_dict())
+                    with self.assertRaisesRegex(ValueError, "use_objective_embedding"):
                         load_posttrain_weights(incompatible, cfg, contract, path)
                     if enabled:
                         payload["model"] = dict(payload["model"])
                         del payload["model"]["objective_embed.weight"]
                         torch.save(payload, path)
-                        with self.assertRaisesRegex(RuntimeError, "objective_embed.weight"):
+                        with self.assertRaisesRegex((RuntimeError, ValueError), "objective_embed.weight|use_objective_embedding"):
                             load_posttrain_weights(target, resolved, contract, path)
 
-    def test_auto_embedding_resolves_before_objective_injection_validation(self):
+    def test_auto_embedding_detects_legacy_state_dict(self):
         from juice.training.checkpoint import resolve_checkpoint_model_config
         from juice.training.config import TrainConfig
 
-        cfg = TrainConfig(run_name="posttrain", action_dim=3, posttrain_from="checkpoint.pt",
-                          action_objective_injection=True)
-        resolved = resolve_checkpoint_model_config(cfg, {"action_dim": 3, "use_task_embedding": True})
-        self.assertTrue(resolved.use_task_embedding)
-        with self.assertRaisesRegex(ValueError, "action_objective_injection"):
-            resolve_checkpoint_model_config(cfg, {"action_dim": 3, "use_task_embedding": False})
+        cfg = TrainConfig(run_name="posttrain", action_dim=3, posttrain_from="checkpoint.pt")
+        resolved = resolve_checkpoint_model_config(cfg, {"action_dim": 3},
+                                                   {"objective_embed.weight": torch.zeros(17, 16)})
+        self.assertTrue(resolved.use_objective_embedding)
+        self.assertEqual(resolved.num_objectives, 17)
+        resolved = resolve_checkpoint_model_config(cfg, {"action_dim": 3}, {})
+        self.assertFalse(resolved.use_objective_embedding)
 
     def test_only_latest_atomic_checkpoint_remains(self):
         with tempfile.TemporaryDirectory() as temporary:

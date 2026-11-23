@@ -10,7 +10,7 @@ description: Initialize and run posttraining from a compatible pretrained uflow 
 - Set `posttrain_from` to a complete, verified checkpoint. Cluster inputs must be published under an owned, versioned bucket path.
 - Initialize the complete raw `model` from the checkpoint, never `ema` or `ema_fast`. Strictly load every model parameter; do not use backbone-only initialization or discard task embeddings.
 - Start a fresh optimizer, both EMAs, learning-rate schedule, and step counter. Use `--resume` only to continue a posttraining run and restore its complete state.
-- Inherit the checkpoint's `use_task_embedding` and `num_objectives` when unspecified; reject explicit conflicts. Legacy trajectory checkpoints without the flag use task embeddings. Resume follows the same rule. Check action/state representation, horizon, language protocol and objective order; use the target dataset's own train-only normalization.
+- Inherit the checkpoint's objective-embedding setting and `num_objectives`; identify older checkpoints from their configuration or weights. Resume follows the same rule. Check action/state representation, horizon, language protocol and objective order; use the target dataset's own train-only normalization.
 
 ## 2. Clean2500 Baseline
 

@@ -1,6 +1,6 @@
 """Mixed native widths, field semantics, masked flow and checkpoint compatibility.
 
-Last modified: 2026-11-20
+Last modified: 2026-11-23
 """
 import copy
 import tempfile
@@ -185,7 +185,7 @@ class HeterogeneousActionTest(unittest.TestCase):
         restored = MMRiT(MMRiTConfig(**architecture))
         restored.load_state_dict(model.state_dict(), strict=True)
         # Old fixed checkpoints omit the new fields and remain accepted.
-        fixed = MMRiTConfig(action_dim=7, use_task_embedding=True)
+        fixed = MMRiTConfig(action_dim=7, use_objective_embedding=True)
         check_action_checkpoint(fixed, {"action_dim": 7})
         for kwargs in ({"action_mode": "invalid"}, {"action_mode": "heterogeneous", "action_dim": 7},
                        {"action_fields": ["x"]}):

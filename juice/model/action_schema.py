@@ -90,19 +90,18 @@ def validate_action_mode(cfg):
         raise ValueError("action_fields/action_layouts require action_mode=heterogeneous")
 
 
-def check_action_checkpoint(cfg, architecture):
+def check_action_checkpoint(cfg, architecture, state_dict=None):
     """Prevent silent semantic corruption even if tensor shapes are identical."""
+    from juice.model.backbone import MMRiTConfig
+
     defaults = {"action_normalization": "bounded", "action_representation": "continuous",
-                "action_mode": "fixed", "num_objectives": 12, "state_film": False,
-                "action_vision_gate": False, "action_temporal_conv": False,
-                "action_objective_injection": False, "action_frequency_scales": []}
+                "action_mode": "fixed", "num_objectives": 12}
     expected = {key: getattr(cfg, key, default) for key, default in defaults.items()}
     previous = {key: architecture.get(key, default) for key, default in defaults.items()}
-    expected["use_task_embedding"] = getattr(cfg, "use_task_embedding", False)
-    previous["use_task_embedding"] = architecture.get(
-        "use_task_embedding", bool(architecture.get("action_dim", getattr(cfg, "action_dim", 0))))
-    if expected["action_representation"] == "x_tokenizer":
-        expected["action_codec"], previous["action_codec"] = cfg.action_codec, architecture.get("action_codec")
+    expected["use_objective_embedding"] = getattr(cfg, "use_objective_embedding", False)
+    checkpoint_config = MMRiTConfig.from_checkpoint(architecture, state_dict)
+    previous["num_objectives"] = checkpoint_config.num_objectives
+    previous["use_objective_embedding"] = checkpoint_config.use_objective_embedding
     if expected["action_mode"] == "heterogeneous":
         for key in ("action_dim", "action_fields", "action_layouts"):
             expected[key], previous[key] = getattr(cfg, key), architecture.get(key)

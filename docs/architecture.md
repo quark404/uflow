@@ -37,14 +37,14 @@
 
 轨迹任务按配置采样或由数据加载器指定；任务编号仍用于任务采样、condition/target 掩码和损失，既不是数据集编号，也不是 `adjust_bottle` 这样的自然语言指令。从头训练默认不创建或注入任务 embedding，依据条件、目标、时间步及掩码区分输入；后训练及恢复训练继承检查点设置。视觉和语言的条件/目标 Role Embedding 是另一套独立参数，保持不变。
 
-显式设为 `use_task_embedding=true` 才恢复旧行为：轨迹任务编号查找 `objective_embed`，并将任务向量加到 V、L、A 三组时间 Token 上：
+显式设为 `use_objective_embedding=true` 才恢复旧行为：轨迹任务编号查找 `objective_embed`，并将任务向量加到 V、L、A 三组时间 Token 上：
 
 ```text
 任务向量 = objective_embed[任务编号]
 各模态时间 Token = 可学习时间 Token + 该模态时间步编码 + 任务向量
 ```
 
-任务向量不是单独拼接的 Token；只有同时开启 `action_objective_injection` 才额外加到动作内容 Token。图文路径不注入轨迹任务向量。
+任务向量不是单独拼接的 Token，也不注入动作内容 Token。图文路径不注入轨迹任务向量。
 
 旧轨迹检查点缺少该配置时按启用处理，以维持原模型行为。后训练和恢复训练自动继承开关与任务表大小，并严格加载全部权重；显式设置与检查点冲突时直接报错，不移除任务 embedding。
 

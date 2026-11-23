@@ -8,7 +8,7 @@
 
 ## 确定基线
 
-1. 汇总 [`clean2500_architecture`](../clean2500_architecture/README.md) 等当日实验，依据验证指标和仿真成功率选择候选 backbone，记录其源码、配置、checkpoint 和选择依据；不要把最低训练 loss 直接当作最佳。
+1. 汇总实验结果，依据验证指标和仿真成功率选择候选 backbone，记录其源码、配置、checkpoint 和选择依据；不要把最低训练 loss 直接当作最佳。
 2. Pretrain 完成后，固定一个多源 checkpoint，记录其实际架构、数据、归一化和评测结果，再以同一 checkpoint 开展 Posttrain 对比。候选设计若与该 checkpoint 的架构不一致，须明确新增层初始化、权重加载及兼容性；不能把不同初始化当成单变量迁移对照。
 3. 确认 action/state 表示、维度、horizon、时序对齐及归一化一致，固定目标数据划分、训练配置和评测协议。原模型及源码快照保留，新增方案默认关闭，确保基线可复现。
 

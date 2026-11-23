@@ -88,22 +88,6 @@ def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
         out[m] = x
         out["valid"][m] = mask
         out["present"][m] = torch.tensor(present)
-    if getattr(cfg, "action_representation", "continuous") == "x_tokenizer":
-        dm = torch.as_tensor(record.get("codec_dof_mask", torch.ones(dims["A"], dtype=torch.bool)))
-        if dm.dtype != torch.bool or dm.shape != dims["A"] or not dm.any():
-            raise ValueError("codec_dof_mask must be bool [H,native_dim]")
-        out["codec_dof_mask"] = dm
-        rid = record.get("codec_robot_type_id", cfg.x_tokenizer_robot_type_id)
-        if not isinstance(rid, int) or rid < 0:
-            raise ValueError("codec_robot_type_id must be a nonnegative integer")
-        out["codec_robot_type_ids"] = torch.tensor(rid, dtype=torch.long)
-        if cfg.x_tokenizer_use_anchor:
-            obs = torch.as_tensor(record["codec_obs_state"], dtype=torch.float32)
-            if obs.shape != (1, cfg.action_dim) or not torch.isfinite(obs).all():
-                raise ValueError("codec_obs_state must be normalized finite [1,native_dim]")
-            out["codec_obs_state"] = obs
-        elif "codec_obs_state" in record:
-            raise ValueError("codec_obs_state requires x_tokenizer_use_anchor=true")
     goal = record.get("goal_vision")
     out["goal_present"] = torch.tensor(goal is not None)
     out["goal_vision"] = (torch.as_tensor(goal, dtype=torch.float32) if goal is not None

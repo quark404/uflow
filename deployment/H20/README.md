@@ -26,7 +26,6 @@ deployment/H20/
 │   ├── robotwin2_xyz_stats.py # 训练集 XYZ 范围统计
 │   ├── clean2500_lambda/     # Clean2500 图像 loss 双卡消融
 │   ├── clean2500_sampling/   # Clean2500 任务比例集群消融
-│   ├── clean2500_architecture/ # Clean2500 模型入口消融
 │   ├── clean2500_flow/       # Clean2500 flow 配方消融
 │   ├── pretrain_transfer/    # 预训练到后训练迁移实验说明
 │   └── vqav2_posttrain/      # VQAv2 后训练配方与提交

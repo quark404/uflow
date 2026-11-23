@@ -62,26 +62,35 @@ class MMRiTConfig:
     action_adapter: str = "continuous"  # continuous (linear) | mlp
     action_hidden_dim: int = 256
     action_representation: str = "continuous"
-    action_codec: dict = field(default_factory=dict)  # frozen codec fingerprint and interface
     action_mode: str = "fixed"
     action_normalization: str = "bounded"
     num_objectives: int = 12
-    use_task_embedding: bool = False
+    use_objective_embedding: bool = False
     action_fields: list[str] = field(default_factory=list)
     action_layouts: dict[str, list[str]] = field(default_factory=dict)
-    state_film: bool = False
-    action_vision_gate: bool = False
-    action_temporal_conv: bool = False
-    action_objective_injection: bool = False
-    action_frequency_scales: list[float] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
-    def from_checkpoint(cls, architecture: dict) -> "MMRiTConfig":
+    def from_checkpoint(cls, architecture: dict, state_dict=None) -> "MMRiTConfig":
         values = dict(architecture)
-        values.setdefault("use_task_embedding", bool(values.get("action_dim", 0)))
+        previous = values.pop("use_task_embedding", None)
+        if "use_objective_embedding" not in values:
+            values["use_objective_embedding"] = (
+                previous if previous is not None else
+                "objective_embed.weight" in state_dict if state_dict is not None else
+                bool(values.get("action_dim", 0)))
+        if state_dict is not None and "objective_embed.weight" in state_dict:
+            values.setdefault("num_objectives", state_dict["objective_embed.weight"].shape[0])
+        retired = {"action_codec": {}, "state_film": False, "action_vision_gate": False,
+                   "action_temporal_conv": False, "action_objective_injection": False,
+                   "action_frequency_scales": []}
+        for name, default in retired.items():
+            if values.pop(name, default) != default:
+                raise ValueError(f"checkpoint uses retired architecture: {name}")
+        if values.get("action_representation", "continuous") != "continuous":
+            raise ValueError("checkpoint uses a retired action representation")
         return cls(**values)
 
 
@@ -303,10 +312,6 @@ class MMRiT(nn.Module):
             raise ValueError("Action models require action_dim > 0 and token_time=True")
         if type(cfg.state_dim) is not int or cfg.state_dim < 0 or (cfg.state_dim and not cfg.action_dim):
             raise ValueError("state_dim requires an action-enabled model")
-        if cfg.state_film and not cfg.state_dim:
-            raise ValueError("state_film requires state_dim")
-        if cfg.action_objective_injection and not cfg.use_task_embedding:
-            raise ValueError("action_objective_injection requires use_task_embedding")
         from juice.model.action_schema import validate_action_mode
         validate_action_mode(cfg)
         self.cfg = cfg
@@ -337,10 +342,7 @@ class MMRiT(nn.Module):
                     cfg.action_hidden_dim, cfg.action_fields, cfg.action_layouts)
             else:
                 self.action = ActionAdapter(cfg.action_dim, h, cfg.action_adapter, cfg.action_hidden_dim)
-            if cfg.action_representation == "x_tokenizer":
-                self.codec_mask_projection = nn.Linear(cfg.action_codec["raw_dim"], h, bias=False)
-                self.codec_robot_embedding = nn.Embedding(cfg.action_codec["max_robot_types"], h)
-            if cfg.use_task_embedding:
+            if cfg.use_objective_embedding:
                 self.objective_embed = nn.Embedding(cfg.num_objectives, h)
             self.visual_role = nn.Embedding(2, h)
             self.language_role = nn.Embedding(2, h)
@@ -349,21 +351,6 @@ class MMRiT(nn.Module):
             self.act_t_tokens = nn.Parameter(torch.zeros(1, cfg.time_tokens, h))
             if cfg.state_dim:
                 self.state_projection = nn.Linear(2 * cfg.state_dim, h)
-            if cfg.state_film or cfg.action_vision_gate or cfg.action_temporal_conv:
-                with torch.random.fork_rng(devices=[]):
-                    if cfg.state_film:
-                        self.state_film = nn.Linear(h, 2 * h)
-                        self.state_role_embed = nn.Parameter(torch.zeros(1, 1, h))
-                        nn.init.zeros_(self.state_film.weight)
-                        nn.init.zeros_(self.state_film.bias)
-                    if cfg.action_vision_gate:
-                        self.action_vision_gate = nn.Linear(h, cfg.image_latent_dim)
-                        nn.init.zeros_(self.action_vision_gate.weight)
-                        nn.init.zeros_(self.action_vision_gate.bias)
-                    if cfg.action_temporal_conv:
-                        self.action_temporal_conv = nn.Conv1d(h, h, kernel_size=3, padding=1)
-                        nn.init.zeros_(self.action_temporal_conv.weight)
-                        nn.init.zeros_(self.action_temporal_conv.bias)
 
     @torch.no_grad()
     def init_weights(self) -> None:
@@ -415,7 +402,6 @@ class MMRiT(nn.Module):
         objective: torch.Tensor | None = None,
         state_condition: torch.Tensor | None = None, state_condition_mask: torch.Tensor | None = None,
         action_dim_mask: torch.Tensor | None = None, action_layout_ids: torch.Tensor | None = None,
-        action_codec_mask: torch.Tensor | None = None, action_codec_ids: torch.Tensor | None = None,
         image_text: bool = False,
     ) -> tuple[torch.Tensor, ...]:
         """Predict clean states; Action-enabled models return (vision, language, action).
@@ -456,10 +442,6 @@ class MMRiT(nn.Module):
             txt, t_txt, txt_key_mask, n_txt_cond = prepend(txt, t_txt, txt_key_mask, language_condition, language_condition_mask)
         elif image_condition is not None or language_condition is not None:
             raise ValueError("separate condition groups require an action-enabled model")
-        if action is not None and self.cfg.action_vision_gate:
-            action_time = t_action.mean(dim=1) if t_action.ndim == 2 else t_action
-            gate = self.action_vision_gate(self.act_t_embed(action_time)).to(img.dtype)
-            img = torch.cat((img[:, :n_img_cond] * (1 + gate[:, None]), img[:, n_img_cond:]), dim=1)
         n_txt = txt.shape[1]
         pos = self.pos_embed.repeat(1, img.shape[1] // self.num_image_tokens, 1)
         img_tokens = self.latent_in(img) + pos.to(device=img.device, dtype=img.dtype)
@@ -489,13 +471,13 @@ class MMRiT(nn.Module):
             if action is not None and preamble_mask is not None:
                 preamble_mask = preamble_mask | ~preamble_mask.any(dim=1, keepdim=True)
             txt_tokens = block(txt_tokens, key_mask=preamble_mask)
-        if action is not None and self.cfg.use_task_embedding:
+        if action is not None and self.cfg.use_objective_embedding:
             objective = torch.zeros(txt.shape[0], device=txt.device, dtype=torch.long) if objective is None else objective
             objective_embedding = self.objective_embed(objective)[:, None]
         dtype = txt_tokens.dtype
         img_time = self.img_t_tokens.to(dtype=dtype) + self.t_embed(t_img).to(dtype=dtype)[:, None]
         txt_time = self.txt_t_tokens.to(dtype=dtype) + self.txt_t_embed(t_txt).to(dtype=dtype)[:, None]
-        if action is not None and self.cfg.use_task_embedding:
+        if action is not None and self.cfg.use_objective_embedding:
             img_time = img_time + objective_embedding.to(dtype)
             txt_time = txt_time + objective_embedding.to(dtype)
         b = txt_tokens.shape[0]
@@ -510,26 +492,11 @@ class MMRiT(nn.Module):
                 if action_dim_mask is not None or action_layout_ids is not None:
                     raise ValueError("per-dimension masks require action_mode=heterogeneous")
                 act_tokens = self.action.encode(action)
-            if self.cfg.action_temporal_conv:
-                act_tokens = act_tokens + self.action_temporal_conv(act_tokens.transpose(1, 2)).transpose(1, 2)
-            if self.cfg.action_representation == "x_tokenizer":
-                if (action_codec_mask is None or action_codec_mask.dtype != torch.bool
-                        or action_codec_mask.shape != (b, self.cfg.action_codec["raw_dim"])
-                        or action_codec_ids is None or action_codec_ids.dtype != torch.long
-                        or action_codec_ids.shape != (b,)
-                        or bool(((action_codec_ids < 0) | (action_codec_ids >= self.cfg.action_codec["max_robot_types"])).any())):
-                    raise ValueError("codec latents require native field mask and valid robot IDs")
-                act_tokens = act_tokens + (self.codec_mask_projection(action_codec_mask.to(act_tokens.dtype))
-                    + self.codec_robot_embedding(action_codec_ids))[:, None]
-            elif action_codec_mask is not None or action_codec_ids is not None:
-                raise ValueError("codec context requires action_representation=x_tokenizer")
             ta = t_action[:, None].expand(-1, action.shape[1]) if t_action.ndim == 1 else t_action
             act_tokens = act_tokens + self.act_tok_t_proj(
                 self.act_t_embed(ta.reshape(-1)).view(b, action.shape[1], -1)).to(act_tokens.dtype)
-            if self.cfg.action_objective_injection:
-                act_tokens = act_tokens + objective_embedding.to(act_tokens.dtype)
             act_time = self.act_t_tokens.to(dtype) + self.act_t_embed(ta.mean(1)).to(dtype)[:, None]
-            if self.cfg.use_task_embedding:
+            if self.cfg.use_objective_embedding:
                 act_time = act_time + objective_embedding.to(dtype)
             txt_tokens = torch.cat([txt_tokens, act_time.expand(b, -1, -1)], dim=1)
             if self.cfg.state_dim:
@@ -546,11 +513,6 @@ class MMRiT(nn.Module):
                 state_features = self.state_projection(torch.cat(
                     (state_values.to(act_tokens.dtype), state_condition_mask.to(act_tokens.dtype)), -1))
                 state_tokens = state_features[:, None]
-                if self.cfg.state_film:
-                    scale, shift = self.state_film(state_features).chunk(2, dim=-1)
-                    has_state = state_condition_mask.any(dim=-1, keepdim=True).to(act_tokens.dtype)[:, None]
-                    act_tokens = act_tokens * (1 + scale[:, None] * has_state) + shift[:, None] * has_state
-                    state_tokens = state_tokens + self.state_role_embed.to(state_tokens.dtype)
                 act_tokens = torch.cat((act_tokens, state_tokens), 1)
         side_mask = None
         if txt_key_mask is not None:

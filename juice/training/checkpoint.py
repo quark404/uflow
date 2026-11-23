@@ -23,15 +23,17 @@ def load_weights(path: str | Path) -> dict[str, torch.Tensor]:
     return torch.load(path, map_location="cpu", weights_only=True, mmap=True)["model"]
 
 
-def resolve_checkpoint_model_config(cfg: TrainConfig, architecture: dict) -> TrainConfig:
+def resolve_checkpoint_model_config(cfg: TrainConfig, architecture: dict, state_dict=None) -> TrainConfig:
     """Inherit the checkpoint's objective table and embedding without changing either."""
-    enabled = architecture.get("use_task_embedding", bool(architecture.get("action_dim", cfg.action_dim)))
-    count = architecture.get("num_objectives", 12)
-    if cfg.use_task_embedding is not None and cfg.use_task_embedding != enabled:
-        raise ValueError("checkpoint use_task_embedding mismatch; posttraining and resume must preserve it")
+    from juice.model.backbone import MMRiTConfig
+
+    checkpoint_config = MMRiTConfig.from_checkpoint(architecture, state_dict)
+    enabled, count = checkpoint_config.use_objective_embedding, checkpoint_config.num_objectives
+    if cfg.use_objective_embedding and not enabled:
+        raise ValueError("checkpoint use_objective_embedding mismatch; posttraining and resume must preserve it")
     if cfg.num_objectives is not None and cfg.num_objectives != count:
         raise ValueError("checkpoint num_objectives mismatch; posttraining and resume must preserve it")
-    return replace(cfg, use_task_embedding=enabled, num_objectives=count)
+    return replace(cfg, use_objective_embedding=enabled, num_objectives=count)
 
 
 def load_posttrain_weights(model, cfg, normalization_contract, path, *, payload=None):
@@ -47,7 +49,7 @@ def load_posttrain_weights(model, cfg, normalization_contract, path, *, payload=
     mismatches = [key for key in keys if saved.get(key) != getattr(cfg, key)]
     if mismatches:
         raise ValueError(f"posttrain checkpoint config mismatch: {', '.join(mismatches)}")
-    check_action_checkpoint(model.cfg, payload["architecture"])
+    check_action_checkpoint(model.cfg, payload["architecture"], payload["model"])
     if payload["objective_names"] != list(TASKS)[:getattr(model.cfg, "num_objectives", 12)]:
         raise ValueError("posttrain checkpoint objective_names mismatch")
 
@@ -66,8 +68,7 @@ def load_posttrain_weights(model, cfg, normalization_contract, path, *, payload=
 def load_backbone_weights(model, weights):
     """Reuse V/L weights while reinitializing schema-specific Action weights."""
     def action_key(key):
-        return key.startswith(("action.", "act_", "codec_", "state_projection.", "state_film.",
-                               "state_role_embed", "action_vision_gate.", "action_temporal_conv.")) or ".act_" in key
+        return key.startswith(("action.", "act_", "state_projection.")) or ".act_" in key
 
     selected = {key: value for key, value in weights.items() if not action_key(key)}
     if ("objective_embed.weight" in selected and (not hasattr(model, "objective_embed")

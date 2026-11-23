@@ -95,14 +95,14 @@ def release_config(train_cfg: dict, preset: str) -> dict:
     }
 
 
-def trainer_release_config(train_cfg: dict, architecture: dict, preset: str) -> dict:
+def trainer_release_config(train_cfg: dict, architecture: dict, preset: str, state_dict=None) -> dict:
     """Release config of a checkpoint written by scripts/train/train.py."""
     space = train_cfg["image_space"]
     defaults = json.loads(json.dumps(PRESETS[preset]))
     if "answer" in defaults:
         defaults["answer"]["precision"] = QA_PRECISION[space]
     return {
-        "architecture": MMRiTConfig.from_checkpoint(architecture).to_dict(),
+        "architecture": MMRiTConfig.from_checkpoint(architecture, state_dict).to_dict(),
         "image_space": space,
         "text_latent_std": TEXT_LATENT_STD,
         "language_protocol": train_cfg.get("language_protocol", "separate_v1") if architecture.get("action_dim") else "pre",
@@ -124,7 +124,7 @@ def export(checkpoint: Path, weights: str, out: Path, preset: str, sha256: str |
 
     payload = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=False)
     if "architecture" in payload:  # checkpoint of scripts/train/train.py
-        config = trainer_release_config(payload["config"], payload["architecture"], preset)
+        config = trainer_release_config(payload["config"], payload["architecture"], preset, payload[weights])
     else:  # checkpoint of the paper's research code
         config = release_config(payload["config"], preset)
     state = {k: v for k, v in payload[weights].items() if k not in UNUSED_KEYS}

@@ -103,7 +103,7 @@ class CheckpointPolicy:
         if weights not in ("model", "ema", "ema_fast"):
             raise ValueError("weights must select model, ema or ema_fast explicitly")
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
-        architecture = MMRiTConfig.from_checkpoint(payload["architecture"])
+        architecture = MMRiTConfig.from_checkpoint(payload["architecture"], payload[weights])
         expected = list(TASKS)[:architecture.num_objectives]
         if payload.get("objective_names") != expected:
             raise ValueError("checkpoint objective order is not compatible with current uflow")

@@ -1,4 +1,4 @@
-"""Flow ablation contracts. Last modified: 2026-11-20."""
+"""Flow ablation contracts. Last modified: 2026-11-23."""
 
 import unittest
 from unittest import mock
@@ -19,14 +19,17 @@ class FlowAblationTests(unittest.TestCase):
         weight = flow_denominator(time, 5.).square().reciprocal()
         torch.testing.assert_close(weight, torch.tensor([1., 4., 5., 5.]))
 
-    def test_action_beta_uses_noise_time_and_other_streams_uniform(self):
-        cfg = TrainConfig(run_name="beta", action_time_distribution="beta_noise",
-                          trajectory_non_action_time_distribution="uniform")
+    def test_action_beta_does_not_change_visual_or_language_time(self):
+        cfg = TrainConfig(run_name="beta", action_time_distribution="beta_noise")
         torch.manual_seed(12)
         action_time = sample_trajectory_time("A", 50000, cfg, "cpu")
-        visual_time = sample_trajectory_time("V", 50000, cfg, "cpu")
         self.assertAlmostEqual(action_time.mean().item(), .4, delta=.01)
-        self.assertAlmostEqual(visual_time.mean().item(), .5, delta=.01)
+        for modality, parameters in (("V", (cfg.t_lognorm_mu, cfg.t_lognorm_sigma, cfg.t_shift)),
+                                     ("L", (cfg.text_t_mu, cfg.text_t_sigma, cfg.text_t_shift))):
+            torch.manual_seed(12)
+            actual = sample_trajectory_time(modality, 100, cfg, "cpu")
+            torch.manual_seed(12)
+            torch.testing.assert_close(actual, sample_time(100, *parameters, "cpu"), rtol=0, atol=0)
         self.assertGreaterEqual(action_time.min().item(), .00099)
         self.assertLessEqual(action_time.max().item(), 1.)
         self.assertEqual(TrainConfig(run_name="base").action_time_distribution, "logit_normal")
@@ -103,8 +106,7 @@ class FlowAblationTests(unittest.TestCase):
 
     def test_five_tasks_backward_for_each_ablation(self):
         for ablation in ({"flow_time_weight_max": 5.},
-                         {"action_time_distribution": "beta_noise",
-                          "trajectory_non_action_time_distribution": "uniform"},
+                         {"action_time_distribution": "beta_noise"},
                          {"state_dropout_prob": .25}):
             for task in ("action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language"):
                 with self.subTest(ablation=ablation, task=task):
@@ -126,8 +128,7 @@ class FlowAblationTests(unittest.TestCase):
 
     def test_invalid_options_rejected_at_config_boundary(self):
         for overrides in ({"flow_time_weight_max": 0.}, {"flow_time_weight_max": float("nan")},
-                          {"action_time_distribution": "bad"}, {"state_dropout_prob": 1.1},
-                          {"trajectory_non_action_time_distribution": "bad"}):
+                          {"action_time_distribution": "bad"}, {"state_dropout_prob": 1.1}):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 TrainConfig(run_name="invalid", **overrides)
 

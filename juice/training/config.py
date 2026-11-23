@@ -120,13 +120,9 @@ class TrainConfig(YamlConfig):
     action_adapter: str = "continuous"
     action_hidden_dim: int = 256
     num_objectives: int | None = None  # preserve a pretrained objective table when selecting fewer tasks
-    use_task_embedding: bool | None = None  # auto: off from scratch, inherit on checkpoint initialization
+    use_objective_embedding: bool = False
     init_backbone_only: bool = False  # explicitly discard Action weights when migrating layouts
-    action_representation: str = "continuous"  # continuous | x_tokenizer (frozen Q(E(A)))
-    x_tokenizer_checkpoint: str | None = None
-    x_tokenizer_latent_scale: float = 1.0
-    x_tokenizer_use_anchor: bool = False
-    x_tokenizer_robot_type_id: int = 0  # checkpoint registry: Unknown=0; explicit override per record
+    action_representation: str = "continuous"
     action_native_dim: int | None = None  # padded mode fallback for unlabeled inference records
     action_mode: str = "fixed"
     action_normalization: str = "bounded"
@@ -137,13 +133,7 @@ class TrainConfig(YamlConfig):
     action_t_sigma: float = 1.0
     action_t_shift: float = 1.0
     action_time_distribution: str = "logit_normal"
-    trajectory_non_action_time_distribution: str = "logit_normal"
     state_dropout_prob: float = 0.0
-    state_film: bool = False
-    action_vision_gate: bool = False
-    action_temporal_conv: bool = False
-    action_objective_injection: bool = False
-    action_frequency_scales: list[float] = field(default_factory=list)
     lambda_action: float = 1.0
     vla_tasks: dict[str, float] = field(default_factory=lambda: {"action_policy": 1.0})
 
@@ -224,25 +214,12 @@ class TrainConfig(YamlConfig):
             raise ValueError("flow_time_weight_max must be positive and finite or null")
         if self.action_time_distribution not in ("logit_normal", "beta_noise"):
             raise ValueError("action_time_distribution must be logit_normal or beta_noise")
-        if self.trajectory_non_action_time_distribution not in ("logit_normal", "uniform"):
-            raise ValueError("trajectory_non_action_time_distribution must be logit_normal or uniform")
         if (isinstance(self.state_dropout_prob, bool)
                 or not isinstance(self.state_dropout_prob, (int, float))
                 or not math.isfinite(self.state_dropout_prob) or not 0 <= self.state_dropout_prob <= 1):
             raise ValueError("state_dropout_prob must be between 0 and 1")
-        for name in ("state_film", "action_vision_gate", "action_temporal_conv", "action_objective_injection"):
-            if type(getattr(self, name)) is not bool or (getattr(self, name) and not self.action_dim):
-                raise ValueError(f"{name} requires an action-enabled model")
-        if (self.use_task_embedding is not None and type(self.use_task_embedding) is not bool
-                or self.use_task_embedding and not self.action_dim):
-            raise ValueError("use_task_embedding requires an action-enabled model")
-        if self.action_objective_injection and self.use_task_embedding is False:
-            raise ValueError("action_objective_injection requires use_task_embedding")
-        if self.action_frequency_scales and (
-                not self.action_dim or self.action_representation != "continuous"
-                or len(self.action_frequency_scales) != self.action_horizon
-                or any(not math.isfinite(value) or value <= 0 for value in self.action_frequency_scales)):
-            raise ValueError("action_frequency_scales requires one positive scale per continuous action timestep")
+        if type(self.use_objective_embedding) is not bool or (self.use_objective_embedding and not self.action_dim):
+            raise ValueError("use_objective_embedding requires an action-enabled model")
         if type(self.profile_image_io) is not bool or (self.profile_image_io and (
                 not self.mixed_training or self.profile_steps <= 0 or self.data_profile_every <= 0)):
             raise ValueError("profile_image_io requires mixed training and sampled step profiling")
@@ -331,15 +308,8 @@ class TrainConfig(YamlConfig):
         validate_action_mode(self)
         if type(self.state_dim) is not int or self.state_dim < 0 or (self.state_dim and not self.action_dim):
             raise ValueError("state_dim must be nonnegative and requires an action-enabled model")
-        if self.action_representation not in ("continuous", "x_tokenizer"):
+        if self.action_representation != "continuous":
             raise ValueError("unknown action_representation")
-        if self.action_representation == "x_tokenizer":
-            if self.action_mode != "fixed" or self.action_dim <= 0:
-                raise ValueError("frozen X-Tokenizer uses its native fixed layout; do not apply raw schema masks to latents")
-            if not self.x_tokenizer_checkpoint or not math.isfinite(self.x_tokenizer_latent_scale) or self.x_tokenizer_latent_scale <= 0:
-                raise ValueError("frozen codec needs checkpoint and positive finite latent scale")
-            if self.x_tokenizer_robot_type_id < 0:
-                raise ValueError("invalid X-Tokenizer robot type ID")
         if self.action_dim < 0 or self.action_horizon <= 0 or self.action_hidden_dim <= 0:
             raise ValueError("invalid action dimensions")
         if self.trajectory_config is not None:

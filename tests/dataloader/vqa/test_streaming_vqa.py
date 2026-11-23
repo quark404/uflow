@@ -1,4 +1,4 @@
-"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-20."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-23."""
 
 from collections import Counter
 from dataclasses import replace
@@ -55,7 +55,7 @@ class StreamingImageTextTest(MixedDataTestCase):
             train_datasets=["qa"], train_dataset_samples=[0], vla_tasks={"vqa_answer": 1.},
             validation_every=1, validation_vqa_samples=3, num_steps=2, num_workers=0,
             compile_model=False, log_every=1, save_checkpoints=True, ckpt_every=1, save_keep=3,
-            output_dir=str(self.root / "runs"), use_task_embedding=True, num_objectives=17)
+            output_dir=str(self.root / "runs"), use_objective_embedding=True, num_objectives=17)
         source = build_model(cfg)
         contract = {"abc": {"mode": "hwm_affine", "fields": ["joint"], "scale": [1.], "shift": [0.]}}
         checkpoint = {
@@ -64,7 +64,7 @@ class StreamingImageTextTest(MixedDataTestCase):
         }
         source_path = self.root / "pretrained.pt"
         torch.save(checkpoint, source_path)
-        cfg = replace(cfg, posttrain_from=str(source_path), use_task_embedding=None, num_objectives=None)
+        cfg = replace(cfg, posttrain_from=str(source_path), use_objective_embedding=False, num_objectives=None)
         loader = make_mixed_loader(cfg, 0, 1, self.text_encoder.tokenizer)
         self.addCleanup(loader.validation.close)
         self.assertEqual(set(loader.loaders), {"vqa"})
@@ -81,7 +81,7 @@ class StreamingImageTextTest(MixedDataTestCase):
         saved_path = directory / "checkpoints/checkpoint_000002.pt"
         saved = torch.load(saved_path, weights_only=True)
         self.assertEqual(saved["trajectory_normalization"], contract)
-        self.assertTrue(saved["architecture"]["use_task_embedding"])
+        self.assertTrue(saved["architecture"]["use_objective_embedding"])
         self.assertEqual(saved["architecture"]["num_objectives"], 17)
         with cpu_training(self.image_encoder, self.text_encoder):
             train(replace(cfg, num_steps=3), resume=str(saved_path))

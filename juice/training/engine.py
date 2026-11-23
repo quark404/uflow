@@ -73,7 +73,7 @@ def update_ema(ema: torch.nn.Module, model: torch.nn.Module, decay: float, *,
         torch._foreach_add_(ema_params, model_params, alpha=1.0 - decay)
 
 
-def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
+def build_model(cfg: TrainConfig) -> MMRiT:
     num_objectives = 12
     if cfg.action_dim:
         from juice.training.objectives.vla import TASKS
@@ -84,21 +84,14 @@ def build_model(cfg: TrainConfig, action_codec=None) -> MMRiT:
             raise ValueError("num_objectives is too small for the selected tasks")
         num_objectives = cfg.num_objectives
 
-    if cfg.action_representation != "x_tokenizer" and action_codec is not None:
-        raise ValueError("action codec supplied to a continuous-action model")
-    if cfg.action_representation == "x_tokenizer" and action_codec is None:
-        raise ValueError("build_model requires the frozen codec to resolve its latent dimensions")
     model = MMRiT(MMRiTConfig(image_latent_dim=IMAGE_SPACES[cfg.image_space].latent_dim,
         hidden_size=cfg.hidden_size, depth=cfg.depth, num_heads=cfg.num_heads, head_dim=cfg.head_dim,
-        action_dim=action_codec.latent_dim if action_codec else cfg.action_dim, action_adapter=cfg.action_adapter, action_hidden_dim=cfg.action_hidden_dim,
+        action_dim=cfg.action_dim, action_adapter=cfg.action_adapter, action_hidden_dim=cfg.action_hidden_dim,
         state_dim=getattr(cfg, "state_dim", 0),
         action_mode=cfg.action_mode, action_fields=cfg.action_fields, action_layouts=cfg.action_layouts,
         action_normalization=getattr(cfg, "action_normalization", "bounded"),
-        state_film=cfg.state_film, action_vision_gate=cfg.action_vision_gate,
-        action_temporal_conv=cfg.action_temporal_conv, action_objective_injection=cfg.action_objective_injection,
-        action_frequency_scales=cfg.action_frequency_scales,
-        num_objectives=num_objectives, use_task_embedding=bool(cfg.use_task_embedding),
-        action_representation=cfg.action_representation, action_codec=action_codec.metadata if action_codec else {}),
+        num_objectives=num_objectives, use_objective_embedding=cfg.use_objective_embedding,
+        action_representation=cfg.action_representation),
         sdpa_backend=cfg.mmrit_sdpa_backend)
     model.trajectory_checkpoint_every = cfg.trajectory_checkpoint_every
     return model
@@ -172,7 +165,7 @@ def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=No
 def training_summary(cfg: TrainConfig, world_size: int) -> dict:
     """Describe unsharded training state without loading data, weights or CUDA."""
     cfg.validate_batch_size(world_size)
-    unresolved = bool(cfg.posttrain_from and (cfg.use_task_embedding is None or cfg.num_objectives is None))
+    unresolved = bool(cfg.posttrain_from)
     if unresolved:
         parameter_count = parameter_bytes = None
     else:
@@ -253,9 +246,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                          if cfg.posttrain_from and not resume else None)
     checkpoint = payload if resume else posttrain_payload
     if checkpoint is not None:
-        cfg = resolve_checkpoint_model_config(cfg, checkpoint["architecture"])
-    elif cfg.use_task_embedding is None:
-        cfg = replace(cfg, use_task_embedding=False)
+        cfg = resolve_checkpoint_model_config(cfg, checkpoint["architecture"], checkpoint["model"])
     del checkpoint
     loader = data = validation = None
     normalization_contract = {}
@@ -347,15 +338,11 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         text_encoder = (T5TextEncoder(canvas=cfg.text_canvas)
                         if cfg.trajectory_config or cfg.image_text_only_training else T5TextEncoder()).to(device)
         image_encoder = build_image_encoder(cfg.image_space).to(device)
-    action_codec = None
-    if cfg.action_representation == "x_tokenizer":
-        from juice.model.action_codec import FrozenXTokenizer
-        action_codec = FrozenXTokenizer.from_config(cfg, device)
-    model = build_model(cfg, action_codec).to(device)
+    model = build_model(cfg).to(device)
     opt_state = None
     if resume:
         from juice.model.action_schema import check_action_checkpoint
-        check_action_checkpoint(model.cfg, payload.get("architecture", {}))
+        check_action_checkpoint(model.cfg, payload.get("architecture", {}), payload["model"])
         if cfg.action_dim and "objective_names" in payload:
             from juice.training.objectives.vla import TASKS
 
@@ -368,10 +355,10 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         del posttrain_payload
         if rank == 0:
             print(json.dumps({"event": "posttrain_raw_loaded", "checkpoint": cfg.posttrain_from,
-                              "use_task_embedding": cfg.use_task_embedding,
+                              "use_objective_embedding": cfg.use_objective_embedding,
                               "num_objectives": cfg.num_objectives}), flush=True)
     elif cfg.init_from:
-        if (cfg.action_mode == "heterogeneous" or cfg.action_representation == "x_tokenizer"
+        if (cfg.action_mode == "heterogeneous"
                 or cfg.action_normalization == "hwm_affine" or cfg.state_dim) and not cfg.init_backbone_only:
             raise ValueError("use resume for a matching heterogeneous checkpoint, or init_backbone_only=true for explicit migration")
         weights = load_weights(cfg.init_from)
@@ -380,7 +367,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             load_backbone_weights(model, weights)
         elif cfg.action_dim:
             model.init_weights()
-            if not cfg.use_task_embedding:
+            if not cfg.use_objective_embedding:
                 weights.pop("objective_embed.weight", None)
             missing, unexpected = model.load_state_dict(weights, strict=False)
             allowed = lambda k: k.startswith(("action.", "act_", "visual_role.", "language_role.", "objective_embed.")) or ".act_" in k
@@ -519,8 +506,6 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                 def move(x):
                     return {k: move(v) for k, v in x.items()} if isinstance(x, dict) else x.to(device)
                 enc = move(batch)
-                if action_codec is not None:
-                    enc = action_codec.encode_batch(enc)
             else:
                 enc = encode_micro_batch(batch, device, image_encoder, text_encoder, cfg.img_known_inpaint)
             last = accum == cfg.grad_accum_steps - 1

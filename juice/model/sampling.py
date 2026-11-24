@@ -37,8 +37,12 @@ def velocity(x0_pred: torch.Tensor, x: torch.Tensor, t: torch.Tensor) -> torch.T
     return (x0_pred - x) / (1.0 - t).clamp_min(T_EPS)
 
 
-def _noise(shape, scale: float, generator: torch.Generator, device) -> torch.Tensor:
-    return (torch.randn(tuple(shape), generator=generator) * scale).to(device=device, dtype=torch.float32)
+def _noise(shape, scale: float, generator: torch.Generator | list[torch.Generator], device) -> torch.Tensor:
+    if isinstance(generator, list):
+        samples = torch.cat([torch.randn((1, *shape[1:]), generator=item) for item in generator])
+    else:
+        samples = torch.randn(tuple(shape), generator=generator)
+    return (samples * scale).to(device=device, dtype=torch.float32)
 
 
 @torch.no_grad()
@@ -111,7 +115,7 @@ def sample_joint(
     steps: int,
     cfg_scale: float,
     t_shift: float,
-    generator: torch.Generator,
+    generator: torch.Generator | list[torch.Generator],
     txt_key_mask: torch.Tensor | None = None,
     noise_scale: float = 1.0,
     text_noise_scale: float = 2.0,
@@ -131,6 +135,8 @@ def sample_joint(
     model.eval()
     model_kwargs = model_kwargs or {}
     b, device = img.shape[0], img.device
+    if isinstance(generator, list) and len(generator) != b:
+        raise ValueError("one generator is required per batch element")
     img, txt = img.float(), txt.float()
     img_known, txt_known = img_known.to(device=device, dtype=torch.bool), txt_known.to(device=device, dtype=torch.bool)
     if txt_key_mask is not None:

@@ -7,17 +7,18 @@ import math
 import os
 from pathlib import Path
 import re
-import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
 import yaml
 from PIL import Image
 
-from evaluation.outputs import new_output, writable_output_path
+from evaluation.outputs import writable_output_path
 from evaluation.vqa import inference_identity
+from evaluation.vqa.core.manifest import RNG_MODES, dataset, evaluation_identity, model_identity, question_seed, work_chunks
 from evaluation.vqa.core.registry import BENCHMARKS, REFERENCE_COMMIT, get_benchmark, select_benchmarks
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs/environment.yaml"
@@ -48,45 +49,6 @@ def runtime_environment(config):
     return environment
 
 
-def commands(config, phase, names, *, probe_root=None, image_root=None, include_diagnostics=False,
-             model_adapter="uflow"):
-    root = Path(config["output_root"])
-    probes = Path(probe_root) if probe_root is not None else root / "probes"
-    jobs = []
-    for name in names:
-        definition = BENCHMARKS[name]
-        probe_dir = probes / name
-        if phase == "run":
-            for shard in range(len(definition["shards"])):
-                command = [sys.executable, "-m", "evaluation.vqa.core.runner", "--checkpoint", config["checkpoint"],
-                           "--model-adapter", model_adapter, "--text-head", config["text_head"], "--probe", str(probe_dir / f"probe_shard{shard}.json"),
-                           "--out", str(root / "answers" / name / f"shard{shard}.json"),
-                           "--weights", config["weights"], "--device", config["device"],
-                           "--batch", str(config["batch"]), "--steps", str(config["steps"]),
-                           "--seed", str(config["seed"])]
-                if include_diagnostics:
-                    command += ["--diagnostics-out", str(root / "diagnostics" / name / f"shard{shard}.json")]
-                if config["cfg_scale"] is not None:
-                    command += ["--cfg-scale", str(config["cfg_scale"])]
-                if config.get("append_short_answer", False):
-                    command += ["--append-short-answer"]
-                if image_root is not None:
-                    command += ["--image-root", str(image_root)]
-                jobs.append(command)
-        else:
-            answer_paths = [root / "answers" / name / f"shard{shard}.json"
-                            for shard in range(len(definition["shards"]))]
-            command = [sys.executable, "-m", "evaluation.vqa.core.metrics", "--bench", name,
-                       "--probe-dir", str(probe_dir), "--answers", *map(str, answer_paths),
-                       "--out", str(root / "metrics" / f"{name}.json")]
-            if include_diagnostics:
-                command += ["--diagnostics", *(str(root / "diagnostics" / name / f"shard{shard}.json")
-                                               for shard in range(len(definition["shards"]))),
-                            "--jsonl-out", str(root / "answers" / f"{name}.jsonl")]
-            jobs.append(command)
-    return jobs
-
-
 def summarize(root, names):
     results, versions = {}, set()
     for name in names:
@@ -98,7 +60,8 @@ def summarize(root, names):
         if metrics.get("category") != "vqa" or metrics.get("bench") != name:
             raise ValueError("summary contains another benchmark or non-VQA result")
         metadata = metrics.get("inference", {})
-        versions.add(inference_identity(metadata))
+        versions.add(json.dumps(metrics["model_identity"], sort_keys=True) if "model_identity" in metrics
+                     else inference_identity(metadata))
         value = get_benchmark(name).summary_value(metrics)
         results[name] = {"status": "scored", "metric": BENCHMARKS[name]["metric"], "value": value,
                          "full_set_accuracy": metrics.get("full_set_accuracy")}
@@ -126,7 +89,8 @@ def resolve_path(value, parent):
 
 
 def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, device=None, batch=None,
-                 bench=None, probe_root=None, image_root=None, weights=None, append_short_answer=None):
+                 bench=None, probe_root=None, image_root=None, weights=None, append_short_answer=None,
+                 rng_mode=None):
     path = Path(path).resolve()
     profile = yaml.safe_load(path.read_text())
     if not isinstance(profile, dict) or set(profile) != PROFILE_KEYS or profile["version"] != 1:
@@ -141,7 +105,7 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
             or any(name not in BENCHMARKS for name in names)):
         raise ValueError("select unique, locally scored benchmark names; VQAv2 supports only vqav2_n1000")
     inference = profile["inference"]
-    if not isinstance(inference, dict) or set(inference) - {"append_short_answer"} != INFERENCE_KEYS:
+    if not isinstance(inference, dict) or set(inference) - {"append_short_answer", "rng_mode"} != INFERENCE_KEYS:
         raise ValueError("specify weights, device, batch, steps, seed and cfg_scale")
     profile_short_answer = inference.get("append_short_answer", False)
     if type(profile_short_answer) is not bool:
@@ -149,6 +113,9 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
     config = load_config(resolve_path(profile["environment"], path.parent))
     config.update(inference)
     config["append_short_answer"] = profile_short_answer if append_short_answer is None else append_short_answer
+    config["rng_mode"] = rng_mode or inference.get("rng_mode", RNG_MODES[0])
+    if config["rng_mode"] not in RNG_MODES:
+        raise ValueError(f"rng_mode must be one of {RNG_MODES}")
     if device is not None:
         config["device"] = device
     if batch is not None:
@@ -183,13 +150,6 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
                               else resolve_path(profile["image_root"], path.parent))}
 
 
-def run_commands(profile):
-    config, names = profile["config"], profile["benchmarks"]
-    return (commands(config, "run", names, probe_root=profile["probe_root"],
-                     image_root=profile["image_root"], include_diagnostics=True, model_adapter=profile["model"])
-            + commands(config, "score", names, probe_root=profile["probe_root"], include_diagnostics=True))
-
-
 def check_inputs(profile):
     config = profile["config"]
     checkpoint = Path(config["checkpoint"])
@@ -197,14 +157,17 @@ def check_inputs(profile):
                 if profile["model"] == "juice_release" else [checkpoint])
     probe_root = Path(profile["probe_root"])
     if probe_root.is_relative_to("/horizon-bucket"):
-        required.append(probe_root.parent / "TRANSFER_COMPLETED.json")
+        marker = probe_root.parent / "TRANSFER_COMPLETED.json"
+        if not marker.is_file():
+            raise FileNotFoundError(f"evaluation inputs are not visible: {marker}")
     for field in ("t5_dir", "vision_dir", "text_head"):
         required.extend(Path(config[field]) / filename for filename in ("config.json", "model.safetensors"))
     for name in profile["benchmarks"]:
         directory = probe_root / name
         if (directory / "BUILD_FAILED.json").exists():
             raise ValueError(f"{name} probe preparation failed; build a new validated version before evaluation")
-        required.extend(directory / f"probe_shard{shard}.json" for shard in range(len(BENCHMARKS[name]["shards"])))
+        if not get_benchmark(name).probe_files(directory):
+            raise FileNotFoundError(f"evaluation inputs are not visible: no probes in {directory}")
         required.append(directory / "drops.json")
         if get_benchmark(name).requires_annotations:
             required.append(directory / "annotations.json")
@@ -219,59 +182,277 @@ def check_inputs(profile):
         validate_release_weights(json.loads((checkpoint / "config.json").read_text()), config["weights"])
 
 
-def write_json(path, payload):
-    with new_output(path) as output:
-        json.dump(payload, output, indent=2, ensure_ascii=False)
-        output.write("\n")
+def atomic_write(path, payload, *, jsonl=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            if jsonl:
+                for row in payload:
+                    output.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+            else:
+                json.dump(payload, output, ensure_ascii=False, allow_nan=False, indent=2)
+                output.write("\n")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def run_profile(profile, *, dry_run=False):
-    jobs = run_commands(profile)
-    root = writable_output_path(profile["config"]["output_root"])
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def slot_items(chunk, datasets):
+    return datasets[chunk["benchmark"]]["items"][chunk["start"]:chunk["stop"]]
+
+
+def chunk_path(root, chunk_id):
+    return root / "chunks" / f"{chunk_id:06d}.json"
+
+
+def receipt_identity(run, chunk):
+    return {"chunk": chunk, "eval_identity": run["eval_identity"][chunk["benchmark"]],
+            "model_identity": run["model_identity"]}
+
+
+def completed_chunks(root, run, chunks, datasets):
+    expected = {chunk_path(root, chunk["id"]): chunk for chunk in chunks}
+    complete = {}
+    for path in sorted((root / "chunks").glob("*.json")):
+        if path not in expected:
+            raise ValueError(f"unexpected VQA chunk: {path}")
+        chunk = expected[path]
+        receipt = read_json(path)
+        if any(receipt.get(key) != value for key, value in receipt_identity(run, chunk).items()):
+            raise ValueError(f"dirty VQA chunk {path}: chunk, eval_identity or model_identity mismatch")
+        rows = receipt["rows"]
+        if ([row["question_id"] for row in rows] != [item["question_id"] for item in slot_items(chunk, datasets)]
+                or any(not isinstance(row["answer"], str) for row in rows)):
+            raise ValueError(f"dirty VQA chunk {path}: incomplete or invalid answers")
+        complete[chunk["id"]] = rows
+    return complete
+
+
+def score_run(run_dir):
+    from evaluation.vqa.core.metrics import question_records, score_rows
+
+    root = writable_output_path(run_dir)
+    if (root / "COMPLETED.json").exists():
+        raise FileExistsError(f"VQA run already completed: {root}")
+    run = read_json(root / "run.json")
+    profile, size = run["profile"], run["chunk_size"]
+    config, names = profile["config"], profile["benchmarks"]
+    data = {name: dataset(profile, name) for name in names}
+    for name in names:
+        identity = run["eval_identity"][name]
+        if evaluation_identity(name, data[name], config, identity["cfg_scale"]) != identity:
+            raise ValueError(f"{name}: frozen scoring inputs or eval_identity changed")
+    chunks = work_chunks(names, data, size, config["rng_mode"])
+    complete = completed_chunks(root, run, chunks, data)
+    missing = [chunk["id"] for chunk in chunks if chunk["id"] not in complete]
+    if missing:
+        raise ValueError(f"missing {len(missing)} of {len(chunks)} VQA chunks; first IDs: {missing[:10]}")
+    rows_by_bench = {name: [] for name in names}
+    for chunk in chunks:
+        rows_by_bench[chunk["benchmark"]].extend(complete[chunk["id"]])
+    for name in names:
+        benchmark, rows = get_benchmark(name), rows_by_bench[name]
+        metrics = score_rows(benchmark, data[name], rows)
+        atomic_write(root / "answers" / f"{name}.jsonl", rows, jsonl=True)
+        atomic_write(root / "records" / f"{name}.jsonl", question_records(benchmark, data[name], rows), jsonl=True)
+        atomic_write(root / "metrics" / f"{name}.json", {"category": "vqa", "bench": name, **metrics,
+                     "eval_identity": run["eval_identity"][name], "model_identity": run["model_identity"]})
+    report = summarize(root, names)
+    atomic_write(root / "summary.json", report)
+    atomic_write(root / "COMPLETED.json", {"benchmarks": names, "summary": report})
+    return root
+
+
+def local_devices(device, gpus):
+    if device == "cpu":
+        if gpus != "auto":
+            raise ValueError("--device cpu uses exactly one worker per node; leave --gpus auto")
+        return ["cpu"]
+    import torch
+
+    count = torch.cuda.device_count()
+    if gpus == "auto":
+        indexes = [int(device.split(":")[1])] if device.startswith("cuda:") else list(range(count))
+    else:
+        indexes = [int(index) for index in gpus.split(",")]
+    if (not indexes or len(set(indexes)) != len(indexes) or any(not 0 <= index < count for index in indexes)
+            or device not in ("cuda", *(f"cuda:{index}" for index in indexes))
+            or (device != "cuda" and len(indexes) != 1)):
+        raise ValueError("select nonempty, unique GPU ordinals within the visible CUDA device list")
+    return [f"cuda:{index}" for index in indexes]
+
+
+def launch_workers(root, attempt, ranks, devices, batch, config):
+    environment = runtime_environment(config)
+    if config["rng_mode"] == "per_question_v1":
+        environment["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    for key in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME", "TMPDIR"):
+        Path(environment[key]).mkdir(parents=True, exist_ok=True)
+    processes = {}
+    try:
+        for rank, device in zip(ranks, devices):
+            log_path = attempt / f"worker-{rank:04d}.log"
+            command = [sys.executable, "-m", "evaluation.vqa.core.runner", "--worker",
+                       str(root), str(attempt / "plan.json"), str(rank), device, str(batch)]
+            with log_path.open("x") as log:
+                processes[subprocess.Popen(command, env=environment, stdout=log, stderr=subprocess.STDOUT)] = log_path
+        while processes:
+            for process, log_path in list(processes.items()):
+                code = process.poll()
+                if code is not None:
+                    del processes[process]
+                    if code:
+                        raise RuntimeError(f"VQA worker exited with {code}; see {log_path}")
+            if processes:
+                time.sleep(.2)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+        for process in processes:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+def wait_for_plan(path, timeout=600):
+    deadline = time.monotonic() + timeout
+    while not path.is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"rank 0 did not publish VQA attempt plan: {path}")
+        time.sleep(.25)
+    return read_json(path)
+
+
+def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto", num_nodes=1,
+                node_rank=0, resume=False, chunk_size=128, attempt_id=None):
+    config, names = profile["config"], profile["benchmarks"]
+    root = writable_output_path(run_dir or config["output_root"])
+    if (num_nodes < 1 or not 0 <= node_rank < num_nodes or chunk_size < 1
+            or stage not in ("all", "infer") or (num_nodes > 1 and stage != "infer")):
+        raise ValueError("use positive chunk size, a valid node rank, and --stage infer on every multi-node worker")
+    if (resume or num_nodes > 1) and not run_dir:
+        raise ValueError("--resume and multi-node inference require an explicit shared --run-dir")
+    if (num_nodes > 1 and not attempt_id) or (attempt_id and not re.fullmatch(r"[A-Za-z0-9_-]+", attempt_id)):
+        raise ValueError("multi-node inference needs a fresh shared --attempt-id (letters, digits, _ or -)")
     if dry_run:
-        print(json.dumps({"result_dir": str(root), "profile": profile}, indent=2, ensure_ascii=False))
-        for command in jobs:
-            print(shlex.join(command))
+        print(json.dumps({"result_dir": str(root), "profile": profile, "stage": stage, "gpus": gpus,
+                          "num_nodes": num_nodes, "node_rank": node_rank, "chunk_size": chunk_size,
+                          "resume": resume, "attempt_id": attempt_id}, indent=2, ensure_ascii=False))
         return root
     check_inputs(profile)
-    root.mkdir(parents=True, exist_ok=False)
-    write_json(root / "run.json", {**profile, "commands": jobs})
-    environment = runtime_environment(profile["config"])
-    for variable in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME", "TMPDIR"):
-        Path(environment[variable]).mkdir(parents=True, exist_ok=True)
-    print(f"VQA result directory: {root}", flush=True)
-    started = time.monotonic()
+    identities, cfg_scale = model_identity(profile)
+    data = {name: dataset(profile, name) for name in names}
+    eval_ids = {name: evaluation_identity(name, data[name], config, cfg_scale) for name in names}
+    devices = local_devices(config["device"], gpus)
+    attempt = root / "attempts" / (attempt_id or uuid.uuid4().hex)
+    plan_path = attempt / "plan.json"
+    if (root / "COMPLETED.json").exists():
+        raise FileExistsError(f"VQA run already completed: {root}")
+    if node_rank == 0 and not resume:
+        root.mkdir(parents=True, exist_ok=False)
+        frozen = {**profile, "config": {**config, "output_root": str(root)}}
+        atomic_write(root / "run.json", {"version": 1, "profile": frozen, "chunk_size": chunk_size,
+                     "eval_identity": eval_ids, "model_identity": identities})
+    plan = wait_for_plan(plan_path) if node_rank else None
+    run = read_json(root / "run.json")
+    if (run["profile"]["benchmarks"] != names or run["eval_identity"] != eval_ids
+            or run["model_identity"] != identities or run["profile"]["image_root"] != profile["image_root"]):
+        raise ValueError("run configuration differs from frozen benchmark, eval_identity or model_identity")
+    if run["profile"]["config"]["batch"] != config["batch"]:
+        raise ValueError("--batch must match the frozen run to preserve forward batch shapes")
+    chunks = work_chunks(names, data, run["chunk_size"], config["rng_mode"])
+    if node_rank == 0:
+        complete = completed_chunks(root, run, chunks, data)
+        attempt.mkdir(parents=True, exist_ok=False)
+        plan = {"pending": [chunk for chunk in chunks if chunk["id"] not in complete],
+                "num_nodes": num_nodes, "local_workers": len(devices), "resume": resume,
+                "device_type": devices[0].split(":")[0]}
+        atomic_write(plan_path, plan)
+    if (plan["num_nodes"], plan["local_workers"], plan["resume"], plan["device_type"]) != (
+            num_nodes, len(devices), resume, devices[0].split(":")[0]):
+        raise ValueError("all nodes in an attempt must use the same local worker count, device type and resume mode")
+    world_size = num_nodes * len(devices)
+    ranks = range(node_rank * len(devices), (node_rank + 1) * len(devices))
+    print(f"VQA result directory: {root}; {len(plan['pending'])} pending chunks; ranks {list(ranks)}/{world_size}",
+          flush=True)
     try:
-        with new_output(root / "run.log") as log:
-            for command in jobs:
-                rendered = shlex.join(command)
-                print(rendered, flush=True)
-                log.write(rendered + "\n")
-                log.flush()
-                with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      text=True, bufsize=1) as process:
-                    for line in process.stdout:
-                        print(line, end="", flush=True)
-                        log.write(line)
-                        log.flush()
-                    returncode = process.wait()
-                    if returncode:
-                        raise subprocess.CalledProcessError(returncode, command)
-        report = summarize(root, profile["benchmarks"])
-        if not report["complete"]:
-            raise RuntimeError("evaluation finished without all benchmark metrics")
-        write_json(root / "summary.json", report)
-        write_json(root / "COMPLETED.json", {"elapsed_seconds": round(time.monotonic() - started, 3),
-                                            "benchmarks": profile["benchmarks"], "summary": report})
-        print(json.dumps(report, indent=2, ensure_ascii=False), flush=True)
+        active = [(rank, device) for rank, device in zip(ranks, devices) if rank < len(plan["pending"])]
+        if active:
+            active_ranks, active_devices = zip(*active)
+            launch_workers(root, attempt, active_ranks, active_devices, config["batch"],
+                           run["profile"]["config"])
+        if stage == "all":
+            score_run(root)
     except Exception as error:
-        write_json(root / "FAILED.json", {"error": str(error), "elapsed_seconds": round(time.monotonic() - started, 3)})
+        atomic_write(attempt / f"failed-node-{node_rank}.json", {"error": str(error)})
         raise
     return root
 
 
+def load_policy(profile, device):
+    config = profile["config"]
+    if profile["model"] == "juice_release":
+        from evaluation.vqa.core.release import ReleasePolicy
+
+        loader = ReleasePolicy.from_folder
+    else:
+        from juice.model.inference import CheckpointPolicy
+
+        loader = CheckpointPolicy.from_checkpoint
+    return loader(config["checkpoint"], device=device, weights=config["weights"], steps=config["steps"],
+                  seed=config["seed"], text_head=config["text_head"], cfg_scale=config["cfg_scale"])
+
+
+def worker(root, plan_path, rank, device, batch):
+    run, plan = read_json(root / "run.json"), read_json(plan_path)
+    world_size = plan["num_nodes"] * plan["local_workers"]
+    pending = plan["pending"][rank::world_size]
+    if not pending:
+        return
+    profile = run["profile"]
+    config = profile["config"]
+    datasets = {name: dataset(profile, name) for name in dict.fromkeys(chunk["benchmark"] for chunk in pending)}
+    for name, data in datasets.items():
+        identity = run["eval_identity"][name]
+        if evaluation_identity(name, data, config, identity["cfg_scale"]) != identity:
+            raise ValueError(f"{name}: worker's probe does not match frozen eval_identity")
+    policy = load_policy(profile, device)
+    metadata = policy.vqa_metadata
+    expected_model = run["model_identity"]
+    mode = "joint_qa" if metadata["protocol"] == "juice_pre_joint_qa_v1" else "separate_v1"
+    if (mode != expected_model["architecture_mode"]
+            or any(metadata[key] != expected_model[key] for key in ("text_canvas", "answer_window"))
+            or any(metadata["cfg_scale"] != run["eval_identity"][name]["cfg_scale"] for name in datasets)):
+        raise ValueError("loaded sampler does not match the frozen model or eval_identity")
+    for chunk in pending:
+        name, chunk_id = chunk["benchmark"], chunk["id"]
+        identity = run["eval_identity"][name]
+        diagnostics = []
+        rows = predict_probe(policy, slot_items(chunk, datasets), profile["image_root"], batch,
+                             seed=identity["seed"], rng_mode=identity["rng_mode"], benchmark=get_benchmark(name),
+                             append_short_answer=identity["prompt_policy"]["append_short_answer"],
+                             diagnostics=diagnostics)
+        path = chunk_path(root, chunk_id)
+        if path.exists():
+            raise FileExistsError(f"work chunk already committed: {path}")
+        atomic_write(path, {**receipt_identity(run, chunk), "rows": [
+            {**detail, **row} for row, detail in zip(rows, diagnostics)]})
+        print(json.dumps({"event": "vqa_chunk_completed", "rank": rank, "chunk": chunk_id,
+                          "benchmark": name, "answered": len(rows)}), flush=True)
+
+
 def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0,
-                  progress=None, diagnostics=None, benchmark=None, append_short_answer=False):
+                  progress=None, diagnostics=None, benchmark=None, append_short_answer=False,
+                  rng_mode="legacy_batch_offset"):
     rows = []
     starts = list(range(0, len(items), batch_size))[skip_batches:]
     if max_batches:
@@ -283,15 +464,16 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
             for item in batch:
                 with Image.open(Path(image_root) / item["image_file"]) as source:
                     images.append(source.convert("RGB"))
-            if seed is not None and hasattr(policy, "generator"):
-                policy.generator.manual_seed(seed + start)
             questions = ([benchmark.format_prompt(item, append_short_answer=append_short_answer) for item in batch]
                          if benchmark else [item["question"] for item in batch])
-            if diagnostics is None:
-                answers = policy.answer(images, questions)
-            else:
-                details = []
-                answers = policy.answer(images, questions, diagnostics=details)
+            details = []
+            options = {} if diagnostics is None else {"diagnostics": details}
+            if rng_mode == "per_question_v1":
+                options["question_seeds"] = [question_seed(seed, benchmark.key, item["question_id"]) for item in batch]
+            elif seed is not None and hasattr(policy, "generator"):
+                policy.generator.manual_seed(seed + start)
+            answers = policy.answer(images, questions, **options)
+            if diagnostics is not None:
                 if len(details) != len(batch):
                     raise ValueError("VQA diagnostics must cover every question")
                 diagnostics.extend({"question_id": item["question_id"], **detail}
@@ -308,84 +490,14 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
     return rows
 
 
-def shard_main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--model-adapter", choices=("uflow", "juice_release"), default="uflow")
-    parser.add_argument("--text-head", required=True)
-    parser.add_argument("--probe", required=True)
-    parser.add_argument("--image-root", default="")
-    parser.add_argument("--out", required=True)
-    parser.add_argument("--diagnostics-out", help="optional generated-state/token/empty-answer evidence")
-    parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="ema_fast")
-    parser.add_argument("--device", default="cuda")
-    parser.add_argument("--steps", type=int, default=16)
-    parser.add_argument("--batch", type=int, default=4)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--cfg-scale", type=float, default=None)
-    parser.add_argument("--append-short-answer", action="store_true", help="append the VQAv2 short-answer instruction")
-    parser.add_argument("--skip-batches", type=int, default=0)
-    parser.add_argument("--max-batches", type=int, default=0)
-    args = parser.parse_args(argv)
-    destination = writable_output_path(args.out)
-    if destination.exists():
-        raise FileExistsError("choose a new result path; completed prediction JSON is not overwritten")
-    if args.diagnostics_out:
-        diagnostic_destination = writable_output_path(args.diagnostics_out)
-        if diagnostic_destination == destination or diagnostic_destination.exists():
-            raise FileExistsError("choose a separate new diagnostics path")
-    config = load_config()
-    config["output_root"] = str(destination.parent)
-    for field, variable in (("t5_dir", "JUICE_T5_DIR"), ("vision_dir", "JUICE_SIGLIP2_DIR")):
-        config[field] = os.environ.get(variable) or config[field]
-    environment = runtime_environment(config)
-    for variable in ("HF_HOME", "TORCH_HOME", "XDG_CACHE_HOME", "TMPDIR"):
-        Path(environment[variable]).mkdir(parents=True, exist_ok=True)
-    os.environ.update(environment)
-    probe_path = Path(args.probe)
-    probe = json.loads(probe_path.read_text())
-    started = time.monotonic()
-    if args.model_adapter == "juice_release":
-        from evaluation.vqa.core.release import ReleasePolicy
-
-        policy = ReleasePolicy.from_folder(
-            args.checkpoint, device=args.device, weights=args.weights, steps=args.steps,
-            seed=args.seed, text_head=args.text_head, cfg_scale=args.cfg_scale)
-    else:
-        from juice.model.inference import CheckpointPolicy
-
-        policy = CheckpointPolicy.from_checkpoint(
-            args.checkpoint, device=args.device, weights=args.weights, steps=args.steps,
-            seed=args.seed, text_head=args.text_head, cfg_scale=args.cfg_scale)
-    inference_started = time.monotonic()
-
-    def report_progress(answered, total):
-        if answered % (args.batch * 25) == 0 or answered == total:
-            print(json.dumps({"event": "vqa_progress", "answered": answered, "total": total,
-                              "elapsed_seconds": round(time.monotonic() - inference_started, 3)}), flush=True)
-
-    diagnostics = [] if args.diagnostics_out else None
-    benchmark = get_benchmark(probe["meta"]["bench"])
-    rows = predict_probe(policy, probe["items"], args.image_root, args.batch, seed=args.seed,
-                         skip_batches=args.skip_batches, max_batches=args.max_batches, progress=report_progress,
-                         diagnostics=diagnostics, benchmark=benchmark, append_short_answer=args.append_short_answer)
-    metadata = {"category": "vqa", "checkpoint": args.checkpoint, "weight_variant": args.weights,
-                "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
-                "text_head": args.text_head, "probe": args.probe, **probe.get("meta", {}),
-                "model_adapter": args.model_adapter, **policy.vqa_metadata,
-                "text_policy": "reference_inputs_no_extra_oov_filter",
-                "append_short_answer": args.append_short_answer,
-                "steps": args.steps, "seed": args.seed, "batch": args.batch,
-                "skip_batches": args.skip_batches, "max_batches": args.max_batches,
-                "n_items": len(probe["items"]), "n_answered": len(rows),
-                "model_load_seconds": round(inference_started - started, 3),
-                "inference_seconds": round(time.monotonic() - inference_started, 3)}
-    with new_output(args.out) as output:
-        json.dump({"meta": metadata, "rows": rows}, output, indent=2)
-    if args.diagnostics_out:
-        with new_output(args.diagnostics_out) as output:
-            json.dump({"meta": metadata, "rows": diagnostics}, output, indent=2)
-
-
 if __name__ == "__main__":
-    shard_main()
+    parser = argparse.ArgumentParser(description="Internal resident VQA worker; use evaluation.vqa.run")
+    parser.add_argument("--worker", nargs=5, required=True, metavar=("ROOT", "PLAN", "RANK", "DEVICE", "BATCH"))
+    root, plan, rank, device, batch = parser.parse_args().worker
+    import torch
+
+    if device.startswith("cuda:"):
+        torch.cuda.set_device(device)
+    if read_json(Path(root) / "run.json")["profile"]["config"]["rng_mode"] == "per_question_v1":
+        torch.use_deterministic_algorithms(True)
+    worker(Path(root), Path(plan), int(rank), device, int(batch))

@@ -1,4 +1,4 @@
-"""Standalone VQA suite regression. Last modified: 2026-11-23."""
+"""Standalone VQA suite regression. Last modified: 2026-11-24."""
 
 import json
 import os
@@ -13,9 +13,9 @@ from PIL import Image
 from evaluation.vqa.core.registry import BENCHMARKS, select_benchmarks
 from evaluation.vqa.core.probes import build_probe, local_tokenizer
 from evaluation.vqa.core.runner import predict_probe
-from evaluation.vqa.core.runner import check_inputs, load_profile, run_commands, run_profile
+from evaluation.vqa.core.runner import check_inputs, load_profile, run_profile
 from evaluation.vqa.core.metrics import score_files
-from evaluation.vqa.core.runner import commands, load_config, runtime_environment, summarize
+from evaluation.vqa.core.runner import load_config, runtime_environment, summarize
 
 
 class SuiteTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class SuiteTest(unittest.TestCase):
             probe = root / "probes/vqav2_n1000"
             probe.mkdir(parents=True)
             (probe / "probe_shard0.json").write_text(json.dumps({
-                "meta": {}, "items": [{"question_id": index} for index in range(1000)]}))
+                "meta": {}, "items": [{"question_id": index, "question": "Question?"} for index in range(1000)]}))
             checkpoints = [root / f"{step}.pt" for step in (5000, 10000)]
             for checkpoint in checkpoints:
                 checkpoint.touch()
@@ -43,6 +43,7 @@ class SuiteTest(unittest.TestCase):
                        "probe_root": str(root / "probes"), "image_root": directory}
 
             def predictions(policy, items, image_root, batch, **kwargs):
+                self.assertEqual(kwargs["benchmark"].key, "vqav2_n1000")
                 kwargs["diagnostics"].extend(
                     {"empty_reason": "first_eos", "state_finite": True, "logits_finite": True}
                     for item in items)
@@ -93,27 +94,12 @@ class SuiteTest(unittest.TestCase):
         self.assertTrue(config["source_root"].startswith(
             "/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/"))
 
-    def test_run_commands_cover_the_reference_shards(self):
-        config = load_config()
-        config["checkpoint"] = "/models/uflow.pt"
-        running = commands(config, "run", ["gqa"])
-        self.assertEqual(len(running), 4)
-        self.assertTrue(all("--checkpoint" in command and "--text-head" in command for command in running))
-        self.assertTrue(all("--batch" in command and "--seed" in command for command in running))
-        self.assertEqual(len(commands(config, "run", ["vqav2_n1000"])), 1)
-
     def test_published_bucket_probes_are_read_only_and_results_stay_separate(self):
-        config = load_config()
-        config["checkpoint"] = "/models/uflow.pt"
         bucket = "/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/vqav2/v1"
-        running = commands(config, "run", ["vqav2_n1000"], probe_root=bucket + "/probes", image_root=bucket)
-        command = running[0]
-        self.assertEqual(command[command.index("--probe") + 1], bucket + "/probes/vqav2_n1000/probe_shard0.json")
-        self.assertEqual(command[command.index("--image-root") + 1], bucket)
-        self.assertTrue(command[command.index("--out") + 1].startswith(config["output_root"]))
-        scoring = commands(config, "score", ["vqav2_n1000"], probe_root=bucket + "/probes")[0]
-        self.assertEqual(scoring[scoring.index("--probe-dir") + 1], bucket + "/probes/vqav2_n1000")
-        self.assertTrue(scoring[scoring.index("--out") + 1].startswith(config["output_root"]))
+        profile = load_profile(checkpoint="/models/uflow.pt", probe_root=bucket + "/probes", image_root=bucket)
+        self.assertEqual(profile["probe_root"], bucket + "/probes")
+        self.assertEqual(profile["image_root"], bucket)
+        self.assertFalse(profile["config"]["output_root"].startswith("/horizon-bucket"))
 
     def test_summary_has_no_fabricated_results_and_uses_correct_metrics(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -161,11 +147,7 @@ class RunProfileTest(unittest.TestCase):
         self.assertEqual(profile["image_root"],
                          "/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1")
         self.assertEqual(profile["config"]["weights"], "ema_fast")
-        jobs = run_commands(profile)
-        self.assertEqual(len(jobs), 2)
-        self.assertEqual(jobs[0][2], "evaluation.vqa.core.runner")
-        self.assertEqual(jobs[1][2], "evaluation.vqa.core.metrics")
-        self.assertIn(profile["probe_root"] + "/vqav2_n1000/probe_shard0.json", jobs[0])
+        self.assertEqual(profile["config"]["rng_mode"], "per_question_v1")
 
     def test_default_profile_does_not_silently_select_an_old_debug_checkpoint(self):
         with self.assertRaisesRegex(ValueError, "set --checkpoint"):
@@ -216,14 +198,6 @@ class RunProfileTest(unittest.TestCase):
         self.assertEqual(profile["benchmarks"], list(BENCHMARKS))
         self.assertEqual(profile["probe_root"], str(Path.cwd() / "prepared/probes"))
         self.assertEqual(profile["image_root"], str(Path.cwd() / "prepared"))
-        jobs = run_commands(profile)
-        running = [command for command in jobs if command[2] == "evaluation.vqa.core.runner"]
-        scoring = [command for command in jobs if command[2] == "evaluation.vqa.core.metrics"]
-        self.assertEqual(len(running), 41)
-        self.assertEqual(len(scoring), 11)
-        self.assertTrue(all(profile["image_root"] in command for command in running))
-        self.assertEqual({command[command.index("--bench") + 1] for command in scoring}, set(BENCHMARKS))
-        self.assertNotIn("vqav2_testdev", " ".join(" ".join(command) for command in jobs))
         with self.assertRaisesRegex(ValueError, "only vqav2_n1000"):
             load_profile(bench="vqav2_testdev")
 
@@ -275,77 +249,7 @@ class RunProfileTest(unittest.TestCase):
                 run_profile(profile)
             self.assertEqual(list(Path(folder).iterdir()), [])
 
-    def test_runner_records_completed_and_failed_runs_without_overwriting(self):
-        for failed in (False, True):
-            with self.subTest(failed=failed), tempfile.TemporaryDirectory() as folder:
-                profile = load_profile(result_root=folder, checkpoint="/models/native.pt")
-                root = Path(profile["config"]["output_root"])
-                with mock.patch("evaluation.vqa.core.runner.check_inputs"):
-                    with mock.patch("evaluation.vqa.core.runner.run_commands", return_value=[]):
-                        with mock.patch("evaluation.vqa.core.runner.summarize", return_value={"complete": not failed}):
-                            with mock.patch("builtins.print"):
-                                if failed:
-                                    with self.assertRaisesRegex(RuntimeError, "without all"):
-                                        run_profile(profile)
-                                else:
-                                    run_profile(profile)
-                                with self.assertRaises(FileExistsError):
-                                    run_profile(profile)
-                self.assertTrue((root / "run.json").is_file())
-                self.assertTrue((root / "run.log").is_file())
-                self.assertEqual((root / "COMPLETED.json").exists(), not failed)
-                self.assertEqual((root / "FAILED.json").exists(), failed)
-                self.assertEqual((root / "summary.json").exists(), not failed)
-
-
 class InferenceTest(unittest.TestCase):
-    def test_native_runner_loads_policy_and_preserves_receipt_protocol(self):
-        from types import SimpleNamespace
-
-        from evaluation.vqa.core.runner import shard_main as run_shard
-        from juice.model.pipeline import SHORT_ANSWER
-
-        policy = SimpleNamespace(config=SimpleNamespace(qa_answer_window=32, text_canvas=128),
-                                 vqa_metadata={"protocol": "uflow_separate_question_answer_v1",
-                                               "answer_start": 0, "answer_window": 32,
-                                               "text_canvas": 128, "cfg_scale": 1., "precision": "fp32"},
-                                 answer=mock.Mock(return_value=["blue"]))
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            Image.new("RGB", (8, 8)).save(root / "sample.png")
-            probe = root / "probe_shard0.json"
-            question = f"What color? {SHORT_ANSWER}"
-            probe.write_text(json.dumps({"meta": {"bench": "vqav2_n1000"}, "items": [
-                {"question_id": 7, "question": question, "image_file": "sample.png"}]}))
-            destination = root / "answers.json"
-            enabled_destination = root / "answers_cued.json"
-            shard_args = ["--checkpoint", "/models/native.pt", "--text-head", "/models/text_head",
-                          "--probe", str(probe), "--image-root", folder, "--device", "cpu",
-                          "--batch", "1", "--steps", "4", "--seed", "3"]
-            with mock.patch.dict(os.environ):
-                with mock.patch("juice.model.inference.CheckpointPolicy.from_checkpoint", return_value=policy) as loader:
-                    with mock.patch("builtins.print"):
-                        run_shard([*shard_args, "--out", str(destination)])
-                        run_shard([*shard_args, "--out", str(enabled_destination), "--append-short-answer"])
-            self.assertEqual(loader.call_args_list, [
-                mock.call("/models/native.pt", device="cpu", weights="ema_fast",
-                          steps=4, seed=3, text_head="/models/text_head", cfg_scale=None)] * 2)
-            self.assertEqual([call.args[1] for call in policy.answer.call_args_list], [["What color?"], [question]])
-            result = json.loads(destination.read_text())
-            enabled = json.loads(enabled_destination.read_text())
-            self.assertIs(result["meta"]["append_short_answer"], False)
-            self.assertIs(enabled["meta"]["append_short_answer"], True)
-            self.assertEqual(enabled["rows"], result["rows"])
-            self.assertEqual(enabled["meta"]["text_canvas"], result["meta"]["text_canvas"])
-            self.assertEqual(enabled["meta"]["answer_window"], result["meta"]["answer_window"])
-            self.assertNotIn("probe_sha256", result["meta"])
-        self.assertEqual(result["rows"], [{"question_id": 7, "answer": "blue"}])
-        self.assertEqual(result["meta"]["model_adapter"], "uflow")
-        self.assertEqual(result["meta"]["protocol"], "uflow_separate_question_answer_v1")
-        self.assertEqual(result["meta"]["answer_start"], 0)
-        self.assertEqual(result["meta"]["answer_window"], 32)
-        self.assertEqual(result["meta"]["text_canvas"], 128)
-
     def test_reference_scientific_symbols_and_unknown_tokens_are_not_extra_filtered(self):
         from types import SimpleNamespace
         from juice.model.inference import CheckpointPolicy

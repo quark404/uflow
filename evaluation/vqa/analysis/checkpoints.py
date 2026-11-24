@@ -14,6 +14,7 @@ from evaluation.outputs import new_output, writable_output_path
 from juice.model.inference import CheckpointPolicy, decode_text_states
 from evaluation.vqa.core.runner import check_inputs, load_profile, predict_probe, runtime_environment
 from evaluation.vqa.core.metrics import score_files
+from evaluation.vqa.core.registry import get_benchmark
 from juice.model.heads import clean_answer, first_eos_answer
 from juice.model.representations import TEXT_LATENT_STD
 
@@ -88,8 +89,9 @@ def head_controls(policy, items, batch_size):
     }
 
 
-def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
-    profile = load_profile(checkpoint=checkpoints[0], result_root=result_root, batch=batch)
+def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16, append_short_answer=False):
+    profile = load_profile(checkpoint=checkpoints[0], result_root=result_root, batch=batch,
+                           append_short_answer=append_short_answer, rng_mode="legacy_batch_offset")
     config = profile["config"]
     config.update(weights=weights, steps=steps)
     root = writable_output_path(result_root)
@@ -104,6 +106,7 @@ def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
     probe_path = Path(profile["probe_root"]) / "vqav2_n1000/probe_shard0.json"
     probe_bytes = probe_path.read_bytes()
     probe = json.loads(probe_bytes)
+    benchmark = get_benchmark("vqav2_n1000")
     if len(probe["items"]) != 1000:
         raise ValueError("use the published fixed 1000-question probe, not a resampled subset")
     root.mkdir(parents=True, exist_ok=False)
@@ -153,12 +156,14 @@ def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
                                   "seconds": round(time.monotonic() - started, 2)}), flush=True)
 
             rows = predict_probe(policy, probe["items"], profile["image_root"], batch, seed=0,
-                                 diagnostics=diagnostics, progress=progress)
+                                 diagnostics=diagnostics, progress=progress, benchmark=benchmark,
+                                 append_short_answer=append_short_answer)
             metadata = {
                 "category": "vqa", **probe["meta"], "checkpoint": str(checkpoint), "weight_variant": weights,
                 "text_head": config["text_head"], "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
                 "model_adapter": "uflow", **policy.vqa_metadata, "steps": steps,
-                "seed": 0, "batch": batch,
+                "seed": 0, "batch": batch, "append_short_answer": append_short_answer,
+                "rng_mode": "legacy_batch_offset",
                 "text_policy": "reference_inputs_no_extra_oov_filter", "text_canvas": policy.config.text_canvas,
                 "probe": str(probe_path),
                 "n_items": 1000, "n_answered": len(rows), "validation_split_sha256": split,
@@ -178,7 +183,9 @@ def run(checkpoints, result_root, *, weights="ema_fast", batch=32, steps=16):
             })
             write_json(folder / "COMPLETED.json", summary[-1])
             print(json.dumps(summary[-1]), flush=True)
-        write_json(root / "head_controls.json", head_controls(policy, probe["items"], batch))
+        control_items = [{**item, "question": benchmark.format_prompt(item, append_short_answer=append_short_answer)}
+                         for item in probe["items"]]
+        write_json(root / "head_controls.json", head_controls(policy, control_items, batch))
         write_json(root / "summary.json", summary)
         write_json(root / "COMPLETED.json", {"results": summary, "finished_at": datetime.now(timezone.utc).isoformat()})
     except Exception as error:
@@ -193,10 +200,12 @@ def main():
     parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="ema_fast")
     parser.add_argument("--batch", type=int, default=32)
     parser.add_argument("--steps", type=int, default=16)
+    parser.add_argument("--append-short-answer", action="store_true")
     args = parser.parse_args()
     if args.steps <= 0:
         parser.error("steps must be positive")
-    run(args.checkpoints, args.result_root, weights=args.weights, batch=args.batch, steps=args.steps)
+    run(args.checkpoints, args.result_root, weights=args.weights, batch=args.batch, steps=args.steps,
+        append_short_answer=args.append_short_answer)
 
 
 if __name__ == "__main__":

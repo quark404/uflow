@@ -9,15 +9,19 @@ class BaseBenchmark(ABC):
     definition = None
     order = 0
     requires_annotations = False
+    scorer_version = "reference_v1"
 
     def load_probes(self, probe_root, image_root):
         """Read published probes; image_file remains relative to image_root."""
         return self.load_probe_directory(Path(probe_root) / self.key)
 
     def load_probe_directory(self, directory):
-        directory = Path(directory)
-        return [item for path in sorted(directory.glob('probe_shard*.json'))
+        return [item for path in self.probe_files(directory)
                 for item in json.loads(path.read_text())['items']]
+
+    def probe_files(self, directory):
+        return sorted(Path(directory).glob('probe_shard*.json'),
+                      key=lambda path: int(path.stem.removeprefix('probe_shard')))
 
     def format_prompt(self, sample, *, append_short_answer=False):
         # Published probes already contain the reference protocol's final prompt.

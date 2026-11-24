@@ -198,16 +198,20 @@ def parse_mcq_answer(text: str, n_options: int, options: list[str]) -> str | Non
     1. The first standalone letter A-I that is an option of this item.
     2. Else, an exact (case-insensitive, stripped) match of the whole answer to one option text.
     """
+    return parse_mcq_with_status(text, n_options, options)[0]
+
+
+def parse_mcq_with_status(text, n_options, options):
     valid = set(LETTERS[:n_options])
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     for m in _LETTER.finditer(text):
         if m.group(1).upper() in valid:
-            return m.group(1).upper()
+            return m.group(1).upper(), "ok"
     low = text.strip(" .!?,:;'\"").lower()
     for i, opt in enumerate(options[:n_options]):
         if low and low == re.sub(r"\s+", " ", str(opt)).strip().strip(" .!?,:;'\"").lower():
-            return LETTERS[i]
-    return None
+            return LETTERS[i], "fallback"
+    return None, "unparsed"
 
 
 def mcq_accuracy(rows: list[dict], items: list[dict]) -> dict:

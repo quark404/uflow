@@ -1,4 +1,4 @@
-"""VQA plugin and runner contracts. Last modified: 2026-11-23."""
+"""VQA plugin and runner contracts. Last modified: 2026-11-24."""
 
 import json
 import sys
@@ -23,14 +23,15 @@ class PluginsTest(unittest.TestCase):
         for name in ('environment.yaml', 'uflow.yaml', 'juice_release.yaml'):
             self.assertTrue((root / 'evaluation/vqa/configs' / name).is_file())
 
-    def test_single_track_layout_and_no_runtime_hashing(self):
+    def test_single_track_layout_and_hashing_only_for_frozen_identity_and_rng(self):
         root = Path(__file__).resolve().parents[3] / 'evaluation/vqa'
         self.assertTrue((root / 'run.py').is_file())
         for retired in ('run', 'benchmark', 'tests'):
             self.assertFalse((root / retired).exists(), retired)
         for directory in ('core', 'analysis'):
             for path in (root / directory).glob('*.py'):
-                self.assertNotIn('hashlib', path.read_text(), str(path))
+                if path.name != 'manifest.py':
+                    self.assertNotIn('hashlib', path.read_text(), str(path))
 
     def test_all_reference_plugins_register_in_fixed_order(self):
         self.assertEqual(list(registered_benchmarks()), [
@@ -132,22 +133,14 @@ class PluginsTest(unittest.TestCase):
             self.assertFalse(jsonl.exists())
 
     def test_cli_weight_override_reaches_the_profile(self):
-        from evaluation.vqa.core.runner import load_profile, run_commands
-        from evaluation.vqa.core.runner import commands
+        from evaluation.vqa.core.runner import load_profile
 
         profile = load_profile(checkpoint='/models/test.pt', weights='model')
         self.assertEqual(profile['config']['weights'], 'model')
-        inference, scoring = run_commands(profile)
-        self.assertIn('--diagnostics-out', inference)
-        self.assertIn('--diagnostics', scoring)
-        self.assertIn('--jsonl-out', scoring)
-        legacy_scoring = commands(profile['config'], 'score', ['vqav2_n1000'],
-                                  probe_root=profile['probe_root'])[0]
-        self.assertNotIn('--diagnostics', legacy_scoring)
 
     def test_profile_short_answer_option_and_cli_override(self):
         import yaml
-        from evaluation.vqa.core.runner import DEFAULT_PROFILE, load_profile, run_commands
+        from evaluation.vqa.core.runner import DEFAULT_PROFILE, load_profile
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'profile.yaml'
@@ -157,10 +150,8 @@ class PluginsTest(unittest.TestCase):
             path.write_text(yaml.safe_dump(profile))
             loaded = load_profile(path, checkpoint='model.pt', result_root=folder)
             self.assertIs(loaded['config']['append_short_answer'], True)
-            self.assertIn('--append-short-answer', run_commands(loaded)[0])
             overridden = load_profile(path, checkpoint='model.pt', result_root=folder, append_short_answer=False)
             self.assertIs(overridden['config']['append_short_answer'], False)
-            self.assertNotIn('--append-short-answer', run_commands(overridden)[0])
             profile['inference']['append_short_answer'] = 'true'
             path.write_text(yaml.safe_dump(profile))
             with self.assertRaisesRegex(ValueError, 'append_short_answer'):
@@ -168,7 +159,7 @@ class PluginsTest(unittest.TestCase):
 
 
 class CliIntegrationTest(unittest.TestCase):
-    def test_module_dry_run_uses_single_track_commands_without_creating_results(self):
+    def test_module_dry_run_reports_the_plan_without_creating_results(self):
         import subprocess
 
         with tempfile.TemporaryDirectory() as folder:
@@ -177,10 +168,10 @@ class CliIntegrationTest(unittest.TestCase):
                  '--bench', 'vqav2_n1000', '--weights', 'model', '--batch', '2', '--append-short-answer',
                  '--result-root', str(Path(folder) / 'results'), '--dry-run'],
                 check=True, capture_output=True, text=True)
-            self.assertIn('evaluation.vqa.core.runner', result.stdout)
-            self.assertIn('--append-short-answer', result.stdout)
-            self.assertIn('evaluation.vqa.core.metrics', result.stdout)
-            self.assertNotIn('evaluation.vqa.benchmark.', result.stdout)
+            plan = json.loads(result.stdout)
+            self.assertIs(plan['profile']['config']['append_short_answer'], True)
+            self.assertEqual(plan['profile']['config']['rng_mode'], 'per_question_v1')
+            self.assertEqual(plan['stage'], 'all')
             self.assertFalse((Path(folder) / 'results').exists())
 
     def test_score_module_executes_in_a_subprocess(self):
@@ -212,77 +203,6 @@ class CliIntegrationTest(unittest.TestCase):
                                           'rows': [{'question_id': 1, 'answer': 'B'}]}))
             with self.assertRaisesRegex(ValueError, 'every probe question'):
                 score_files('ai2d', root, [answer])
-
-    def test_full_profile_inference_scoring_and_receipts_on_cpu(self):
-        import contextlib
-        import io
-        import os
-        import yaml
-        from types import SimpleNamespace
-        from PIL import Image
-        from evaluation.vqa import run
-        from evaluation.vqa.core import metrics, runner
-
-        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ):
-            root = Path(folder)
-            probe_dir = root / 'probes/ai2d'
-            probe_dir.mkdir(parents=True)
-            Image.new('RGB', (2, 2)).save(root / 'image.png')
-            (probe_dir / 'drops.json').write_text(json.dumps({'funnel': {'dropped': 1}}))
-            for i in range(4):
-                item = {'question_id': i, 'question': 'Color?', 'image_file': 'image.png',
-                        'n_options': 2, 'options': ['red', 'blue'], 'answer_letter': 'B'}
-                (probe_dir / f'probe_shard{i}.json').write_text(json.dumps(
-                    {'meta': {'bench': 'ai2d', 'shard': i}, 'items': [item]}))
-            for filename in ('config.json', 'model.safetensors', 'checkpoint.pt'):
-                (root / filename).touch()
-            environment = runner.load_config()
-            environment.update(t5_dir=str(root), vision_dir=str(root), text_head=str(root))
-            (root / 'environment.yaml').write_text(yaml.safe_dump(environment))
-            profile = {'version': 1, 'model': 'uflow', 'name': 'test', 'environment': 'environment.yaml',
-                       'checkpoint': None, 'benchmarks': ['ai2d'], 'probe_root': str(root / 'probes'),
-                       'image_root': str(root), 'inference': {'weights': 'model', 'device': 'cpu', 'batch': 2,
-                                                             'steps': 1, 'seed': 0, 'cfg_scale': None}}
-            (root / 'profile.yaml').write_text(yaml.safe_dump(profile))
-
-            def answer(images, questions, diagnostics):
-                diagnostics.extend({'empty_reason': None} for _ in images)
-                return ['B'] * len(images)
-
-            policy = SimpleNamespace(answer=answer, vqa_metadata={'protocol': 'fixture'})
-
-            class Process:
-                def __init__(self, command, **kwargs):
-                    buffer = io.StringIO()
-                    with contextlib.redirect_stdout(buffer), mock.patch.object(sys, 'argv', [command[2], *command[3:]]):
-                        if command[2] == 'evaluation.vqa.core.runner':
-                            runner.shard_main(command[3:])
-                        else:
-                            metrics.main()
-                    self.stdout = iter(buffer.getvalue().splitlines(keepends=True))
-
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *args):
-                    return False
-
-                def wait(self):
-                    return 0
-
-            with mock.patch('juice.model.inference.CheckpointPolicy.from_checkpoint', return_value=policy), \
-                    mock.patch.object(runner.subprocess, 'Popen', Process), mock.patch('builtins.print'):
-                run.main(['--config', str(root / 'profile.yaml'), '--checkpoint', str(root / 'checkpoint.pt'),
-                          '--result-root', str(root / 'results')])
-            run_root = next((root / 'results/test/checkpoint').iterdir())
-            self.assertTrue((run_root / 'COMPLETED.json').is_file())
-            self.assertFalse((run_root / 'FAILED.json').exists())
-            self.assertEqual(len((run_root / 'answers/ai2d.jsonl').read_text().splitlines()), 4)
-            scored = json.loads((run_root / 'metrics/ai2d.json').read_text())
-            self.assertEqual(scored['accuracy'], 1)
-            self.assertEqual(scored['full_set_accuracy'], .8)
-            self.assertTrue(json.loads((run_root / 'summary.json').read_text())['complete'])
-
 
 if __name__ == '__main__':
     unittest.main()

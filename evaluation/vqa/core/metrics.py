@@ -7,8 +7,67 @@ from pathlib import Path
 from evaluation.outputs import new_output
 from evaluation.vqa import inference_identity
 from juice.eval.vqa_scoring import (
-    full_set_accuracy, mcq_accuracy, mme_scores, pope_metrics, vqa_accuracy, vqa_item_accuracy,
+    full_set_accuracy, mcq_accuracy, mme_scores, parse_mcq_with_status, pope_metrics, vqa_accuracy, vqa_item_accuracy,
 )
+
+
+def score_rows(benchmark, data, rows):
+    expected = [item["question_id"] for item in data["items"]]
+    actual = [row["question_id"] for row in rows]
+    if (not expected or len(expected) != len(set(expected))
+            or len(actual) != len(set(actual)) or set(actual) != set(expected)):
+        raise ValueError("answers must cover every probe question exactly once")
+    metrics = benchmark.compute_metrics(rows, data)
+    metrics["row"] = benchmark.format_metrics(metrics)
+    drops = data["drops"]["funnel"]["dropped"]
+    metrics["n_dropped"] = drops
+    if "accuracy" in metrics:
+        metrics["full_set_accuracy"] = full_set_accuracy(metrics["accuracy"], len(rows), drops)
+        metrics["accuracy_percent"] = 100 * metrics["accuracy"]
+        metrics["full_set_accuracy_percent"] = 100 * metrics["full_set_accuracy"]
+    return metrics
+
+
+def question_records(benchmark, data, rows):
+    """Keep the original aggregate scorer and expose its question-level contributions."""
+    metric = benchmark.definition["metric"]
+    annotations = {row["question_id"]: row for row in data["annotations"]}
+    predictions = {row["question_id"]: row["answer"] for row in rows}
+
+    def metadata(item, annotation):
+        image = item.get("image_file")
+        image_id = item.get("image_id")
+        if benchmark.key != "vqav2_n1000" and image_id == item["question_id"]:
+            image_id = None
+        group = next((value for value in (item.get("group_id"), item.get("scene_id"),
+                                         item.get("circular_group"), annotation.get("image_id"), image_id, image)
+                      if value is not None), None)
+        category = (item.get("category") or item.get("relation") or annotation.get("answer_type")
+                    or annotation.get("question_type") or "uncategorized")
+        if metric == "mme_perception_cognition" and image:
+            category = Path(image).name.split("__", 1)[0]
+            group = image
+        return {"question_id": item["question_id"], "group_id": group, "category": str(category)}
+
+    for item in data["items"]:
+        qid = item["question_id"]
+        prediction = predictions[qid]
+        annotation = annotations.get(qid, {})
+        status = "ok" if prediction.strip() else "unparsed"
+        if metric == "letter_accuracy":
+            letter, status = parse_mcq_with_status(prediction, int(item["n_options"]), item["options"])
+            score = float(letter == str(item["answer_letter"]).upper())
+        elif metric == "mme_perception_cognition":
+            score = vqa_item_accuracy(prediction, [str(item["answer"]).lower()] * 10)
+        else:
+            score = vqa_item_accuracy(prediction, [ref["answer"] for ref in annotation["answers"]])
+            if benchmark.key == "pope" and prediction.strip().lower().rstrip(".") not in ("yes", "no"):
+                status = "unparsed"
+        yield {**metadata(item, annotation), "prediction": prediction, "score": float(score),
+               "correct": None if metric == "vqa_soft_accuracy" else score == 1., "parse_status": status}
+    for item in data["drops"].get("drops", []):
+        yield {**metadata(item, annotations.get(item["question_id"], {})), "prediction": None,
+               "score": 0., "correct": None, "parse_status": "filtered"}
 
 
 def score_files(bench, probe_dir, answer_paths):
@@ -24,25 +83,16 @@ def score_files(bench, probe_dir, answer_paths):
     directory = Path(probe_dir)
     benchmark = get_benchmark(bench)
     items = benchmark.load_probe_directory(directory)
-    expected = [item["question_id"] for item in items]
-    actual = [row["question_id"] for row in rows]
-    if (not expected or len(expected) != len(set(expected))
-            or len(actual) != len(set(actual)) or set(actual) != set(expected)):
-        raise ValueError("answers must cover every probe question exactly once")
     if any(document["meta"].get("bench") not in (None, bench) for document in documents):
         raise ValueError("answer receipt belongs to another benchmark")
     annotation_path = directory / "annotations.json"
-    references = {"items": items}
+    references = {"items": items, "drops": {}}
     if annotation_path.is_file():
         references["annotations"] = json.loads(annotation_path.read_text())["annotations"]
-    metrics = benchmark.compute_metrics(rows, references)
-    metrics["row"] = benchmark.format_metrics(metrics)
-    drops = json.loads((directory / "drops.json").read_text())["funnel"]["dropped"]
-    metrics["n_dropped"] = drops
-    if "accuracy" in metrics:
-        metrics["full_set_accuracy"] = full_set_accuracy(metrics["accuracy"], len(rows), drops)
-        metrics["accuracy_percent"] = 100 * metrics["accuracy"]
-        metrics["full_set_accuracy_percent"] = 100 * metrics["full_set_accuracy"]
+    drops_path = directory / "drops.json"
+    if drops_path.is_file():
+        references["drops"] = json.loads(drops_path.read_text())
+    metrics = score_rows(benchmark, references, rows)
     return {"category": "vqa", "bench": bench, "inference": documents[0]["meta"],
             **metrics}
 

@@ -15,6 +15,7 @@ from juice.model.inference import CheckpointPolicy
 from evaluation.vqa.analysis.checkpoints import write_json
 from evaluation.vqa.core.runner import check_inputs, load_profile, predict_probe, runtime_environment
 from evaluation.vqa.core.metrics import score_files
+from evaluation.vqa.core.registry import get_benchmark
 
 
 class GuidedModel(torch.nn.Module):
@@ -70,7 +71,8 @@ def report(root):
 
 
 def run(args):
-    profile = load_profile(checkpoint=args.checkpoint, batch=args.batch, result_root=args.result_root)
+    profile = load_profile(checkpoint=args.checkpoint, batch=args.batch, result_root=args.result_root,
+                           append_short_answer=args.append_short_answer, rng_mode="legacy_batch_offset")
     check_inputs(profile)
     root = writable_output_path(args.result_root)
     root.mkdir(parents=True, exist_ok=False)
@@ -85,6 +87,7 @@ def run(args):
     probe_path = Path(profile["probe_root"]) / "vqav2_n1000/probe_shard0.json"
     probe_bytes = probe_path.read_bytes()
     probe = json.loads(probe_bytes)
+    benchmark = get_benchmark("vqav2_n1000")
     if len(probe["items"]) != 1000:
         raise ValueError("use the published fixed VQAv2 n1000")
     write_json(root / "run.json", {
@@ -106,7 +109,8 @@ def run(args):
             diagnostics = []
             started = time.monotonic()
             rows = predict_probe(policy, probe["items"], profile["image_root"], args.batch,
-                                 seed=0, diagnostics=diagnostics)
+                                 seed=0, diagnostics=diagnostics, benchmark=benchmark,
+                                 append_short_answer=args.append_short_answer)
             torch.cuda.synchronize()
             seconds = time.monotonic() - started
             metadata = {
@@ -115,6 +119,7 @@ def run(args):
                 "text_head": config["text_head"], "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
                 "probe": str(probe_path),
                 "steps": steps, "cfg_scale": guidance, "seed": 0, "batch": args.batch,
+                "append_short_answer": args.append_short_answer, "rng_mode": "legacy_batch_offset",
                 "precision": "bf16", "text_policy": "reference_inputs_no_extra_oov_filter",
                 "text_canvas": policy.config.text_canvas, "answer_window": policy.config.qa_answer_window,
                 "guidance_definition": "both_conditions_masked_uncond_plus_w_delta", "tf32": True,
@@ -144,6 +149,7 @@ def main():
     parser.add_argument("--batch", type=int, default=32)
     parser.add_argument("--guidance", type=float, nargs="+", default=[0., .5, 1., 2., 3.])
     parser.add_argument("--steps", type=int, nargs="+", default=[1, 2, 4, 8, 16])
+    parser.add_argument("--append-short-answer", action="store_true")
     args = parser.parse_args()
     if (args.batch <= 0 or any(step <= 0 for step in args.steps)
             or any(not torch.isfinite(torch.tensor(value)) or value < 0 for value in args.guidance)

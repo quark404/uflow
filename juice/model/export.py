@@ -26,7 +26,7 @@ from pathlib import Path
 import torch
 
 from juice.model.backbone import MMRiT, MMRiTConfig
-from juice.model.representations import TEXT_LATENT_STD
+from juice.model.representations import TEXT_CANVAS, TEXT_LATENT_STD
 
 # Inference defaults of the paper, per release preset. "precision" applies to the
 # model and the encoders: "fp32" = TF32 off, "tf32" = TF32 matmuls (as in the paper's runs).
@@ -84,6 +84,7 @@ def release_config(train_cfg: dict, preset: str) -> dict:
     return {
         "architecture": arch.to_dict(),
         "image_space": space,
+        "text_canvas": TEXT_CANVAS,
         "text_latent_std": float(train_cfg["text_latent_std"]),
         "flow": {
             "t_shift": float(train_cfg["t_shift"]),
@@ -104,6 +105,7 @@ def trainer_release_config(train_cfg: dict, architecture: dict, preset: str, sta
     return {
         "architecture": MMRiTConfig.from_checkpoint(architecture, state_dict).to_dict(),
         "image_space": space,
+        "text_canvas": train_cfg.get("text_canvas", TEXT_CANVAS),
         "text_latent_std": TEXT_LATENT_STD,
         "language_protocol": train_cfg.get("language_protocol", "separate_v1") if architecture.get("action_dim") else "pre",
         "flow": {key: float(train_cfg[key]) for key in ("t_shift", "text_t_shift", "noise_scale", "text_noise_scale")},

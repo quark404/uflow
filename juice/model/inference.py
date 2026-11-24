@@ -16,6 +16,10 @@ from juice.model.vla_sampling import sample_vla
 from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract, source_camera_contract, t_mosaic
 
 
+def checkpoint_language_protocol(config, action_dim):
+    return config.get("language_protocol", "separate_v1") if action_dim else "pre"
+
+
 def decode_text_states(states, logits, text_encoder, answer_window, diagnostics=None, spans=None):
     tokens = logits.argmax(-1).cpu()
     answers = []
@@ -63,8 +67,8 @@ class CheckpointPolicy:
                  *, steps=20, seed=0, text_head=None, checkpoint=None, weight_variant="ema", cfg_scale=None):
         if type(steps) is not int or steps <= 0:
             raise ValueError("inference steps must be a positive integer")
-        if (model.cfg.action_dim <= 0 or model.cfg.action_representation != "continuous"
-                or model.cfg.action_mode not in ("fixed", "padded")):
+        if model.cfg.action_dim and (model.cfg.action_representation != "continuous"
+                                     or model.cfg.action_mode not in ("fixed", "padded")):
             raise ValueError("evaluation requires the fixed/padded continuous-action uflow model")
         self.model = model.eval().requires_grad_(False)
         self.device = next(model.parameters()).device
@@ -81,7 +85,7 @@ class CheckpointPolicy:
         if T_MOSAIC in (self.camera_layout, *layouts.values()) and (
                 config.image_size != MOSAIC_SIZE or config.image_space != "siglip2"):
             raise ValueError("t_mosaic_3view checkpoint requires 224px SigLIP2")
-        self.language_protocol = getattr(config, "language_protocol", "separate_v1")
+        self.language_protocol = checkpoint_language_protocol(vars(config), model.cfg.action_dim)
         self.cfg_scale = (3. if self.language_protocol == "pre" else 1.) if cfg_scale is None else cfg_scale
         if self.language_protocol == "separate_v1" and self.cfg_scale != 1.:
             raise ValueError("the historical separate-QA sampler has no pre time-swap guidance")
@@ -124,7 +128,7 @@ class CheckpointPolicy:
             raise ValueError("weights must select model, ema or ema_fast explicitly")
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
         architecture = MMRiTConfig.from_checkpoint(payload["architecture"], payload[weights])
-        expected = list(TASKS)[:architecture.num_objectives]
+        expected = list(TASKS)[:architecture.num_objectives] if architecture.action_dim else []
         if payload.get("objective_names") != expected:
             raise ValueError("checkpoint objective order is not compatible with current uflow")
         with torch.device("meta"):
@@ -236,6 +240,8 @@ class CheckpointPolicy:
     @torch.inference_mode()
     def predict_action(self, examples, unnorm_key=None, num_ddim_steps=None, do_sample=False, use_ddim=True,
                        generator=None):
+        if not self.model.cfg.action_dim:
+            raise ValueError("this Vision/Language checkpoint has no action branch")
         steps = self.steps if num_ddim_steps is None else num_ddim_steps
         if type(steps) is not int or steps <= 0:
             raise ValueError("inference steps must be a positive integer")
@@ -271,16 +277,17 @@ class CheckpointPolicy:
         return {"actions": denormalize_action(normalized, self.normalizations[source]).cpu().numpy()}
 
     @torch.inference_mode()
-    def answer(self, images, questions, *, diagnostics=None):
+    def answer(self, images, questions, *, diagnostics=None, question_seeds=None):
         if self.text_head is None:
             raise ValueError("VQA requires a trained compatible text head; T5 encoder states are not token answers")
-        if list(TASKS).index("vqa_answer") >= self.model.cfg.num_objectives:
+        if self.model.cfg.action_dim and list(TASKS).index("vqa_answer") >= self.model.cfg.num_objectives:
             raise ValueError("checkpoint has no VQA objective slot")
         if self.language_protocol == "pre":
             from juice.model.export import QA_PRECISION
-            from juice.model.pipeline import HEAD_CHUNK, JuicePipeline, precision
+            from juice.model.pipeline import HEAD_CHUNK, JuicePipeline, precision, validate_joint_qa_canvas
             from juice.model.representations import load_image
 
+            validate_joint_qa_canvas(self.config.text_canvas)
             pipe = JuicePipeline.from_components(
                 self.model, self.image_encoder, self.text_encoder, self.text_head,
                 flow={name: getattr(self.config, name) for name in
@@ -290,7 +297,9 @@ class CheckpointPolicy:
                                      "precision": QA_PRECISION[self.config.image_space]}})
             prefixes = [pipe.question_ids(question) for question in questions]
             pixels = torch.stack([load_image(image, self.config.image_size) for image in images])
-            states = pipe.answer_states(pixels, prefixes, torch.Generator().manual_seed(self.generator.initial_seed()))
+            generator = (torch.Generator().manual_seed(self.generator.initial_seed()) if question_seeds is None else
+                         [torch.Generator().manual_seed(seed) for seed in question_seeds])
+            states = pipe.answer_states(pixels, prefixes, generator)
             if diagnostics is None:
                 return pipe.read_answers(states, [len(prefix) for prefix in prefixes])
             answers = []
@@ -304,8 +313,10 @@ class CheckpointPolicy:
                         spans=[len(prefix) for prefix in prefixes[start:start + HEAD_CHUNK]]))
             return answers
         encoded = self._encode(images, questions, domain="vqa")
+        generator = (self.generator if question_seeds is None else
+                     [torch.Generator(device=self.device).manual_seed(seed) for seed in question_seeds])
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-            sampled = sample_vla(self.model, encoded, task="vqa_answer", steps=self.steps, generator=self.generator,
+            sampled = sample_vla(self.model, encoded, task="vqa_answer", steps=self.steps, generator=generator,
                                  noise_scales={"V": self.config.noise_scale, "L": self.config.text_noise_scale,
                                                "A": self.config.action_noise_scale})
             logits = self.text_head(sampled["L"])

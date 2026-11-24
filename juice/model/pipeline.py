@@ -37,6 +37,11 @@ SHORT_ANSWER = "Answer the question using a single word or phrase."
 HEAD_CHUNK = 64  # text-head batch of the paper's runs
 
 
+def validate_joint_qa_canvas(canvas):
+    if canvas != TEXT_CANVAS:
+        raise ValueError(f"joint-QA requires a {TEXT_CANVAS}-slot text canvas, got {canvas}")
+
+
 @contextmanager
 def precision(mode: str):
     """"fp32": TF32 matmuls off. "tf32": TF32 matmuls and convolutions on."""
@@ -61,6 +66,8 @@ class JuicePipeline:
         self.config = json.loads((self.folder / "config.json").read_text(encoding="utf-8"))
         self.flow = self.config["flow"]
         self.defaults = self.config["defaults"]
+        if "answer" in self.defaults:
+            validate_joint_qa_canvas(self.config.get("text_canvas", TEXT_CANVAS))
         self.space = self.config["image_space"]
         weights = load_file(str(self.folder / "model.safetensors"))
         self.model = MMRiT(MMRiTConfig.from_checkpoint(self.config["architecture"], weights))
@@ -150,7 +157,8 @@ class JuicePipeline:
         return self.text.tokenizer(QA_TEMPLATE.format(question=question), add_special_tokens=False)["input_ids"]
 
     @torch.no_grad()
-    def answer_states(self, pixels: torch.Tensor, prefixes: list[list[int]], generator: torch.Generator,
+    def answer_states(self, pixels: torch.Tensor, prefixes: list[list[int]],
+                      generator: torch.Generator | list[torch.Generator],
                       steps: int | None = None, cfg_scale: float | None = None) -> torch.Tensor:
         """Generate the answer slots for one batch.
 
@@ -160,6 +168,7 @@ class JuicePipeline:
         answer length: the EOS and the answer are generated inside the window.
         Returns the final text states [B, 128, 512].
         """
+        validate_joint_qa_canvas(self.text.canvas)
         d = self.defaults["answer"]
         b, window = len(prefixes), int(d["answer_window"])
         spans = torch.tensor([len(p) for p in prefixes])

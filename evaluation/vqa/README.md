@@ -16,6 +16,7 @@ evaluation/vqa/
 │   ├── base.py                 # BaseBenchmark：probe、prompt、计分接口
 │   ├── registry.py             # 自动注册中心（扫描并管理所有已注册 benchmark）
 │   ├── runner.py               # 批量推理引擎（模型加载、协议路由、结果落盘）
+│   ├── manifest.py             # 冻结题集、双层身份与确定性工作块
 │   ├── release.py              # JUICE safetensors 发布模型的推理适配
 │   ├── metrics.py              # 复用项目的 VQA、选择题、POPE、MME 指标与收据评分
 │   └── probes.py               # 离线构建 probe，复用 juice.eval.vqa_probes
@@ -31,7 +32,7 @@ evaluation/vqa/
 │   ├── mmmu.py                 # MMMU（30 学科单图多选）
 │   ├── scienceqa_img.py        # ScienceQA（有图子集）
 │   └── realworldqa.py          # RealWorldQA
-├── analysis/                   # 独立分析工具（多 checkpoint 趋势对比、Head 诊断，非默认入口）
+├── analysis/                   # 配对 CI、checkpoint 趋势与 Head/CFG 诊断
 ├── configs/                    # 自训练与发布模型推理参数、数据集路径
 ├── scripts/                    # 单卡顺序批量运行脚本
 ├── run.py                      # 统一 CLI：python -m evaluation.vqa.run
@@ -74,17 +75,37 @@ test -f "$BUNDLE/TRANSFER_COMPLETED.json" || exit 1
 python -m evaluation.vqa.run \
   --checkpoint /path/to/checkpoint.pt --bench all --dry-run
 
-# 2. 执行单卡正式评测（支持 --bench gqa,ai2d 指定子集）
-CUDA_VISIBLE_DEVICES=0 python -m evaluation.vqa.run \
-  --checkpoint /path/to/checkpoint.pt --bench all --weights ema_fast --batch 32
+# 2. 每张可见卡一个常驻 worker（支持 --bench gqa,ai2d 指定子集）
+python -m evaluation.vqa.run \
+  --checkpoint /path/to/checkpoint.pt --bench all --weights ema_fast \
+  --gpus auto --run-dir /path/to/new-results
 ```
 
-默认只评测 `vqav2_n1000`，batch 为 4；命令中的 batch 32 是显式覆盖。
-目前分片按顺序执行，每个分片分别加载模型，并不实现多 GPU 并行调度。
-`--dry-run` 仅打印配置和命令，不检查输入是否存在、不加载模型或创建结果。
+默认只评测 `vqav2_n1000`，工作块 128 题。`--gpus auto` 使用全部**可见**卡；`--gpus 0,1` 则选择可见列表中的序号。每个有待办工作的 worker 只加载一次 checkpoint 和 text head，按统一编号处理跨 benchmark 工作块，不使用 DDP 或 NCCL。`--device cpu` 仅启用一个本地 worker。
+`--dry-run` 只打印计划，不检查资产、不查询 GPU、不加载模型或创建结果。
 自训练 checkpoint 配置位于 `configs/uflow.yaml`，发布模型配置位于
 `configs/juice_release.yaml`，共享路径配置位于 `configs/environment.yaml`。
-分片推理和评分由 `core/runner.py` 与 `core/metrics.py` 执行；离线准备 probe 使用 `python -m evaluation.vqa.core.probes`。
+执行和评分由 `core/runner.py` 与 `core/metrics.py` 负责；离线准备 probe 使用 `python -m evaluation.vqa.core.probes`。发布 probe 文件的数量与 GPU 数不相关。
+
+### 续评与多节点
+
+```bash
+# 例：先前的 8 卡单节点评测中断后，换两张可用卡补齐
+python -m evaluation.vqa.run --checkpoint /path/to/checkpoint.pt --bench all \
+  --run-dir /path/to/interrupted-results --gpus 0,1 --resume
+
+# 多节点：每节点在同一共享可写目录运行，下例在各节点分别设置 NODE_RANK=0..N-1
+python -m evaluation.vqa.run --checkpoint /path/to/checkpoint.pt --bench all \
+  --run-dir /shared/new-results --gpus auto --num-nodes 2 --stage infer \
+  --attempt-id first
+
+# 等所有推理进程退出后，只在一个节点评分，无需加载模型
+python -m evaluation.vqa.run --run-dir /shared/new-results --stage score
+```
+
+多节点的每个节点选择相同数量的本地卡；`--node-rank` 可覆盖 `NODE_RANK` 或 `GROUP_RANK`。每次启动都使用新的共享 `--attempt-id`；rank 0 一次性冻结待办块，其余节点使用同一份清单，不各自扫描正在增长的收据。旧 attempt 必须停完再启动续评，不要对同一 `run-dir` 启动两个重叠 attempt。续评需保持原 benchmark、模型与推理协议；`chunk_size` 以首次运行记录为准。有效块不重跑；缺块重分配；身份不符、覆盖不完整或意外出现的块报错，不被静默覆盖。单机 `--stage all` 在本地 worker 退出后评分。
+
+默认 `per_question_v1` 根据 `(seed, benchmark, question_id)` 独立产生每题噪声，堆叠后以 `--batch`（默认 4）做真正的批量前向。换卡数不会改变块内 batch 边界；换 batch 大小不改变逐题噪声，但 BF16/SDPA 可能选择不同的内核，预测不保证逐位一致。因此同一 run 续评须保持 batch 大小。不承诺跨不同 GPU 架构、驱动或 Torch 版本逐位一致。复现旧收据才使用 `--rng-mode legacy_batch_offset`，它保留发布 probe 的旧分界和旧 batch offset 种子。
 
 `vqav2_n1000` 默认只发送原始问题：推理时去掉冻结 probe 问题末尾已有的
 `Answer the question using a single word or phrase.`。要复现历史短答提示词口径，
@@ -131,11 +152,20 @@ CUDA_VISIBLE_DEVICES=0 PYTHON=/path/to/python \
 
 ### 推理协议与输出契约
 - **协议对齐：** 默认使用 `ema_fast`、16 步去噪、seed 0。`language_protocol=pre` 启用 question-only 前缀与 time-swap CFG 3；未记录协议的旧权重自动回退至 `separate_v1`（CFG 1，槽位 0）。旧权重不能只更换采样协议并视为等价修复。
-- **结果落盘：** 输出优先级 `--result-root` > `UFLOW_EVAL_RESULT_ROOT` > `evaluation/.result/vqa/`（Git 已忽略，**严禁写回 bucket 或覆盖历史记录**）。
-  - 目录结构：`<result_root>/<config>/<ckpt_name>/<timestamp_id>/`
-  - 核心产物：`run.json`（运行配置）、`answers/<bench>.jsonl`（逐题原始预测与空答案诊断）、`metrics/<bench>.json`、`summary.json` 及 `COMPLETED.json`。同时保留 `answers/<bench>/shard*.json`、`diagnostics/<bench>/shard*.json` 和 `run.log`；失败时写 `FAILED.json`。
+- **结果落盘：** `--run-dir` 指定精确目录；否则在 `--result-root` > `UFLOW_EVAL_RESULT_ROOT` > `evaluation/.result/vqa/` 下创建 `<config>/<ckpt_name>/<timestamp_id>/`。严禁写回 Bucket。
+  - `run.json` 冻结 `eval_identity`（题目/标注指纹、Prompt、步骤、实际 CFG、RNG/seed、视觉协议、评分版本）与 `model_identity`（模型路径、权重 variant、head、架构及资产 stat）。指纹只覆盖 probe 元数据，不扫描图片或 checkpoint 内容；版本化图片必须保持只读。
+  - `attempts/<id>/` 存待办清单、worker 日志及节点失败状态；`chunks/*.json` 是原子写入的推理收据。评分生成 `answers/<bench>.jsonl`、`records/<bench>.jsonl`、`metrics/<bench>.json`、`summary.json`；全部完成才写 `COMPLETED.json`。
   - 统计口径：为兼容历史调用，`accuracy` 和 `full_set_accuracy` 保留 0–1 小数；`accuracy_percent`、`full_set_accuracy_percent` 分别给出乘 100 后的百分数。汇总中的 `value` 保持原口径，`value_percent` 给出百分数。MME-P/MME-C 使用各自分数，不转换为准确率。POPE 保留原有表格分数，另在 `pope` 中记录各组的二分类 accuracy、precision、recall、F1。
-  - 收据按题目 ID 校验完整覆盖和重复项，并校验模型推理协议；不计算或比较 probe 哈希。
+  - `records` 统一输出 `question_id` / `score` / `correct` / `group_id` / `category` / `prediction` / `parse_status`。软分 `correct=null`；`filtered` 单列计数，不进入配对。MME 总分仍按原 Accuracy+ 协议；逐题记录是单题正确率。
+
+### 同题配对对比
+
+```bash
+python -m evaluation.vqa.analysis.compare /results/model-a /results/model-b \
+  --bench vqav2_n1000,ai2d --output-dir /results/paired-a-vs-b
+```
+
+输出 `comparison.md` 和 `comparison.json`。默认拒绝不同 `eval_identity`（含步数、CFG、Prompt 与 RNG）；显式 `--allow-protocol-diff` 会标为**协议对照**，不能当成模型收益。每个 benchmark 在共同题 ID 上报告 B−A，并按图像/场景聚类做配对 bootstrap（默认 2,000 次），附子类表；二元任务另报精确和连续性校正 McNemar p 值。历史缺双层身份的目录不会被推断为当前协议。
 
 ---
 
@@ -148,9 +178,8 @@ CUDA_VISIBLE_DEVICES=0 PYTHON=/path/to/python \
    - `format_prompt(sample, *, append_short_answer=False)`：默认直接使用已发布 probe 的 `question`，多选题选项已包含在其中；短答提示词开关只由 VQAv2 插件处理。
    - `compute_metrics(predictions, references)`：调用 `core/metrics.py` 或实现该数据集特有的计分规则。
    - 如需 `annotations.json`，设置 `requires_annotations = True`；如汇总指标不是准确率，覆盖 `summary_value` 和 `format_metrics`。注册后重启进程即可发现插件，正常评测只读已准备的 probe，不自动下载或构建新数据。原始数据的构建器仍由 `juice.eval.vqa_probes` 管理。
-2. **禁止过度防御与冗余哈希：**
-   - 直接按路径读取数据，**严禁**编写自定义文件路径哈希、文件内容校验和或冗余的 `raise ValueError` 类型守卫。
-   - 若数据来自 bucket，仅在入口处检查 `TRANSFER_COMPLETED.json` 是否存在。
+2. **身份和输入校验集中在执行器：**
+   - 插件不添加独立哈希或固定 GPU 分片数。执行器绑定冻结题、标注和丢弃清单，并在发布入口检查 `TRANSFER_COMPLETED.json`；不做媒体全量回读。
 3. **补充轻量级单测：**
    - 在仓库顶层 `tests/evaluation/vqa/` 添加针对新 benchmark 的 Prompt 构造与计分逻辑测试（使用内存假数据，不依赖真实图片或 GPU）：
    ```bash

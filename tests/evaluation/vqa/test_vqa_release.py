@@ -1,4 +1,4 @@
-"""Released JUICE models and batch script contracts. Last modified: 2026-11-19."""
+"""Released JUICE models and batch script contracts. Last modified: 2026-11-24."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from unittest import mock
 
 import yaml
 
-from evaluation.vqa.core.runner import check_inputs, load_profile, run_commands
+from evaluation.vqa.core.runner import check_inputs, load_policy, load_profile
 
 
 class ReleaseProfileTest(unittest.TestCase):
@@ -40,8 +40,10 @@ class ReleaseProfileTest(unittest.TestCase):
             (probe / 'drops.json').touch()
             loaded = load_profile(root / 'profile.yaml', checkpoint=str(model), result_root=folder)
             check_inputs(loaded)
-            cmd = run_commands(loaded)[0]
-            self.assertEqual(cmd[cmd.index('--model-adapter') + 1], 'juice_release')
+            with mock.patch('evaluation.vqa.core.release.ReleasePolicy.from_folder') as loader:
+                load_policy(loaded, 'cpu')
+            loader.assert_called_once_with(str(model), device='cpu', weights='ema_fast', steps=16,
+                                           seed=0, text_head=folder, cfg_scale=None)
             loaded['config']['weights'] = 'model'
             with self.assertRaisesRegex(ValueError, 'ema_fast'):
                 check_inputs(loaded)

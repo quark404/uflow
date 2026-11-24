@@ -39,12 +39,14 @@ class ReleasePolicy:
         return cls(pipe, weights=weights, steps=steps, seed=seed, cfg_scale=cfg_scale)
 
     @torch.inference_mode()
-    def answer(self, images, questions, *, diagnostics=None):
+    def answer(self, images, questions, *, diagnostics=None, question_seeds=None):
         pipe = self.pipe
         prefixes = [pipe.question_ids(question) for question in questions]
         spans = [len(prefix) for prefix in prefixes]
         pixels = torch.stack([load_image(image) for image in images])
-        states = pipe.answer_states(pixels, prefixes, self.generator, steps=self.steps, cfg_scale=self.cfg_scale)
+        generator = (self.generator if question_seeds is None else
+                     [torch.Generator().manual_seed(seed) for seed in question_seeds])
+        states = pipe.answer_states(pixels, prefixes, generator, steps=self.steps, cfg_scale=self.cfg_scale)
         if diagnostics is None:
             return pipe.read_answers(states, spans)
         answers = []

@@ -45,8 +45,10 @@ Repository access is **not** authorization. Get explicit user approval before:
 | `~/uflow-operations/` | Private | Per-run rendered configs/specs, submission scripts, sanitized receipts, frozen source snapshots (outside Git). |
 | `/job_data/juice_train/<unique_run_name>/` | Platform | 5090 cluster run output. |
 | `/job_tboard/<run_name>` | Platform | Cluster TensorBoard events. |
-| `/tmp/yaoting.huang-labs/uflow/` (local), short per-job `/tmp` (cluster) | Node scratch | Compilation caches, intermediates. Never JFS or bucket. Never clean paths used by active jobs. |
+| `/tmp/yaoting.huang-labs/` (e.g. `/tmp/yaoting.huang-labs/uflow/`) | Node scratch | Keep temporary scripts, logs, test data, caches and intermediates under this root; never create them directly under `/tmp/`. Clean up after validation, but never clean paths used by active jobs. |
 | Repo checkout | Git | Code, base configs, concise docs (read-only during submission). Preserve the `outputs` JFS symlink and `juice.egg-info`. Git-ignored outputs: `evaluation/.result/`, `examples/.vision/`, `docs/.report/`. |
+
+Set `TMPDIR` to a directory under the personal scratch root before running tools that generate temporary files.
 
 ## 5. Bucket Publishing (Approved Only)
 

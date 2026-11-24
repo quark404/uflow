@@ -2,6 +2,8 @@
 
 先确认原始版本、许可、split、已有资产与转换状态。历史 Bucket 只读；转换和验收写到新的个人目录，只有获得发布授权后才创建 Bucket 新版本。已登记不等于已入训：最终由配方显式选源。
 
+**临时目录规范**：严禁直接在 `/tmp/` 根目录下创建临时脚本、日志、测试数据或中间产物；所有临时文件与测试目录必须统一放在 `/tmp/yaoting.huang-labs/` 下（例如 `/tmp/yaoting.huang-labs/uflow/...`），并在验收完成后及时清理。
+
 ## Trajectory：无损独立视角 LMDB
 
 1. **冻结源契约。** 在 [`data/trajectory/inventory.json`](../data/trajectory/inventory.json) 登记来源，按源确认相机布局、帧和标签时间对齐、动作与 observed state 的字段/单位/语义，以及整 episode 的 split。按[发布手册](trajectory-lmdb-publication.md)准备 `splits.json` 与 `policy.json`。以下命令以 Clean2500 三视角为例；其他数据源的转换器须接入相同 QA 与发布契约，不能套用 Clean2500 的字段或限位。

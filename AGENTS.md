@@ -28,6 +28,7 @@ One line each; the owning file holds the detail.
 | 9 | Cluster jobs run from a frozen snapshot in `~/uflow-operations/`; never edit an active snapshot; query by run name / `job_id` instead of resubmitting. | `cluster.md` |
 | 10 | Never assume `state[t] = action[t-1]`; split train/val by complete episode; fit normalization on train only. | `data.md` §3B |
 | 11 | **Code-freeze on submit (Execution Mode):** never edit Git-tracked code, base configs, or submit templates (even temporarily with restore), and never add per-experiment `submit.py` into Git to launch or retry a run. Render per-run specs/overrides strictly under `~/uflow-operations/<run_id>/`. On missing CLI flags or run failure, stop and report before editing code. | `cluster.md` §0, `runtime.md` §1 & §3 |
+| 12 | **临时目录规范**：严禁直接在 `/tmp/` 根目录下创建临时脚本、日志、测试数据或中间产物；所有临时文件与测试目录必须统一放在 `/tmp/yaoting.huang-labs/` 下（例如 `/tmp/yaoting.huang-labs/uflow/...`），并在验收完成后及时清理。 | `runtime.md` §4 |
 
 ## 3. Task Routing
 

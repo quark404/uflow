@@ -75,6 +75,7 @@ make test-evaluation  # evaluation
 
 ## 存储与协作红线
 
+- **临时目录规范**：严禁直接在 `/tmp/` 根目录下创建临时脚本、日志、测试数据或中间产物；所有临时文件与测试目录必须统一放在 `/tmp/yaoting.huang-labs/` 下（例如 `/tmp/yaoting.huang-labs/uflow/...`），并在验收完成后及时清理。
 - **Bucket 只读：** `/horizon-bucket/` 已有对象禁止覆盖、改名或删除；下载与转换先写个人 JFS，经授权发布时只创建独立新版本。
 - **快照隔离：** 集群训练从 `~/uflow-operations/` 下的独立源码快照启动，不修改历史输出或运行中的快照。
 - **Git 卫生：** 数据集、checkpoint、TensorBoard 事件与 trace 不进 Git；分析报告写入 Git 忽略的 `docs/.report/`。

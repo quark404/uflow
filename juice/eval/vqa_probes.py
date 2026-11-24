@@ -226,7 +226,7 @@ SHORT_ANSWER_READERS = {"okvqa": okvqa_rows, "vizwiz": vizwiz_rows, "pope": pope
 # ----------------------------------------------------------------------------- short answer
 
 
-def build_short_answer(rows, tokenizer, image_dir: str | Path) -> tuple[list[dict], list[dict], list[dict]]:
+def build_short_answer(rows, tokenizer, image_dir: str | Path, *, full=False) -> tuple[list[dict], list[dict], list[dict]]:
     """Rows -> (items sorted by question id, drops, annotations of every row).
 
     image_dir holds the COCO files (rows without bytes) or receives the exported images.
@@ -239,16 +239,21 @@ def build_short_answer(rows, tokenizer, image_dir: str | Path) -> tuple[list[dic
         image_file = str(image_dir / r["image_name"])
         if r["image_bytes"] is None:
             if not Path(image_file).is_file():
+                if full:
+                    raise FileNotFoundError(f"question {qid}: image not found: {image_file}")
                 drops.append({"question_id": qid, "reason": "image_missing"})
                 continue
         elif not Path(image_file).is_file():
             image_dir.mkdir(parents=True, exist_ok=True)
             Path(image_file).write_bytes(r["image_bytes"])
-        canonical = Counter(r["answers"]).most_common(1)[0][0]  # ties: first seen
+        canonical = Counter(r["answers"]).most_common(1)[0][0] if r["answers"] else ""
         annotations.append({"question_id": qid, "answers": [{"answer": a} for a in r["answers"]],
                             "multiple_choice_answer": canonical, "answer_type": r["answer_type"],
                             "question_type": r["question_type"]})
         question = f"{r['question']} {SHORT_ANSWER}"
+        if full:
+            items.append({"question_id": qid, "image_id": qid, "image_file": image_file, "question": question})
+            continue
         span = answer_span(tokenizer, question, canonical)
         if span is None:
             drops.append({"question_id": qid, "reason": "boundary"})
@@ -465,38 +470,47 @@ def mcq_question(question: str, options: list[str]) -> str:
     return "\n".join([question.strip()] + [f"{LETTERS[i]}. {o}" for i, o in enumerate(options)] + [MCQ_INSTRUCTION])
 
 
-def build_mcq(rows, tokenizer, image_dir: str | Path) -> tuple[list[dict], list[dict]]:
+def build_mcq(rows, tokenizer, image_dir: str | Path, *, full=False, protocol_exclusions=()) -> tuple[list[dict], list[dict]]:
     """Rows -> (items sorted by str(question id), drops). Images of kept items go to image_dir."""
     image_dir = Path(image_dir)
     items, drops = [], []
     for n_raw, r in enumerate(rows, start=1):
         qid = r.get("qid") or n_raw
-        if r["drop"]:
+        if r["drop"] and (not full or r["drop"] != "bad_answer"):
+            if full and r["drop"] not in protocol_exclusions:
+                raise ValueError(f"question {qid}: invalid source row ({r['drop']})")
             drops.append({"question_id": qid, "reason": r["drop"]})
             continue
-        if not 0 <= r["gold_index"] < len(r["options"]):
+        valid_label = 0 <= r["gold_index"] < len(r["options"])
+        if not full and not valid_label:
             drops.append({"question_id": qid, "reason": "bad_answer"})
             continue
         if not r["img_bytes"]:
+            if full:
+                raise ValueError(f"question {qid}: missing image")
             drops.append({"question_id": qid, "reason": "no_image"})
             continue
         if len(r["options"]) > len(LETTERS):
+            if full:
+                raise ValueError(f"question {qid}: too many options for the scorer")
             drops.append({"question_id": qid, "reason": "too_many_options"})
             continue
-        letter = LETTERS[r["gold_index"]]
+        letter = LETTERS[r["gold_index"]] if valid_label else None
         question = mcq_question(r["question"], r["options"])
-        span = answer_span(tokenizer, question, letter)
-        if span is None:
-            drops.append({"question_id": qid, "reason": "boundary"})
-            continue
-        if len(span["ids"]) + 1 > TEXT_CANVAS:
-            drops.append({"question_id": qid, "reason": "prompt_too_long"})
-            continue
+        if not full:
+            span = answer_span(tokenizer, question, letter)
+            if span is None:
+                drops.append({"question_id": qid, "reason": "boundary"})
+                continue
+            if len(span["ids"]) + 1 > TEXT_CANVAS:
+                drops.append({"question_id": qid, "reason": "prompt_too_long"})
+                continue
         image_file = image_dir / f"{r['img_name']}{_extension(r['img_bytes'])}"
         if not image_file.is_file():
             image_dir.mkdir(parents=True, exist_ok=True)
             image_file.write_bytes(r["img_bytes"])
-        item = make_item(qid, qid, str(image_file), question, letter, span)
+        item = ({"question_id": qid, "image_id": qid, "image_file": str(image_file), "question": question}
+                if full else make_item(qid, qid, str(image_file), question, letter, span))
         item.update({"options": r["options"], "n_options": len(r["options"]), "answer_letter": letter,
                      "gold_index": r["gold_index"]})
         if r.get("str_qid"):
@@ -513,7 +527,7 @@ def build_mcq(rows, tokenizer, image_dir: str | Path) -> tuple[list[dict], list[
 # ----------------------------------------------------------------------------- one benchmark
 
 
-def build(bench: str, src, image_dir, tokenizer, coco_val2017=None) -> dict:
+def build(bench: str, src, image_dir, tokenizer, coco_val2017=None, *, full=False, protocol_exclusions=()) -> dict:
     """Build one benchmark. Returns {"shards", "drops", "annotations"}.
 
     image_dir: COCO folder (okvqa, pope, vqav2_n1000: val2014; vqav2_testdev: test2015)
@@ -522,12 +536,15 @@ def build(bench: str, src, image_dir, tokenizer, coco_val2017=None) -> dict:
     """
     annotations = None
     if bench == "vqav2_n1000":
+        if full:
+            raise ValueError("use the frozen VQAv2 n1000 subset; do not resample it under a different protocol")
         items, drops, annotations = build_vqav2_n1000(src, image_dir, coco_val2017, tokenizer)
         return {"shards": [items], "drops": drops, "annotations": annotations}
     if bench in MCQ_READERS:
-        items, drops = build_mcq(MCQ_READERS[bench](src), tokenizer, image_dir)
+        items, drops = build_mcq(MCQ_READERS[bench](src), tokenizer, image_dir, full=full,
+                                 protocol_exclusions=protocol_exclusions)
     else:
-        items, drops, annotations = build_short_answer(SHORT_ANSWER_READERS[bench](src), tokenizer, image_dir)
+        items, drops, annotations = build_short_answer(SHORT_ANSWER_READERS[bench](src), tokenizer, image_dir, full=full)
         if bench == "vqav2_testdev":
             annotations = None  # no ground truth
     return {"shards": shard_items(items), "drops": drops, "annotations": annotations}

@@ -31,7 +31,11 @@ evaluation/vqa/
 │   ├── ai2d.py                 # AI2D
 │   ├── mmmu.py                 # MMMU（30 学科单图多选）
 │   ├── scienceqa_img.py        # ScienceQA（有图子集）
-│   └── realworldqa.py          # RealWorldQA
+│   ├── realworldqa.py          # RealWorldQA
+│   ├── robospatial_home.py     # RoboSpatial-Home
+│   ├── whatsup.py              # What'sUp
+│   └── mmstar.py               # MMStar
+├── native_probes.py             # 新增原生题集的离线冻结，不过滤长题
 ├── analysis/                   # 配对 CI、checkpoint 趋势与 Head/CFG 诊断
 ├── configs/                    # 自训练与发布模型推理参数、数据集路径
 ├── scripts/                    # 单卡顺序批量运行脚本
@@ -41,9 +45,9 @@ evaluation/vqa/
 
 ---
 
-## 2. 已接入的基准清单（11 项单图基准）
+## 2. 已接入的基准清单（14 项单图基准）
 
-默认数据根目录（需存在 `TRANSFER_COMPLETED.json` 完成标记方可使用）：
+原有 11 集的默认数据根目录不变（需存在 `TRANSFER_COMPLETED.json`）：
 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1/`
 
 | `--bench` 名称 | 数据划分 (Split) | 题数 | 核心指标 | 实现模块 |
@@ -59,6 +63,50 @@ evaluation/vqa/
 | `mmmu` | 30 学科 validation (单图) | 622 | Letter accuracy | `benchmarks/mmmu.py` |
 | `scienceqa_img` | test (有图题) | 1,714 | Letter accuracy | `benchmarks/scienceqa_img.py` |
 | `realworldqa` | test (多选题) | 427 | Letter accuracy | `benchmarks/realworldqa.py` |
+| `robospatial_home` | compatibility / configuration / context | 350 | 二元准确率与 Context 掩码命中率 | `benchmarks/robospatial_home.py` |
+| `whatsup` | Controlled A/B、COCO one/two、VG one/two | 4,958 | 选项准确率，分来源与空间关系 | `benchmarks/whatsup.py` |
+| `mmstar` | val，6 大能力类别 | 1,500 | 严格选项字母准确率 | `benchmarks/mmstar.py` |
+
+### 冻结原生题单与评测套餐
+
+使用两个空间集的 LMDB 根目录和 MMStar 的原始 `mmstar.parquet`，在**独立可写目录**冻结 probe、原编码图片及 Context 掩码；不写入源目录，不截断、去重或丢弃题目。重复媒体在同一 probe 版本中只存一份，以编码图像 SHA-256 作为 `group_id`。
+
+```bash
+python -m evaluation.vqa.core.probes --bench robospatial_home --src "$ROBOSPATIAL_LMDB" --out "$NATIVE_PROBES"
+python -m evaluation.vqa.core.probes --bench whatsup --src "$WHATSUP_LMDB" --out "$NATIVE_PROBES"
+python -m evaluation.vqa.core.probes --bench mmstar --src "$MMSTAR_PARQUET" --out "$NATIVE_PROBES"
+
+python -m evaluation.vqa.run --checkpoint /path/to/checkpoint.pt \
+  --suite spatial --new-probe-root "$NATIVE_PROBES" --dry-run
+```
+
+`--new-probe-root`（或自有 profile 的 `new_probe_root`）只覆盖新增三集，默认 `evaluation/.result/vqa/prepared/phase2_v1`；`--probe-root`、`--image-root` 指向原有 11 集。跨节点和续评保持路径一致。`--suite NAME` 与 `--bench NAME` 的套餐别名等价；`--bench all` 选旧 11 集，显式 `full` 才选 14 集。套餐只决定选哪些集，不改变题单版本。
+
+| 套餐 | 题数 | 内容 |
+| :--- | ---: | :--- |
+| `quick` | 1,777 | VQAv2 n1000、RealWorldQA、RoboSpatial-Home |
+| `spatial` | 5,735 | RoboSpatial-Home、What'sUp、RealWorldQA |
+| `paper_core` | 23,446（全长度题单 23,938） | VQAv2 n1000、MMStar、POPE、MME、MMBench、RoboSpatial-Home、What'sUp、RealWorldQA |
+| `full` | 50,744（全长度题单 51,791） | 全部 14 集 |
+
+- **RoboSpatial-Home**：冻结时保留完整原题；Context 推理提示只压缩重复的输出格式说明，保留定位要求及归一化坐标语义。使用完整画面缩放（不中心裁剪），每题得分为预测点落入参考掩码的比例；空或不合规坐标记 0。汇总报告原生三组分数与逐题等权总体分；Context 不用于二元 McNemar 检验。源文本坐标也可能与标注掩码不一致，评分以掩码为准。
+- **What'sUp**：保留原有选项、题目和来源，只将推理提示的作答格式改为选项编号，完整选项文本也接受。`per_category` 报六组，`per_group` 单列 `controlled_ab`（820 题）、`coco`、`vg`，另报 `per_relation`。记录源 split、媒体来源与编码图像指纹；`controlled_ab` 不来自 COCO/VG，但不等同于已与任意训练语料做内容去重。
+- **MMStar**：保留完整原题与所有选项，不从答案文本猜字母。默认分桶为长题保留完整答案窗口；`paper_core`、`full` 不必为了兼容 128 槽而删题。
+
+### 重建全长度题单
+
+使用 `--full` 在独立可写目录从原始数据构建，不需要 tokenizer，不按问题长度、参考答案长度或问答切分边界筛题。示例：
+
+```bash
+python -m evaluation.vqa.core.probes --bench mmbench --src "$RAW/MMBench/en" \
+  --out "$FULL_PROBES" --full
+python -m evaluation.vqa.core.probes --bench okvqa --src "$RAW/OK-VQA/data" \
+  --images "$RAW/coco/val2014" --out "$FULL_PROBES" --full
+python -m evaluation.vqa.run --checkpoint /path/to/checkpoint.pt --suite full \
+  --full-probe-root "$FULL_PROBES" --new-probe-root "$NATIVE_PROBES"
+```
+
+`--full-probe-root`（profile 的 `full_probe_root`）对 MMBench、ScienceQA-IMG、AI2D、MMMU、OK-VQA、VizWiz 和 RealWorldQA 使用独立版本；选中的集缺少新版题单时不回退到历史版本。其余集继续用既有冻结题单，VQAv2 n1000 保持同一批题。MMMU 只覆盖单图 MCQ（805/900），RealWorldQA 只覆盖 MCQ（427/765）；`protocol_scope` 单列未覆盖原因。`full_set_accuracy` 仍是把未进入题单的题计错的历史指标，不代表已对这些题执行推理。历史发布目录不写入、不覆盖。
 
 ---
 
@@ -106,6 +154,14 @@ python -m evaluation.vqa.run --run-dir /shared/new-results --stage score
 多节点的每个节点选择相同数量的本地卡；`--node-rank` 可覆盖 `NODE_RANK` 或 `GROUP_RANK`。每次启动都使用新的共享 `--attempt-id`；rank 0 一次性冻结待办块，其余节点使用同一份清单，不各自扫描正在增长的收据。旧 attempt 必须停完再启动续评，不要对同一 `run-dir` 启动两个重叠 attempt。续评需保持原 benchmark、模型与推理协议；`chunk_size` 以首次运行记录为准。有效块不重跑；缺块重分配；身份不符、覆盖不完整或意外出现的块报错，不被静默覆盖。单机 `--stage all` 在本地 worker 退出后评分。
 
 默认 `per_question_v1` 根据 `(seed, benchmark, question_id)` 独立产生每题噪声，堆叠后以 `--batch`（默认 4）做真正的批量前向。换卡数不会改变块内 batch 边界；换 batch 大小不改变逐题噪声，但 BF16/SDPA 可能选择不同的内核，预测不保证逐位一致。因此同一 run 续评须保持 batch 大小。不承诺跨不同 GPU 架构、驱动或 Torch 版本逐位一致。复现旧收据才使用 `--rng-mode legacy_batch_offset`，它保留发布 probe 的旧分界和旧 batch offset 种子。
+
+joint-QA 评测画布与 checkpoint 的训练画布独立。CLI 或 `inference` 配置支持：
+
+- `--canvas-policy bucket`（默认）：按格式化后的问题 token 数加完整答案窗口，选择最小可容纳桶；默认 `128,256,512,768,1024`，可用 `--canvas-buckets` 调整。超出最大桶时在 worker 启动前报题号和所需槽数；显式 `--canvas-auto-extend` 可把超长题的所需槽数向上取整到 64 的倍数。
+- `--canvas-policy fixed:768`：所有题固定用 768 槽，任何题超长则报错，不压缩答案窗口。
+- `--canvas-policy legacy_128`：保留原版 128 槽和画布末端裁短答案窗口的语义，默认使用旧 RNG。复现原版还须选择历史题单、对应 batch/seed/提示词；例如 VQAv2 可加 `--batch 128 --append-short-answer`。
+
+同桶题才会进入同一 chunk 和 batch。`run.json` 冻结逐题画布，`eval_identity` 记录策略、边界及答案窗口；改变策略的两个 run 默认不能做模型配对比较。`records/<bench>.jsonl` 记录 `canvas_bucket`、`prompt_tokens`，`metrics/<bench>.json` 的 `by_canvas_bucket` 报每桶题量和平均逐题得分。`separate_v1` 始终使用 checkpoint 画布，不使用 joint-QA 分桶。
 
 `vqav2_n1000` 默认只发送原始问题：推理时去掉冻结 probe 问题末尾已有的
 `Answer the question using a single word or phrase.`。要复现历史短答提示词口径，

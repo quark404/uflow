@@ -1,4 +1,4 @@
-"""Exercise benchmark readers on CPU. Last modified: 2026-11-19."""
+"""Exercise legacy benchmark readers on CPU. Last modified: 2026-11-24."""
 
 import io
 import json
@@ -9,10 +9,11 @@ from unittest import mock
 
 from PIL import Image
 
-from evaluation.vqa.core.registry import BENCHMARKS
+from evaluation.vqa.core.manifest import dataset
+from evaluation.vqa.core.registry import BENCHMARKS, FULL_PROBE_COUNTS, get_benchmark, select_benchmarks
 from evaluation.vqa.core.probes import build_probe
 from evaluation.vqa.core.runner import predict_probe
-from evaluation.vqa.core.metrics import score_files
+from evaluation.vqa.core.metrics import score_files, score_rows
 from evaluation.vqa.core.runner import summarize
 from juice.eval.vqa_scoring import MME_COGNITION, MME_PERCEPTION
 
@@ -39,6 +40,40 @@ class BenchmarkAdaptersTest(unittest.TestCase):
         path = root / filename
         path.parent.mkdir(parents=True, exist_ok=True)
         self.parquet.write_table(self.arrow.Table.from_pylist(rows), path)
+
+    def test_full_probe_keeps_long_questions_and_labels_do_not_select_membership(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(FULL_PROBE_COUNTS, {"mmmu": 2, "vizwiz": 2}):
+            root = Path(folder)
+            raws, output = root / "raw", root / "full"
+            original = {"id": "validation_Art_1", "question": "<image 1> " + "Long " * 200,
+                        "question_type": "multiple-choice", "options": "['red', 'blue']", "answer": "B",
+                        "image_1": self.image, "image_2": None}
+            self.write_parquet(raws / "mmmu", "Art/validation-test.parquet", [
+                original, {**original, "id": "validation_Art_2", "answer": "bad label"},
+                {**original, "id": "validation_Art_3", "image_2": self.image},
+                {**original, "id": "validation_Art_4", "question_type": "open"}])
+            self.write_parquet(raws / "vizwiz", "val-test.parquet", [
+                {"question_id": "VizWiz_val_1", "question": "Color?", "answers": ["A very long answer"] * 10,
+                 "image": self.image},
+                {"question_id": "VizWiz_val_2", "question": "Other?", "answers": ["red"] * 10, "image": self.image}])
+            profile = {"full_probe_root": str(output), "probe_root": str(root / "unavailable")}
+            for name, total in (("mmmu", 4), ("vizwiz", 2)):
+                benchmark = BENCHMARKS[name]
+                with mock.patch.dict(benchmark, {"total": total}):
+                    report = build_probe(name, raws / name, output, full=True)
+                self.assertEqual(report["kept"], 2)
+                self.assertEqual(report["probe_protocol"], "full_no_length_filter_v1")
+                data = dataset(profile, name)
+                self.assertTrue(all("token_ids_64" not in item for item in data["items"]))
+                if name == "mmmu":
+                    self.assertIsNone(data["items"][1]["answer_letter"])
+                    self.assertIn("Long " * 199, data["items"][0]["question"])
+                    rows = [{"question_id": item["question_id"], "answer": "B"} for item in data["items"]]
+                    self.assertEqual(score_rows(get_benchmark(name), data, rows)["protocol_scope"],
+                                     {"included": "single_image_multiple_choice", "source_questions": 4,
+                                      "uncovered_by_reason": {"multi_image": 1, "not_multiple_choice": 1}})
+                else:
+                    self.assertEqual(data["annotations"][0]["answers"][0]["answer"], "A very long answer")
 
     def source_fixture(self, bench, root, images, val2017):
         root.mkdir(parents=True)
@@ -121,7 +156,7 @@ class BenchmarkAdaptersTest(unittest.TestCase):
             return 4, {"open_ended"}
         raise AssertionError(f"add a real source fixture for {bench}")
 
-    def test_all_benchmarks_build_load_images_predict_and_score(self):
+    def test_legacy_benchmarks_build_load_images_predict_and_score(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             images, val2017 = root / "coco/val2014", root / "coco/val2017"
@@ -129,7 +164,9 @@ class BenchmarkAdaptersTest(unittest.TestCase):
             val2017.mkdir()
             (images / "sample.png").write_bytes(self.image["bytes"])
             (root / "metrics").mkdir()
-            for bench, definition in BENCHMARKS.items():
+            names = select_benchmarks("all")
+            for bench in names:
+                definition = BENCHMARKS[bench]
                 with self.subTest(bench=bench):
                     source = root / "raw" / bench
                     expected, reasons = self.source_fixture(bench, source, images, val2017)
@@ -167,7 +204,7 @@ class BenchmarkAdaptersTest(unittest.TestCase):
                     if bench == "pope":
                         for split in ("random", "popular", "adversarial", "all"):
                             self.assertEqual(metrics["pope"][split]["f1"], 1)
-            self.assertTrue(summarize(root, list(BENCHMARKS))["complete"])
+            self.assertTrue(summarize(root, names)["complete"])
 
 
 if __name__ == "__main__":

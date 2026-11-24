@@ -27,12 +27,12 @@ while (($#)); do
     --checkpoint=*)
       if [[ -z "${1#*=}" ]]; then echo 'Missing value for --checkpoint' >&2; exit 2; fi
       checkpoints+=("${1#*=}"); shift ;;
-    --config|--result-root|--probe-root|--image-root)
+    --config|--result-root|--probe-root|--image-root|--new-probe-root|--full-probe-root)
       if (($# < 2)) || [[ -z "$2" ]]; then echo "Missing value for $1" >&2; exit 2; fi
       value=$2
       [[ "$value" = /* ]] || value="$caller/$value"
       options+=("$1" "$value"); shift 2 ;;
-    --config=*|--result-root=*|--probe-root=*|--image-root=*)
+    --config=*|--result-root=*|--probe-root=*|--image-root=*|--new-probe-root=*|--full-probe-root=*)
       value=${1#*=}
       if [[ -z "$value" ]]; then echo "Missing value for ${1%%=*}" >&2; exit 2; fi
       [[ "$value" = /* ]] || value="$caller/$value"

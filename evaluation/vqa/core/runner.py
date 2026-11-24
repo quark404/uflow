@@ -18,8 +18,11 @@ from PIL import Image
 
 from evaluation.outputs import writable_output_path
 from evaluation.vqa import inference_identity
-from evaluation.vqa.core.manifest import RNG_MODES, dataset, evaluation_identity, model_identity, question_seed, work_chunks
-from evaluation.vqa.core.registry import BENCHMARKS, REFERENCE_COMMIT, get_benchmark, select_benchmarks
+from evaluation.vqa.core.manifest import (
+    DEFAULT_CANVAS_BUCKETS, RNG_MODES, dataset, dataset_roots, evaluation_identity, model_identity, question_seed,
+    work_chunks,
+)
+from evaluation.vqa.core.registry import BENCHMARKS, FULL_PROBE_COUNTS, REFERENCE_COMMIT, get_benchmark, select_benchmarks
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs/environment.yaml"
 CONFIG_KEYS = {"version", "source_root", "output_root", "t5_dir", "vision_dir", "text_head",
@@ -65,6 +68,12 @@ def summarize(root, names):
         value = get_benchmark(name).summary_value(metrics)
         results[name] = {"status": "scored", "metric": BENCHMARKS[name]["metric"], "value": value,
                          "full_set_accuracy": metrics.get("full_set_accuracy")}
+        for field in ("protocol_scope", "by_canvas_bucket"):
+            if field in metrics:
+                results[name][field] = metrics[field]
+        if get_benchmark(name).native_probe:
+            results[name].update({field: metrics[field] for field in
+                                  ("per_category", "per_group", "per_relation", "per_l2_category") if field in metrics})
         if "accuracy" in metrics:
             results[name]["value_percent"] = 100 * metrics["accuracy"]
             if metrics.get("full_set_accuracy") is not None:
@@ -90,10 +99,12 @@ def resolve_path(value, parent):
 
 def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, device=None, batch=None,
                  bench=None, probe_root=None, image_root=None, weights=None, append_short_answer=None,
-                 rng_mode=None):
+                 rng_mode=None, new_probe_root=None, full_probe_root=None, canvas_policy=None, canvas_buckets=None,
+                 canvas_auto_extend=None):
     path = Path(path).resolve()
     profile = yaml.safe_load(path.read_text())
-    if not isinstance(profile, dict) or set(profile) != PROFILE_KEYS or profile["version"] != 1:
+    if (not isinstance(profile, dict) or set(profile) - {"new_probe_root", "full_probe_root"} != PROFILE_KEYS
+            or profile["version"] != 1):
         raise ValueError("use the complete version-1 VQA run profile")
     if profile["model"] not in ("uflow", "juice_release"):
         raise ValueError("model must select uflow or juice_release")
@@ -105,7 +116,9 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
             or any(name not in BENCHMARKS for name in names)):
         raise ValueError("select unique, locally scored benchmark names; VQAv2 supports only vqav2_n1000")
     inference = profile["inference"]
-    if not isinstance(inference, dict) or set(inference) - {"append_short_answer", "rng_mode"} != INFERENCE_KEYS:
+    if (not isinstance(inference, dict)
+            or set(inference) - {"append_short_answer", "rng_mode", "canvas_policy", "canvas_buckets",
+                                 "canvas_auto_extend"} != INFERENCE_KEYS):
         raise ValueError("specify weights, device, batch, steps, seed and cfg_scale")
     profile_short_answer = inference.get("append_short_answer", False)
     if type(profile_short_answer) is not bool:
@@ -113,9 +126,30 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
     config = load_config(resolve_path(profile["environment"], path.parent))
     config.update(inference)
     config["append_short_answer"] = profile_short_answer if append_short_answer is None else append_short_answer
-    config["rng_mode"] = rng_mode or inference.get("rng_mode", RNG_MODES[0])
+    selected_rng = rng_mode if rng_mode is not None else inference.get("rng_mode")
+    policy = canvas_policy if canvas_policy is not None else inference.get(
+        "canvas_policy", "legacy_128" if selected_rng == "legacy_batch_offset" else "bucket")
+    if not isinstance(policy, str) or not re.fullmatch(r"bucket|legacy_128|fixed:[1-9][0-9]*", policy):
+        raise ValueError("canvas_policy must be bucket, legacy_128 or fixed:<positive integer>")
+    config["canvas_policy"] = policy
+    bounds = canvas_buckets if canvas_buckets is not None else inference.get("canvas_buckets", DEFAULT_CANVAS_BUCKETS)
+    if isinstance(bounds, str):
+        bounds = [int(value) for value in bounds.split(",")] if re.fullmatch(r"\d+(,\d+)*", bounds) else []
+    if (not isinstance(bounds, (list, tuple)) or not bounds
+            or any(type(value) is not int or value <= 0 for value in bounds)
+            or list(bounds) != sorted(set(bounds))):
+        raise ValueError("canvas_buckets must contain strictly increasing positive integers")
+    config["canvas_buckets"] = list(bounds)
+    extend = inference.get("canvas_auto_extend", False) if canvas_auto_extend is None else canvas_auto_extend
+    if type(extend) is not bool or (extend and policy != "bucket"):
+        raise ValueError("canvas_auto_extend must be boolean and can only be enabled with bucket policy")
+    config["canvas_auto_extend"] = extend
+    config["rng_mode"] = selected_rng if selected_rng is not None else (
+        "legacy_batch_offset" if policy == "legacy_128" else "per_question_v1")
     if config["rng_mode"] not in RNG_MODES:
         raise ValueError(f"rng_mode must be one of {RNG_MODES}")
+    if config["rng_mode"] == "legacy_batch_offset" and policy != "legacy_128":
+        raise ValueError("legacy_batch_offset requires canvas_policy=legacy_128 to preserve shard-order RNG")
     if device is not None:
         config["device"] = device
     if batch is not None:
@@ -139,11 +173,18 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
     config["checkpoint"] = str(resolve_path(selected_checkpoint, Path.cwd() if checkpoint is not None else path.parent))
     default_root = Path(__file__).resolve().parents[2] / ".result/vqa"
     root = writable_output_path(result_root or os.environ.get("UFLOW_EVAL_RESULT_ROOT") or default_root)
+    native_root = (resolve_path(os.fspath(new_probe_root), Path.cwd()) if new_probe_root is not None
+                   else resolve_path(profile["new_probe_root"], path.parent) if "new_probe_root" in profile
+                   else default_root / "prepared/phase2_v1")
+    full_root = (resolve_path(os.fspath(full_probe_root), Path.cwd()) if full_probe_root is not None
+                 else resolve_path(profile["full_probe_root"], path.parent) if "full_probe_root" in profile else None)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_root = root / profile["name"] / Path(config["checkpoint"]).stem / f"{stamp}_{uuid.uuid4().hex[:8]}"
     config["output_root"] = str(run_root)
     return {"profile": str(path), "model": profile["model"], "name": profile["name"],
             "config": config, "benchmarks": names,
+            "new_probe_root": str(native_root),
+            "full_probe_root": str(full_root) if full_root is not None else None,
             "probe_root": str(resolve_path(probe_root, Path.cwd()) if probe_root is not None
                               else resolve_path(profile["probe_root"], path.parent)),
             "image_root": str(resolve_path(image_root, Path.cwd()) if image_root is not None
@@ -156,14 +197,19 @@ def check_inputs(profile):
     required = ([checkpoint / "config.json", checkpoint / "model.safetensors"]
                 if profile["model"] == "juice_release" else [checkpoint])
     probe_root = Path(profile["probe_root"])
-    if probe_root.is_relative_to("/horizon-bucket"):
+    legacy = any(not get_benchmark(name).native_probe
+                 and not (profile.get("full_probe_root") and name in FULL_PROBE_COUNTS)
+                 for name in profile["benchmarks"])
+    if legacy and probe_root.is_relative_to("/horizon-bucket"):
         marker = probe_root.parent / "TRANSFER_COMPLETED.json"
         if not marker.is_file():
             raise FileNotFoundError(f"evaluation inputs are not visible: {marker}")
     for field in ("t5_dir", "vision_dir", "text_head"):
         required.extend(Path(config[field]) / filename for filename in ("config.json", "model.safetensors"))
+    image_roots = set()
     for name in profile["benchmarks"]:
-        directory = probe_root / name
+        directory, image_root = dataset_roots(profile, name)
+        image_roots.add(image_root)
         if (directory / "BUILD_FAILED.json").exists():
             raise ValueError(f"{name} probe preparation failed; build a new validated version before evaluation")
         if not get_benchmark(name).probe_files(directory):
@@ -172,8 +218,7 @@ def check_inputs(profile):
         if get_benchmark(name).requires_annotations:
             required.append(directory / "annotations.json")
     missing = [str(path) for path in required if not path.is_file()]
-    if not Path(profile["image_root"]).is_dir():
-        missing.append(profile["image_root"])
+    missing.extend(str(path) for path in sorted(image_roots) if not Path(path).is_dir())
     if missing:
         raise FileNotFoundError("evaluation inputs are not visible in this environment:\n" + "\n".join(missing))
     if profile["model"] == "juice_release":
@@ -203,8 +248,20 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def slot_items(chunk, datasets):
-    return datasets[chunk["benchmark"]]["items"][chunk["start"]:chunk["stop"]]
+def slot_items(chunk, datasets, layout=None):
+    name = chunk["benchmark"]
+    items = datasets[name]["items"]
+    indices = chunk["indices"] if "indices" in chunk else range(chunk["start"], chunk["stop"])
+    if not layout:
+        return [items[index] for index in indices]
+    return [{**items[index], "prompt_tokens": layout[name][index][0], "canvas_bucket": layout[name][index][1]}
+            for index in indices]
+
+
+def campaign_chunks(run, datasets):
+    config, names = run["profile"]["config"], run["profile"]["benchmarks"]
+    return work_chunks(names, datasets, run["chunk_size"], config["rng_mode"], run.get("canvas_layout"),
+                       run["eval_identity"][names[0]].get("canvas_policy"))
 
 
 def chunk_path(root, chunk_id):
@@ -227,8 +284,10 @@ def completed_chunks(root, run, chunks, datasets):
         if any(receipt.get(key) != value for key, value in receipt_identity(run, chunk).items()):
             raise ValueError(f"dirty VQA chunk {path}: chunk, eval_identity or model_identity mismatch")
         rows = receipt["rows"]
-        if ([row["question_id"] for row in rows] != [item["question_id"] for item in slot_items(chunk, datasets)]
-                or any(not isinstance(row["answer"], str) for row in rows)):
+        items = slot_items(chunk, datasets, run.get("canvas_layout"))
+        keys = ("question_id", "prompt_tokens", "canvas_bucket") if "canvas_layout" in run else ("question_id",)
+        if (len(rows) != len(items) or any(row.get(key) != item[key] for row, item in zip(rows, items) for key in keys)
+                or any(not isinstance(row.get("answer"), str) for row in rows)):
             raise ValueError(f"dirty VQA chunk {path}: incomplete or invalid answers")
         complete[chunk["id"]] = rows
     return complete
@@ -241,14 +300,14 @@ def score_run(run_dir):
     if (root / "COMPLETED.json").exists():
         raise FileExistsError(f"VQA run already completed: {root}")
     run = read_json(root / "run.json")
-    profile, size = run["profile"], run["chunk_size"]
+    profile = run["profile"]
     config, names = profile["config"], profile["benchmarks"]
     data = {name: dataset(profile, name) for name in names}
     for name in names:
         identity = run["eval_identity"][name]
-        if evaluation_identity(name, data[name], config, identity["cfg_scale"]) != identity:
+        if evaluation_identity(name, data[name], config, identity["cfg_scale"], run["model_identity"]) != identity:
             raise ValueError(f"{name}: frozen scoring inputs or eval_identity changed")
-    chunks = work_chunks(names, data, size, config["rng_mode"])
+    chunks = campaign_chunks(run, data)
     complete = completed_chunks(root, run, chunks, data)
     missing = [chunk["id"] for chunk in chunks if chunk["id"] not in complete]
     if missing:
@@ -258,9 +317,10 @@ def score_run(run_dir):
         rows_by_bench[chunk["benchmark"]].extend(complete[chunk["id"]])
     for name in names:
         benchmark, rows = get_benchmark(name), rows_by_bench[name]
-        metrics = score_rows(benchmark, data[name], rows)
+        records = list(question_records(benchmark, data[name], rows))
+        metrics = score_rows(benchmark, data[name], rows, records=records)
         atomic_write(root / "answers" / f"{name}.jsonl", rows, jsonl=True)
-        atomic_write(root / "records" / f"{name}.jsonl", question_records(benchmark, data[name], rows), jsonl=True)
+        atomic_write(root / "records" / f"{name}.jsonl", records, jsonl=True)
         atomic_write(root / "metrics" / f"{name}.json", {"category": "vqa", "bench": name, **metrics,
                      "eval_identity": run["eval_identity"][name], "model_identity": run["model_identity"]})
     report = summarize(root, names)
@@ -351,7 +411,10 @@ def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto
     check_inputs(profile)
     identities, cfg_scale = model_identity(profile)
     data = {name: dataset(profile, name) for name in names}
-    eval_ids = {name: evaluation_identity(name, data[name], config, cfg_scale) for name in names}
+    from evaluation.vqa.core.probes import local_tokenizer, plan_canvas_layout
+
+    layout = plan_canvas_layout(local_tokenizer(config["t5_dir"]), data, identities, config)
+    eval_ids = {name: evaluation_identity(name, data[name], config, cfg_scale, identities) for name in names}
     devices = local_devices(config["device"], gpus)
     attempt = root / "attempts" / (attempt_id or uuid.uuid4().hex)
     plan_path = attempt / "plan.json"
@@ -361,15 +424,16 @@ def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto
         root.mkdir(parents=True, exist_ok=False)
         frozen = {**profile, "config": {**config, "output_root": str(root)}}
         atomic_write(root / "run.json", {"version": 1, "profile": frozen, "chunk_size": chunk_size,
-                     "eval_identity": eval_ids, "model_identity": identities})
+                     "eval_identity": eval_ids, "model_identity": identities, "canvas_layout": layout})
     plan = wait_for_plan(plan_path) if node_rank else None
     run = read_json(root / "run.json")
-    if (run["profile"]["benchmarks"] != names or run["eval_identity"] != eval_ids
-            or run["model_identity"] != identities or run["profile"]["image_root"] != profile["image_root"]):
+    if (run["profile"]["benchmarks"] != names or run["eval_identity"] != eval_ids or run["model_identity"] != identities
+            or run.get("canvas_layout") != layout
+            or any(dataset_roots(run["profile"], name) != dataset_roots(profile, name) for name in names)):
         raise ValueError("run configuration differs from frozen benchmark, eval_identity or model_identity")
     if run["profile"]["config"]["batch"] != config["batch"]:
         raise ValueError("--batch must match the frozen run to preserve forward batch shapes")
-    chunks = work_chunks(names, data, run["chunk_size"], config["rng_mode"])
+    chunks = campaign_chunks(run, data)
     if node_rank == 0:
         complete = completed_chunks(root, run, chunks, data)
         attempt.mkdir(parents=True, exist_ok=False)
@@ -423,7 +487,7 @@ def worker(root, plan_path, rank, device, batch):
     datasets = {name: dataset(profile, name) for name in dict.fromkeys(chunk["benchmark"] for chunk in pending)}
     for name, data in datasets.items():
         identity = run["eval_identity"][name]
-        if evaluation_identity(name, data, config, identity["cfg_scale"]) != identity:
+        if evaluation_identity(name, data, config, identity["cfg_scale"], run["model_identity"]) != identity:
             raise ValueError(f"{name}: worker's probe does not match frozen eval_identity")
     policy = load_policy(profile, device)
     metadata = policy.vqa_metadata
@@ -437,7 +501,8 @@ def worker(root, plan_path, rank, device, batch):
         name, chunk_id = chunk["benchmark"], chunk["id"]
         identity = run["eval_identity"][name]
         diagnostics = []
-        rows = predict_probe(policy, slot_items(chunk, datasets), profile["image_root"], batch,
+        rows = predict_probe(policy, slot_items(chunk, datasets, run.get("canvas_layout")),
+                             datasets[name]["image_root"], batch, eval_text_canvas=chunk.get("canvas_bucket"),
                              seed=identity["seed"], rng_mode=identity["rng_mode"], benchmark=get_benchmark(name),
                              append_short_answer=identity["prompt_policy"]["append_short_answer"],
                              diagnostics=diagnostics)
@@ -452,7 +517,7 @@ def worker(root, plan_path, rank, device, batch):
 
 def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0,
                   progress=None, diagnostics=None, benchmark=None, append_short_answer=False,
-                  rng_mode="legacy_batch_offset"):
+                  rng_mode="legacy_batch_offset", eval_text_canvas=None):
     rows = []
     starts = list(range(0, len(items), batch_size))[skip_batches:]
     if max_batches:
@@ -463,11 +528,19 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
         try:
             for item in batch:
                 with Image.open(Path(image_root) / item["image_file"]) as source:
-                    images.append(source.convert("RGB"))
+                    rgb = source.convert("RGB")
+                    if item.get("image_geometry") == "full_frame":
+                        with rgb:
+                            side = max(rgb.size)
+                            images.append(rgb.resize((side, side), Image.Resampling.BICUBIC))
+                    else:
+                        images.append(rgb)
             questions = ([benchmark.format_prompt(item, append_short_answer=append_short_answer) for item in batch]
                          if benchmark else [item["question"] for item in batch])
             details = []
             options = {} if diagnostics is None else {"diagnostics": details}
+            if eval_text_canvas is not None:
+                options["eval_text_canvas"] = eval_text_canvas
             if rng_mode == "per_question_v1":
                 options["question_seeds"] = [question_seed(seed, benchmark.key, item["question_id"]) for item in batch]
             elif seed is not None and hasattr(policy, "generator"):
@@ -480,7 +553,8 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
                                    for item, detail in zip(batch, details))
             if len(answers) != len(batch):
                 raise ValueError("VQA policy did not answer every question")
-            rows.extend({"question_id": item["question_id"], "answer": answer}
+            rows.extend({"question_id": item["question_id"], "answer": answer,
+                         **{key: item[key] for key in ("prompt_tokens", "canvas_bucket") if key in item}}
                         for item, answer in zip(batch, answers))
             if progress is not None:
                 progress(len(rows), len(items))

@@ -277,17 +277,16 @@ class CheckpointPolicy:
         return {"actions": denormalize_action(normalized, self.normalizations[source]).cpu().numpy()}
 
     @torch.inference_mode()
-    def answer(self, images, questions, *, diagnostics=None, question_seeds=None):
+    def answer(self, images, questions, *, diagnostics=None, question_seeds=None, eval_text_canvas=None):
         if self.text_head is None:
             raise ValueError("VQA requires a trained compatible text head; T5 encoder states are not token answers")
         if self.model.cfg.action_dim and list(TASKS).index("vqa_answer") >= self.model.cfg.num_objectives:
             raise ValueError("checkpoint has no VQA objective slot")
         if self.language_protocol == "pre":
             from juice.model.export import QA_PRECISION
-            from juice.model.pipeline import HEAD_CHUNK, JuicePipeline, precision, validate_joint_qa_canvas
+            from juice.model.pipeline import HEAD_CHUNK, JuicePipeline, precision
             from juice.model.representations import load_image
 
-            validate_joint_qa_canvas(self.config.text_canvas)
             pipe = JuicePipeline.from_components(
                 self.model, self.image_encoder, self.text_encoder, self.text_head,
                 flow={name: getattr(self.config, name) for name in
@@ -299,7 +298,7 @@ class CheckpointPolicy:
             pixels = torch.stack([load_image(image, self.config.image_size) for image in images])
             generator = (torch.Generator().manual_seed(self.generator.initial_seed()) if question_seeds is None else
                          [torch.Generator().manual_seed(seed) for seed in question_seeds])
-            states = pipe.answer_states(pixels, prefixes, generator)
+            states = pipe.answer_states(pixels, prefixes, generator, eval_text_canvas=eval_text_canvas)
             if diagnostics is None:
                 return pipe.read_answers(states, [len(prefix) for prefix in prefixes])
             answers = []
@@ -312,6 +311,8 @@ class CheckpointPolicy:
                         chunk, logits, self.text_encoder, self.config.qa_answer_window, diagnostics,
                         spans=[len(prefix) for prefix in prefixes[start:start + HEAD_CHUNK]]))
             return answers
+        if eval_text_canvas is not None:
+            raise ValueError("eval_text_canvas is only supported by joint-QA")
         encoded = self._encode(images, questions, domain="vqa")
         generator = (self.generator if question_seeds is None else
                      [torch.Generator(device=self.device).manual_seed(seed) for seed in question_seeds])

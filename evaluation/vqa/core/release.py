@@ -25,7 +25,7 @@ class ReleasePolicy:
             'protocol': 'juice_pre_joint_qa_v1',
             'answer_start': 'question_prefix',
             'answer_window': defaults['answer_window'],
-            'text_canvas': TEXT_CANVAS,
+            'text_canvas': pipe.config.get('text_canvas', TEXT_CANVAS),
             'cfg_scale': self.cfg_scale,
             'precision': defaults['precision'] if pipe.device.type == 'cuda' else 'fp32',
             'release_step': pipe.config['source'].get('step'),
@@ -39,14 +39,15 @@ class ReleasePolicy:
         return cls(pipe, weights=weights, steps=steps, seed=seed, cfg_scale=cfg_scale)
 
     @torch.inference_mode()
-    def answer(self, images, questions, *, diagnostics=None, question_seeds=None):
+    def answer(self, images, questions, *, diagnostics=None, question_seeds=None, eval_text_canvas=None):
         pipe = self.pipe
         prefixes = [pipe.question_ids(question) for question in questions]
         spans = [len(prefix) for prefix in prefixes]
         pixels = torch.stack([load_image(image) for image in images])
         generator = (self.generator if question_seeds is None else
                      [torch.Generator().manual_seed(seed) for seed in question_seeds])
-        states = pipe.answer_states(pixels, prefixes, generator, steps=self.steps, cfg_scale=self.cfg_scale)
+        states = pipe.answer_states(pixels, prefixes, generator, steps=self.steps, cfg_scale=self.cfg_scale,
+                                    eval_text_canvas=eval_text_canvas)
         if diagnostics is None:
             return pipe.read_answers(states, spans)
         answers = []

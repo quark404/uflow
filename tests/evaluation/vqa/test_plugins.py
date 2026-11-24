@@ -36,7 +36,7 @@ class PluginsTest(unittest.TestCase):
     def test_all_reference_plugins_register_in_fixed_order(self):
         self.assertEqual(list(registered_benchmarks()), [
             'vqav2_n1000', 'okvqa', 'vizwiz', 'pope', 'mme', 'gqa', 'mmbench', 'ai2d',
-            'mmmu', 'scienceqa_img', 'realworldqa'])
+            'mmmu', 'scienceqa_img', 'realworldqa', 'robospatial_home', 'whatsup', 'mmstar'])
 
     def test_plugin_reads_prepared_probe_and_formats_without_answers(self):
         with tempfile.TemporaryDirectory() as folder:

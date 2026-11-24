@@ -28,6 +28,7 @@ class FixtureText(torch.nn.Module):
         return {"input_ids": [2, 3]}
 
     def encode(self, batch, dtype):
+        self.last_batch = batch
         return torch.zeros((*batch.ids.shape, 8), dtype=dtype, device=batch.ids.device)
 
     def decode(self, ids):
@@ -95,8 +96,10 @@ class NativeCheckpointTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no action branch"):
                 policy.predict_action([])
             policy.config.text_canvas = 64
-            with self.assertRaisesRegex(ValueError, "128-slot"):
-                policy.answer([], [])
+            with Image.new("RGB", (4, 4)) as image:
+                details = []
+                self.assertEqual(policy.answer([image], ["Color?"], eval_text_canvas=256, diagnostics=details), ["blue"])
+                self.assertEqual(details[0]["state_shape"], [256, 8])
 
     def test_vla_still_rejects_missing_objective_order_and_embedding_weights(self):
         model = MMRiT(replace(self.architecture, action_dim=4, use_objective_embedding=True))
@@ -113,18 +116,37 @@ class NativeCheckpointTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "objective_embed.weight"):
                 CheckpointPolicy.from_checkpoint(path, device="cpu", weights="model")
 
-    def test_pipeline_rejects_non128_component_canvas_before_sampling(self):
-        pipe = JuicePipeline.from_components(MMRiT(self.architecture), None, FixtureText(64), None,
-                                             flow={}, defaults={})
-        with self.assertRaisesRegex(ValueError, "128-slot"):
-            pipe.answer_states(torch.empty(1), [[2]], torch.Generator())
+    def test_joint_qa_reserves_full_window_and_uses_same_canvas_for_all_masks(self):
+        encoder = FixtureText(64)
+        pipe = JuicePipeline.from_components(MMRiT(self.architecture), FixtureImage(), encoder, FixtureHead(),
+                                             flow={"t_shift": 1., "noise_scale": 1., "text_noise_scale": 2.,
+                                                   "text_t_shift": 1.},
+                                             defaults={"answer": {"answer_window": 12, "steps": 1,
+                                                                  "cfg_scale": 1., "precision": "fp32"}})
+        pixels = torch.zeros(1, 3, 224, 224, dtype=torch.uint8)
+        with self.assertRaisesRegex(ValueError, r"require 759 tokens, but canvas has 758"):
+            pipe.answer_states(pixels, [[2] * 747], torch.Generator(), eval_text_canvas=758)
+        with mock.patch("juice.model.pipeline.sample_joint", wraps=sampling.sample_joint) as sample:
+            states = pipe.answer_states(pixels, [[2] * 747], torch.Generator(), eval_text_canvas=768)
+        self.assertEqual(states.shape, (1, 768, 8))
+        self.assertEqual(encoder.last_batch.valid[0].sum().item(), 748)
+        self.assertEqual(encoder.last_batch.ids[0, 747].item(), 1)
+        self.assertEqual(sample.call_args.kwargs["txt_key_mask"][0].sum().item(), 759)
+        self.assertEqual((~sample.call_args.kwargs["txt_known"][0]).nonzero().flatten().tolist(), list(range(747, 759)))
+        with self.assertRaisesRegex(ValueError, "require 129 tokens"):
+            pipe.answer_states(pixels, [[2] * 117], torch.Generator(), eval_text_canvas=128)
+        legacy = pipe.answer_states(pixels, [[2] * 117], torch.Generator())
+        self.assertEqual(legacy.shape, (1, 128, 8))
 
-    def test_release_preserves_canvas_and_rejects_non128_before_weight_load(self):
+    def test_release_preserves_non128_training_canvas_metadata(self):
+        from safetensors.torch import save_file
+
         config = TrainConfig(run_name="fixture", text_canvas=64)
         document = trainer_release_config(config.to_dict(), self.architecture.to_dict(), "default")
         self.assertEqual(document["text_canvas"], 64)
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch("juice.model.pipeline.T5TextEncoder", return_value=FixtureText(128)):
             path = Path(folder)
             (path / "config.json").write_text(json.dumps(document))
-            with self.assertRaisesRegex(ValueError, "128-slot"):
-                JuicePipeline.from_pretrained(path, device="cpu")
+            save_file(MMRiT(self.architecture).state_dict(), str(path / "model.safetensors"))
+            self.assertEqual(JuicePipeline.from_pretrained(path, device="cpu").config["text_canvas"], 64)

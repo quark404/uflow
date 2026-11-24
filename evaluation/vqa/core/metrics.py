@@ -1,17 +1,20 @@
 """Reuse benchmark metrics, with strict VQA coverage and separate outputs."""
 
 import argparse
+from collections import defaultdict
 import json
 from pathlib import Path
 
 from evaluation.outputs import new_output
 from evaluation.vqa import inference_identity
+from evaluation.vqa.core.base import StratifiedBenchmark
+from evaluation.vqa.core.registry import protocol_scope
 from juice.eval.vqa_scoring import (
     full_set_accuracy, mcq_accuracy, mme_scores, parse_mcq_with_status, pope_metrics, vqa_accuracy, vqa_item_accuracy,
 )
 
 
-def score_rows(benchmark, data, rows):
+def score_rows(benchmark, data, rows, *, records=None):
     expected = [item["question_id"] for item in data["items"]]
     actual = [row["question_id"] for row in rows]
     if (not expected or len(expected) != len(set(expected))
@@ -21,10 +24,20 @@ def score_rows(benchmark, data, rows):
     metrics["row"] = benchmark.format_metrics(metrics)
     drops = data["drops"]["funnel"]["dropped"]
     metrics["n_dropped"] = drops
+    scope = data["drops"].get("protocol_scope") or protocol_scope(benchmark.key, data["drops"]["funnel"])
+    if scope is not None:
+        metrics["protocol_scope"] = scope
     if "accuracy" in metrics:
         metrics["full_set_accuracy"] = full_set_accuracy(metrics["accuracy"], len(rows), drops)
         metrics["accuracy_percent"] = 100 * metrics["accuracy"]
         metrics["full_set_accuracy_percent"] = 100 * metrics["full_set_accuracy"]
+    if any("canvas_bucket" in row for row in rows):
+        groups = defaultdict(list)
+        for record in records if records is not None else question_records(benchmark, data, rows):
+            if record["parse_status"] != "filtered":
+                groups[record["canvas_bucket"]].append(record["score"])
+        metrics["by_canvas_bucket"] = {str(bucket): {"n": len(scores), "accuracy": sum(scores) / len(scores)}
+                                       for bucket, scores in sorted(groups.items())}
     return metrics
 
 
@@ -32,7 +45,7 @@ def question_records(benchmark, data, rows):
     """Keep the original aggregate scorer and expose its question-level contributions."""
     metric = benchmark.definition["metric"]
     annotations = {row["question_id"]: row for row in data["annotations"]}
-    predictions = {row["question_id"]: row["answer"] for row in rows}
+    predictions = {row["question_id"]: row for row in rows}
 
     def metadata(item, annotation):
         image = item.get("image_file")
@@ -51,9 +64,21 @@ def question_records(benchmark, data, rows):
 
     for item in data["items"]:
         qid = item["question_id"]
-        prediction = predictions[qid]
+        row = predictions[qid]
+        prediction = row["answer"]
+        record = {**metadata(item, annotations.get(qid, {})), "prediction": prediction,
+                  **{field: row[field] for field in ("canvas_bucket", "prompt_tokens") if field in row}}
         annotation = annotations.get(qid, {})
         status = "ok" if prediction.strip() else "unparsed"
+        if isinstance(benchmark, StratifiedBenchmark):
+            score, status = benchmark.score_prediction(prediction, item, data)
+            correct = score == 1. if benchmark.is_binary(item) else None
+            audit = {field: item[field] for field in ("relation", "source_split", "original_split",
+                                                     "media_origin", "media_sha256", "l2_category")
+                     if field in item}
+            yield {**record, **audit, "score": float(score),
+                   "correct": correct, "parse_status": status}
+            continue
         if metric == "letter_accuracy":
             letter, status = parse_mcq_with_status(prediction, int(item["n_options"]), item["options"])
             score = float(letter == str(item["answer_letter"]).upper())
@@ -63,11 +88,12 @@ def question_records(benchmark, data, rows):
             score = vqa_item_accuracy(prediction, [ref["answer"] for ref in annotation["answers"]])
             if benchmark.key == "pope" and prediction.strip().lower().rstrip(".") not in ("yes", "no"):
                 status = "unparsed"
-        yield {**metadata(item, annotation), "prediction": prediction, "score": float(score),
+        yield {**record, "score": float(score),
                "correct": None if metric == "vqa_soft_accuracy" else score == 1., "parse_status": status}
     for item in data["drops"].get("drops", []):
         yield {**metadata(item, annotations.get(item["question_id"], {})), "prediction": None,
-               "score": 0., "correct": None, "parse_status": "filtered"}
+               "score": 0., "correct": None, "parse_status": "filtered",
+               **({"drop_reason": item["reason"]} if "reason" in item else {})}
 
 
 def score_files(bench, probe_dir, answer_paths):
@@ -86,7 +112,7 @@ def score_files(bench, probe_dir, answer_paths):
     if any(document["meta"].get("bench") not in (None, bench) for document in documents):
         raise ValueError("answer receipt belongs to another benchmark")
     annotation_path = directory / "annotations.json"
-    references = {"items": items, "drops": {}}
+    references = {"items": items, "annotations": [], "drops": {}, "image_root": str(directory.parent)}
     if annotation_path.is_file():
         references["annotations"] = json.loads(annotation_path.read_text())["annotations"]
     drops_path = directory / "drops.json"

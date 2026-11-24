@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 
+from evaluation.vqa.core.registry import SUITES
 from evaluation.vqa.core.runner import DEFAULT_PROFILE, RNG_MODES, load_profile, run_profile, score_run
 
 
@@ -18,11 +19,19 @@ def main(argv=None):
     parser.add_argument("--device")
     parser.add_argument("--batch", type=int)
     parser.add_argument("--weights", choices=("model", "ema", "ema_fast"))
-    parser.add_argument("--bench", help="comma-separated benchmark names, or all eleven; VQAv2 is n1000 only")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--bench", help="comma-separated benchmark names, a suite, or all (legacy eleven)")
+    selection.add_argument("--suite", choices=tuple(SUITES))
     parser.add_argument("--append-short-answer", action=argparse.BooleanOptionalAction,
                         help="append the short-answer instruction to VQAv2 prompts only (default: off)")
     parser.add_argument("--probe-root", help="prepared probes containing benchmark subdirectories")
     parser.add_argument("--image-root", help="root for relative image_file paths in prepared probes")
+    parser.add_argument("--new-probe-root", help="external directory containing native probes, images and masks")
+    parser.add_argument("--full-probe-root", help="separate root containing rebuilt, unfiltered reference probes")
+    parser.add_argument("--canvas-policy", help="bucket (default), fixed:<N>, or legacy_128")
+    parser.add_argument("--canvas-buckets", help="increasing bucket sizes; default 128,256,512,768,1024")
+    parser.add_argument("--canvas-auto-extend", action=argparse.BooleanOptionalAction,
+                        help="round overflows up to the next multiple of 64 in bucket mode (default: off)")
     parser.add_argument("--gpus", default="auto", help="auto or comma-separated ordinals in visible CUDA devices")
     parser.add_argument("--num-nodes", type=int, default=1)
     parser.add_argument("--node-rank", type=int, help="defaults to NODE_RANK, GROUP_RANK, then 0")
@@ -47,9 +56,12 @@ def main(argv=None):
     if rank is None:
         rank = int(os.environ.get("NODE_RANK") or os.environ.get("GROUP_RANK") or 0)
     profile = load_profile(args.config, checkpoint=args.checkpoint, result_root=args.result_root,
-                           device=args.device, batch=args.batch, bench=args.bench,
+                           device=args.device, batch=args.batch, bench=args.bench or args.suite,
                            probe_root=args.probe_root, image_root=args.image_root, weights=args.weights,
-                           append_short_answer=args.append_short_answer, rng_mode=args.rng_mode)
+                           append_short_answer=args.append_short_answer, rng_mode=args.rng_mode,
+                           new_probe_root=args.new_probe_root, full_probe_root=args.full_probe_root,
+                           canvas_policy=args.canvas_policy, canvas_buckets=args.canvas_buckets,
+                           canvas_auto_extend=args.canvas_auto_extend)
     run_profile(profile, dry_run=args.dry_run, run_dir=args.run_dir, stage=args.stage, gpus=args.gpus,
                 num_nodes=args.num_nodes, node_rank=rank, resume=args.resume, chunk_size=args.chunk_size,
                 attempt_id=args.attempt_id)

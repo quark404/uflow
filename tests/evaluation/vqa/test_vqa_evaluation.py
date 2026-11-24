@@ -70,7 +70,7 @@ class SuiteTest(unittest.TestCase):
     def test_reference_benchmarks_use_only_vqav2_n1000(self):
         from juice.eval.vqa_probes import MCQ_BENCHES, SHORT_ANSWER_BENCHES
 
-        self.assertEqual(set(BENCHMARKS), set(SHORT_ANSWER_BENCHES + MCQ_BENCHES))
+        self.assertEqual(set(select_benchmarks("all")), set(SHORT_ANSWER_BENCHES + MCQ_BENCHES))
         self.assertEqual(len(select_benchmarks("all")), 11)
         self.assertNotIn("vqav2_testdev", select_benchmarks("all"))
         self.assertEqual(BENCHMARKS["gqa"]["shards"], [3145, 3145, 3144, 3144])
@@ -195,7 +195,7 @@ class RunProfileTest(unittest.TestCase):
     def test_benchmark_and_prepared_asset_overrides_generate_the_whole_suite(self):
         profile = load_profile(bench="all", probe_root="prepared/probes", image_root="prepared",
                                checkpoint="/models/native.pt")
-        self.assertEqual(profile["benchmarks"], list(BENCHMARKS))
+        self.assertEqual(profile["benchmarks"], select_benchmarks("all"))
         self.assertEqual(profile["probe_root"], str(Path.cwd() / "prepared/probes"))
         self.assertEqual(profile["image_root"], str(Path.cwd() / "prepared"))
         with self.assertRaisesRegex(ValueError, "only vqav2_n1000"):

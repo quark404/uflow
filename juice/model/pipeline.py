@@ -37,11 +37,6 @@ SHORT_ANSWER = "Answer the question using a single word or phrase."
 HEAD_CHUNK = 64  # text-head batch of the paper's runs
 
 
-def validate_joint_qa_canvas(canvas):
-    if canvas != TEXT_CANVAS:
-        raise ValueError(f"joint-QA requires a {TEXT_CANVAS}-slot text canvas, got {canvas}")
-
-
 @contextmanager
 def precision(mode: str):
     """"fp32": TF32 matmuls off. "tf32": TF32 matmuls and convolutions on."""
@@ -66,8 +61,6 @@ class JuicePipeline:
         self.config = json.loads((self.folder / "config.json").read_text(encoding="utf-8"))
         self.flow = self.config["flow"]
         self.defaults = self.config["defaults"]
-        if "answer" in self.defaults:
-            validate_joint_qa_canvas(self.config.get("text_canvas", TEXT_CANVAS))
         self.space = self.config["image_space"]
         weights = load_file(str(self.folder / "model.safetensors"))
         self.model = MMRiT(MMRiTConfig.from_checkpoint(self.config["architecture"], weights))
@@ -154,30 +147,38 @@ class JuicePipeline:
 
     def question_ids(self, question: str) -> list[int]:
         """Token ids of "Question: <question> Answer:" (no EOS): the clean text prefix."""
-        return self.text.tokenizer(QA_TEMPLATE.format(question=question), add_special_tokens=False)["input_ids"]
+        return self.text.tokenizer(QA_TEMPLATE.format(question=question), add_special_tokens=False,
+                                   truncation=False, verbose=False)["input_ids"]
 
     @torch.no_grad()
     def answer_states(self, pixels: torch.Tensor, prefixes: list[list[int]],
                       generator: torch.Generator | list[torch.Generator],
-                      steps: int | None = None, cfg_scale: float | None = None) -> torch.Tensor:
+                      steps: int | None = None, cfg_scale: float | None = None, *,
+                      eval_text_canvas: int | None = None) -> torch.Tensor:
         """Generate the answer slots for one batch.
 
         pixels: uint8 [B, 3, 224, 224]; prefixes: token ids of each question prefix.
         Text layout: [prefix (clean) | answer window (generated) | tail (clean, hidden)].
         The clean slots hold the T5 states of "prefix + EOS". The model never sees the
         answer length: the EOS and the answer are generated inside the window.
-        Returns the final text states [B, 128, 512].
+        Returns [B, canvas, D]. An explicit canvas must fit the whole answer window;
+        None preserves the historical fixed canvas and its clipped-window behavior.
         """
-        validate_joint_qa_canvas(self.text.canvas)
         d = self.defaults["answer"]
         b, window = len(prefixes), int(d["answer_window"])
         spans = torch.tensor([len(p) for p in prefixes])
-        if int(spans.max()) + 1 > TEXT_CANVAS:
-            raise ValueError(f"question prefix too long for the {TEXT_CANVAS}-slot canvas")
-        ids = torch.full((b, TEXT_CANVAS), PAD_ID, dtype=torch.long)
+        canvas, reserve = TEXT_CANVAS, 1
+        if eval_text_canvas is not None:
+            if type(eval_text_canvas) is not int or eval_text_canvas <= 0:
+                raise ValueError("eval_text_canvas must be a positive integer")
+            canvas, reserve = eval_text_canvas, max(1, window)
+        required = int(spans.max()) + reserve
+        if required > canvas:
+            raise ValueError(f"question and reserved answer slots require {required} tokens, but canvas has {canvas}")
+        ids = torch.full((b, canvas), PAD_ID, dtype=torch.long)
         for i, p in enumerate(prefixes):
             ids[i, : len(p)] = torch.tensor(p, dtype=torch.long)
-        pos = torch.arange(TEXT_CANVAS)[None, :]
+        pos = torch.arange(canvas)[None, :]
         tb = TextBatch.from_ids(ids, pos < (spans[:, None] + 1))
         tail = pos >= (spans[:, None] + window)
         with precision(d["precision"]):

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -13,6 +14,7 @@ from evaluation.vqa import run
 from evaluation.vqa.analysis.compare import compare, main as compare_main
 from evaluation.vqa.core import runner
 from juice.model.pipeline import SHORT_ANSWER
+from juice.model.sampling import _noise
 
 
 class FixturePolicy:
@@ -21,12 +23,14 @@ class FixturePolicy:
         self.vqa_metadata = {"cfg_scale": 3., "protocol": "juice_pre_joint_qa_v1",
                              "text_canvas": 128, "answer_window": 12}
 
-    def answer(self, images, questions, *, diagnostics, question_seeds):
+    def answer(self, images, questions, *, diagnostics, question_seeds, eval_text_canvas=None):
+        canvas = eval_text_canvas or 128
+        generators = [torch.Generator().manual_seed(seed) for seed in question_seeds]
+        noise = _noise((len(questions), canvas, 2), 1., generators, "cpu")
         answers = []
-        for question, seed in zip(questions, question_seeds):
-            noise = torch.randn((4,), generator=torch.Generator().manual_seed(seed)).tolist()
-            diagnostics.append({"noise": noise, "prompt": question})
-            answers.append("B" if noise[0] > 0 else "A")
+        for question, sample in zip(questions, noise):
+            diagnostics.append({"noise": sample.tolist(), "prompt": question})
+            answers.append("B" if sample[0, 0] > 0 else "A")
         return answers
 
 
@@ -67,11 +71,21 @@ class CampaignTest(unittest.TestCase):
         for rank, device in reversed(list(zip(ranks, devices))):
             runner.worker(root, attempt / "plan.json", rank, device, batch)
 
-    def execute(self, name, workers, batch, **options):
+    def execute(self, name, workers, batch, *, canvas_policy="bucket", **options):
         profile = {**self.profile, "config": {**self.profile["config"], "batch": batch}}
+        profile["config"]["canvas_policy"] = canvas_policy
+
+        def tokenizer(texts, *, add_special_tokens, truncation, verbose):
+            self.assertFalse(add_special_tokens)
+            self.assertFalse(truncation)
+            lengths = [int(match[1]) if (match := re.search(r"TOKENS=(\d+)", text)) else len(text.split())
+                       for text in texts]
+            return {"input_ids": [[2] * length for length in lengths]}
+
         with mock.patch.object(runner, "local_devices", return_value=["cpu"] * workers), \
                 mock.patch.object(runner, "launch_workers", side_effect=self.launch_inline), \
                 mock.patch.object(runner, "load_policy", side_effect=lambda *args: FixturePolicy()) as loader, \
+                mock.patch("evaluation.vqa.core.probes.local_tokenizer", return_value=tokenizer), \
                 mock.patch("builtins.print"):
             result = runner.run_profile(profile, run_dir=self.root / name, chunk_size=3, **options)
         self.assertEqual(loader.call_count, len(set(self.seen)))
@@ -101,6 +115,42 @@ class CampaignTest(unittest.TestCase):
         choices = [json.loads(line) for line in (parallel / "records/ai2d.jsonl").read_text().splitlines()]
         self.assertEqual(choices[0]["group_id"], "sample.png")
         self.assertEqual(choices[-1]["parse_status"], "filtered")
+
+    def test_cross_bucket_layout_rng_and_scores_match_across_workers_and_batch_sizes(self):
+        lengths = [52, 200, 400, 600, 747]
+        expected = dict(zip(lengths, (128, 256, 512, 768, 768)))
+        for name in self.names:
+            for path in (self.root / "probes" / name).glob("probe_shard*.json"):
+                document = runner.read_json(path)
+                for item in document["items"]:
+                    item["question"] = f"TOKENS={lengths[item['question_id'] % len(lengths)]}"
+                runner.atomic_write(path, document)
+
+        serial = self.execute("buckets_serial", 1, 2)
+        parallel = self.execute("buckets_parallel", 4, 5)
+        self.assertEqual(self.artifacts(serial), self.artifacts(parallel))
+        for path in (serial / "chunks").glob("*.json"):
+            chunk = runner.read_json(path)
+            for row in chunk["rows"]:
+                canvas = expected[row["prompt_tokens"]]
+                self.assertEqual(row["canvas_bucket"], canvas)
+                self.assertEqual(chunk["chunk"]["canvas_bucket"], canvas)
+                self.assertEqual(len(row["noise"]), canvas)
+        metrics = runner.read_json(serial / "metrics/ai2d.json")
+        self.assertEqual({key: value["n"] for key, value in metrics["by_canvas_bucket"].items()},
+                         {"128": 3, "256": 3, "512": 3, "768": 4})
+        records = [json.loads(line) for line in (parallel / "records/ai2d.jsonl").read_text().splitlines()]
+        self.assertEqual({record["question_id"]: record["canvas_bucket"] for record in records[:-1]},
+                         {index: expected[lengths[index % len(lengths)]] for index in range(13)})
+        with self.assertRaisesRegex(ValueError, r"ai2d:.*required_canvas.*759"):
+            self.execute("too_small", 1, 2, canvas_policy="fixed:128")
+        self.assertFalse((self.root / "too_small").exists())
+
+    def test_legacy_and_bucket_receipts_cannot_be_compared(self):
+        legacy = self.execute("legacy", 1, 2, canvas_policy="legacy_128")
+        bucketed = self.execute("bucketed", 1, 2)
+        with self.assertRaisesRegex(ValueError, "eval_identity.*canvas_policy"):
+            compare(legacy, bucketed)
 
     def test_resume_reassigns_only_missing_chunks_and_rejects_dirty_identity(self):
         reference = self.execute("reference", 1, 2)

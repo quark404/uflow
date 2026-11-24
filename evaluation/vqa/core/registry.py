@@ -34,6 +34,18 @@ def get_benchmark(name):
 
 REFERENCE_COMMIT = "7e5da82244b7420169ebd97fb869e3ce32b8bd0b"
 
+FULL_PROBE_COUNTS = {"mmbench": 4329, "scienceqa_img": 2017, "ai2d": 3088, "mmmu": 805,
+                     "okvqa": 5046, "vizwiz": 4319, "realworldqa": 427}
+PROTOCOL_EXCLUSIONS = {"mmmu": ("multi_image", "not_multiple_choice"), "realworldqa": ("open_ended",)}
+
+
+def protocol_scope(name, funnel):
+    if name not in PROTOCOL_EXCLUSIONS:
+        return None
+    counts = funnel.get("dropped_by_reason", {})
+    return {"included": "single_image_multiple_choice", "source_questions": funnel.get("total"),
+            "uncovered_by_reason": {reason: counts[reason] for reason in PROTOCOL_EXCLUSIONS[name] if reason in counts}}
+
 
 class BenchmarkDefinitions(Mapping):
     """Live view of plugin-owned benchmark definitions."""
@@ -50,9 +62,21 @@ class BenchmarkDefinitions(Mapping):
 
 BENCHMARKS = BenchmarkDefinitions()
 
+SUITES = {
+    "quick": ("vqav2_n1000", "realworldqa", "robospatial_home"),
+    "spatial": ("robospatial_home", "whatsup", "realworldqa"),
+    "paper_core": ("vqav2_n1000", "mmstar", "pope", "mme", "mmbench", "robospatial_home", "whatsup", "realworldqa"),
+    "full": None,
+}
+
 
 def select_benchmarks(value):
-    names = list(BENCHMARKS) if value == "all" else [name.strip() for name in value.split(",")]
+    if value == "all":
+        names = [name for name, benchmark in registered_benchmarks().items() if not benchmark.native_probe]
+    elif value in SUITES:
+        names = list(BENCHMARKS if value == "full" else SUITES[value])
+    else:
+        names = [name.strip() for name in value.split(",")]
     if not names or len(set(names)) != len(names) or set(names) - BENCHMARKS.keys():
-        raise ValueError("select the eleven benchmark names or all; VQAv2 supports only vqav2_n1000")
+        raise ValueError("select unique benchmark names or a suite; VQAv2 supports only vqav2_n1000")
     return names

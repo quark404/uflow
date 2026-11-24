@@ -1,29 +1,17 @@
-# 数据接入
+# 数据导航
 
 `data/` 只存登记、配置和说明，不存 Python 实现、媒体或训练产物。
 VQA 与 caption 统一归入 `vqa/`，但保留独立监督类型；轨迹归入 `trajectory/`。
 
-| 内容 | 入口 |
-|---|---|
-| VQA / caption 来源、规模和选源 | [vqa/README.md](vqa/README.md) |
-| 大规模训练的数据版本清单 | [readiness.md](readiness.md) |
-| 按数据集查看图文来源及适配器 | [vqa/sources/](vqa/sources/README.md) |
-| 来源路径、单图/多图/视频、train/review 分区 | `vqa/datasets.json` |
-| 下载、转换和发布收据 | `vqa/processing.json` |
-| JUICE 参考数据与缺口 | [vqa/pretrain.md](vqa/pretrain.md) |
-| 视频描述准备情况 | [vqa/video.md](vqa/video.md) |
-| 轨迹来源与任务契约 | [trajectory/README.md](trajectory/README.md) |
-| 各类轨迹表示、归一化和接入验收 | [trajectory/adaptation/README.md](trajectory/adaptation/README.md) |
-| RoboTwin 六类训练接口、动作/state、归一化 | [trajectory/robotwin.md](trajectory/robotwin.md) |
-| 轨迹库存、来源与任务配置 | `trajectory/inventory.json`、`trajectory/sources/`、`trajectory/tasks/` |
+| 分区 | 权威入口 | 用途 |
+|---|---|---|
+| **Active `v2_eef8`** | [轨迹发布台账](trajectory/releases.yaml)、[轨迹导航](trajectory/README.md) | 新版轨迹发布只在这里逐源逐版本登记；发布、冒烟、入配方是独立状态。 |
+| **Active VQA** | [注册表](vqa/datasets.json)、[逐来源说明](vqa/pretrain/README.md)、[图文总览](vqa/README.md) | 登记 VQA/caption 路径、模态和分区；训练选源与配比以实际配方为准。 |
+| **Legacy / Frozen** | [历史轨迹库存](trajectory/inventory.json)、[旧 XYZ 统计](trajectory/normalization/progress.yaml)、[旧 18/19 源入口](trajectory/README.md#旧-1819-源)、[大规模配方版本](readiness.md) | 历史资产及 18/19 源配置只读留档，继续供原有工具与配方引用，不追加新清洗记录；配方版本表只记录选源历史。 |
 
-新增数据的登记、转换、验收及发布规范统一见
-[数据接入规范](../.agent/instructions/data.md)。
+登记、转换、验收和发布见[数据接入流程](../docs/data-onboarding.md)；Agent 操作规范见[数据接入 SOP](../.agent/instructions/data.md)。
 
-## 配置只保留权威入口
+## 配置与记录的边界
 
-- VQA：`vqa/configs/load.yaml` 是单图加载检查；正式训练配比在各平台配置中。
-- 轨迹：`trajectory/sources/` 选媒体/catalog，`trajectory/tasks/` 选任务，两者与动作表示解耦。
-  RoboTwin使用 `sources/robotwin.yaml` 和 `tasks/robotwin.yaml`，不为六种表示复制六套文件。
-- 小样本通过CLI参数选择；可执行单轨迹示例在 `../examples/abc130k.yaml`，回归fixture在 `tests/fixtures/data/`。
-  每次运行生成的 `episodes/tasks/train.yaml` 只写运行输出，不回写 `data/`。
+- [图文加载检查](vqa/configs/load.yaml)不是训练配方；[转换收据](vqa/processing.json)和[历史处理快照](vqa/progress.yaml)也不是注册表。
+- 轨迹 `sources/` 选媒体和 Catalog，`tasks/` 定义任务和窗口；发布台账不参与运行时加载。每次运行生成的配置只写运行输出，不回写 `data/`。

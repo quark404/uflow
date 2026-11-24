@@ -1,6 +1,6 @@
 # 轨迹适配与验收
 
-关节值检测：[结果与方法](joint-check.md) / [逐来源进度](joint-check-progress.md)；新索引尚未启用。
+**Legacy / Frozen**：[旧关节检测结果](joint-check.md)与[逐源快照](joint-check-progress.md)仅用于追溯候选索引；新版清洗与发布状态见[发布台账](../releases.yaml)。
 
 按用途分为 [pretrain](pretrain/README.md) 和 [posttrain](posttrain/README.md)；
 这只是数据说明分类，不会改变选源配置或自动把数据加入训练。来源ID、路径和版本
@@ -44,8 +44,9 @@ Lift2、AgiBot和BEHAVIOR两源的旧catalog存在失败包，不能宣称全量
 - joint按本源原始关节顺序，夹爪保留本源单位；不能按名称统一套Piper参数。
 - EEF7每臂 `[xyz,rotvec_xyz,gripper]`，rotvec不是RPY；EEF8每臂 `[xyz,qwxyz,gripper]`。
 - joint使用固定HWM `joint_min_max` 表中的 **scale/shift**，`z=(raw-shift)/scale`，反向乘scale加shift，不clipping。
-- EEF8默认XYZ仍为米，单位四元数不做affine，夹爪取本源HWM参数。
-  只有RoboTwin2 ALOHA v2有已拟合的训练集XYZ min-max，须显式选择匹配统计，不能跨源套用。
+- 旧 EEF8 默认 XYZ 为米，单位四元数不做 affine，夹爪取本源 HWM 参数。
+  旧 19 源和 RoboTwin2 ALOHA 的训练集 XYZ min/max 须显式选用匹配统计，不能跨源套用；
+  新版发布使用源自带的 `norm_stats.json`，不叠加旧 XYZ。
 - **全部EEF7 norm仍为TODO**：旧 `rotvec/π` 只是历史实验配置，不是已确认的来源统计。
 - action取未来目标，state独立取anchor t观测；两者若同表示，用同一参数但不同原始值。
   验证集不得用于拟合参数；不丢躯干、底盘、head或有效维mask。

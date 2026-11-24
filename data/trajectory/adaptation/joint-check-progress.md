@@ -1,6 +1,6 @@
 # 轨迹关节值检测进度
 
-候选索引已发布到新 bucket 版本；ABC 和 Clean2500 的仓库配置已切换，正在运行的训练不受影响。路径及核验范围见[检测结果](joint-check.md)。
+> **Legacy / Frozen**：2026-11-19 候选索引进度。历史路径与验收范围见[检测结果](joint-check.md)；此路径仍是 `check_joints.py --progress-file` 的默认值，新版清洗不写入这里。
 
 完整单源索引：18/18 已发布并核验读取；16 源复用现有筛选结果，`horizon_shanghai_lowcam` 和 `horizon_shanghai_highcam` 已补全并逐块核验。单源训练的验证集与 XYZ 统计仍需单独对齐。
 

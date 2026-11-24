@@ -1,0 +1,39 @@
+version: 1
+sources:
+  challenge:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 1588
+        train: 1572
+        holdout: 16
+        rejected: 0
+      bad_frames:
+        masked_episodes: 25
+        unique_frames: 74
+        action_bad_frames: 71
+        state_bad_frames: 74
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 1611509
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 7953829
+        by_rule:
+          action_policy: 1585973
+          goal_prediction: 1609937
+          world_model: 1585973
+          joint_va: 1585973
+          world_model_no_language: 1585973
+      smoke:
+        device: cpu
+        optimizer_steps: 10
+      published: true
+      smoke_verified: true
+      enabled_in_recipe: false

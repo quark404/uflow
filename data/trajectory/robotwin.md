@@ -1,7 +1,9 @@
 # RoboTwin：数据与训练
 
-**Pretrain：348,323条净catalog episode / 19个独立来源；Posttrain：49,276条 / 5个本体。**
-**本次XYZ目标是全部19个pretrain来源，逐源状态在`normalization/progress.yaml`，不是仅RoboTwin2。**
+> **Legacy / Frozen 统计口径**：下文保留旧 RoboTwin 配方的选源、XYZ 和运行说明；新版清洗记录仅见[发布台账](releases.yaml)。
+
+**旧 Pretrain：348,323 条净 Catalog 轨迹 / 19 个独立来源；Posttrain：49,276 条 / 5 个本体。**
+旧 XYZ 拟合覆盖全部 19 个 pretrain 来源，逐源记录见[旧 XYZ 统计](normalization/progress.yaml)。
 Pretrain保留双臂RoboTwin、Piper/Piper-old/Piper-X、Split ALOHA相关真机和仿真；
 ABC、YAM、单臂、复杂躯干与ego真人数据不加入此配方，ABC旧联合训练入口不变。
 修正后已排除33,911条包+UUID别名重复；尚未跨路径做内容查重。
@@ -87,8 +89,17 @@ H20本地默认`--state same`，也可用`--state none`；默认`compile_model=t
 五任务为policy、goal、world model、joint VA、无语言world model；任务权重独立于来源权重。
 固定完整轨迹先从训练排除，每可用任务取一个固定验证窗口；默认100条，每1,000步验证loss。
 TensorBoard必须开启，checkpoint全部保留；validation loss不是仿真成功率。
-完整轨迹任务索引须离线构建并发布到bucket，训练启动时只读取兼容索引，不伪装成ABC缓存；
-`deployment/5090/scripts/run_full_pretrain_smoke.sh <run_name> <bucket任务索引目录>`显式指定索引。
+完整轨迹任务索引须在 JFS 离线构建并经授权发布；训练启动时只读取兼容索引，不在训练时重建。
+
+```bash
+torchrun --standalone --nproc-per-node=32 -m scripts.train.prepare_trajectory_cache \
+  --config <recipe/train.yaml> --cache-dir <absolute-index-directory> \
+  --set data_preparation_ranks=32 data_preparation_threads=16
+```
+
+加 `--verify-only` 可检查既有索引与验证集、归一化的匹配情况。H20 / 5090 RoboTwin 入口用
+`--task-cache-dir` 指定索引；H20 本地脚本对应 `UFLOW_TRAJECTORY_TASK_CACHE_DIR`。
+旧 5090 短训入口为 `deployment/5090/scripts/run_full_pretrain_smoke.sh <run_name> <Bucket任务索引目录>`。
 从零训练默认，resume必须保持表示/norm/划分兼容。
 EEF8配方可记录XYZ、四元数、夹爪的flow MSE和预测MAE；默认MAE为归一化量，
 四元数分量MAE不等于旋转角误差，这些诊断指标也不是任务成功率。

@@ -1,8 +1,10 @@
 # 轨迹 Action / State 关节检测
 
+> **Legacy / Frozen**：2026-11-19 候选索引的历史审计，不是新版逐源发布证明。新版见[发布台账](../releases.yaml)。
+
 代码：`scripts/data/trajectory/check_joints.py` 和
 `scripts/data/trajectory/reindex_joint_checks.py`；逐来源结果见[进度表](joint-check-progress.md)。
-候选索引已发布到 bucket；ABC 和 Clean2500 的仓库配置已切换，正在运行的训练不受影响。
+该批候选索引已发布到 Bucket，当时的仓库配置切换仅涉及 ABC 和 Clean2500。
 
 ## Bucket 发布
 

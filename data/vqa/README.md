@@ -1,7 +1,8 @@
 # 图文数据集
 
-来源与 bucket 路径在 `datasets.json`；默认配方为 `deployment/5090/configs/v0_bucket_dataset_info.json`：
-**当前配方20个图文训练入口；Karpathy单独保存为validation。注册完成不等于全量验收完成。**
+来源、Bucket 路径和分区以 [datasets.json](datasets.json) 为准；选源以实际训练配置为准。
+历史 20 入口配方使用 `deployment/5090/configs/v0_bucket_dataset_info.json`；Karpathy 独立保留为验证集。
+注册不等于入配方，也不等于全量验收。
 
 新增数据处理流程见[数据接入规范](../../.agent/instructions/data.md)。
 
@@ -11,8 +12,8 @@
 |---|---|
 | [pretrain/](pretrain/README.md) | 按数据集或同源系列查看用途、适配器和限制，caption 也在这里；不改变原始 split 和准入状态 |
 | [datasets.json](datasets.json) | 程序读取的来源、存储位置及分区登记，不等于训练选择 |
-| [conversion.yaml](conversion.yaml) | 特定 v2 转换任务的输入及目标配置，不是所有来源的状态 |
-| [progress.yaml](progress.yaml) | 2026-11-16 的转换、发布和短训快照，不是实时进程状态 |
+| [conversion.yaml](conversion.yaml) | 旧 v2 转换任务的配置，原位保留：转换和发布 CLI 仍将它用作默认输入 |
+| [progress.yaml](progress.yaml) | **Legacy / Frozen**：截至 2026-11-17 的转换、发布和短训快照，原位归档，不判断当前运行状态 |
 | [processing.json](processing.json) | 历史原始数据、转换和发布收据入口；也保留旧轨迹 catalog 引用 |
 | [downloads/](downloads/README.md) | 公共来源的下载计划，不是已下载完成清单 |
 | [configs/](configs/README.md) | 数据加载检查配置，不决定正式训练配比 |
@@ -31,7 +32,7 @@
 | SAT | QA | 151,036 | images_01/train；不混两图分区 |
 | InfoVQA | QA | 23,934 | images_01/train；不混review |
 | Docmatix | QA | 870,866 | images_01/train |
-| RoboPoint | QA | 666,578 | 当前128/12抽样全部被过滤，暂不纳入 pretrain |
+| RoboPoint | QA | 666,578 | 已登记单图训练 reader，未入配方；历史 128/12 抽样暴露长答案限制 |
 | VisualWebInstruct | QA | 80,092 | 按用户要求不再用于训练；一个 worker 分片的 2,375 条均超出 12-token 答案窗口 |
 | BLIP3o Long | Caption | 29,202,153 | images_01/train |
 | BLIP3o Short | Caption | 4,766,690 | images_01/train |
@@ -92,8 +93,8 @@ ALLaVA LAION的Caption/Instruct各468,670行，原桶10个ZIP共484,530个成员
 按标注原始URL定向恢复两图返回HTTP403。ALLaVA LAION转换对缺图和无法解码的图静默跳过，
 连同该行所有标注一并排除；收据记录路径、行数和标注数，不回源替换图。
 其他数据源的损坏图片仍报错，其他读取错误不会被当作坏图吞掉。
-此前散图 `allava_laion/images/40965063.jpeg` 无法解码；全集按新规则重新转换中，尚未验收。
-目前训练配方接入的是ALLaVA Caption，Instruct尚未转换或纳入训练；共享原桶只读。
+此前散图 `allava_laion/images/40965063.jpeg` 无法解码；历史快照没有全集验收记录，不据此判断当前转换状态。
+上述 20 入口配方选 ALLaVA VFLAN Caption，不含 Instruct；共享原桶只读。
 
 ## 读取规则与参考缺口
 

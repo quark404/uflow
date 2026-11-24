@@ -25,11 +25,11 @@
 
 本源HWM指固定 `hwm_contracts.json` 各行的joint/gripper scale/shift，不是整个家族一张表。
 Action有master夹爪时取master，否则observed；state始终observed。
-EEF8/no_state新配方使用逐来源×本体×臂×XYZ的全集训练min/max；统计尚在拟合，进度见`../../normalization/progress.yaml`。
+旧 EEF8/no_state 配方使用逐来源×本体×臂×XYZ 的 train min/max，已发布的统计见[历史记录](../../../normalization/progress.yaml)；新版 `p1/p99` 发布见[发布台账](../../../releases.yaml)。
 同地区的Piper与Piper-X独立选源/URDF/上下界；旧EEF8无表视图仍用XYZ米，EEF7 XYZ统计TODO。
 Grasp别名不能独立假定一个本体，也不能重复计数；选源/包UUID去重遵守既有配方。
 必验：相机、Piper旧版/X的URDF/TCP、master缺失路径、别名去重、英文任务映射。
 按 [总流程](../../README.md) 验证后再选入训练。
 
 历史抽样：17源各1条bucket实样的三表示、独立state、归一化反向和五任务通过；不是全量关节验收。
-`agilex` 已发现夹爪约 1895.83、关节约 33088.40 的异常值，后续不使用；独立来源 `horizon_agilex_piper` 不因此排除。
+原始 `agilex` 曾发现夹爪约 1895.83、关节约 33088.40 的异常值，旧配方因此从 19 源减为 18 源；其中 `horizon_agilex_piper` 仍保留。

@@ -11,6 +11,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import yaml
 
@@ -40,18 +41,28 @@ def git_state():
     return {"git_head": git("rev-parse", "HEAD"), "git_status_short": git("status", "--short")}
 
 
+def published_file(value, field, label):
+    path = Path(value)
+    bucket = Path("/horizon-bucket")
+    if not path.is_relative_to(bucket) or not path.resolve().is_relative_to(bucket):
+        raise ValueError(f"{field} must reference a published /horizon-bucket {label}")
+    if not path.is_file() or not os.access(path, os.R_OK):
+        raise FileNotFoundError(f"{field} is not a readable {label}: {path}")
+
+
+def inspect_checkpoint(config):
+    checkpoint = config.get("posttrain_from")
+    if checkpoint:
+        published_file(checkpoint, "posttrain_from", "checkpoint")
+    return checkpoint
+
+
 def inspect_image_text_recipe(source, config):
     from juice.dataloader.common.shard_catalog import collection_members
     from juice.dataloader.vqa.catalog import load_catalog
     from juice.training.config import TrainConfig
 
-    checkpoint = config.get("posttrain_from")
-    if checkpoint:
-        path = Path(checkpoint)
-        if not path.is_relative_to("/horizon-bucket") or not path.resolve().is_relative_to("/horizon-bucket"):
-            raise ValueError("posttrain_from must reference a published /horizon-bucket checkpoint")
-        if not path.is_file() or not os.access(path, os.R_OK):
-            raise FileNotFoundError(f"posttrain_from is not a readable checkpoint: {path}")
+    checkpoint = inspect_checkpoint(config)
     catalog = Path(config.get("dataset_info_path", TrainConfig.dataset_info_path))
     if catalog.is_absolute() or not any((source / catalog).resolve().is_relative_to(source / root)
                                         for root in ("data", "run_recipe")):
@@ -73,6 +84,42 @@ def inspect_image_text_recipe(source, config):
     }
 
 
+def inspect_bundle_recipe(collection_path, tasks, config):
+    from juice.dataloader.trajectory.collection import collection_sources
+    from juice.training.config import TrainConfig
+    from juice.training.validation import trajectory_holdout_entries
+    from juice.utils.mosaic import SINGLE_TOP
+
+    collection, sources, _ = collection_sources(collection_path, tasks.get("episode_sources"))
+    by_name = {item["name"]: item for item in sources}
+    indexes = {name: item["task_index"] for name, item in by_name.items() if "task_index" in item}
+    index_root = config.get("trajectory_task_cache_dir")
+    if len(indexes) != len(sources) and not index_root:
+        raise ValueError("Each trajectory source requires a task_index or a shared trajectory_task_cache_dir")
+    for name, item in by_name.items():
+        published_file(item["catalog"], f"{name}.catalog", "catalog")
+        if name in indexes:
+            published_file(indexes[name], f"{name}.task_index", "task index")
+    if collection.get("merged_catalog"):
+        published_file(collection["merged_catalog"], "merged_catalog", "catalog")
+    count = config.get("validation_trajectory_episodes", TrainConfig.validation_trajectory_episodes)
+    holdout_config = SimpleNamespace(seed=config.get("seed", TrainConfig.seed),
+                                     validation_seed=config.get("validation_seed"),
+                                     validation_trajectory_episodes=count)
+    _, identities = trajectory_holdout_entries(by_name, holdout_config)
+    if len(identities) != count:
+        raise ValueError("Fixed validation count differs from the training configuration")
+    return {
+        "trajectory_sources": list(by_name), "trajectory_source_count": len(sources),
+        "task_indexes": indexes, "index_root": index_root, "merged_catalog": collection.get("merged_catalog"),
+        "source_camera_layouts": {name: item.get("camera_layout", SINGLE_TOP) for name, item in by_name.items()},
+        "image_text_sources": len(config.get("train_datasets") or []),
+        "validation_count": count,
+        "validation_by_source": {name: sum(source == name for source, _ in identities) for name in by_name},
+        "posttrain_from": inspect_checkpoint(config),
+    }
+
+
 def inspect_recipe(source, external_config):
     config_path = source / "run_recipe/train.yaml"
     config = yaml.safe_load(config_path.read_text())
@@ -85,6 +132,12 @@ def inspect_recipe(source, external_config):
     tasks = yaml.safe_load(task_path.read_text())
     collection_path = task_path.parent / tasks["episode_config"]
     collection = yaml.safe_load(collection_path.read_text())
+    if "source_bundles" in collection:
+        return config, {
+            "external_config": str(external_config), "remote_config": "run_recipe/train.yaml",
+            "validation_manifest": str(collection_path.relative_to(source)) + "#source_bundles",
+            **inspect_bundle_recipe(collection_path, tasks, config),
+        }
     names = collection["sources"]
     stats = [collection["overrides"][name]["representations"]["xyz_stats"] for name in names]
     identities = [(item["source"], item["episode_id"]) for item in stats[0]["validation_episodes"]]
@@ -124,7 +177,8 @@ def external_submission(args):
     queue, cluster, nodes, _ = TARGETS[args.target]
     if args.nodes is not None:
         nodes = args.nodes
-    world = nodes * 8
+    gpus = args.gpus_per_node
+    world = nodes * gpus
     report_path = directory / "submission_spec.json"
     if args.reuse_prepared:
         if (directory / "submit_started.json").exists() or not report_path.is_file():
@@ -140,10 +194,15 @@ def external_submission(args):
         if config_path.name != "train.yaml":
             shutil.copy2(config_path, frozen_config)
         settings = yaml.safe_load(frozen_config.read_text())
+        has_trajectory = bool(settings.get("trajectory_config"))
         if settings.get("trajectory_config") == "":
             del settings["trajectory_config"]
             frozen_config.write_text(yaml.safe_dump(settings, sort_keys=False))
-        has_trajectory = bool(settings.get("trajectory_config"))
+        elif has_trajectory and (task_path := Path(settings["trajectory_config"])).is_absolute():
+            if not task_path.resolve().is_relative_to(config_path.parent):
+                raise ValueError("Absolute trajectory_config must be inside the external recipe directory")
+            settings["trajectory_config"] = str(Path("run_recipe") / task_path.resolve().relative_to(config_path.parent))
+            frozen_config.write_text(yaml.safe_dump(settings, sort_keys=False))
         for relative in ("juice", "scripts", "deployment/H20", "data", "runtime_site", "eef_site"):
             if relative == "eef_site" and not has_trajectory:
                 continue
@@ -169,6 +228,15 @@ def external_submission(args):
         raise ValueError("External recipe is authoritative: --steps must match its num_steps")
     if config["batch_size"] != world * config["micro_batch_size"] * config["grad_accum_steps"]:
         raise ValueError("External recipe batch size does not match the requested GPU topology")
+    launcher = "torchrun"
+    executable = f"scripts/train/train.py --config {recipe['remote_config']}"
+    preparation_ranks = config.get("data_preparation_ranks") or world
+    if preparation_ranks > world:
+        if nodes != 1 or not config.get("mixed_training"):
+            raise ValueError("Additional CPU preparation ranks require single-node mixed training")
+        launcher = "python3"
+        executable = (f"-m torch.distributed.run --standalone --nnodes=1 --nproc-per-node={preparation_ranks} "
+                      f"-m scripts.train.train --config {recipe['remote_config']} --training-world-size {world}")
     dry_env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", CUDA_VISIBLE_DEVICES="",
                    OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     dry_env["PYTHONPATH"] = os.pathsep.join(str(source / item) for item in ("", "eef_site", "runtime_site"))
@@ -200,7 +268,7 @@ def external_submission(args):
     spec = {
         "job_name": run_name, "workspace_folder": str(directory / "upload"),
         "docker_image": IMAGE, "input_bucket": "robot_lab,robot_lab2", "output_bucket": None,
-        "num_workers": nodes, "gpu_per_worker": 8, "cpu_per_worker": 24, "cpu_mem_ratio": 16,
+        "num_workers": nodes, "gpu_per_worker": gpus, "cpu_per_worker": 24, "cpu_mem_ratio": 8 if gpus == 2 else 16,
         "wall_time": 10080, "max_retries": 0, "execute": False, "project_id": "horizon-labs",
         "queue_name": queue,
         "env": {
@@ -225,8 +293,8 @@ def external_submission(args):
             "python3 -c 'import apsw; print(\"APSW and TensorBoard available\")'",
             "unset NCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME NCCL_IB_DISABLE",
         ],
-        "python_launcher": "torchrun",
-        "python_executable": f"scripts/train/train.py --config {recipe['remote_config']}",
+        "python_launcher": launcher,
+        "python_executable": executable,
         "to_upload": upload,
     }
     report = {
@@ -273,6 +341,8 @@ def main():
     parser.add_argument("--reuse-prepared", action="store_true")
     parser.add_argument("--config", type=Path, help="external training YAML")
     parser.add_argument("--nodes", type=int, help="node count for an external training YAML")
+    parser.add_argument("--gpus-per-node", choices=(2, 8), type=int, default=8,
+                        help="GPU count per external training node (default: 8)")
     parser.add_argument("--source-root", type=Path, default=ROOT, help="training source snapshot to package")
     parser.add_argument("--dry-run", action="store_true", help="prepare and inspect without contacting AIDI")
     args = parser.parse_args()
@@ -280,6 +350,8 @@ def main():
         parser.error("steps must be positive")
     if args.nodes is not None and (args.nodes <= 0 or args.config is None):
         parser.error("--nodes requires --config and a positive node count")
+    if args.gpus_per_node != 8 and (args.config is None or args.nodes != 1):
+        parser.error("--gpus-per-node 2 requires --config and --nodes 1")
     clear_proxies()
     if args.config:
         return external_submission(args)

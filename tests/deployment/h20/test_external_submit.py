@@ -1,5 +1,6 @@
-"""Offline tests for external H20 submission. Last modified: 2026-11-23."""
+"""Offline tests for external H20 submission. Last modified: 2026-11-24."""
 
+import builtins
 import contextlib
 import io
 import json
@@ -27,7 +28,8 @@ def fixture_source(root):
     (source / "deployment/H20/environment/install_runtime.py").write_text("")
     (source / "pyproject.toml").write_text("")
     (source / "scripts/train/train.py").write_text(
-        "import json\nprint(json.dumps({'world_size': 32, 'global_batch_size': 4096}))\n"
+        "import json, sys\n"
+        "print(json.dumps({'world_size': int(sys.argv[sys.argv.index('--world-size') + 1])}))\n"
     )
     names = [f"source_{index:02d}" for index in range(18)] + ["robotwin2_clean_2500"]
     held = [{"source": "source_00", "episode_id": str(index)} for index in range(92)]
@@ -59,6 +61,68 @@ def fixture_source(root):
 
 
 class ExternalSubmitTests(unittest.TestCase):
+    def test_two_gpu_bundle_dry_run_preserves_cpu_preparation_and_freezes_tasks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            settings = yaml.safe_load(config.read_text())
+            checkpoint = "/horizon-bucket/robot_lab/test/checkpoint_060000.pt"
+            settings.update(trajectory_config=str(config.with_name("tasks.yaml")), batch_size=256,
+                            data_preparation_ranks=32, mixed_training=True, train_datasets=[],
+                            validation_trajectory_episodes=1,
+                            posttrain_from=checkpoint)
+            config.write_text(yaml.safe_dump(settings))
+            catalog = "/horizon-bucket/robot_lab/test/catalog.sqlite"
+            index = "/horizon-bucket/robot_lab/test/tasks.sqlite"
+            source_name = "robotwin2_clean_2500"
+            bundle = config.with_name("source.yaml")
+            holdout = [{"source": source_name, "episode_id": "held"}]
+            bundle.write_text(yaml.safe_dump({
+                "schema_version": 1, "source": source_name, "catalog": catalog, "task_index": index,
+                "validation_episodes": holdout, "camera_layout": "t_mosaic_3view",
+            }))
+            config.with_name("episodes.yaml").write_text(yaml.safe_dump({
+                "version": 1, "kind": "collection", "inventory": "inventory.json", "source_bundles": [bundle.name],
+            }))
+            config.with_name("inventory.json").write_text(json.dumps({
+                "sources": {source_name: {"dataset_type": "robotwin", "path_patterns": ["/horizon-bucket/test/packs/*"]}},
+            }))
+            destination = root / "two_gpus"
+            argv = ["submit", "beijing", "--directory", str(destination), "--source-root", str(source),
+                    "--config", str(config), "--nodes", "1", "--gpus-per-node", "2", "--dry-run"]
+            is_file = Path.is_file
+            access = os.access
+            paths = (checkpoint, catalog, index)
+            with patch.object(sys, "argv", argv), \
+                    patch.object(Path, "is_file", lambda path: str(path) in paths or is_file(path)), \
+                    patch.object(os, "access", lambda path, mode: str(path) in paths or access(path, mode)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                submit.main()
+                with self.assertRaisesRegex(FileNotFoundError, "task_index"):
+                    with patch.object(Path, "is_file", lambda path: str(path) in (checkpoint, catalog) or is_file(path)):
+                        submit.inspect_recipe(destination / "source", config)
+            report = json.loads((destination / "submission_spec.json").read_text())
+            spec = report["spec"]
+            self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (1, 2))
+            self.assertEqual(spec["python_launcher"], "python3")
+            self.assertEqual(spec["python_executable"],
+                             "-m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=32 "
+                             "-m scripts.train.train --config run_recipe/train.yaml --training-world-size 2")
+            self.assertEqual(report["training_config"]["trajectory_config"], "run_recipe/tasks.yaml")
+            self.assertEqual(report["training_dry_run"]["world_size"], 2)
+            self.assertEqual(report["recipe"]["posttrain_from"], checkpoint)
+            self.assertEqual(report["recipe"]["validation_by_source"], {source_name: 1})
+            self.assertEqual(report["recipe"]["task_indexes"], {source_name: index})
+            self.assertEqual(report["recipe"]["source_camera_layouts"], {source_name: "t_mosaic_3view"})
+            self.assertFalse((destination / "submit_started.json").exists())
+
+    def test_two_gpu_topology_requires_one_explicit_external_node(self):
+        for options in ([], ["--config", "/tmp/unused.yaml", "--nodes", "2"]):
+            argv = ["submit", "beijing", "--directory", "/tmp/unused", "--gpus-per-node", "2", *options]
+            with self.subTest(options=options), patch.object(sys, "argv", argv), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                submit.main()
+
     def test_pure_vqa_dry_run_freezes_catalog_and_only_references_checkpoint(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -78,8 +142,15 @@ class ExternalSubmitTests(unittest.TestCase):
             }
             config = root / "recipe/train.yaml"
             config.parent.mkdir()
-            sdk = Mock(side_effect=AssertionError("dry run must not contact SDK"))
+            import_module = builtins.__import__
+
+            def offline_import(name, *args, **kwargs):
+                if name.startswith("robo_orchard_jobs"):
+                    raise AssertionError("dry run must not import the SDK")
+                return import_module(name, *args, **kwargs)
+
             is_file = Path.is_file
+            access = os.access
             for name, extra in (("missing", {}), ("null", {"trajectory_config": None}),
                                 ("empty", {"trajectory_config": ""})):
                 with self.subTest(name=name):
@@ -89,8 +160,8 @@ class ExternalSubmitTests(unittest.TestCase):
                             "--config", str(config), "--nodes", "1", "--dry-run"]
                     with patch.object(sys, "argv", argv), \
                             patch.object(Path, "is_file", lambda path: str(path) == checkpoint or is_file(path)), \
-                            patch.object(os, "access", return_value=True), \
-                            patch.dict(sys.modules, {"robo_orchard_jobs.job_submit.aidi.submitter": sdk}), \
+                            patch.object(os, "access", lambda path, mode: str(path) == checkpoint or access(path, mode)), \
+                            patch.object(builtins, "__import__", side_effect=offline_import), \
                             contextlib.redirect_stdout(io.StringIO()):
                         submit.main()
                     report = json.loads((destination / "submission_spec.json").read_text())
@@ -107,7 +178,6 @@ class ExternalSubmitTests(unittest.TestCase):
                     self.assertFalse((snapshot / "data/trajectory").exists())
                     self.assertFalse((snapshot / "eef_site").exists())
                     self.assertFalse((destination / "submit_started.json").exists())
-            sdk.assert_not_called()
 
     def test_pure_vqa_requires_readable_bucket_checkpoint_and_registered_dataset(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -125,7 +195,11 @@ class ExternalSubmitTests(unittest.TestCase):
             recipe.write_text(yaml.safe_dump(settings))
             with self.assertRaisesRegex(FileNotFoundError, "posttrain_from"):
                 submit.inspect_recipe(source, recipe)
-            with patch.object(Path, "is_file", return_value=True), patch.object(os, "access", return_value=True), \
+            checkpoint = settings["posttrain_from"]
+            is_file = Path.is_file
+            access = os.access
+            with patch.object(Path, "is_file", lambda path: str(path) == checkpoint or is_file(path)), \
+                    patch.object(os, "access", lambda path, mode: str(path) == checkpoint or access(path, mode)), \
                     self.assertRaisesRegex(ValueError, "unregistered image-text"):
                 submit.inspect_recipe(source, recipe)
 

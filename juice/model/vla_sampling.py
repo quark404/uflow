@@ -28,7 +28,7 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
     if "state" in enc:
         action_kwargs.update(state_condition=enc["state"], state_condition_mask=enc["state_mask"])
     dim_mask = enc.get("action_dim_mask")
-    if dim_mask is not None:
+    if dim_mask is not None and getattr(model.cfg, "action_mode", "fixed") == "heterogeneous":
         action_kwargs.update(action_dim_mask=dim_mask, action_layout_ids=enc["action_layout_ids"])
     x, masks = {}, {}
     for m in "VLA":
@@ -52,7 +52,7 @@ def _sample_states(model, enc, task="action_policy", steps=25, generator=None, n
             x[m], masks[m] = torch.zeros_like(ref), torch.zeros(ref.shape[:2], device=ref.device, dtype=torch.bool)
     if dim_mask is not None:
         x["A"] = torch.where(dim_mask, x["A"], torch.zeros_like(x["A"]))
-        masks["A"] &= dim_mask.any(-1)
+        masks["A"] = masks["A"] & dim_mask.any(-1)
     instruction_mask = enc["instruction_mask"] if use_instruction else torch.zeros_like(enc["instruction_mask"])
     for i in range(steps):
         times = {m: x[m].new_full(x[m].shape[:2], i / steps if m in targets else 1) for m in "VLA"}

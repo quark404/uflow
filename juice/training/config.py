@@ -136,6 +136,7 @@ class TrainConfig(YamlConfig):
     action_representation: str = "continuous"
     action_native_dim: int | None = None  # padded mode fallback for unlabeled inference records
     action_mode: str = "fixed"
+    action_padding_mask_mode: Literal["none", "eef8_slot_mask"] = "none"
     action_normalization: str = "bounded"
     action_fields: list[str] = field(default_factory=list)
     action_layouts: dict[str, list[str]] = field(default_factory=dict)
@@ -335,8 +336,11 @@ class TrainConfig(YamlConfig):
                 raise ValueError("max_runtime_seconds must be finite and exceed checkpoint_reserve_seconds")
         if self.hidden_size % 4:
             raise ValueError("hidden_size must be divisible by 4 for image position embeddings")
+        from juice.model.action import validate_action_padding_mask_mode
         from juice.model.action_schema import validate_action_mode
+
         validate_action_mode(self)
+        validate_action_padding_mask_mode(self.action_padding_mask_mode, self)
         if type(self.state_dim) is not int or self.state_dim < 0 or (self.state_dim and not self.action_dim):
             raise ValueError("state_dim must be nonnegative and requires an action-enabled model")
         if self.action_representation != "continuous":

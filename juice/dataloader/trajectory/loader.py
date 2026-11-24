@@ -25,6 +25,7 @@ from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import normalize_action, normalization_parameters, validate_normalization_contract
 from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT, reject_published_xyz_stats
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_REPRESENTATION
+from juice.model.action import EEF8_SLOT_MASK
 from juice.model.representations import IMAGE_SPACES, TextBatch
 from juice.training.objectives.vla import CAPTION_TASKS, TASKS
 from juice.dataloader.vla import prepare_record
@@ -59,7 +60,8 @@ def load_training_sources(config_path):
     return sources
 
 
-def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None, automatic_holdout=False):
+def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None, automatic_holdout=False,
+                              action_padding_mask_mode="none", state_dim=0):
     """Verify normalization and logical publication indexes before opening encoders or CUDA."""
     contracts, manifest_sets = {}, []
     sources = load_training_sources(config_path)
@@ -162,6 +164,10 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                     if manifest_hash != provenance.get("manifest_sha256"):
                         raise ValueError("EEF normalization manifest hash disagrees with training selection")
                     manifest_sets.append({identity[0] for identity in expected})
+            if action_padding_mask_mode == EEF8_SLOT_MASK:
+                from juice.dataloader.trajectory.common.representation import validate_eef8_slot_source
+
+                validate_eef8_slot_source(source["name"], resolved, require_state=bool(state_dim))
             normalize_action(torch.empty(0, width), torch.empty(0, width, dtype=torch.bool), bounds)
             contracts[source["name"]] = resolved
         except ValueError as error:
@@ -472,7 +478,9 @@ class TrajectoryStream(IterableDataset):
             raise ValueError("invalid trajectory distributed rank")
         def validate_sources():
             contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
-                                                   automatic_holdout=bool(cfg.validation_every))
+                                                   automatic_holdout=bool(cfg.validation_every),
+                                                   action_padding_mask_mode=getattr(cfg, "action_padding_mask_mode", "none"),
+                                                   state_dim=getattr(cfg, "state_dim", 0))
             if cfg.validation_every and any(
                 isinstance(item.get("provenance"), dict)
                 and item["provenance"].get("method") == "eef_train_xyz_q01_q99_rotvec_pi_gripper_v1"

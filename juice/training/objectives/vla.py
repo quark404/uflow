@@ -7,6 +7,7 @@ import math
 from contextlib import nullcontext
 import torch
 import torch.distributed as dist
+from juice.model.action import EEF8_SLOT_MASK
 from juice.training.objectives.loss import T_EPS, flow_denominator, sample_time
 
 CAPTION_TASKS = ("caption_joint", "caption_t2i", "caption_i2t")
@@ -61,6 +62,8 @@ def vla_target_counts(enc, cfg):
     counts = [active[modality].sum() for modality in "VLA"]
     if cfg.action_mode == "heterogeneous":
         counts[2] = (enc["action_dim_mask"] & active["A"][..., None]).any(-1).any(-1).sum()
+    elif getattr(cfg, "action_padding_mask_mode", "none") == EEF8_SLOT_MASK:
+        counts[2] = (enc["action_dim_mask"].any(-1) & active["A"]).sum()
     return torch.stack(counts).float()
 
 
@@ -129,6 +132,8 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         return image_text_loss(model, enc, cfg)
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
+    slot_mask = getattr(cfg, "action_padding_mask_mode", "none") == EEF8_SLOT_MASK
+    dim_mask = enc["action_dim_mask"] if heterogeneous or slot_mask else None
     action_kwargs = {}
     if "state" in enc:
         state_mask = enc["state_mask"]
@@ -138,8 +143,8 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
             state_mask = state_mask & keep[:, None]
         action_kwargs.update(state_condition=enc["state"], state_condition_mask=state_mask)
     if heterogeneous:
-        dim_mask = enc["action_dim_mask"]
         action_kwargs.update(action_dim_mask=dim_mask, action_layout_ids=enc["action_layout_ids"])
+    if dim_mask is not None:
         states["A"] = torch.where(dim_mask, states["A"], torch.zeros_like(states["A"]))
     b, device = states["A"].shape[0], states["A"].device
     tasks = list(cfg.vla_tasks)
@@ -177,12 +182,15 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         visible[m] = (condition & valid) | target.expand_as(valid)
         scale = {"V": cfg.noise_scale, "L": cfg.text_noise_scale, "A": cfg.action_noise_scale}[m]
         noise = torch.randn_like(x)
+        if m == "A" and slot_mask:
+            noise = torch.where(dim_mask, noise, 0)
         z = times[m][..., None] * x + (1 - times[m][..., None]) * noise * scale
         if m == "A" and predict_action_velocity:
             action_velocity = x - noise * scale
         noisy[m] = torch.where(visible[m][..., None], z, torch.zeros_like(z))
         if m == "A" and heterogeneous:
             noisy[m] = torch.where(dim_mask, noisy[m], torch.zeros_like(noisy[m]))
+        if m == "A" and dim_mask is not None:
             visible[m] &= dim_mask.any(-1)
     use_instruction = (torch.tensor([TASKS[t][2] for t in tasks], device=device)
                        if sampling is None else sampling["flags"][2])[choices, None]
@@ -201,12 +209,18 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
             delta = (pred - states[m]) / flow_denominator(
                 times[m][..., None], getattr(cfg, "flow_time_weight_max", None), floor=floor)
         weight = active[m].float()
-        if m == "A" and heterogeneous:
+        if m == "A" and dim_mask is not None:
             elements = dim_mask & active[m][..., None]
             error = torch.where(elements, delta, torch.zeros_like(delta)).square()
-            counts = elements.sum((1, 2))
-            row_sums = error.sum((1, 2)) / counts.clamp_min(1)
-            row_counts = (counts > 0).float()
+            counts = elements.sum(-1)
+            if heterogeneous:
+                counts = counts.sum(-1)
+                row_sums = error.sum((1, 2)) / counts.clamp_min(1)
+                row_counts = (counts > 0).float()
+            else:
+                weight = (counts > 0).float()
+                row_sums = (error.sum(-1) / counts.clamp_min(1)).sum(-1)
+                row_counts = weight.sum(-1)
             metrics["active_A_elements"] = counts.sum().detach()
         else:
             error = delta.square().mean(-1)
@@ -225,8 +239,11 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
             native_fields = torch.arange(pred.shape[-1], device=device)[None, None, :] < enc["action_native_dims"][:, None, None]
             for label, fields in (("native", native_fields), ("padding", ~native_fields)):
                 selected_elements = active[m][..., None] & fields
+                if slot_mask:
+                    selected_elements &= dim_mask
+                diagnostic_delta = (torch.where(selected_elements, delta.detach(), 0) if slot_mask else delta.detach())
                 diagnostics[f"loss_A_{label}"] = (
-                    (delta.detach().square() * selected_elements).sum(), selected_elements.sum())
+                    (diagnostic_delta.square() * selected_elements).sum(), selected_elements.sum())
     local_sums = torch.stack(numerators)
     totals = torch.stack((torch.stack([*local_sums.detach().unbind(), *[pair[0] for pair in diagnostics.values()]]),
                           torch.stack([*denominators, *[pair[1] for pair in diagnostics.values()]])))

@@ -259,7 +259,9 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
 
         source_layouts = {}
         normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
-                                                           camera_layouts=source_layouts)
+                                                           camera_layouts=source_layouts,
+                                                           action_padding_mask_mode=cfg.action_padding_mask_mode,
+                                                           state_dim=cfg.state_dim)
         if cfg.source_camera_layouts and cfg.source_camera_layouts != source_layouts:
             raise ValueError("training source_camera_layouts must match the selected source declarations")
         cfg.source_camera_layouts = source_layouts

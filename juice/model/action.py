@@ -5,6 +5,26 @@ latent target. Dataset-specific normalization must be applied before packing.
 """
 from torch import nn
 
+EEF8_SLOT_MASK = "eef8_slot_mask"
+EEF8_SLOT_WIDTH = 16
+EEF8_NATIVE_WIDTHS = (8, EEF8_SLOT_WIDTH)
+
+
+def validate_action_padding_mask_mode(mode, cfg):
+    if mode not in ("none", EEF8_SLOT_MASK):
+        raise ValueError("action_padding_mask_mode must be none or eef8_slot_mask")
+    if mode == EEF8_SLOT_MASK and (
+            cfg.action_mode != "padded" or cfg.action_dim != EEF8_SLOT_WIDTH
+            or cfg.state_dim not in (0, EEF8_SLOT_WIDTH) or cfg.action_normalization != "hwm_affine"):
+        raise ValueError("eef8_slot_mask requires padded hwm_affine actions with action_dim=16 and state_dim=0 or 16")
+
+
+def eef8_slot_mask(native_dims, valid_steps):
+    import torch
+
+    fields = torch.arange(EEF8_SLOT_WIDTH, device=valid_steps.device)
+    return (fields < native_dims[..., None, None]) & valid_steps[..., None]
+
 
 class ActionAdapter(nn.Module):
     def __init__(self, action_dim: int, width: int, mode: str = "continuous", hidden_dim: int = 256):

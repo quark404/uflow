@@ -30,6 +30,7 @@ L_M = sum(e * active_mask) / sum(active_mask)    # 无有效目标时记为 0
 | **Caption 语言** | 生成文本内容 + `EOS` | 普通 `PAD` 位置 |
 | **轨迹视觉 / 语言** | 当前任务要求生成且具备有效标注的目标位置 | 当前观测前缀、缺失标注或非目标槽位 |
 | **Padded 动作** | 有效时间步内的全部模型宽度通道（含目标为零的尾部 padding 通道） | 超出有效时间步的时间维度 |
+| **Padded EEF8 + `eef8_slot_mask`** | `action_dim_mask[B,H,16]` 标记的原生字段；每个有效时间步先对有效字段取均值，再按时间步归约 | 无效时间步和缺失臂，均不加噪、不参与监督 |
 
 - **QA 语言损失公式：** $L_L = L_{\text{content+EOS}} + \text{qa\_window\_tail\_weight} \times L_{\text{PAD}}$。
 - **异构动作口径：** 异构动作模式仅按有效物理字段计数作分母，与 `padded` 模式的统计口径不同，不可直接混比数值。

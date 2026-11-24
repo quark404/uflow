@@ -30,6 +30,21 @@ def state_semantics(source):
     return "actual_observed_state_at_t_not_master_or_command"
 
 
+def validate_eef8_slot_source(source, contract, *, require_state):
+    representations = contract.get("representations") or {}
+    fields = tuple(contract.get("fields") or ())
+    if (representations.get("action") != "eef8"
+            or fields not in (tcp_fields(1, "eef8"), tcp_fields(2, "eef8"))):
+        raise ValueError(f"{source}: eef8_slot_mask requires native single- or dual-arm EEF8 actions")
+    if require_state:
+        from juice.dataloader.trajectory.common.normalization import validate_normalization_contract
+
+        if representations.get("state") != "eef8":
+            raise ValueError(f"{source}: eef8_slot_mask requires matching EEF8 observed state")
+        validate_normalization_contract(contract.get("state_normalization"), "hwm_affine",
+                                        fields, state_semantics(source))
+
+
 def representation_normalization(source, representation, native_semantics, *, observed=False, xyz_stats=None):
     from juice.dataloader.trajectory.common.hwm import joint_fields
 

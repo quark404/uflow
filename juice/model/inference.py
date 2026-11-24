@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action, normalization_parameters
+from juice.model.action import EEF8_SLOT_MASK, eef8_slot_mask, pad_actions, validate_action_padding_mask_mode
 from juice.model.heads import ParallelTextHead, clean_answer, first_eos_answer
 from juice.model.backbone import MMRiT, MMRiTConfig
 from juice.model.representations import T5TextEncoder, build_image_encoder
@@ -73,6 +74,9 @@ class CheckpointPolicy:
         self.model = model.eval().requires_grad_(False)
         self.device = next(model.parameters()).device
         self.config, self.steps = config, steps
+        mask_mode = getattr(config, "action_padding_mask_mode", "none")
+        validate_action_padding_mask_mode(mask_mode, model.cfg)
+        self.eef8_slot_mask = mask_mode == EEF8_SLOT_MASK
         self.action_prediction_target = getattr(config, "action_prediction_target", "x")
         if self.action_prediction_target not in ("x", "v"):
             raise ValueError("checkpoint action_prediction_target must be x or v")
@@ -98,6 +102,10 @@ class CheckpointPolicy:
             if scale.numel() > model.cfg.action_dim or (
                     model.cfg.action_mode == "fixed" and scale.numel() != model.cfg.action_dim):
                 raise ValueError(f"{source}: checkpoint native action width mismatch")
+            if self.eef8_slot_mask:
+                from juice.dataloader.trajectory.common.representation import validate_eef8_slot_source
+
+                validate_eef8_slot_source(source, resolved, require_state=bool(model.cfg.state_dim))
             self.normalizations[source] = resolved
         self.generator = torch.Generator(device=self.device).manual_seed(seed)
         keys = list(self.normalizations)
@@ -118,6 +126,8 @@ class CheckpointPolicy:
         }
         if layouts:
             self.metadata["source_camera_layouts"] = layouts
+        if self.eef8_slot_mask:
+            self.metadata["action_padding_mask_mode"] = mask_mode
         if len(keys) == 1:
             self.metadata.update(self.action_metadata(keys[0]))
 
@@ -243,6 +253,21 @@ class CheckpointPolicy:
             raise ValueError("uflow policy requires a single main-camera image per example")
         return [example["image"][0] for example in examples]
 
+    def _encode_eef8_state(self, examples, native, contract):
+        states, masks = [], []
+        width = self.model.cfg.state_dim
+        for example in examples:
+            state = torch.as_tensor(example["state"], dtype=torch.float32, device=self.device)
+            mask = torch.as_tensor(example.get("state_mask", torch.ones_like(state, dtype=torch.bool)),
+                                   dtype=torch.bool, device=self.device)
+            if state.ndim != 1 or state.numel() not in (native, width) or mask.shape != state.shape:
+                raise ValueError("EEF8 observed state and state_mask must match native or model state width")
+            states.append(state[:native])
+            masks.append(mask[:native])
+        mask = torch.stack(masks)
+        normalized = normalize_action(torch.stack(states), mask, contract)
+        return pad_actions(normalized, width), pad_actions(mask, width)
+
     @torch.inference_mode()
     def predict_action(self, examples, unnorm_key=None, num_ddim_steps=None, do_sample=False, use_ddim=True,
                        generator=None):
@@ -259,27 +284,32 @@ class CheckpointPolicy:
         native = normalization_parameters(self.normalizations[source])[1].numel()
         encoded = self._encode(self.trajectory_images(examples, source),
                                [example["lang"] for example in examples], domain="trajectory", native_dim=native)
+        if self.eef8_slot_mask:
+            encoded["action_dim_mask"] = eef8_slot_mask(encoded["action_native_dims"], encoded["valid"]["A"])
         if self.model.cfg.state_dim:
             contract = self.normalizations[source].get("state_normalization")
-            state_semantics = contract.get("semantics") if contract else None
-            if not (state_semantics == "actual_observed_state_at_t_not_master_or_command"
-                    or (source == "robotwin2_clean_2500"
-                        and state_semantics == "source_observation_state_at_t_physical_provenance_unknown")):
-                raise ValueError("state-enabled checkpoint requires its observed-state normalization contract")
-            state = torch.as_tensor(np.asarray([example["state"] for example in examples]), dtype=torch.float32,
-                                    device=self.device)
-            if state.ndim != 2 or state.shape[1] != self.model.cfg.state_dim:
-                raise ValueError("observed state shape disagrees with checkpoint")
-            mask = torch.ones_like(state, dtype=torch.bool)
-            encoded["state"] = normalize_action(state, mask, contract)
-            encoded["state_mask"] = mask
+            if self.eef8_slot_mask:
+                encoded["state"], encoded["state_mask"] = self._encode_eef8_state(examples, native, contract)
+            else:
+                state_semantics = contract.get("semantics") if contract else None
+                if not (state_semantics == "actual_observed_state_at_t_not_master_or_command"
+                        or (source == "robotwin2_clean_2500"
+                            and state_semantics == "source_observation_state_at_t_physical_provenance_unknown")):
+                    raise ValueError("state-enabled checkpoint requires its observed-state normalization contract")
+                state = torch.as_tensor(np.asarray([example["state"] for example in examples]), dtype=torch.float32,
+                                        device=self.device)
+                if state.ndim != 2 or state.shape[1] != self.model.cfg.state_dim:
+                    raise ValueError("observed state shape disagrees with checkpoint")
+                mask = torch.ones_like(state, dtype=torch.bool)
+                encoded["state"] = normalize_action(state, mask, contract)
+                encoded["state_mask"] = mask
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
             result = sample_vla(self.model, encoded, task="action_policy", steps=steps,
                                 generator=self.generator if generator is None else generator,
                                 noise_scales={"V": self.config.noise_scale, "L": self.config.text_noise_scale,
                                               "A": self.config.action_noise_scale},
                                 action_prediction_target=self.action_prediction_target)
-        normalized = result["A"][..., :native].float()
+        normalized = (torch.stack(result["A_native"]) if self.eef8_slot_mask else result["A"][..., :native]).float()
         return {"actions": denormalize_action(normalized, self.normalizations[source]).cpu().numpy()}
 
     @torch.inference_mode()

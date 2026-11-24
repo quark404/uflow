@@ -88,6 +88,8 @@ def loss_reduction_name(cfg: TrainConfig) -> str:
 
 def check_loss_reduction(cfg: TrainConfig, payload: dict) -> None:
     saved = payload.get("config", {})
+    if saved.get("action_padding_mask_mode", "none") != getattr(cfg, "action_padding_mask_mode", "none"):
+        raise ValueError("checkpoint action_padding_mask_mode mismatch; resume must preserve it")
     if saved.get("action_prediction_target", "x") != getattr(cfg, "action_prediction_target", "x"):
         raise ValueError("checkpoint action_prediction_target mismatch; resume must preserve it")
     if saved.get("action_dim", 0) and saved.get("language_protocol", "separate_v1") != cfg.language_protocol:

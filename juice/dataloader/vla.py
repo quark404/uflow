@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import torch
 from torch.utils.data import DataLoader, IterableDataset
+from juice.model.action import EEF8_NATIVE_WIDTHS, EEF8_SLOT_MASK, eef8_slot_mask
 from juice.model.representations import IMAGE_SPACES
 from juice.dataloader.vqa.webdataset import read_manifest, balanced_slot_assignment
 
@@ -32,6 +33,7 @@ def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
         raise ValueError("state records require state_dim > 0")
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     padded = getattr(cfg, "action_mode", "fixed") == "padded"
+    slot_mask = getattr(cfg, "action_padding_mask_mode", "none") == EEF8_SLOT_MASK
     padded_action = None
     if padded:
         from juice.model.action import pad_actions
@@ -44,6 +46,9 @@ def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
         if (type(native) is not int or not 0 <= native <= cfg.action_dim
                 or (raw_action is not None and (native == 0 or raw_action.shape[-1] != native))):
             raise ValueError("padded records need a native width within model action_dim matching the action tensor")
+        if slot_mask and ((native not in EEF8_NATIVE_WIDTHS and (native != 0 or raw_action is not None))
+                          or ("state" in record and state.numel() != native)):
+            raise ValueError("eef8_slot_mask requires native 8D or 16D EEF8 action and matching state")
         padded_action = torch.zeros(dims["A"]) if raw_action is None else pad_actions(raw_action, cfg.action_dim)
         out["action_native_dims"] = torch.tensor(native, dtype=torch.long)
     packed_action = element_mask = None
@@ -85,6 +90,10 @@ def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
                 or (present and not any(x is known for known in _known_finite) and not torch.isfinite(x).all())
                 or mask.shape != dims[m][:1] or (present and not mask.any())):
             raise ValueError(f"{key}: invalid shape, mask, or nonfinite values")
+        if m == "A" and slot_mask:
+            mask = mask & present
+            out["action_dim_mask"] = eef8_slot_mask(out["action_native_dims"], mask)
+            x = torch.where(out["action_dim_mask"], x, 0)
         out[m] = x
         out["valid"][m] = mask
         out["present"][m] = torch.tensor(present)
@@ -101,10 +110,12 @@ def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
     if "action_normalization" in record or (normalization_mode == "hwm_affine" and out["present"]["A"]):
         from juice.dataloader.trajectory.common.normalization import validate_normalization_contract
 
-        _, scale, _ = validate_normalization_contract(record.get("action_normalization"), normalization_mode)
+        resolved, scale, _ = validate_normalization_contract(record.get("action_normalization"), normalization_mode)
         native_width = int(out["action_native_dims"]) if padded else cfg.action_dim
         if scale.numel() != native_width:
             raise ValueError("normalization width does not match native action fields")
+        if slot_mask and not resolved["semantics"].startswith("hwm_joint_target:eef8:"):
+            raise ValueError("eef8_slot_mask requires an EEF8 action normalization contract")
     if normalization_mode == "bounded" and out["present"]["A"] and out["A"].abs().max() > 1.00001:
         raise ValueError("action must be normalized to [-1,1] using training-split bounds")
     return out

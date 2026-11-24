@@ -30,6 +30,7 @@ python -m scripts.train.train \
 | `train_datasets`、`vqa_source_weights` | 图文数据源列表及其抽样权重 |
 | `task_mixture` | Caption 联合生成 / 文生图 / 图生文任务比例 |
 | `vla_tasks` | 轨迹域内各任务及抽样权重 |
+| `action_padding_mask_mode` | 默认 `none`，保留原有 `padded` 训练口径；设为 `eef8_slot_mask` 时，要求 `action_mode: padded`、`action_dim: 16`、`action_normalization: hwm_affine`，启用状态时设 `state_dim: 16`。各源按原生 EEF8 维度归一化后，单臂占前 8 维，双臂占满 16 维；缺失臂补零且不参与加噪或损失。推理先切回原生动作宽度再反归一化，单臂可传 8D 状态及可选 `state_mask`。旧 checkpoint 缺省为 `none`，续训不可切换该设置。 |
 
 > **契约隔离：** 上述采样权重仅控制数据进入批次的概率，**不替代**模态 loss 权重（V/L/A 固定为 `1 / 0.25 / 1`）。模型结构见 [架构](architecture.md)，目标函数见 [损失](loss.md)；优化器（AdamW）、EMA、精度、编译及硬件并发参数均以冻结配置为准。
 

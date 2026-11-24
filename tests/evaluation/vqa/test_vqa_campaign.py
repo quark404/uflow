@@ -56,8 +56,8 @@ class CampaignTest(unittest.TestCase):
                     {"question_id": index, "answer_type": "other", "answers": [{"answer": "B"}] * 10}
                     for index in range(len(items))]})
         checkpoint = self.root / "tiny.pt"
-        torch.save({"architecture": {"action_dim": 0}, "config": {"text_canvas": 128, "qa_answer_window": 12}},
-                   checkpoint)
+        torch.save({"architecture": {"action_dim": 0}, "config": {"text_canvas": 128, "qa_answer_window": 12},
+                    "ema_fast": {"fixture": torch.zeros(1)}}, checkpoint)
         (self.root / "config.json").touch()
         (self.root / "model.safetensors").touch()
         self.profile = runner.load_profile(checkpoint=str(checkpoint), result_root=self.root,

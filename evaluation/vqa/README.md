@@ -16,6 +16,8 @@ evaluation/vqa/
 │   ├── base.py                 # BaseBenchmark：probe、prompt、计分接口
 │   ├── registry.py             # 自动注册中心（扫描并管理所有已注册 benchmark）
 │   ├── runner.py               # 批量推理引擎（模型加载、协议路由、结果落盘）
+│   ├── sweep.py                # 多 checkpoint 常驻 worker 与扫表汇总
+│   ├── cluster.py              # 多机 rank 映射、完成哨兵与集中评分
 │   ├── manifest.py             # 冻结题集、双层身份与确定性工作块
 │   ├── release.py              # JUICE safetensors 发布模型的推理适配
 │   ├── metrics.py              # 复用项目的 VQA、选择题、POPE、MME 指标与收据评分
@@ -40,6 +42,7 @@ evaluation/vqa/
 ├── configs/                    # 自训练与发布模型推理参数、数据集路径
 ├── scripts/                    # 单卡顺序批量运行脚本
 ├── run.py                      # 统一 CLI：python -m evaluation.vqa.run
+├── submit.py                   # 独立 VQA 集群预检与冻结提交
 └── README.md                   # 本架构与扩展规范
 ```
 
@@ -205,6 +208,23 @@ CUDA_VISIBLE_DEVICES=0 PYTHON=/path/to/python \
 脚本停止；发布目录只有一个已导出的权重版本，`--weights` 必须与发布配置记录一致。
 如需覆盖模型或数据路径、采样步数等，在自有配置文件中指定 `environment` 和
 `inference`，并通过 `--config` 传给主入口；批量脚本中的该选项会应用于所有模型。
+
+### 常驻 GPU 扫表与集群预检
+
+```bash
+python -m evaluation.vqa.run --suite quick --new-probe-root "$NATIVE_PROBES" \
+  --checkpoint step5k=/path/to/checkpoint_005000.pt \
+  --checkpoint step15k=/path/to/checkpoint_015000.pt --run-dir /path/to/new-sweep --gpus auto
+
+python -m evaluation.vqa.submit --dry-run --queue h20 --nodes 1 --gpus-per-node 2 \
+  --run-name my-quick-eval --suite quick --new-probe-root "$NATIVE_PROBES" --stage-probes \
+  --checkpoint /horizon-bucket/robot_lab/path/to/checkpoint_015000.pt
+```
+
+- `--checkpoints-file` 可替代重复的 `--checkpoint`，格式为 JSON 字符串数组，支持 `label=path` 和相对于列表文件的路径。一次扫表共用一个 profile（同为原生 checkpoint 或同为 release）。每卡按给定顺序运行；兼容的冻结视觉编码器、T5 和外部 head 只加载一次。每个标签有独立的 `run.json`、分片、`summary.json` 和 `COMPLETED.json`；相同扫表加 `--resume` 仅补跑缺失块。`sweep_summary.json` / `sweep_summary.md` 按套餐列出各基准分数，不将 MME 分值和准确率混为一个平均数。
+- `--queue` 接受 `h20`、`h20-bj`、`5090`、`5090-bj` 或完整队列名。单机直接评分；多机每节点只推理，rank 0 等待本次 attempt 的 `nodes/<attempt>/node_<rank>.done.json` 后集中评分，发现 `.failed.json` 立即退出。`/job_data/uflow/vqa/<run_name>` 必须在各节点可读写且共享；`--allow-jfs` 仅声明依赖已经由平台提供的只读挂载，不会申请或创建挂载。
+- 提交器 `--dry-run` 不调用 AIDI、不探测 GPU。它解析真实题单和画布、核查权重版本与本地可读文件、检查输出碰撞并冻结 rank 分配。`--stage-probes` 将选中的本地新题单、图片及评分掩码放入私有上传附件，旧 Bucket 题单保持只读引用。冻结文件与脱敏 `accepted_job.json` 默认为 `~/uflow-operations/<run_name>/`，预检回执仅是 `submitted: false`。
+- 无本机 `/job_data` 时可用 `--job-data-mirror` 做本地演练；未提交代码只能用 `--preview-worktree` 打包预览。两者都不具备正式提交资格。远端队列配额、镜像可用性和共享挂载无法通过离线预检确认。日后获批提交需在已提交的 VQA 源码及可检查的 `/job_data` 上重新预检，然后单独运行 `python -m evaluation.vqa.submit --execute <preflight-dir>`。
 
 ### 推理协议与输出契约
 - **协议对齐：** 默认使用 `ema_fast`、16 步去噪、seed 0。`language_protocol=pre` 启用 question-only 前缀与 time-swap CFG 3；未记录协议的旧权重自动回退至 `separate_v1`（CFG 1，槽位 0）。旧权重不能只更换采样协议并视为等价修复。

@@ -32,10 +32,12 @@ class ReleasePolicy:
         }
 
     @classmethod
-    def from_folder(cls, folder, *, text_head, device, weights, steps, seed, cfg_scale):
-        pipe = JuicePipeline.from_pretrained(folder, device=device)
+    def from_folder(cls, folder, *, text_head, device, weights, steps, seed, cfg_scale, frozen_components=None):
+        options = {} if frozen_components is None else {"frozen_components": frozen_components}
+        pipe = JuicePipeline.from_pretrained(folder, device=device, **options)
         validate_release_weights(pipe.config, weights)
-        pipe._text_head = ParallelTextHead.from_folder(text_head).to(device).eval().requires_grad_(False)
+        pipe._text_head = (frozen_components.head(text_head) if frozen_components is not None else
+                           ParallelTextHead.from_folder(text_head).to(device).eval().requires_grad_(False))
         return cls(pipe, weights=weights, steps=steps, seed=seed, cfg_scale=cfg_scale)
 
     @torch.inference_mode()

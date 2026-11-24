@@ -123,7 +123,7 @@ class CheckpointPolicy:
 
     @classmethod
     def from_checkpoint(cls, checkpoint, *, device="cuda", weights="ema", steps=20, seed=0,
-                        text_head=None, unnorm_key=None, cfg_scale=None):
+                        text_head=None, unnorm_key=None, cfg_scale=None, frozen_components=None):
         if weights not in ("model", "ema", "ema_fast"):
             raise ValueError("weights must select model, ema or ema_fast explicitly")
         payload = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)
@@ -144,12 +144,18 @@ class CheckpointPolicy:
             if unnorm_key not in normalizations:
                 raise ValueError("unnorm_key must exist in checkpoint trajectory_normalization")
             normalizations = {unnorm_key: normalizations[unnorm_key]}
-        return cls(model, config, normalizations,
-                   build_image_encoder(config.image_space).to(device).eval().requires_grad_(False),
-                   T5TextEncoder(canvas=config.text_canvas).to(device).eval().requires_grad_(False),
+        if frozen_components is None:
+            image_encoder = build_image_encoder(config.image_space).to(device).eval().requires_grad_(False)
+            text_encoder = T5TextEncoder(canvas=config.text_canvas).to(device).eval().requires_grad_(False)
+            head = (ParallelTextHead.from_folder(text_head).to(device).eval().requires_grad_(False)
+                    if text_head is not None else None)
+        else:
+            image_encoder = frozen_components.vision(config.image_space)
+            text_encoder = frozen_components.text(config.text_canvas)
+            head = frozen_components.head(text_head) if text_head is not None else None
+        return cls(model, config, normalizations, image_encoder, text_encoder,
                    steps=steps, seed=seed, checkpoint=checkpoint, weight_variant=weights, cfg_scale=cfg_scale,
-                   text_head=ParallelTextHead.from_folder(text_head).to(device).eval().requires_grad_(False)
-                   if text_head is not None else None)
+                   text_head=head)
 
     def action_metadata(self, source):
         contract = self.normalizations[source]

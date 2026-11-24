@@ -8,6 +8,7 @@ from evaluation.vqa.core.registry import FULL_PROBE_COUNTS, get_benchmark
 
 RNG_MODES = ("per_question_v1", "legacy_batch_offset")
 DEFAULT_CANVAS_BUCKETS = (128, 256, 512, 768, 1024)
+PROBE_FIELDS = ("probe_root", "image_root", "new_probe_root", "full_probe_root")
 EVAL_FIELDS = frozenset(("benchmark", "dataset_fingerprint", "prompt_policy", "num_steps",
                          "cfg_scale", "rng_mode", "seed", "visual_protocol", "scorer_version"))
 
@@ -29,6 +30,19 @@ def dataset_roots(profile, name):
         root = Path(profile["full_probe_root"])
         return root / name, str(root)
     return Path(profile["probe_root"]) / name, profile["image_root"]
+
+
+def bundle_profile(profile, bundle):
+    bundle = Path(bundle).resolve()
+    fields = {Path(path).name: path for path in profile.get("portable_probe_roots", {}).values()}
+    relocated = {}
+    for field in PROBE_FIELDS:
+        if field in fields:
+            path = (bundle / fields[field]).resolve()
+            if not path.is_relative_to(bundle):
+                raise ValueError(f"{field} escapes the frozen VQA bundle")
+            relocated[field] = str(path)
+    return {**profile, **relocated}
 
 
 def dataset(profile, name):
@@ -103,7 +117,10 @@ def model_identity(profile):
         import torch
         from juice.model.inference import checkpoint_language_protocol
 
-        payload = torch.load(path, map_location="cpu", mmap=True, weights_only=True)
+        with torch.device("meta"):
+            payload = torch.load(path, map_location="meta", mmap=True, weights_only=True)
+        if config["weights"] not in payload or not payload[config["weights"]]:
+            raise ValueError(f"{path}: missing {config['weights']} weights")
         saved = payload["config"]
         aligned = checkpoint_language_protocol(saved, payload["architecture"].get("action_dim", 0)) == "pre"
         canvas, window = saved["text_canvas"], saved["qa_answer_window"]

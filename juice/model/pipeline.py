@@ -53,7 +53,7 @@ def precision(mode: str):
 
 
 class JuicePipeline:
-    def __init__(self, folder: str | Path, device: str | torch.device = "cuda"):
+    def __init__(self, folder: str | Path, device: str | torch.device = "cuda", *, frozen_components=None):
         from safetensors.torch import load_file
 
         self.folder = Path(folder)
@@ -68,8 +68,12 @@ class JuicePipeline:
             raise ValueError("this action checkpoint uses separate QA; evaluate it with CheckpointPolicy")
         self.model.load_state_dict(weights, strict=True)
         self.model.to(self.device).eval().requires_grad_(False)
-        self.text = T5TextEncoder().to(self.device)
         self._image_encoder = self._decoder = self._text_head = None
+        if frozen_components is None:
+            self.text = T5TextEncoder().to(self.device)
+        else:
+            self.text = frozen_components.text(TEXT_CANVAS)
+            self._image_encoder = frozen_components.vision(self.space)
 
     @classmethod
     def from_components(cls, model, image_encoder, text_encoder, text_head, *, flow, defaults):
@@ -81,13 +85,14 @@ class JuicePipeline:
         return pipe
 
     @classmethod
-    def from_pretrained(cls, name_or_path: str, device: str | torch.device = "cuda") -> "JuicePipeline":
+    def from_pretrained(cls, name_or_path: str, device: str | torch.device = "cuda", *,
+                        frozen_components=None) -> "JuicePipeline":
         path = Path(name_or_path)
         if not path.is_dir():
             from huggingface_hub import snapshot_download
 
             path = Path(snapshot_download(name_or_path))
-        return cls(path, device)
+        return cls(path, device, frozen_components=frozen_components)
 
     # Components that a task may not need are loaded on first use.
     @property

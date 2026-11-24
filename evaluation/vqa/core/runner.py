@@ -19,8 +19,8 @@ from PIL import Image
 from evaluation.outputs import writable_output_path
 from evaluation.vqa import inference_identity
 from evaluation.vqa.core.manifest import (
-    DEFAULT_CANVAS_BUCKETS, RNG_MODES, dataset, dataset_roots, evaluation_identity, model_identity, question_seed,
-    work_chunks,
+    DEFAULT_CANVAS_BUCKETS, RNG_MODES, bundle_profile, dataset, dataset_roots, evaluation_identity, model_identity,
+    question_seed, work_chunks,
 )
 from evaluation.vqa.core.registry import BENCHMARKS, FULL_PROBE_COUNTS, REFERENCE_COMMIT, get_benchmark, select_benchmarks
 
@@ -44,11 +44,13 @@ def load_config(path=DEFAULT_CONFIG):
 
 def runtime_environment(config):
     environment = dict(os.environ)
-    runtime = Path(config["output_root"]) / ".runtime"
+    runtime = Path(config.get("runtime_dir") or Path(config["output_root"]) / ".runtime")
     environment.update(JUICE_T5_DIR=config["t5_dir"], JUICE_SIGLIP2_DIR=config["vision_dir"],
                        HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONDONTWRITEBYTECODE="1",
                        HF_HOME=str(runtime / "huggingface"), TORCH_HOME=str(runtime / "torch"),
                        XDG_CACHE_HOME=str(runtime / "cache"), TMPDIR=str(runtime / "tmp"))
+    if config.get("bundle_dir"):
+        environment["UFLOW_VQA_BUNDLE_ROOT"] = config["bundle_dir"]
     return environment
 
 
@@ -196,12 +198,11 @@ def check_inputs(profile):
     checkpoint = Path(config["checkpoint"])
     required = ([checkpoint / "config.json", checkpoint / "model.safetensors"]
                 if profile["model"] == "juice_release" else [checkpoint])
-    probe_root = Path(profile["probe_root"])
     legacy = any(not get_benchmark(name).native_probe
                  and not (profile.get("full_probe_root") and name in FULL_PROBE_COUNTS)
                  for name in profile["benchmarks"])
-    if legacy and probe_root.is_relative_to("/horizon-bucket"):
-        marker = probe_root.parent / "TRANSFER_COMPLETED.json"
+    if legacy and Path(profile["probe_root"]).is_relative_to("/horizon-bucket"):
+        marker = Path(profile["probe_root"]).parent / "TRANSFER_COMPLETED.json"
         if not marker.is_file():
             raise FileNotFoundError(f"evaluation inputs are not visible: {marker}")
     for field in ("t5_dir", "vision_dir", "text_head"):
@@ -227,21 +228,32 @@ def check_inputs(profile):
         validate_release_weights(json.loads((checkpoint / "config.json").read_text()), config["weights"])
 
 
-def atomic_write(path, payload, *, jsonl=False):
+def _atomic_output(path, emit):
     path.parent.mkdir(parents=True, exist_ok=True)
     output = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
     temporary = Path(output.name)
     try:
         with output:
-            if jsonl:
-                for row in payload:
-                    output.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
-            else:
-                json.dump(payload, output, ensure_ascii=False, allow_nan=False, indent=2)
-                output.write("\n")
+            emit(output)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def atomic_write(path, payload, *, jsonl=False):
+    def emit(output):
+        if jsonl:
+            for row in payload:
+                output.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+        else:
+            json.dump(payload, output, ensure_ascii=False, allow_nan=False, indent=2)
+            output.write("\n")
+
+    _atomic_output(path, emit)
+
+
+def atomic_text(path, text):
+    _atomic_output(path, lambda output: output.write(text))
 
 
 def read_json(path):
@@ -349,6 +361,12 @@ def local_devices(device, gpus):
 
 
 def launch_workers(root, attempt, ranks, devices, batch, config):
+    launch_residents(attempt, zip(ranks, devices), config, lambda rank, device: [
+        sys.executable, "-m", "evaluation.vqa.core.runner", "--worker",
+        str(root), str(attempt / "plan.json"), str(rank), device, str(batch)])
+
+
+def launch_residents(attempt, workers, config, command_for, check_failed=None):
     environment = runtime_environment(config)
     if config["rng_mode"] == "per_question_v1":
         environment["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
@@ -356,13 +374,14 @@ def launch_workers(root, attempt, ranks, devices, batch, config):
         Path(environment[key]).mkdir(parents=True, exist_ok=True)
     processes = {}
     try:
-        for rank, device in zip(ranks, devices):
+        for rank, device in workers:
             log_path = attempt / f"worker-{rank:04d}.log"
-            command = [sys.executable, "-m", "evaluation.vqa.core.runner", "--worker",
-                       str(root), str(attempt / "plan.json"), str(rank), device, str(batch)]
             with log_path.open("x") as log:
-                processes[subprocess.Popen(command, env=environment, stdout=log, stderr=subprocess.STDOUT)] = log_path
+                processes[subprocess.Popen(command_for(rank, device), env=environment, stdout=log,
+                                           stderr=subprocess.STDOUT)] = log_path
         while processes:
+            if check_failed is not None:
+                check_failed()
             for process, log_path in list(processes.items()):
                 code = process.poll()
                 if code is not None:
@@ -383,19 +402,18 @@ def launch_workers(root, attempt, ranks, devices, batch, config):
                 process.wait()
 
 
-def wait_for_plan(path, timeout=600):
+def wait_for_plan(path, timeout=600, check_failed=None):
     deadline = time.monotonic() + timeout
     while not path.is_file():
+        if check_failed is not None:
+            check_failed()
         if time.monotonic() >= deadline:
             raise TimeoutError(f"rank 0 did not publish VQA attempt plan: {path}")
         time.sleep(.25)
     return read_json(path)
 
 
-def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto", num_nodes=1,
-                node_rank=0, resume=False, chunk_size=128, attempt_id=None):
-    config, names = profile["config"], profile["benchmarks"]
-    root = writable_output_path(run_dir or config["output_root"])
+def validate_run(stage, num_nodes, node_rank, chunk_size, run_dir, resume, attempt_id):
     if (num_nodes < 1 or not 0 <= node_rank < num_nodes or chunk_size < 1
             or stage not in ("all", "infer") or (num_nodes > 1 and stage != "infer")):
         raise ValueError("use positive chunk size, a valid node rank, and --stage infer on every multi-node worker")
@@ -403,47 +421,22 @@ def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto
         raise ValueError("--resume and multi-node inference require an explicit shared --run-dir")
     if (num_nodes > 1 and not attempt_id) or (attempt_id and not re.fullmatch(r"[A-Za-z0-9_-]+", attempt_id)):
         raise ValueError("multi-node inference needs a fresh shared --attempt-id (letters, digits, _ or -)")
+
+
+def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto", num_nodes=1,
+                node_rank=0, resume=False, chunk_size=128, attempt_id=None):
+    config = profile["config"]
+    root = writable_output_path(run_dir or config["output_root"])
+    validate_run(stage, num_nodes, node_rank, chunk_size, run_dir, resume, attempt_id)
     if dry_run:
         print(json.dumps({"result_dir": str(root), "profile": profile, "stage": stage, "gpus": gpus,
                           "num_nodes": num_nodes, "node_rank": node_rank, "chunk_size": chunk_size,
                           "resume": resume, "attempt_id": attempt_id}, indent=2, ensure_ascii=False))
         return root
-    check_inputs(profile)
-    identities, cfg_scale = model_identity(profile)
-    data = {name: dataset(profile, name) for name in names}
-    from evaluation.vqa.core.probes import local_tokenizer, plan_canvas_layout
-
-    layout = plan_canvas_layout(local_tokenizer(config["t5_dir"]), data, identities, config)
-    eval_ids = {name: evaluation_identity(name, data[name], config, cfg_scale, identities) for name in names}
+    candidate, data = freeze_run(profile, root, chunk_size)
     devices = local_devices(config["device"], gpus)
-    attempt = root / "attempts" / (attempt_id or uuid.uuid4().hex)
-    plan_path = attempt / "plan.json"
-    if (root / "COMPLETED.json").exists():
-        raise FileExistsError(f"VQA run already completed: {root}")
-    if node_rank == 0 and not resume:
-        root.mkdir(parents=True, exist_ok=False)
-        frozen = {**profile, "config": {**config, "output_root": str(root)}}
-        atomic_write(root / "run.json", {"version": 1, "profile": frozen, "chunk_size": chunk_size,
-                     "eval_identity": eval_ids, "model_identity": identities, "canvas_layout": layout})
-    plan = wait_for_plan(plan_path) if node_rank else None
-    run = read_json(root / "run.json")
-    if (run["profile"]["benchmarks"] != names or run["eval_identity"] != eval_ids or run["model_identity"] != identities
-            or run.get("canvas_layout") != layout
-            or any(dataset_roots(run["profile"], name) != dataset_roots(profile, name) for name in names)):
-        raise ValueError("run configuration differs from frozen benchmark, eval_identity or model_identity")
-    if run["profile"]["config"]["batch"] != config["batch"]:
-        raise ValueError("--batch must match the frozen run to preserve forward batch shapes")
-    chunks = campaign_chunks(run, data)
-    if node_rank == 0:
-        complete = completed_chunks(root, run, chunks, data)
-        attempt.mkdir(parents=True, exist_ok=False)
-        plan = {"pending": [chunk for chunk in chunks if chunk["id"] not in complete],
-                "num_nodes": num_nodes, "local_workers": len(devices), "resume": resume,
-                "device_type": devices[0].split(":")[0]}
-        atomic_write(plan_path, plan)
-    if (plan["num_nodes"], plan["local_workers"], plan["resume"], plan["device_type"]) != (
-            num_nodes, len(devices), resume, devices[0].split(":")[0]):
-        raise ValueError("all nodes in an attempt must use the same local worker count, device type and resume mode")
+    attempt, plan = prepare_attempt(root, candidate, data, devices, num_nodes, node_rank,
+                                    resume, attempt_id or uuid.uuid4().hex)
     world_size = num_nodes * len(devices)
     ranks = range(node_rank * len(devices), (node_rank + 1) * len(devices))
     print(f"VQA result directory: {root}; {len(plan['pending'])} pending chunks; ranks {list(ranks)}/{world_size}",
@@ -453,7 +446,7 @@ def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto
         if active:
             active_ranks, active_devices = zip(*active)
             launch_workers(root, attempt, active_ranks, active_devices, config["batch"],
-                           run["profile"]["config"])
+                           candidate["profile"]["config"])
         if stage == "all":
             score_run(root)
     except Exception as error:
@@ -462,7 +455,69 @@ def run_profile(profile, *, dry_run=False, run_dir=None, stage="all", gpus="auto
     return root
 
 
-def load_policy(profile, device):
+def freeze_run(profile, root, chunk_size, *, data=None, tokenizer=None):
+    from evaluation.vqa.core.probes import local_tokenizer, plan_canvas_layout
+
+    check_inputs(profile)
+    identities, cfg_scale = model_identity(profile)
+    config, names = profile["config"], profile["benchmarks"]
+    if data is None:
+        data = {name: dataset(profile, name) for name in names}
+    if tokenizer is None:
+        tokenizer = local_tokenizer(config["t5_dir"])
+    layout = plan_canvas_layout(tokenizer, data, identities, config)
+    eval_ids = {name: evaluation_identity(name, data[name], config, cfg_scale, identities) for name in names}
+    frozen = {**profile, "config": {**config, "output_root": str(root)}}
+    return {"version": 1, "profile": frozen, "chunk_size": chunk_size, "eval_identity": eval_ids,
+            "model_identity": identities, "canvas_layout": layout}, data
+
+
+def check_frozen_run(run, candidate):
+    profile, original = candidate["profile"], run["profile"]
+    names = profile["benchmarks"]
+    portable = profile.get("portable_probe_roots", {})
+    old_portable = original.get("portable_probe_roots", {})
+    if (original["benchmarks"] != names
+            or any(run.get(key) != candidate[key] for key in ("eval_identity", "model_identity", "canvas_layout"))
+            or portable != old_portable
+            or any(dataset_roots(original, name) != dataset_roots(profile, name) and name not in portable
+                   for name in names)):
+        raise ValueError("run configuration differs from frozen benchmark, eval_identity or model_identity")
+    if original["config"]["batch"] != profile["config"]["batch"]:
+        raise ValueError("--batch must match the frozen run to preserve forward batch shapes")
+
+
+def prepare_attempt(root, candidate, data, devices, num_nodes, node_rank, resume, attempt_id, check_failed=None):
+    attempt = root / "attempts" / attempt_id
+    plan_path = attempt / "plan.json"
+    if (root / "COMPLETED.json").exists():
+        raise FileExistsError(f"VQA run already completed: {root}")
+    expected = {"num_nodes": num_nodes, "local_workers": len(devices), "resume": resume,
+                "device_type": devices[0].split(":")[0]}
+    if node_rank == 0:
+        if not resume:
+            root.mkdir(parents=True, exist_ok=False)
+            atomic_write(root / "run.json", candidate)
+        run = read_json(root / "run.json")
+        check_frozen_run(run, candidate)
+        if resume and any(dataset_roots(run["profile"], name) != dataset_roots(candidate["profile"], name)
+                          for name in candidate["profile"]["benchmarks"]):
+            run["profile"] = candidate["profile"]
+            atomic_write(root / "run.json", run)
+        chunks = campaign_chunks(run, data)
+        complete = completed_chunks(root, run, chunks, data)
+        attempt.mkdir(parents=True, exist_ok=False)
+        plan = {**expected, "pending": [chunk for chunk in chunks if chunk["id"] not in complete]}
+        atomic_write(plan_path, plan)
+    else:
+        plan = wait_for_plan(plan_path, check_failed=check_failed)
+        check_frozen_run(read_json(root / "run.json"), candidate)
+    if any(plan[key] != value for key, value in expected.items()):
+        raise ValueError("all nodes in an attempt must use the same local worker count, device type and resume mode")
+    return attempt, plan
+
+
+def load_policy(profile, device, *, frozen_components=None):
     config = profile["config"]
     if profile["model"] == "juice_release":
         from evaluation.vqa.core.release import ReleasePolicy
@@ -472,11 +527,12 @@ def load_policy(profile, device):
         from juice.model.inference import CheckpointPolicy
 
         loader = CheckpointPolicy.from_checkpoint
+    options = {} if frozen_components is None else {"frozen_components": frozen_components}
     return loader(config["checkpoint"], device=device, weights=config["weights"], steps=config["steps"],
-                  seed=config["seed"], text_head=config["text_head"], cfg_scale=config["cfg_scale"])
+                  seed=config["seed"], text_head=config["text_head"], cfg_scale=config["cfg_scale"], **options)
 
 
-def worker(root, plan_path, rank, device, batch):
+def worker(root, plan_path, rank, device, batch, *, frozen_components=None):
     run, plan = read_json(root / "run.json"), read_json(plan_path)
     world_size = plan["num_nodes"] * plan["local_workers"]
     pending = plan["pending"][rank::world_size]
@@ -484,12 +540,15 @@ def worker(root, plan_path, rank, device, batch):
         return
     profile = run["profile"]
     config = profile["config"]
+    if bundle := os.environ.get("UFLOW_VQA_BUNDLE_ROOT"):
+        profile = bundle_profile(profile, bundle)
     datasets = {name: dataset(profile, name) for name in dict.fromkeys(chunk["benchmark"] for chunk in pending)}
     for name, data in datasets.items():
         identity = run["eval_identity"][name]
         if evaluation_identity(name, data, config, identity["cfg_scale"], run["model_identity"]) != identity:
             raise ValueError(f"{name}: worker's probe does not match frozen eval_identity")
-    policy = load_policy(profile, device)
+    options = {} if frozen_components is None else {"frozen_components": frozen_components}
+    policy = load_policy(profile, device, **options)
     metadata = policy.vqa_metadata
     expected_model = run["model_identity"]
     mode = "joint_qa" if metadata["protocol"] == "juice_pre_joint_qa_v1" else "separate_v1"

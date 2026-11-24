@@ -103,7 +103,13 @@ def publish(staging, destination, media_root, image_format, *, dry_run=False):
                 raise ValueError(f"published file failed read-back verification: {target}")
             files.append({"file": name, "bytes": target.stat().st_size, "sha256": checksum})
         receipt["files"] = files
-        atomic_json(destination / RECEIPT, receipt)
+        atomic_json(prepared / RECEIPT, receipt)
+        marker = destination / RECEIPT
+        expected = (prepared / RECEIPT).read_bytes()
+        with marker.open("xb") as stream:
+            stream.write(expected)
+        if marker.read_bytes() != expected:
+            raise ValueError(f"published receipt failed read-back verification: {marker}")
         return receipt
 
 

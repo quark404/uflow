@@ -18,6 +18,7 @@ from torch.nn import functional as functional
 from torch.utils.data import DataLoader, IterableDataset, default_collate, get_worker_info
 
 from juice.dataloader.trajectory import build_task_dataset
+from juice.dataloader.trajectory.catalog import CatalogEpisodes, load_source_config
 from juice.dataloader.common.profiling import attach_data_timings, data_phase, sample_timings
 from juice.dataloader.trajectory.tasks import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.dataloader.trajectory.common.language import require_english_text
@@ -40,16 +41,14 @@ def load_training_sources(config_path):
 
             _, sources, _ = collection_sources(source_path, config.get("episode_sources"))
         else:
-            if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
-                from juice.dataloader.trajectory.catalog import CatalogEpisodes
-
-                with closing(CatalogEpisodes(source)) as indexed:
-                    source = indexed.config
-            elif "publication_root" in source or "norm_stats" in source:
-                from juice.dataloader.trajectory.catalog import load_source_config
-
+            if source.get("split_policy") != LOGICAL_EPISODE_SPLIT and (
+                    "publication_root" in source or "norm_stats" in source):
                 source = load_source_config(source)
             sources = [source]
+        for index, source in enumerate(sources):
+            if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+                with closing(CatalogEpisodes(source)) as indexed:
+                    sources[index] = indexed.config
     else:
         sources = config["sources"]
         if any("publication_root" in source or "norm_stats" in source
@@ -75,7 +74,9 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                 raise ValueError("Representation adapter requires explicit action/state coordinates")
             if source.get("representations") is not None:
                 from juice.dataloader.trajectory.common.conversion import validate_source_conversion
-                from juice.dataloader.trajectory.common.representation import representation_normalization
+                from juice.dataloader.trajectory.common.representation import (
+                    representation_normalization, target_joint_semantics,
+                )
 
                 representations = source["representations"]
                 required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
@@ -95,8 +96,11 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                 prefix = f"hwm_joint_target:{representations['action']}:"
                 if not resolved["semantics"].startswith(prefix):
                     raise ValueError("Action representation and normalization semantics disagree")
+                native_semantics = resolved["semantics"][len(prefix):]
+                if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+                    native_semantics = target_joint_semantics(source["name"])
                 expected = representation_normalization(
-                    source["name"], representations["action"], resolved["semantics"][len(prefix):],
+                    source["name"], representations["action"], native_semantics,
                     xyz_stats=representations.get("xyz_stats"))
                 identity_keys = ("mode", "fields", "semantics")
                 action_keys = (identity_keys if source.get("publication_root") and representations["action"] == "joint"

@@ -17,7 +17,7 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, connect_readonly, load_source_config, scan_catalog, writable_output
 from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
-from juice.dataloader.trajectory.common.publication import read_publication
+from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT, read_publication
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, load_source_bundles
 from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
@@ -65,6 +65,23 @@ def collection_sources(config_path, selected_sources=None):
         family = entry["dataset_type"]
         if family not in PRIMARY_CAMERAS:
             raise ValueError(f"unimplemented source family: {family}")
+        override = config.get("overrides", {}).get(name, {})
+        bundle = bundles.get(name, {})
+        if bundle.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+            if override:
+                raise ValueError(f"{name}: overrides are not allowed for a logical publication")
+            if bundle.get("options", {}).get("family") != family:
+                raise ValueError(f"{name}: published family disagrees with the collection inventory")
+            representations = config.get("representations")
+            if representations is not None and (
+                    not isinstance(representations, dict)
+                    or any(representations.get(kind) != bundle["representations"][kind]
+                           for kind in ("action", "state"))
+                    or representations.get("xyz_stats") is not None
+                    or representations.get("rotation_branch") is not None):
+                raise ValueError(f"{name}: collection representation disagrees with published action/state")
+            sources.append(bundle)
+            continue
         splits = {}
         for pattern in entry["path_patterns"]:
             parts = Path(pattern).parts
@@ -74,8 +91,6 @@ def collection_sources(config_path, selected_sources=None):
         profile = SOURCES.get(name)
         options = (profile.options(entry, inventory.get("data_base")) if profile is not None else
                    native_options(entry, inventory.get("data_base")))
-        override = config.get("overrides", {}).get(name, {})
-        bundle = bundles.get(name, {})
         if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy",
                             "identity_policy", "action_conversion", "episode_manifest", "representations",
                             "task_index", "validation_episodes", "cameras", "camera_layout", "publication_root"}:
@@ -135,6 +150,12 @@ def collection_sources(config_path, selected_sources=None):
                 source["normalization"] = get_source(name).native_normalization()
             source = get_source(name).represent(source, **representations)
         sources.append(load_source_config(source))
+    if any(source.get("split_policy") == LOGICAL_EPISODE_SPLIT for source in sources) and any(
+            source.get("action_conversion") or any(
+                (source.get("representations") or {}).get(kind) not in (None, "joint")
+                for kind in ("action", "state"))
+            for source in sources):
+        raise ValueError("published joint normalization cannot be combined with non-joint representations")
     if any(source["adapter"].startswith(RAW_CLEAN_ADAPTER) for source in sources) and any(
             not source["adapter"].startswith(RAW_CLEAN_ADAPTER) for source in sources):
         raise ValueError("mixing Clean2500 Parquet/MP4 with LMDB is unsupported; convert to LMDB first")
@@ -234,7 +255,10 @@ class CollectionEpisodes(Sequence):
                 reader = (closing(connect_readonly(dataset.config["catalog"])) if self.merged_catalog is None
                           else nullcontext(self.merged_catalog.get()))
                 with reader as connection:
-                    query, parameters = "SELECT path FROM packs WHERE split=?", [split]
+                    query = ("SELECT DISTINCT pack FROM episodes WHERE split=? AND status='ready'"
+                             if dataset.config.get("split_policy") == LOGICAL_EPISODE_SPLIT
+                             else "SELECT path FROM packs WHERE split=?")
+                    parameters = [split]
                     if self.merged_catalog is not None:
                         query += " AND source=?"
                         parameters.append(dataset.config["name"])

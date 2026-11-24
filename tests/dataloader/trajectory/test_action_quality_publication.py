@@ -7,6 +7,7 @@ from contextlib import closing
 from fractions import Fraction
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import pickle
 import sqlite3
@@ -233,9 +234,11 @@ class LogicalPublicationTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        root = Path(scratch.name)
+        self.make_publication(Path(scratch.name))
+
+    def make_publication(self, root, name="agilex", multiplier=1):
         self.published = root / "published"
-        self.published.mkdir()
+        self.published.mkdir(parents=True)
         self.pack = root / "legacy" / "shared"
         encoded = BytesIO()
         Image.fromarray(frame_pixels(50)).save(encoded, format="JPEG")
@@ -245,20 +248,20 @@ class LogicalPublicationTests(unittest.TestCase):
             with lmdb.open(str(directory)) as environment, environment.begin(write=True) as transaction:
                 transaction.put(b"example", pickle.dumps(encoded.getvalue() if component == "image" else 1))
 
-        profile = get_source("agilex")
+        profile = get_source(name)
         self.catalog = self.published / "catalog.sqlite"
         self.source = profile.represent({
-            "version": 1, "name": "agilex", "adapter": "hwm_lmdb", "primary_camera": "top",
+            "version": 1, "name": name, "adapter": "hwm_lmdb", "primary_camera": "top",
             "camera_layout": "single_top", "catalog": str(self.catalog),
             "splits": {"train": None, "val": None}, "publication_root": str(self.published),
             "split_policy": "logical_episode_split", "norm_stats": str(self.published / "norm_stats.json"),
-            "options": {"family": "agilex", "setting_type": "agilex"},
+            "options": {"family": "agilex", "setting_type": name},
             "normalization": profile.native_normalization(),
         }, action="joint", state="joint", calibration_provenance="cpu_test")
         with closing(sqlite3.connect(self.catalog)) as connection, connection:
             initialize(connection, self.source)
             connection.execute("INSERT INTO metadata VALUES ('report', ?)", (json.dumps({
-                "status": "complete", "source": "agilex", "primary_camera": "top", "pack_failures": 0,
+                "status": "complete", "source": name, "primary_camera": "top", "pack_failures": 0,
                 "lmdb_version": "fixture", "split_policy": "logical_episode_split",
             }),))
             connection.execute("INSERT INTO packs VALUES (?, 'train', '', 'scanned', 3, 3, NULL)", (str(self.pack),))
@@ -271,10 +274,10 @@ class LogicalPublicationTests(unittest.TestCase):
                 "encoder_gripper": [[6], [13]], "bounds": {field: [-1, 1] for field in fields},
                 "step_thresholds": {"joint": [1, 2]}}
         quality = ActionQuality({
-            "action": {**spec, "semantics": "hwm_joint_target:joint:" + target_joint_semantics("agilex")},
-            "state": {**spec, "semantics": state_semantics("agilex")},
+            "action": {**spec, "semantics": "hwm_joint_target:joint:" + target_joint_semantics(name)},
+            "state": {**spec, "semantics": state_semantics(name)},
         })
-        values = np.broadcast_to(np.array([[0.1], [0.2], [0.4]]), (3, 14))
+        values = np.broadcast_to(np.array([[0.1], [0.2], [0.4]]) * multiplier, (3, 14))
         rows = [episode("fitted", values), episode("held", values, "holdout"),
                 episode("bad", np.full_like(values, np.nan))]
         self.qa = {**quality.audit(rows), "version": "fixture", "holdout_uuids": ["held"],
@@ -283,10 +286,10 @@ class LogicalPublicationTests(unittest.TestCase):
         contract = {"version": "fixture", "split_policy": "logical_episode_split",
                     "camera_layout": "single_top", "media_root": str(self.pack.parent),
                     "image_encoding": {"format": "jpeg", "resolution": "original", "storage": "per_camera_frame"}}
-        self.receipt = {**contract, "status": "complete", "source_name": "agilex", "camera_mapping": {"top": "mid"},
+        self.receipt = {**contract, "status": "complete", "source_name": name, "camera_mapping": {"top": "mid"},
                         "packs": [{"path": str(self.pack)}],
                         "splits": {split: {"episodes": 1, "frames": 3} for split in ("train", "val")}}
-        self.write(VERSION_MARKER, {**contract, "source": "agilex", "schema": 1})
+        self.write(VERSION_MARKER, {**contract, "source": name, "schema": 1})
         self.write("PUBLISHED.json", self.receipt)
         self.write("qa_report.json", self.qa)
         self.write("norm_stats.json", self.stats)
@@ -336,7 +339,34 @@ class LogicalPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "nonzero scale"):
             validate_training_sources(self.tasks)
 
-    def test_publisher_dry_run_and_atomic_metadata_only_publication(self):
+    def test_collection_keeps_each_published_normalization_and_rejects_mismatch(self):
+        root = self.published.parent
+        agilex = self.source_path
+        self.make_publication(root / "challenge", "challenge", multiplier=2)
+        inventory = root / "inventory.json"
+        inventory.write_text(json.dumps({"sources": {name: {"dataset_type": "agilex"}
+                                                         for name in ("agilex", "challenge")}}))
+        collection = root / "collection.yaml"
+        config = {"version": 1, "kind": "collection", "inventory": str(inventory),
+                  "source_bundles": {"agilex": str(agilex), "challenge": str(self.source_path)}}
+        collection.write_text(yaml.safe_dump(config))
+        self.tasks.write_text(yaml.safe_dump({"episode_config": str(collection)}))
+        contracts = validate_training_sources(self.tasks, "hwm_affine")
+        self.assertNotEqual(contracts["agilex"]["scale"], contracts["challenge"]["scale"])
+        self.assertNotEqual(contracts["agilex"]["state_normalization"]["scale"],
+                            contracts["challenge"]["state_normalization"]["scale"])
+        collection.write_text(yaml.safe_dump({**config, "representations": {
+            "action": "eef8", "state": "eef8", "calibration_provenance": "test"}}))
+        with self.assertRaisesRegex(ValueError, "representation"):
+            validate_training_sources(self.tasks)
+        collection.write_text(yaml.safe_dump(config))
+        invalid = self.stats["action_stats"]["normalization"]
+        invalid["semantics"] = "hwm_joint_target:joint:wrong_timing"
+        self.write("norm_stats.json", self.stats)
+        with self.assertRaisesRegex(ValueError, "pinned source policy"):
+            validate_training_sources(self.tasks)
+
+    def test_publisher_dry_run_and_receipt_without_bucket_rename(self):
         owned = self.published.parent / "owned"
         destination = owned / "agilex" / "fixture"
         media = self.pack.parent
@@ -349,7 +379,17 @@ class LogicalPublicationTests(unittest.TestCase):
             report = publish_filtered(self.published, destination, media, "jpeg", dry_run=True)
             self.assertEqual(report["status"], "validated_not_published")
             self.assertFalse(destination.exists())
-            receipt = publish_filtered(self.published, destination, media, "jpeg")
+            def no_bucket_mutation(original):
+                def guarded(path, *args, **kwargs):
+                    if Path(path).is_relative_to(owned) or any(
+                            isinstance(value, Path) and value.is_relative_to(owned) for value in args):
+                        raise OSError("Bucket does not support rename or unlink")
+                    return original(path, *args, **kwargs)
+                return guarded
+
+            with patch("os.replace", side_effect=no_bucket_mutation(os.replace)), \
+                    patch.object(Path, "unlink", autospec=True, side_effect=no_bucket_mutation(Path.unlink)):
+                receipt = publish_filtered(self.published, destination, media, "jpeg")
             self.assertEqual(receipt["status"], "complete")
             self.assertEqual(set(destination.iterdir()), {destination / item["file"] for item in receipt["files"]}
                              | {destination / "PUBLISHED.json"})

@@ -8,6 +8,7 @@ import re
 import yaml
 
 from juice.dataloader.trajectory.common.schema import validate_holdout_entries
+from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT
 from juice.utils.mosaic import T_MOSAIC, camera_contract
 
 
@@ -113,7 +114,14 @@ def load_source_bundles(references, directory):
     bundles = {}
     for expected, value in items:
         path = Path(asset_path(directory, value))
-        name, source = parse_source_bundle(yaml.safe_load(path.read_text()), path.parent)
+        document = yaml.safe_load(path.read_text())
+        if isinstance(document, dict) and document.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+            from juice.dataloader.trajectory.catalog import load_source_config
+
+            source = load_source_config(document)
+            name = source["name"]
+        else:
+            name, source = parse_source_bundle(document, path.parent)
         if isinstance(references, dict) and expected != name:
             raise ValueError(f"source bundle mapping key {expected!r} differs from manifest source {name!r}")
         if name in bundles:

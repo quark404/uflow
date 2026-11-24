@@ -65,7 +65,7 @@
 历史原生 JPEG 或 PNG 可以原分辨率、独立相机 Key **只读引用**；不得重新编码、改写源 pack 或复制全量媒体。新建 Clean 转换仍走 `physical_pack_split`（兼容未声明该字段的旧收据），保持无损 PNG 与物理 split 隔离。仅适用于原生 joint action / observed state 的历史逻辑发布走 `logical_episode_split`。
 
 1. 从历史 Catalog 全量扫描有效轨迹，按源冻结物理门限；整条剔除拒收轨迹。暂存 `source.yaml`、只含已通过质检轨迹的 `catalog.sqlite`、`qa_report.json`、`rejected_episodes.json`、`norm_stats.json`。Catalog 的 `episodes.split` 标记 `train` / `val`，可共享历史 pack；QA 记录历史 `holdout_uuids` 及 `holdout_not_in_ready_catalog`，统计记录完整 `fit_episode_ids`，只按合格 `train` 独立拟合 `action` / `state` 的 `p1/p99`。
-2. 先用下列命令加 `--dry-run` 做只读预检；获得发布授权后去掉 `--dry-run`。`$NEW_BUCKET_VERSION` 指向新的个人 `trajectory_cleaned/<source>/<version>`。发布只复制并回读校验 metadata，最后原子写入 `PUBLISHED.json`，绝不覆盖旧版本。
+2. 先用下列命令加 `--dry-run` 做只读预检；获得发布授权后去掉 `--dry-run`。`$NEW_BUCKET_VERSION` 指向新的个人 `trajectory_cleaned/<source>/<version>`。发布只复制并回读校验 metadata，最后独占创建并回读 `PUBLISHED.json`；不依赖 Bucket 支持重命名或删除，绝不覆盖旧版本。
 
    ```bash
    python -m scripts.data.trajectory.publish_filtered \
@@ -76,6 +76,7 @@
    ```
 
 3. 任务 YAML 的 `episode_config` 直接指向发布的 `source.yaml`。它显式标记 `logical_episode_split`、`splits: {train: null, val: null}`（不从路径推断 split）和本版本 `norm_stats.json`；预检核对可读 pack、唯一 UUID、拒收隔离、holdout 归属及 train 与拟合集恒等。不能对该 source 重跑物理 pack 建索引，也不能套用旧任务索引。启用实际训练前，仍应为选定任务规则按 `prepare_trajectory_cache` 流程生成任务窗口索引。
+   多源任务可改为引用 collection YAML，在 `source_bundles` 中按源名映射到各自已发布的 `source.yaml`。这些源保留各自的 action/state 统计；collection 不得用 `overrides` 覆盖发布契约，且不能将它们与 EEF 表示或动作转换混用。若配置了 `merged_catalog`，切换源路径后须使用与新路径匹配的合并索引。
 
 ## VQA：登记、冻结题单与评测
 

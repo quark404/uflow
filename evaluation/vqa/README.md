@@ -86,6 +86,12 @@ CUDA_VISIBLE_DEVICES=0 python -m evaluation.vqa.run \
 `configs/juice_release.yaml`，共享路径配置位于 `configs/environment.yaml`。
 分片推理和评分由 `core/runner.py` 与 `core/metrics.py` 执行；离线准备 probe 使用 `python -m evaluation.vqa.core.probes`。
 
+`vqav2_n1000` 默认只发送原始问题：推理时去掉冻结 probe 问题末尾已有的
+`Answer the question using a single word or phrase.`。要复现历史短答提示词口径，
+加 `--append-short-answer`（或在自有 profile 设置 `inference.append_short_answer: true`），
+推理时确保末尾只出现一次；`--no-append-short-answer` 可覆盖 profile。两种设置共用同一批题目
+和标注，不改 `text_canvas`、答案窗口或其他基准的提示词。运行与评分收据记录该设置，请勿混合两种口径的结果。
+
 通过统一 CLI 直接运行发布模型时，需显式选择发布模型配置：
 
 ```bash
@@ -139,7 +145,7 @@ CUDA_VISIBLE_DEVICES=0 PYTHON=/path/to/python \
 
 1. **创建独立插件文件：** 在 `evaluation/vqa/benchmarks/<new_bench>.py` 中继承 `BaseBenchmark`，用 `@register_benchmark("<new_bench>")` 注册。提供 `order` 和 `definition` 元数据（参照已有插件），并按需覆盖以下方法：
    - `load_probes(probe_root, image_root)`：默认读取 `probe_root/<bench>/probe_shard*.json`，图片路径保持相对 `image_root`。
-   - `format_prompt(sample)`：默认直接使用已发布 probe 的 `question`，多选题选项已包含在其中。
+   - `format_prompt(sample, *, append_short_answer=False)`：默认直接使用已发布 probe 的 `question`，多选题选项已包含在其中；短答提示词开关只由 VQAv2 插件处理。
    - `compute_metrics(predictions, references)`：调用 `core/metrics.py` 或实现该数据集特有的计分规则。
    - 如需 `annotations.json`，设置 `requires_annotations = True`；如汇总指标不是准确率，覆盖 `summary_value` 和 `format_metrics`。注册后重启进程即可发现插件，正常评测只读已准备的 probe，不自动下载或构建新数据。原始数据的构建器仍由 `juice.eval.vqa_probes` 管理。
 2. **禁止过度防御与冗余哈希：**

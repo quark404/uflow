@@ -1,4 +1,4 @@
-"""VQA plugin and runner contracts. Last modified: 2026-11-22."""
+"""VQA plugin and runner contracts. Last modified: 2026-11-23."""
 
 import json
 import sys
@@ -58,6 +58,23 @@ class PluginsTest(unittest.TestCase):
         result = benchmark.compute_metrics([{'question_id': 1, 'answer': 'red'}], {'annotations': annotations})
         self.assertAlmostEqual(result['accuracy'], .9)
 
+    def test_vqav2_short_answer_suffix_is_opt_in_and_not_duplicated(self):
+        from juice.model.pipeline import SHORT_ANSWER
+
+        benchmark = get_benchmark('vqav2_n1000')
+        plain = 'What color is the car?'
+        prompted = f'{plain} {SHORT_ANSWER}'
+        for question in (plain, prompted, f'{prompted}\n{SHORT_ANSWER}  '):
+            with self.subTest(question=question):
+                item = {'question': question}
+                self.assertEqual(benchmark.format_prompt(item), plain)
+                self.assertEqual(benchmark.format_prompt(item, append_short_answer=True), prompted)
+                self.assertEqual(item['question'], question)
+        self.assertEqual(get_benchmark('okvqa').format_prompt(
+            {'question': prompted}, append_short_answer=True), prompted)
+        self.assertEqual(get_benchmark('ai2d').format_prompt(
+            {'question': plain}, append_short_answer=True), plain)
+
     def test_runner_uses_plugin_prompt_without_references(self):
         from PIL import Image
         from evaluation.vqa.core.runner import predict_probe
@@ -70,7 +87,7 @@ class PluginsTest(unittest.TestCase):
             policy = mock.Mock()
             policy.answer.return_value = ['prediction']
             rows = predict_probe(policy, [item], folder, 1, benchmark=plugin)
-            plugin.format_prompt.assert_called_once_with(item)
+            plugin.format_prompt.assert_called_once_with(item, append_short_answer=False)
             self.assertEqual(policy.answer.call_args.args[1], ['formatted question'])
             self.assertEqual(rows, [{'question_id': 1, 'answer': 'prediction'}])
 
@@ -128,6 +145,27 @@ class PluginsTest(unittest.TestCase):
                                   probe_root=profile['probe_root'])[0]
         self.assertNotIn('--diagnostics', legacy_scoring)
 
+    def test_profile_short_answer_option_and_cli_override(self):
+        import yaml
+        from evaluation.vqa.core.runner import DEFAULT_PROFILE, load_profile, run_commands
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'profile.yaml'
+            profile = yaml.safe_load(DEFAULT_PROFILE.read_text())
+            profile['environment'] = str(DEFAULT_PROFILE.with_name(profile['environment']))
+            profile['inference']['append_short_answer'] = True
+            path.write_text(yaml.safe_dump(profile))
+            loaded = load_profile(path, checkpoint='model.pt', result_root=folder)
+            self.assertIs(loaded['config']['append_short_answer'], True)
+            self.assertIn('--append-short-answer', run_commands(loaded)[0])
+            overridden = load_profile(path, checkpoint='model.pt', result_root=folder, append_short_answer=False)
+            self.assertIs(overridden['config']['append_short_answer'], False)
+            self.assertNotIn('--append-short-answer', run_commands(overridden)[0])
+            profile['inference']['append_short_answer'] = 'true'
+            path.write_text(yaml.safe_dump(profile))
+            with self.assertRaisesRegex(ValueError, 'append_short_answer'):
+                load_profile(path, checkpoint='model.pt', result_root=folder)
+
 
 class CliIntegrationTest(unittest.TestCase):
     def test_module_dry_run_uses_single_track_commands_without_creating_results(self):
@@ -136,10 +174,11 @@ class CliIntegrationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(
                 [sys.executable, '-m', 'evaluation.vqa.run', '--checkpoint', '/missing/model.pt',
-                 '--bench', 'ai2d', '--weights', 'model', '--batch', '2',
+                 '--bench', 'vqav2_n1000', '--weights', 'model', '--batch', '2', '--append-short-answer',
                  '--result-root', str(Path(folder) / 'results'), '--dry-run'],
                 check=True, capture_output=True, text=True)
             self.assertIn('evaluation.vqa.core.runner', result.stdout)
+            self.assertIn('--append-short-answer', result.stdout)
             self.assertIn('evaluation.vqa.core.metrics', result.stdout)
             self.assertNotIn('evaluation.vqa.benchmark.', result.stdout)
             self.assertFalse((Path(folder) / 'results').exists())

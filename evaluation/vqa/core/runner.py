@@ -68,6 +68,8 @@ def commands(config, phase, names, *, probe_root=None, image_root=None, include_
                     command += ["--diagnostics-out", str(root / "diagnostics" / name / f"shard{shard}.json")]
                 if config["cfg_scale"] is not None:
                     command += ["--cfg-scale", str(config["cfg_scale"])]
+                if config.get("append_short_answer", False):
+                    command += ["--append-short-answer"]
                 if image_root is not None:
                     command += ["--image-root", str(image_root)]
                 jobs.append(command)
@@ -124,7 +126,7 @@ def resolve_path(value, parent):
 
 
 def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, device=None, batch=None,
-                 bench=None, probe_root=None, image_root=None, weights=None):
+                 bench=None, probe_root=None, image_root=None, weights=None, append_short_answer=None):
     path = Path(path).resolve()
     profile = yaml.safe_load(path.read_text())
     if not isinstance(profile, dict) or set(profile) != PROFILE_KEYS or profile["version"] != 1:
@@ -139,10 +141,14 @@ def load_profile(path=DEFAULT_PROFILE, *, checkpoint=None, result_root=None, dev
             or any(name not in BENCHMARKS for name in names)):
         raise ValueError("select unique, locally scored benchmark names; VQAv2 supports only vqav2_n1000")
     inference = profile["inference"]
-    if not isinstance(inference, dict) or set(inference) != INFERENCE_KEYS:
+    if not isinstance(inference, dict) or set(inference) - {"append_short_answer"} != INFERENCE_KEYS:
         raise ValueError("specify weights, device, batch, steps, seed and cfg_scale")
+    profile_short_answer = inference.get("append_short_answer", False)
+    if type(profile_short_answer) is not bool:
+        raise ValueError("append_short_answer must be a boolean")
     config = load_config(resolve_path(profile["environment"], path.parent))
     config.update(inference)
+    config["append_short_answer"] = profile_short_answer if append_short_answer is None else append_short_answer
     if device is not None:
         config["device"] = device
     if batch is not None:
@@ -265,7 +271,7 @@ def run_profile(profile, *, dry_run=False):
 
 
 def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batches=0, max_batches=0,
-                  progress=None, diagnostics=None, benchmark=None):
+                  progress=None, diagnostics=None, benchmark=None, append_short_answer=False):
     rows = []
     starts = list(range(0, len(items), batch_size))[skip_batches:]
     if max_batches:
@@ -279,7 +285,8 @@ def predict_probe(policy, items, image_root, batch_size, *, seed=None, skip_batc
                     images.append(source.convert("RGB"))
             if seed is not None and hasattr(policy, "generator"):
                 policy.generator.manual_seed(seed + start)
-            questions = [benchmark.format_prompt(item) if benchmark else item["question"] for item in batch]
+            questions = ([benchmark.format_prompt(item, append_short_answer=append_short_answer) for item in batch]
+                         if benchmark else [item["question"] for item in batch])
             if diagnostics is None:
                 answers = policy.answer(images, questions)
             else:
@@ -316,6 +323,7 @@ def shard_main(argv=None):
     parser.add_argument("--batch", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--cfg-scale", type=float, default=None)
+    parser.add_argument("--append-short-answer", action="store_true", help="append the VQAv2 short-answer instruction")
     parser.add_argument("--skip-batches", type=int, default=0)
     parser.add_argument("--max-batches", type=int, default=0)
     args = parser.parse_args(argv)
@@ -360,12 +368,13 @@ def shard_main(argv=None):
     benchmark = get_benchmark(probe["meta"]["bench"])
     rows = predict_probe(policy, probe["items"], args.image_root, args.batch, seed=args.seed,
                          skip_batches=args.skip_batches, max_batches=args.max_batches, progress=report_progress,
-                         diagnostics=diagnostics, benchmark=benchmark)
+                         diagnostics=diagnostics, benchmark=benchmark, append_short_answer=args.append_short_answer)
     metadata = {"category": "vqa", "checkpoint": args.checkpoint, "weight_variant": args.weights,
                 "t5_dir": config["t5_dir"], "vision_dir": config["vision_dir"],
                 "text_head": args.text_head, "probe": args.probe, **probe.get("meta", {}),
                 "model_adapter": args.model_adapter, **policy.vqa_metadata,
                 "text_policy": "reference_inputs_no_extra_oov_filter",
+                "append_short_answer": args.append_short_answer,
                 "steps": args.steps, "seed": args.seed, "batch": args.batch,
                 "skip_batches": args.skip_batches, "max_batches": args.max_batches,
                 "n_items": len(probe["items"]), "n_answered": len(rows),

@@ -17,3 +17,11 @@ class Vqav2N1000Benchmark(ShortAnswerBenchmark):
      'kept': 1000,
      'shards': [1000],
      'image_dir': 'coco/val2014'}
+
+    def format_prompt(self, sample, *, append_short_answer=False):
+        from juice.model.pipeline import SHORT_ANSWER
+
+        question = sample['question'].rstrip()
+        while question.endswith(SHORT_ANSWER):
+            question = question.removesuffix(SHORT_ANSWER).rstrip()
+        return f'{question} {SHORT_ANSWER}' if append_short_answer else question

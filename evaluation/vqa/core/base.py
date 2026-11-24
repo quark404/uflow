@@ -19,7 +19,7 @@ class BaseBenchmark(ABC):
         return [item for path in sorted(directory.glob('probe_shard*.json'))
                 for item in json.loads(path.read_text())['items']]
 
-    def format_prompt(self, sample):
+    def format_prompt(self, sample, *, append_short_answer=False):
         # Published probes already contain the reference protocol's final prompt.
         return sample['question']
 

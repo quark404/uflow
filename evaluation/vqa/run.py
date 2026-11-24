@@ -17,13 +17,16 @@ def main(argv=None):
     parser.add_argument("--batch", type=int)
     parser.add_argument("--weights", choices=("model", "ema", "ema_fast"))
     parser.add_argument("--bench", help="comma-separated benchmark names, or all eleven; VQAv2 is n1000 only")
+    parser.add_argument("--append-short-answer", action=argparse.BooleanOptionalAction,
+                        help="append the short-answer instruction to VQAv2 prompts only (default: off)")
     parser.add_argument("--probe-root", help="prepared probes containing benchmark subdirectories")
     parser.add_argument("--image-root", help="root for relative image_file paths in prepared probes")
     parser.add_argument("--dry-run", action="store_true", help="print resolved config/commands without creating files")
     args = parser.parse_args(arguments)
     profile = load_profile(args.config, checkpoint=args.checkpoint, result_root=args.result_root,
                            device=args.device, batch=args.batch, bench=args.bench,
-                           probe_root=args.probe_root, image_root=args.image_root, weights=args.weights)
+                           probe_root=args.probe_root, image_root=args.image_root, weights=args.weights,
+                           append_short_answer=args.append_short_answer)
     run_profile(profile, dry_run=args.dry_run)
 
 

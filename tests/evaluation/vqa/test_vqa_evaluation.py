@@ -1,4 +1,4 @@
-"""Standalone VQA suite regression. Last modified: 2026-11-22."""
+"""Standalone VQA suite regression. Last modified: 2026-11-23."""
 
 import json
 import os
@@ -303,6 +303,7 @@ class InferenceTest(unittest.TestCase):
         from types import SimpleNamespace
 
         from evaluation.vqa.core.runner import shard_main as run_shard
+        from juice.model.pipeline import SHORT_ANSWER
 
         policy = SimpleNamespace(config=SimpleNamespace(qa_answer_window=32, text_canvas=128),
                                  vqa_metadata={"protocol": "uflow_separate_question_answer_v1",
@@ -313,18 +314,30 @@ class InferenceTest(unittest.TestCase):
             root = Path(folder)
             Image.new("RGB", (8, 8)).save(root / "sample.png")
             probe = root / "probe_shard0.json"
+            question = f"What color? {SHORT_ANSWER}"
             probe.write_text(json.dumps({"meta": {"bench": "vqav2_n1000"}, "items": [
-                {"question_id": 7, "question": "What color?", "image_file": "sample.png"}]}))
+                {"question_id": 7, "question": question, "image_file": "sample.png"}]}))
             destination = root / "answers.json"
+            enabled_destination = root / "answers_cued.json"
+            shard_args = ["--checkpoint", "/models/native.pt", "--text-head", "/models/text_head",
+                          "--probe", str(probe), "--image-root", folder, "--device", "cpu",
+                          "--batch", "1", "--steps", "4", "--seed", "3"]
             with mock.patch.dict(os.environ):
                 with mock.patch("juice.model.inference.CheckpointPolicy.from_checkpoint", return_value=policy) as loader:
                     with mock.patch("builtins.print"):
-                        run_shard(["--checkpoint", "/models/native.pt", "--text-head", "/models/text_head",
-                                   "--probe", str(probe), "--image-root", folder, "--out", str(destination),
-                                   "--device", "cpu", "--batch", "1", "--steps", "4", "--seed", "3"])
-            loader.assert_called_once_with("/models/native.pt", device="cpu", weights="ema_fast",
-                                           steps=4, seed=3, text_head="/models/text_head", cfg_scale=None)
+                        run_shard([*shard_args, "--out", str(destination)])
+                        run_shard([*shard_args, "--out", str(enabled_destination), "--append-short-answer"])
+            self.assertEqual(loader.call_args_list, [
+                mock.call("/models/native.pt", device="cpu", weights="ema_fast",
+                          steps=4, seed=3, text_head="/models/text_head", cfg_scale=None)] * 2)
+            self.assertEqual([call.args[1] for call in policy.answer.call_args_list], [["What color?"], [question]])
             result = json.loads(destination.read_text())
+            enabled = json.loads(enabled_destination.read_text())
+            self.assertIs(result["meta"]["append_short_answer"], False)
+            self.assertIs(enabled["meta"]["append_short_answer"], True)
+            self.assertEqual(enabled["rows"], result["rows"])
+            self.assertEqual(enabled["meta"]["text_canvas"], result["meta"]["text_canvas"])
+            self.assertEqual(enabled["meta"]["answer_window"], result["meta"]["answer_window"])
             self.assertNotIn("probe_sha256", result["meta"])
         self.assertEqual(result["rows"], [{"question_id": 7, "answer": "blue"}])
         self.assertEqual(result["meta"]["model_adapter"], "uflow")
@@ -409,7 +422,8 @@ class ScoringTest(unittest.TestCase):
 
     def test_scoring_and_summary_reject_every_inference_identity_mismatch(self):
         fields = ("checkpoint", "weight_variant", "text_head", "model_adapter", "protocol", "steps", "seed", "batch",
-                  "cfg_scale", "precision", "text_policy", "text_canvas", "answer_window", "t5_dir", "vision_dir")
+                  "cfg_scale", "precision", "text_policy", "text_canvas", "answer_window", "t5_dir", "vision_dir",
+                  "append_short_answer")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "metrics").mkdir()

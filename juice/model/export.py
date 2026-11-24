@@ -121,14 +121,20 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def export(checkpoint: Path, weights: str, out: Path, preset: str, sha256: str | None = None) -> None:
+def export(checkpoint: Path, weights: str, out: Path, preset: str, sha256: str | None = None, *,
+           vqa_only: bool = False) -> None:
     from safetensors.torch import save_file
 
     payload = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=False)
+    action_dim = payload.get("architecture", {}).get("action_dim", payload["config"].get("action_dim", 0))
+    if action_dim and not vqa_only:
+        raise ValueError("Action checkpoints must be delivered as native .pt; pass --vqa-only for a VQA release")
     if "architecture" in payload:  # checkpoint of scripts/train/train.py
         config = trainer_release_config(payload["config"], payload["architecture"], preset, payload[weights])
     else:  # checkpoint of the paper's research code
         config = release_config(payload["config"], preset)
+    if vqa_only:
+        config["action_contract_supported"] = False
     state = {k: v for k, v in payload[weights].items() if k not in UNUSED_KEYS}
     model = MMRiT(MMRiTConfig(**config["architecture"]))
     model.load_state_dict(state, strict=True)  # proves the key set before anything is written
@@ -163,8 +169,9 @@ def main() -> None:
     ap.add_argument("--preset", default="default", choices=sorted(PRESETS))
     ap.add_argument("--sha256", default=None, help="known sha256 of --checkpoint (skips hashing a large file)")
     ap.add_argument("--text-head", type=Path, default=None, help="text-head folder to copy into <out>/text_head")
+    ap.add_argument("--vqa-only", action="store_true", help="allow VQA-only export without an Action serving contract")
     args = ap.parse_args()
-    export(args.checkpoint, args.weights, args.out, args.preset, args.sha256)
+    export(args.checkpoint, args.weights, args.out, args.preset, args.sha256, vqa_only=args.vqa_only)
     if args.text_head is not None:
         copy_head(args.text_head, args.out / "text_head", "text")
 

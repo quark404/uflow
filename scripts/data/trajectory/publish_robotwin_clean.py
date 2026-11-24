@@ -11,16 +11,19 @@ import numpy as np
 
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.trajectory.common.language import require_english_text
+from juice.dataloader.trajectory.common.publication import (IMAGE_ENCODING, NORM_STATS, QA_REPORT, RECEIPT, VERSION_MARKER,
+                                                           atomic_json, validate_camera_frames)
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
-from scripts.data.trajectory.convert_robotwin_clean import CAMERA_STREAMS
+from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
+from scripts.data.trajectory.convert_robotwin_clean import CAMERA_STREAMS, SOURCE, sync_statistics
 
 
 JFS_ROOT = Path("/jfs-public/smartauto/users/yaoting.huang-labs")
 BUCKET_ROOT = Path("/horizon-bucket/robot_lab/users/yaoting.huang-labs/robotwin2_clean_2500")
 
 
-def audit_pack(pack):
+def audit_pack(pack, *, quality=None, split=None, max_pts_skew_ms=None):
     marker = json.loads((pack / "COMPLETED.json").read_text())
     layout, cameras = camera_contract(marker.get("camera_layout", SINGLE_TOP), marker.get("cameras"))
     mapping = {name: CAMERA_STREAMS[name][0] for name in cameras}
@@ -29,6 +32,7 @@ def audit_pack(pack):
     store = HWMStore()
     expected_images = set()
     frames = 0
+    records_values, skews = [], []
     try:
         with store.environment(pack / "index").begin() as index:
             declared = unpack(index.get(b"__len__"))
@@ -50,16 +54,33 @@ def audit_pack(pack):
                     or store.get(pack / "meta", f"{identity}/camera_mapping") != mapping
                     or store.get(pack / "meta", f"{identity}/camera_names") != list(mapping.values())):
                 raise ValueError(f"invalid episode camera mapping: {pack}::{identity}")
-            expected_images.update(f"{identity}/{camera}/{step}".encode()
-                                   for camera in mapping.values() for step in range(length))
+            if quality is None:
+                expected_images.update(f"{identity}/{camera}/{step}".encode()
+                                       for camera in mapping.values() for step in range(length))
+            else:
+                validate_camera_frames(store, pack, identity, length, mapping, cameras)
+                pts = store.get(pack / "meta", f"{identity}/pts_skew_seconds", array=True)
+                if (pts.shape != (length,) or not np.isfinite(pts).all() or np.any(pts < 0)
+                        or pts.max() * 1000 > max_pts_skew_ms):
+                    raise ValueError(f"{identity}: invalid video PTS evidence")
+                skews.extend(pts.tolist())
+                episode = EpisodeValues(identity, split, length, action, state)
+                if any(issue["level"] == "fail" for issue in quality.inspect(episode)):
+                    raise ValueError(f"{identity}: persisted action/state fails QA")
+                records_values.append(episode)
             frames += length
         with store.environment(pack / "image").begin() as images:
-            keys = set(images.cursor().iternext(keys=True, values=False))
-        if keys != expected_images or frames != marker["frames"]:
+            valid_images = (images.stat()["entries"] == frames * len(cameras) if quality is not None
+                            else set(images.cursor().iternext(keys=True, values=False)) == expected_images)
+        if not valid_images or frames != marker["frames"]:
             raise ValueError(f"image keys or frame count mismatch: {pack}")
     finally:
         store.close()
     result = {"task": marker["task"], "episodes": len(records), "frames": frames}
+    if quality is not None:
+        if marker.get("pts_sync") != sync_statistics(skews):
+            raise ValueError(f"{pack}: PTS summary does not match per-frame evidence")
+        return result, records_values, skews
     return {**result, "camera_layout": layout} if layout == T_MOSAIC else result
 
 
@@ -88,51 +109,110 @@ def copy_checked(pair):
     return {"file": str(target), "bytes": before.st_size, "sha256": expected}
 
 
-def publish(source, destination, workers):
+def versioned_inventory(source, summary, workers, *, require_full=True):
+    version = json.loads((source / VERSION_MARKER).read_text())
+    identifier = version["version"]
+    qa = json.loads((source / QA_REPORT).read_text())
+    stats = json.loads((source / NORM_STATS).read_text())
+    if version.get("image_encoding") != IMAGE_ENCODING:
+        raise ValueError("publication requires original-resolution PNG stored per camera and frame")
+    if (version["schema"] != 1 or version["source"] != SOURCE
+            or any(summary.get(key) != value for key, value in version.items())
+            or any(sidecar.get("version") != identifier for sidecar in (qa, stats))):
+        raise ValueError("conversion, QA and normalization version identities disagree")
+    split_manifest = qa["split_manifest"]
+    rejected = set(qa["rejected_episodes"])
+    hard_failures = {identity for identity, issues in qa["findings"].items()
+                     if any(issue["level"] == "fail" for issue in issues)}
+    if (rejected != hard_failures or not rejected <= split_manifest.keys() or rejected != qa["rejected_frames"].keys()
+            or qa["episode_count"] != len(split_manifest)
+            or qa["input_frames"] != qa["accepted_frames"] + sum(qa["rejected_frames"].values())
+            or require_full and (not summary["complete_full_source"]
+                                 or qa["input_frames"] != 549787
+                                 or set(split_manifest) != {f"clean_{index:06d}" for index in range(2500)})):
+        raise ValueError("QA exclusion list or complete Clean2500 inventory does not match the input split manifest")
+    layout, cameras = camera_contract(summary["camera_layout"], summary["cameras"])
+    mapping = {name: CAMERA_STREAMS[name][0] for name in cameras}
+    if summary["camera_mapping"] != mapping:
+        raise ValueError("invalid version camera mapping")
+    packs = summary["packs"]
+    expected_paths = {row["path"] for row in packs}
+    if (not packs or len(expected_paths) != len(packs)
+            or expected_paths != {str(path.parent.relative_to(source)) for path in (source / "packs").glob("*/*/COMPLETED.json")}):
+        raise ValueError("pack paths do not match conversion inventory")
+    quality = ActionQuality(qa["policy"])
+
+    def audit(row):
+        relative = Path(row["path"])
+        pack = source / relative
+        marker = json.loads((pack / "COMPLETED.json").read_text())
+        if (row["split"] not in ("train", "val", "test")
+                or relative.parts != ("packs", row["split"], row["task"])
+                or not pack.resolve().is_relative_to(source)
+                or {key: value for key, value in row.items() if key != "path"} != marker
+                or marker.get("version") != identifier or marker.get("camera_layout", SINGLE_TOP) != layout
+                or marker.get("camera_mapping") != mapping or marker.get("image_encoding") != summary["image_encoding"]):
+            raise ValueError(f"{relative}: pack does not match the version, split, or camera contract")
+        return audit_pack(pack, quality=quality, split=row["split"], max_pts_skew_ms=summary["max_pts_skew_ms"])
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        audited, episodes, skews = [], [], []
+        for row, (counts, values, pts) in zip(packs, pool.map(audit, packs)):
+            audited.append({**counts, "path": row["path"], "split": row["split"], "pts_sync": row["pts_sync"]})
+            episodes.extend(values)
+            skews.extend(pts)
+    identities = {episode.identity: episode.split for episode in episodes}
+    expected = {key: "val" if split == "holdout" else split for key, split in split_manifest.items()
+                if key not in rejected}
+    frames = sum(episode.length for episode in episodes)
+    if (len(identities) != len(episodes) or identities != expected
+            or len(episodes) != summary["episodes"] or len(episodes) != qa["accepted_episodes"]
+            or frames != summary["frames"] or frames != qa["accepted_frames"]):
+        raise ValueError("accepted LMDB episodes or frames do not match QA and split inventory")
+    fitted = quality.fit(episodes, qa, version=identifier, percentile=stats["percentiles"][0], action_trailing_skip=1)
+    fitted["excluded_non_train"] = {key: split for key, split in split_manifest.items() if split != "train"}
+    for kind in ("action_stats", "state_stats"):
+        expected_means = fitted[kind]["mean"]
+        expected_stds = fitted[kind]["std"]
+        if (not np.allclose(expected_means, stats[kind]["mean"], rtol=0, atol=1e-12)
+                or not np.allclose(expected_stds, stats[kind]["std"], rtol=0, atol=1e-12)):
+            raise ValueError(f"published {kind} moments differ from persisted train data")
+        fitted[kind].update(mean=stats[kind]["mean"], std=stats[kind]["std"])
+    if stats != fitted:
+        raise ValueError("normalization does not match audited train data")
+    receipt = {"version": identifier, "source_name": SOURCE, "camera_layout": layout, "camera_mapping": mapping,
+               "image_encoding": summary["image_encoding"], "pts_sync": sync_statistics(skews), "packs": audited}
+    return receipt, {VERSION_MARKER: version, QA_REPORT: qa, NORM_STATS: stats}
+
+
+def publish_version(source, destination, workers, *, require_full=True):
     source, destination = source.resolve(), destination.absolute()
-    if (not source.is_relative_to(JFS_ROOT) or not destination.is_relative_to(BUCKET_ROOT)
-            or destination.parent != BUCKET_ROOT or destination != destination.resolve()
-            or destination.exists() or workers < 1):
-        raise ValueError("use a completed JFS source and a fresh version under the owned Clean bucket root")
+    if (source == destination.resolve() or destination != destination.resolve() or destination.exists()
+            or workers < 1 or (not require_full and not all(path.is_relative_to("/tmp")
+                                                          for path in (source, destination)))
+            or (require_full and (not source.is_relative_to(JFS_ROOT) or destination.parent != BUCKET_ROOT))):
+        raise ValueError("publication requires a fresh owned version (or /tmp to verify a limited conversion)")
     summary = json.loads((source / "COMPLETED.json").read_text())
-    if (summary["source"] != "robotwin2_clean_2500" or not summary["complete_full_source"]
-            or (summary["packs"], summary["episodes"], summary["frames"]) != (50, 2500, 549787)):
-        raise ValueError("source is not the complete Clean 2500 conversion")
-    packs = sorted((source / "packs").iterdir())
-    if len(packs) != 50 or not all(pack.is_dir() for pack in packs):
-        raise ValueError("source must contain exactly 50 complete task packs")
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        audits = list(pool.map(audit_pack, packs))
-    layout, cameras = camera_contract(summary.get("camera_layout", SINGLE_TOP), summary.get("cameras"))
-    if (any(item.get("camera_layout", SINGLE_TOP) != layout for item in audits)
-            or (layout == T_MOSAIC and summary.get("camera_mapping") != {
-                name: CAMERA_STREAMS[name][0] for name in cameras})):
-        raise ValueError("audited pack camera layouts differ from source inventory")
-    if (sum(item["episodes"] for item in audits), sum(item["frames"] for item in audits)) != (2500, 549787):
-        raise ValueError("audited pack counts differ from source inventory")
-    print(json.dumps({"event": "audit_complete", "packs": len(audits), "episodes": 2500,
-                      "frames": 549787}), flush=True)
+    receipt, sidecars = versioned_inventory(source, summary, workers, require_full=require_full)
     destination.mkdir(parents=True, exist_ok=False)
-    files = [source / "COMPLETED.json"]
-    for pack in packs:
-        files.extend([pack / "COMPLETED.json", *(pack / part / "data.mdb" for part in ("index", "meta", "image"))])
-    pairs = [(path, destination / path.relative_to(source)) for path in files]
+    atomic_json(destination / VERSION_MARKER, sidecars[VERSION_MARKER])
+    paths = [Path("COMPLETED.json")]
+    for row in receipt["packs"]:
+        pack = Path(row["path"])
+        paths.extend([pack / "COMPLETED.json", *(pack / part / "data.mdb" for part in ("index", "meta", "image"))])
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        receipts = []
-        for result in pool.map(copy_checked, pairs):
-            receipts.append(result)
-            print(json.dumps({"event": "file_verified", **result}), flush=True)
-    manifest = {"status": "complete", "source": str(source), "destination": str(destination),
-                "packs": audits, "files": receipts,
-                "scope": "all index/meta records and image keys checked; source video frames decoded during conversion"}
-    with (destination / "PUBLISHED.json").open("x") as stream:
-        json.dump(manifest, stream, indent=2)
-        stream.write("\n")
-    with (source / "publication_receipt.json").open("x") as stream:
-        json.dump(manifest, stream, indent=2)
-        stream.write("\n")
-    print(json.dumps({"event": "published", "destination": str(destination), "files": len(receipts)}), flush=True)
-    return manifest
+        files = list(pool.map(copy_checked, [(source / path, destination / path) for path in paths]))
+    for name in (QA_REPORT, NORM_STATS):
+        atomic_json(destination / name, sidecars[name])
+    receipt.update(status="complete", destination=str(destination), files=files)
+    atomic_json(destination / RECEIPT, receipt)
+    return receipt
+
+
+def publish(source, destination, workers):
+    if not (source / VERSION_MARKER).is_file():
+        raise ValueError("new publications require a versioned conversion with a split manifest and Action QA")
+    return publish_version(source, destination, workers)
 
 
 def main():

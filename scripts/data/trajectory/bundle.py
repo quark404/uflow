@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import yaml
 
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
-from juice.dataloader.trajectory.catalog import completed_catalog_report, exclude_catalog_packs, writable_output
+from juice.dataloader.trajectory.catalog import completed_catalog_report, exclude_catalog_packs, verify_publication, writable_output
 from juice.dataloader.trajectory.collection import CollectionEpisodes
 from juice.dataloader.trajectory.collection_task_cache import source_task_index_path
 from juice.dataloader.trajectory.source_bundle import (
@@ -34,6 +34,8 @@ class CatalogRows:
         self.config = source
         with read_index_connection(source["catalog"]) as connection:
             report = completed_catalog_report(connection, source["name"])
+            if source.get("publication_root") or report.get("lmdb_version"):
+                verify_publication(source, list(connection.execute("SELECT split,path FROM packs")), report)
             if (report.get("raw_root") != source.get("raw_root")
                     or (report.get("storage") == RAW_CLEAN_ADAPTER) != ("raw_root" in source)):
                 raise ValueError("catalog storage/root does not match the source bundle")
@@ -182,7 +184,9 @@ def main(argv=None):
     build.add_argument("--state", choices=("eef8", "none"), default="eef8")
     build.add_argument("--cameras", nargs="+")
     build.add_argument("--camera-layout", choices=(SINGLE_TOP, T_MOSAIC))
-    build.add_argument("--raw-root", type=Path)
+    storage = build.add_mutually_exclusive_group()
+    storage.add_argument("--raw-root", type=Path)
+    storage.add_argument("--publication-root", type=Path)
     build.add_argument("--identity-policy", choices=("uuid", "pack_uuid"))
     build.add_argument("--index-length-policy", choices=("strict", "actual_records"))
     build.add_argument("--from-collection", type=Path, help="freeze whole-pack alias exclusions from this recipe")
@@ -219,6 +223,8 @@ def main(argv=None):
                     document[key] = value
             if args.raw_root is not None:
                 document["raw_root"] = reference(args.raw_root, directory)
+            if args.publication_root is not None:
+                document["publication_root"] = reference(args.publication_root, directory)
             if args.from_collection is not None:
                 excluded = freeze_alias_exclusions(args.from_collection, args.source, args.catalog)
                 if excluded:

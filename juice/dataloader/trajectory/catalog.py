@@ -20,6 +20,9 @@ import yaml
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import captured_data_call, data_phase, merge_data_timings
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
+from juice.dataloader.trajectory.common.publication import (VERSION_MARKER, check_publication_packs, read_publication,
+                                                           validate_camera_frames)
+from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
 from juice.dataloader.trajectory.abc130k import dataset as abc130k
 from juice.dataloader.trajectory.common import hwm
 from juice.dataloader.trajectory.common.schema import EpisodeRef, EpisodeWindow, make_adapter, validate_holdout_entries
@@ -32,7 +35,7 @@ def load_source_config(path):
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
     fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options",
               "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization",
-              "task_index", "validation_episodes", "cameras", "excluded_packs", "camera_layout"}
+              "task_index", "validation_episodes", "cameras", "excluded_packs", "camera_layout", "publication_root"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
     if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb",
@@ -83,6 +86,30 @@ def load_source_config(path):
         roots.append(path.resolve())
     if len(set(roots)) != len(roots):
         raise ValueError("split roots must be distinct")
+    if "publication_root" in config:
+        root = Path(config["publication_root"])
+        if (not root.is_absolute() or "camera_layout" not in config or config.get("validation_episodes")
+                or config.get("action_conversion") is not None
+                or config["adapter"] not in ("hwm_lmdb", "hwm_representation_lmdb")):
+            raise ValueError("versioned LMDB requires an absolute publication_root, declared layout and physical splits")
+        _, stats = read_publication(root, config["name"], config["camera_layout"])
+        if config["name"] == "robotwin2_clean_2500" and config["adapter"] == "hwm_lmdb":
+            from juice.dataloader.trajectory.sources import get_source
+
+            config["normalization"] = stats["action_stats"]["normalization"]
+            config = get_source(config["name"]).represent(
+                config, action="joint", state="joint", calibration_provenance="native_clean2500_joints")
+        for kind, field in (("action", "normalization"), ("state", "state_normalization")):
+            if field not in config:
+                continue
+            representation = config.get("representations", {}).get(kind, "joint")
+            if representation == "joint":
+                policy = stats[f"{kind}_stats"]["normalization"]
+                if config["adapter"] == "hwm_representation_lmdb":
+                    if policy["fields"] != config[field]["fields"]:
+                        raise ValueError(f"{kind}: published normalization fields disagree with the representation")
+                    policy = {**policy, "semantics": config[field]["semantics"]}
+                config[field] = policy
     return config
 
 
@@ -95,6 +122,8 @@ def signature(config):
         identity["adapter"] = RAW_CLEAN_ADAPTER
     if "options" in config:
         identity["options"] = config["options"]
+    if "publication_root" in config or config.get("camera_layout") == T_MOSAIC:
+        identity.update(camera_layout=config["camera_layout"], publication_root=config.get("publication_root"))
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -118,7 +147,26 @@ def discover_packs(config):
             paths.append((split, resolved))
     if len({str(path) for _, path in paths}) != len(paths):
         raise ValueError("same physical pack selected more than once")
+    if "publication_root" not in config:
+        verify_publication(config, paths)
     return paths
+
+
+def verify_publication(config, paths, report=None):
+    root = config.get("publication_root")
+    if root is None:
+        if ((report is not None and report.get("lmdb_version"))
+                or any((path / VERSION_MARKER).is_file()
+                       for path in {Path(pack).parents[2] for _, pack in paths
+                                    if Path(pack).parent.parent.name == "packs"
+                                    and Path(pack).parent.name in ("train", "val", "test")})):
+            raise ValueError("versioned LMDB requires publication_root and a complete PUBLISHED.json")
+        return None
+    receipt, _ = read_publication(root, config["name"], config["camera_layout"])
+    check_publication_packs(Path(root).resolve(), receipt, paths)
+    if report is not None and receipt["version"] != report.get("lmdb_version"):
+        raise ValueError("catalog does not match the published LMDB version; rebuild the index")
+    return receipt
 
 
 def is_immutable_pack(path):
@@ -190,6 +238,8 @@ def scan_pack(connection, config, split, path):
     total, declared = 0, None
     has_image_store = (path / "image" / "data.mdb").is_file()
     actual_records = config["adapter"] != "abc130k_lmdb" and config.get("options", {}).get("index_length_policy") == "actual_records"
+    layout, cameras = camera_contract(config.get("camera_layout", SINGLE_TOP))
+    check_views = layout == T_MOSAIC or "publication_root" in config
     try:
         with adapter.store.environment(path / "index").begin() as transaction:
             payload = transaction.get(b"__len__")
@@ -226,6 +276,11 @@ def scan_pack(connection, config, split, path):
                         raise ValueError("missing_primary_camera")
                     if not has_image_store:
                         raise ValueError("missing_image_store")
+                    if check_views:
+                        if not set(cameras) <= set(header["cameras"]):
+                            raise ValueError(f"{identity}: missing required cameras {sorted(set(cameras) - set(header['cameras']))}")
+                        validate_camera_frames(adapter.store, path, identity, length,
+                                               header["metadata"]["camera_mapping"], cameras)
                     connection.execute("""INSERT INTO episodes
                         (pack, split, key, uuid, task, length, header, status) VALUES (?,?,?,?,?,?,?, 'ready')""",
                         (str(path), split, key_text, identity, task, length, json.dumps(header, ensure_ascii=False)))
@@ -295,6 +350,9 @@ def scan_catalog(config_path, work_dir, workers=4):
             initialize(connection, config)
             work.with_name("progress.json").write_text(json.dumps({"stage": "discovering_packs", "workers": workers}) + "\n")
             paths = discover_packs(config)
+            publication = verify_publication(config, paths) if "publication_root" in config else None
+            fingerprint = publication["version"] if publication else (
+                T_MOSAIC if config.get("camera_layout") == T_MOSAIC else "")
             selected = {str(path) for _, path in paths}
             for path, in connection.execute("SELECT path FROM packs").fetchall():
                 if path not in selected:
@@ -313,8 +371,8 @@ def scan_catalog(config_path, work_dir, workers=4):
                             exhausted = True
                             break
                         split, path = selection
-                        previous = connection.execute("SELECT split,status FROM packs WHERE path=?", (str(path),)).fetchone()
-                        if previous is not None and previous[0] == split and previous[1] in ("scanned", "empty"):
+                        previous = connection.execute("SELECT split,status,fingerprint FROM packs WHERE path=?", (str(path),)).fetchone()
+                        if previous is not None and previous[0] == split and previous[1] in ("scanned", "empty") and previous[2] == fingerprint:
                             completed += 1
                             reused += 1
                         else:
@@ -330,7 +388,7 @@ def scan_catalog(config_path, work_dir, workers=4):
                                 (pack,split,key,uuid,task,length,header,status) VALUES (?,?,?,?,?,?,?,?)""", rows)
                             connection.executemany("INSERT INTO issues VALUES (?,?,?)", issues)
                             connection.execute("INSERT OR REPLACE INTO packs VALUES (?,?,?,?,?,?,?)",
-                                               (str(path), split, "", status, total, declared, error))
+                                               (str(path), split, fingerprint, status, total, declared, error))
                             connection.commit()
                             completed += 1
                     progress = {"stage": "scanning_metadata", "packs_done": completed, "packs_total": len(paths), "reused_packs": reused, "workers": workers}
@@ -344,6 +402,11 @@ def scan_catalog(config_path, work_dir, workers=4):
                 connection.execute("""UPDATE episodes SET status='duplicate_uuid' WHERE uuid IN
                     (SELECT uuid FROM episodes GROUP BY uuid HAVING COUNT(*)>1)""")
             report = catalog_report(connection)
+            if publication:
+                report.update(lmdb_version=publication["version"], publication_root=config["publication_root"],
+                              pts_sync=publication["pts_sync"], validation="all_index_records_and_required_frame_keys")
+                if report["episode_issues"] or report["duplicate_uuid_rows_excluded"] or report["pack_failures"]:
+                    raise ValueError(f"published LMDB catalog failed full-view or identity validation: {report['episode_issue_examples']}")
             if config.get("options", {}).get("identity_policy", "uuid") == "pack_uuid":
                 report["duplicate_policy"] = "exclude_repeated_pack_uuid_not_cross_pack_content_dedup"
             report.update(source=config["name"], primary_camera=config["primary_camera"], catalog=str(output),
@@ -385,6 +448,12 @@ class CatalogEpisodes(Sequence):
         with reader as connection:
             self.report = completed_catalog_report(connection, self.config["name"], merged=self.merged_catalog is not None,
                                                    camera=self.config["primary_camera"])
+            if ("publication_root" in self.config or self.report.get("lmdb_version")
+                    or self.config["name"] == "robotwin2_clean_2500" and not self.report.get("raw_root")):
+                pack_query = "SELECT split,path FROM packs"
+                paths = (connection.execute(pack_query + " WHERE source=?", (self.config["name"],))
+                         if self.merged_catalog is not None else connection.execute(pack_query))
+                verify_publication(self.config, list(paths), self.report)
             self.raw = self.config["adapter"] in (RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION)
             if self.raw != (self.report.get("storage") == RAW_CLEAN_ADAPTER):
                 raise ValueError("catalog storage does not match the selected trajectory adapter")

@@ -43,7 +43,7 @@ def validate_source_layout(source):
 def parse_source_bundle(document, directory):
     required = {"schema_version", "source", "catalog", "task_index", "validation_episodes"}
     optional = {"representations", "cameras", "identity_policy", "index_length_policy", "excluded_packs",
-                "camera_layout", "raw_root"}
+                "camera_layout", "raw_root", "publication_root"}
     if (not isinstance(document, dict) or type(document.get("schema_version")) is not int
             or document["schema_version"] != 1 or not required <= document.keys()
             or document.keys() - required - optional):
@@ -72,6 +72,10 @@ def parse_source_bundle(document, directory):
     if "cameras" in source:
         validate_source_cameras(source["cameras"], name)
     validate_source_layout(source)
+    if "publication_root" in source:
+        if "raw_root" in source or "camera_layout" not in source:
+            raise ValueError(f"{name}: publication_root requires an LMDB source and a declared camera layout")
+        source["publication_root"] = asset_path(directory, source["publication_root"])
     if "raw_root" in source:
         source["raw_root"] = asset_path(directory, source["raw_root"])
         if (name != "robotwin2_clean_2500" or source.get("camera_layout") != T_MOSAIC

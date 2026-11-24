@@ -38,9 +38,15 @@ def load_training_sources(config_path):
 
             _, sources, _ = collection_sources(source_path, config.get("episode_sources"))
         else:
+            if "publication_root" in source:
+                from juice.dataloader.trajectory.catalog import load_source_config
+
+                source = load_source_config(source)
             sources = [source]
     else:
         sources = config["sources"]
+        if any("publication_root" in source for source in sources):
+            raise ValueError("versioned LMDB training sources require a catalog-backed episode_config")
     return sources
 
 
@@ -84,7 +90,10 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                 expected = representation_normalization(
                     source["name"], representations["action"], resolved["semantics"][len(prefix):],
                     xyz_stats=representations.get("xyz_stats"))
-                for key in ("mode", "fields", "scale", "shift", "semantics", "provenance"):
+                identity_keys = ("mode", "fields", "semantics")
+                action_keys = (identity_keys if source.get("publication_root") and representations["action"] == "joint"
+                               else (*identity_keys, "scale", "shift", "provenance"))
+                for key in action_keys:
                     if resolved[key] != expected[key]:
                         raise ValueError("Representation normalization must match the pinned source policy")
                 state_bounds = source.get("state_normalization")
@@ -92,7 +101,11 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                     expected_state = representation_normalization(
                         source["name"], representations["state"], "", observed=True,
                         xyz_stats=representations.get("xyz_stats"))
-                    if state_bounds != expected_state:
+                    if source.get("publication_root") and representations["state"] == "joint":
+                        valid_state = all(state_bounds.get(key) == expected_state[key] for key in identity_keys)
+                    else:
+                        valid_state = state_bounds == expected_state
+                    if not valid_state:
                         raise ValueError("State normalization must use the independent observed-state contract")
                 resolved = {**resolved, "representations": representations, "state_normalization": state_bounds}
             if conversion is not None:

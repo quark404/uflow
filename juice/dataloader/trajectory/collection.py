@@ -16,6 +16,7 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, connect_readonly, load_source_config, scan_catalog, writable_output
 from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
+from juice.dataloader.trajectory.common.publication import read_publication
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, load_source_bundles
 from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
@@ -76,7 +77,7 @@ def collection_sources(config_path, selected_sources=None):
         bundle = bundles.get(name, {})
         if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy",
                             "identity_policy", "action_conversion", "episode_manifest", "representations",
-                            "task_index", "validation_episodes", "cameras", "camera_layout"}:
+                            "task_index", "validation_episodes", "cameras", "camera_layout", "publication_root"}:
             raise ValueError("unsupported source override; paths/splits live in the inventory")
         if overlap := set(override) & set(bundle):
             raise ValueError(f"{name}: overrides cannot replace bundled fields: {sorted(overlap)}")
@@ -96,6 +97,15 @@ def collection_sources(config_path, selected_sources=None):
                   "normalization": override.get("normalization", config.get("normalization", {"mode": "deferred"}))}
         if "raw_root" in bundle:
             source.update(adapter=RAW_CLEAN_ADAPTER, splits={"train": bundle["raw_root"]})
+        if "publication_root" in override:
+            published = Path(override["publication_root"])
+            if not published.is_absolute() or "camera_layout" not in override or "raw_root" in bundle:
+                raise ValueError(f"{name}: publication_root requires an absolute LMDB root and declared camera_layout")
+            receipt, _ = read_publication(published, name, override["camera_layout"])
+            source.update(publication_root=str(published), splits={
+                split: {"patterns": [str(published / "packs" / split / "*")]}
+                for split in sorted({row["split"] for row in receipt["packs"]})
+            })
         if "catalog" in override:
             catalog = override["catalog"]
             if not isinstance(catalog, str) or not Path(catalog).is_absolute():
@@ -124,6 +134,9 @@ def collection_sources(config_path, selected_sources=None):
                 source["normalization"] = get_source(name).native_normalization()
             source = get_source(name).represent(source, **representations)
         sources.append(load_source_config(source))
+    if any(source["adapter"].startswith(RAW_CLEAN_ADAPTER) for source in sources) and any(
+            not source["adapter"].startswith(RAW_CLEAN_ADAPTER) for source in sources):
+        raise ValueError("mixing Clean2500 Parquet/MP4 with LMDB is unsupported; convert to LMDB first")
     return config, sources, hashlib.sha256(payload).hexdigest()
 
 

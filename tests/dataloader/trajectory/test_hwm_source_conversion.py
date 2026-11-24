@@ -1,4 +1,7 @@
+"""HWM action and representation conversion. Last modified: 2026-11-24."""
+
 import importlib.util
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,6 +10,10 @@ import numpy as np
 
 from juice.dataloader.trajectory.common.conversion import HWMJointConverter, align_control_destination, convert_control, convert_human_transforms, convert_observations, source_contract, tcp_fields
 from juice.dataloader.trajectory.common.representation import HWMRepresentationAdapter, representation_normalization
+
+
+requires_pinned_urdf = unittest.skipUnless(os.environ.get("UFLOW_RUN_PINNED_URDF_TESTS") == "1",
+                                           "requires pinned HWM URDF assets")
 
 
 class HWMControlConversionTests(unittest.TestCase):
@@ -241,8 +248,7 @@ class HWMJointConversionTests(unittest.TestCase):
                         finally:
                             adapter.close()
 
-    @unittest.skipUnless(Path("/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814").is_dir(),
-                         "pinned production URDF assets unavailable")
+    @requires_pinned_urdf
     def test_all_pinned_joint_sources(self):
         import json
         from pathlib import Path
@@ -307,8 +313,7 @@ class HWMJointConversionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown"):
             source_contract("new_piper_with_unknown_calibration")
 
-    @unittest.skipUnless(Path("/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814").is_dir(),
-                         "pinned production URDF assets unavailable")
+    @requires_pinned_urdf
     def test_loader_all_action_state_combinations_preserve_native_default(self):
         from itertools import product
         from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
@@ -352,8 +357,7 @@ class HWMJointConversionTests(unittest.TestCase):
                     self.assertFalse(window.action_valid[-1].any())
             np.testing.assert_equal(native_adapter.read_episode(reference).action_targets, native.action_targets)
 
-    @unittest.skipUnless(Path("/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814").is_dir(),
-                         "pinned production URDF assets unavailable")
+    @requires_pinned_urdf
     def test_opt_in_adapter_preserves_default_and_window_masks(self):
         from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
         from tests.helpers.trajectories import write_hwm_pack

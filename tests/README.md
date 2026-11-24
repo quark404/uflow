@@ -18,10 +18,13 @@
 
 ## 2. 运行命令
 
-在仓库根目录执行（默认**不访问 bucket、不申请 GPU、不提交集群任务**）：
+在仓库根目录执行。两档默认均为 CPU 离线运行，不提交集群任务。真实资产回归需显式开启：
 
 ```bash
-# 全量及分域快捷入口
+# 本地迭代：不运行多 rank Gloo、torchrun 及重型子进程集成
+make test-fast
+
+# 验收：完整离线回归，含本机多进程集成
 make test
 make test-data
 make test-training
@@ -33,6 +36,8 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTEC
 ```
 
 - **Discovery 规范：** 全量测试基于 `unittest discover -s tests -t .`，所有测试子目录**必须保留 `__init__.py`**，防止重构后漏跑子目录用例。
+- **快测分层：** `test-fast` 从同一发现结果中排除 `tests/helpers/fast_suite.py` 列出的进程集成。排除数单独打印，不计为 `skipped`；轻量 CLI 子进程仍运行。新增多 rank 或重型子进程测试时同步更新清单。
+- **URDF 资产测试：** `UFLOW_RUN_PINNED_URDF_TESTS=1` 启用 HWM 固定版本 URDF 回归；须准备好源码绑定的只读资产。`UFLOW_ROBOTWIN_EEF_URDF=/path/to/training.urdf` 启用真实 RoboTwin FK/IK 回归，模拟器链路对照另需安装 RoboTwin 资产。默认不探测这两组生产路径，纯数学、输入验证和序列化用例照常运行。
 - **Mock 优先：** 单元测试使用内存假数据或 `helpers/` 轻量 fixture；需要 CUDA、真实 tokenizer 或平台 SDK 的检查必须显式隔离（注意：`skip` 不等于测试通过）。
 
 ## 3. 编写纪律：禁止防御性样板与碎片文件

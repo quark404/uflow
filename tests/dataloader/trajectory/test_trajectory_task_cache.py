@@ -1,11 +1,10 @@
-"""Trajectory task cache tests. Last modified: 2026-11-19."""
+"""Trajectory task cache tests. Last modified: 2026-11-24."""
 
 import hashlib
 import os
 from dataclasses import replace
 from pathlib import Path
 import random
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -21,13 +20,13 @@ import yaml
 from tokenizers import Tokenizer, models, pre_tokenizers, processors
 from transformers import PreTrainedTokenizerFast
 
-from juice.dataloader.common.preparation import collective_preparation
 from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter
 from juice.dataloader.trajectory.catalog import scan_catalog
 from juice.model.representations import load_tokenizer
 from juice.training.config import TrainConfig
 from juice.dataloader.trajectory.loader import TrajectoryStream, _TaskSlotSampler
 from juice.training.validation import split_trajectory_holdout
+from tests.helpers.distributed import file_preparation
 from tests.helpers.mixed_training import MixedDataTestCase
 from tests.helpers.trajectories import write_pack
 
@@ -44,28 +43,27 @@ def training(path, cache=None):
                        micro_batch_size=2, vla_tasks={"action_policy": 1, "goal_prediction": 1, "world_model": 1})
 
 
-def distributed_cache(rank, port, path, cache):
+def distributed_cache(rank, rendezvous, path, cache):
     from juice.dataloader.trajectory.task_cache import read_index
     from juice.dataloader.common.trajectory_cache_io import read_once
 
-    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
     torch.set_num_threads(1)
     cfg = training(path, cache)
-    with collective_preparation(rank, 2, io_threads=2) as preparation:
+    with file_preparation(rendezvous / "build", rank, 2, io_threads=2) as preparation:
         stream = TrajectoryStream(cfg, rank, 2, 0, tokenizer(), preparation, build_task_cache=True)
         first = stream.dataset.task_reference(0)
         count = len(stream.dataset)
         stream.dataset.close()
     with patch.object(ABC130KAdapter, "read_episode", side_effect=AssertionError("cache rescanned episodes")), \
             patch("juice.dataloader.trajectory.task_cache.read_index", wraps=read_index) as reads:
-        with collective_preparation(rank, 2, io_threads=2) as preparation:
+        with file_preparation(rendezvous / "reuse", rank, 2, io_threads=2) as preparation:
             stream = TrajectoryStream(cfg, rank, 2, 0, tokenizer(), preparation)
             assert stream.dataset._index_generation == "loaded_persisted_task_index"
             assert stream.dataset.task_reference(0) == first
             assert len(stream.dataset) == count
             stream.dataset.close()
         assert reads.call_count == int(rank == 0), (rank, reads.call_count)
-    with collective_preparation(rank, 2, io_threads=2) as preparation:
+    with file_preparation(rendezvous / "read-recovery", rank, 2, io_threads=2) as preparation:
         def broken_read():
             raise ValueError("unreadable index")
 
@@ -325,10 +323,7 @@ class TrajectoryTaskCacheTest(unittest.TestCase):
             self.assertEqual(stream.dataset._index_generation, "loaded_persisted_task_index")
 
     def test_two_rank_preparation_and_reuse(self):
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
-        multiprocessing.spawn(distributed_cache, args=(port, str(self.task), self.cache), nprocs=2, join=True)
+        multiprocessing.spawn(distributed_cache, args=(self.root, str(self.task), self.cache), nprocs=2, join=True)
 
     def test_tokenizer_change_reuses_index_without_pack_fingerprint(self):
         cfg = training(self.task, self.cache)

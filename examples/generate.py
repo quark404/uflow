@@ -137,7 +137,7 @@ def export_examples(dataset, cfg, tokenizer, output, anchor=300):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", default="examples/abc130k")
+    parser.add_argument("--output", default="examples/.vision/runs/abc130k")
     parser.add_argument("--anchor", type=int, default=300)
     parser.add_argument("--tokenizer-dir", default=os.environ.get("JUICE_T5_DIR"))
     args = parser.parse_args()

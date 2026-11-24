@@ -1,11 +1,9 @@
-"""Per-source trajectory task indexes. Last modified: 2026-11-23."""
+"""Per-source trajectory task indexes. Last modified: 2026-11-24."""
 
 import contextlib
 import importlib
 import io
-import os
 from pathlib import Path
-import socket
 import sqlite3
 from types import SimpleNamespace
 import tempfile
@@ -16,7 +14,6 @@ import torch
 import torch.multiprocessing as multiprocessing
 import yaml
 
-from juice.dataloader.common.preparation import collective_preparation
 from juice.dataloader.common.preparation import DataPreparation
 from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, scan_catalog
@@ -26,14 +23,14 @@ from juice.dataloader.trajectory.tasks import TaskRule, TrajectoryTaskDataset
 from juice.training.validation import split_trajectory_holdout
 from scripts.data.trajectory.merge_catalogs import merge_catalogs
 from tests.dataloader.trajectory.test_trajectory_task_cache import tokenizer, training
+from tests.helpers.distributed import file_preparation
 from tests.helpers.trajectories import write_pack
 
 
-def distributed_collection_index(rank, port, source_paths, cache):
+def distributed_collection_index(rank, rendezvous, source_paths, cache):
     from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
     from juice.dataloader.trajectory.task_cache import read_index
 
-    os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port), RANK=str(rank), WORLD_SIZE="2")
     sources = [yaml.safe_load(Path(path).read_text()) for path in source_paths]
     collection = CollectionEpisodes.__new__(CollectionEpisodes)
     collection.merged_catalog = None
@@ -45,7 +42,7 @@ def distributed_collection_index(rank, port, source_paths, cache):
     cfg = training(Path(cache).parent / "tasks.yaml", cache)
     cfg.action_mode = "padded"
     layouts = {}
-    with collective_preparation(rank, 2, io_threads=2) as preparation:
+    with file_preparation(rendezvous, rank, 2, io_threads=2) as preparation:
         with patch("juice.dataloader.trajectory.collection_task_cache.read_index", wraps=read_index) as reads:
             for build in (True, False):
                 dataset = prepare_collection_task_index(
@@ -250,10 +247,8 @@ class CollectionTaskCacheTest(unittest.TestCase):
             path = self.root / f"{source['name']}.yaml"
             path.write_text(yaml.safe_dump(source))
             source_paths.append(str(path))
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
-        multiprocessing.spawn(distributed_collection_index, args=(port, source_paths, str(self.root / "cache")),
+        multiprocessing.spawn(distributed_collection_index, args=(self.root / "collection-rendezvous",
+                              source_paths, str(self.root / "cache")),
                               nprocs=2, join=True)
         self.assertTrue(explicit.is_file())
         self.assertEqual(list((self.root / "cache").glob("*/*.sqlite")),

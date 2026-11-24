@@ -5,7 +5,7 @@
 
 Writes <out>/<bench>/probe_shard{0..3}.json (VQAv2 n1000: probe_shard0.json only),
 <out>/<bench>/drops.json and, for benchmarks with reference answers,
-<out>/<bench>/annotations.json. See evaluation/README.md for source requirements.
+<out>/<bench>/annotations.json. See evaluation/vqa/README.md for source requirements.
 
 --images: the COCO folder for okvqa, pope, vqav2_n1000 (val2014) and vqav2_testdev
 (test2015). For the other benchmarks the images are exported from the parquet files
@@ -19,6 +19,7 @@ import argparse
 import json
 from collections import Counter
 from pathlib import Path
+import warnings
 
 from juice.eval.vqa_probes import BENCHES, MCQ_BENCHES, build, load_tokenizer
 from juice.model.pipeline import SHORT_ANSWER
@@ -26,6 +27,8 @@ from juice.model.representations import TEXT_CANVAS, TEXT_ENCODER_ID, TEXT_ENCOD
 
 
 def main() -> None:
+    warnings.warn("Replaced by evaluation/vqa/; this CLI is retained only for the historical probe protocol.",
+                  DeprecationWarning, stacklevel=2)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bench", required=True, choices=BENCHES)
     ap.add_argument("--src", required=True, help="folder with the downloaded benchmark files")

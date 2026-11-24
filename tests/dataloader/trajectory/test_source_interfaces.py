@@ -1,9 +1,10 @@
 """Trajectory source registration and representation contracts.
 
-Last modified: 2026-11-17
+Last modified: 2026-11-24
 """
 
 import importlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -116,6 +117,7 @@ class TrajectorySourceInterfaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "family"):
             get_source("robotwin2_0").options(entry, None)
 
+    @unittest.skipUnless(os.environ.get("UFLOW_RUN_PINNED_URDF_TESTS") == "1", "requires pinned HWM URDF assets")
     @unittest.skipUnless(importlib.util.find_spec("pytorch_kinematics"), "optional FK dependencies")
     def test_extended_sources_load_windows_and_independent_state(self):
         from juice.dataloader.trajectory.common.representation import HWMRepresentationAdapter

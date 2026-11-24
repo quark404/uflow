@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import warnings
 
 from juice.eval.vqa_probes import BENCHES, MCQ_BENCHES
 from juice.eval.vqa_scoring import full_set_accuracy, mcq_accuracy, mme_scores, pope_metrics, vqa_accuracy
@@ -51,6 +52,8 @@ def score(bench: str, rows: list[dict], probe_dir: Path) -> dict:
 
 
 def main() -> None:
+    warnings.warn("Replaced by evaluation/vqa/; this CLI is retained only for historical answer receipts.",
+                  DeprecationWarning, stacklevel=2)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bench", required=True, choices=[b for b in BENCHES if b in NAMES])
     ap.add_argument("--probe-dir", required=True)

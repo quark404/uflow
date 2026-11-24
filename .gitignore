@@ -33,3 +33,5 @@ aidi_job_submit.json
 /docs/.report/*
 !/docs/.report/.gitkeep
 /examples/abc130k_predictions_*/
+/examples/.vision/*
+!/examples/.vision/abc130k/

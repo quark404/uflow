@@ -20,7 +20,7 @@ description: Working-tree safety, authorization for history-changing operations,
 - Datasets, media, model weights/checkpoints, TensorBoard events, traces, temporary conversions, per-experiment logs.
 - `.planning/` folders or any duplicate progress tracker.
 - Credentials, tokens, download URLs, platform `*.local.json` / `aidi_job_submit.json` files.
-- Generated outputs belong in the Git-ignored `evaluation/.result/`, `examples/.vision/`, `docs/.report/`.
+- Generated outputs belong in `evaluation/.result/`, `docs/.report/`, or a new ignored run directory under `examples/.vision/`. The tracked `examples/.vision/abc130k/` reference snapshot is the sole exception; never write generated outputs there.
 
 ## 4. What Must Be Preserved
 

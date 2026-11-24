@@ -1,7 +1,8 @@
-"""Trajectory state and representations. Last modified: 2026-11-17."""
+"""Trajectory state and representations. Last modified: 2026-11-24."""
 
 import copy
 from itertools import product
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -105,8 +106,8 @@ class StateConditionTests(unittest.TestCase):
             prepare_record({**record(), "state": torch.zeros(4)}, TrainConfig(run_name="state_test",
                 action_dim=3, action_horizon=4, text_canvas=8))
 
-@unittest.skipUnless(Path("/horizon-bucket/robot_lab2/datasets/all_data/urdf/urdf_v20260814").is_dir(),
-                     "pinned URDF assets unavailable")
+
+@unittest.skipUnless(os.environ.get("UFLOW_RUN_PINNED_URDF_TESTS") == "1", "requires pinned HWM URDF assets")
 class TrajectoryStateIntegrationTests(unittest.TestCase):
     def test_sharded_representation_windows_match_full_episode(self):
         from juice.dataloader.trajectory.common.schema import EpisodeWindow, make_adapter

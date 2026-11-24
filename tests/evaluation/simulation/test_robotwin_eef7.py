@@ -1,4 +1,4 @@
-"""RoboTwin EEF7-to-qpos conversion. Last modified: 2026-11-19."""
+"""RoboTwin EEF7-to-qpos conversion. Last modified: 2026-11-24."""
 
 import json
 import os
@@ -20,7 +20,7 @@ from evaluation.simulation.analysis.analyze_robotwin_actions import summarize
 
 
 @unittest.skipUnless(os.environ.get("UFLOW_ROBOTWIN_EEF_URDF"), "set UFLOW_ROBOTWIN_EEF_URDF")
-class RobotwinEEF7Test(unittest.TestCase):
+class RobotwinEEF7IntegrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.solver = RobotwinEEF7(os.environ["UFLOW_ROBOTWIN_EEF_URDF"])
@@ -51,22 +51,6 @@ class RobotwinEEF7Test(unittest.TestCase):
                             and d["max_joint_delta_rad"] <= 0.5 for d in diagnostics))
         np.testing.assert_array_equal(result[[6, 13]], current[[6, 13]])
 
-    def transition_client(self, solver, *, connection=None, max_joint_step=None):
-        if connection is None:
-            connection = SimpleNamespace(metadata={"action_chunk_size": 1})
-        fields = [f"arm_{arm}_{field}" for arm in (0, 1)
-                  for field in ("x", "y", "z", "rotvec_x", "rotvec_y", "rotvec_z", "gripper")]
-        connection.metadata.update(
-            available_unnorm_keys=["robotwin2_0"], default_unnorm_key="robotwin2_0",
-            action_contracts={"robotwin2_0": {
-                "fields": fields, "scale": [1] * 14,
-                "semantics": "hwm_joint_target:eef7:absolute_observed_joint_target"}},
-        )
-        with mock.patch("evaluation.simulation.benchmarks.robotwin2.kinematics.RobotwinEEF7", return_value=solver):
-            client = ModelClient(connection=connection, max_joint_step=max_joint_step)
-        client.reset("pick cup")
-        return client
-
     def test_fk_ik_round_trip_with_different_start(self):
         start = np.zeros(14)
         start[[6, 13]] = 0.5
@@ -77,19 +61,6 @@ class RobotwinEEF7Test(unittest.TestCase):
         np.testing.assert_allclose(self.target(result), target, atol=1e-4)
         self.assertEqual(len(diagnostics), 2)
         self.assertTrue(all(item["max_joint_delta_rad"] <= 0.5 for item in diagnostics))
-
-    def test_eef8_quaternion_round_trip_and_sign(self):
-        joints = np.array([0.1, 0.1, -0.1, 0.05, 0.1, -0.1, 0.3,
-                           -0.1, -0.1, 0.1, -0.05, -0.1, 0.1, 0.8])
-        eef8 = self.solver.eef8_from_joints(joints)
-        self.assertGreaterEqual(eef8[3], 0)
-        self.assertGreaterEqual(eef8[11], 0)
-        np.testing.assert_allclose(self.solver.eef8_to_eef7(eef8), self.target(joints), atol=1e-8)
-        eef8[3:7] *= -2
-        np.testing.assert_allclose(self.solver.eef8_to_eef7(eef8), self.target(joints), atol=1e-8)
-        eef8[3:7] = 0
-        with self.assertRaisesRegex(ValueError, "near-zero"):
-            self.solver.eef8_to_eef7(eef8)
 
     def test_eef8_client_sends_observed_state(self):
         current = np.zeros(14)
@@ -112,31 +83,11 @@ class RobotwinEEF7Test(unittest.TestCase):
         np.testing.assert_allclose(actual, current, atol=1e-6)
         np.testing.assert_allclose(connection.predict_action.call_args.args[0]["examples"][0]["state"], target)
 
-    def test_blending_uses_observed_pose_and_short_rotation_arc(self):
-        joints = np.zeros(14)
-        joints[[6, 13]] = [0.2, 0.4]
-        start = self.solver.pose_from_joints(joints)
-        np.testing.assert_allclose(start, self.target(joints))
-        target = start.copy()
-        start[3:6] = [0, 0, np.pi - 0.1]
-        target[3:6] = [0, 0, -np.pi + 0.1]
-        target[0] += 0.1
-        target[6] = 1.0
-        middle = self.solver.blend_pose(start, target, 0.5)
-        self.assertAlmostEqual(middle[0], start[0] + 0.05)
-        self.assertAlmostEqual(middle[6], 0.6)
-        self.assertAlmostEqual(
-            (Rotation.from_rotvec(start[3:6]).inv() * Rotation.from_rotvec(middle[3:6])).magnitude(), 0.1)
-        np.testing.assert_allclose(self.solver.blend_pose(start, target, 1.0), target, atol=1e-8)
-
-    def test_reject_invalid_or_unreachable_actions(self):
+    def test_reject_unreachable_actions(self):
         start = np.zeros(14)
         start[[6, 13]] = 0.5
         target = self.target(start)
-        target[6] = 2
-        with self.assertRaises(ValueError):
-            self.solver.solve(target, start)
-        target[6], target[0] = 0.5, 100
+        target[0] = 100
         with self.assertRaisesRegex(ValueError, "IK failed"):
             self.solver.solve(target, start)
 
@@ -171,10 +122,6 @@ class RobotwinEEF7Test(unittest.TestCase):
                 break
         self.assertLess(fractions[0], 1)
         self.assertEqual(fractions[-1], 1)
-
-    def test_reject_unverified_simulator(self):
-        with self.assertRaises(ValueError):
-            RobotwinEEF7.verify_simulator(Path(os.environ["UFLOW_ROBOTWIN_EEF_URDF"]))
 
     def test_training_and_simulator_joint_chains_agree(self):
         RobotwinEEF7.verify_simulator()
@@ -243,17 +190,84 @@ class RobotwinEEF7Test(unittest.TestCase):
         np.testing.assert_allclose(client.last_ik["predicted_grippers"], [1.035, -0.02])
         self.assertEqual(env.take_action.call_args.kwargs["action_type"], "qpos")
 
-    def test_client_records_failed_ik_without_executing(self):
-        target = self.target(np.zeros(14))
-        target[7] = 100
-        client = ModelClient.__new__(ModelClient)
-        client.client = SimpleNamespace(metadata={"action_chunk_size": 1})
-        client.eef_solver = self.solver
-        client.max_joint_step = None
-        client.smoke_abc = False
-        client.executed_actions = 0
-        client.execute_horizon = 1
+
+class RobotwinEEF7Test(unittest.TestCase):
+    def transition_client(self, solver, *, connection=None, max_joint_step=None):
+        if connection is None:
+            connection = SimpleNamespace(metadata={"action_chunk_size": 1})
+        fields = [f"arm_{arm}_{field}" for arm in (0, 1)
+                  for field in ("x", "y", "z", "rotvec_x", "rotvec_y", "rotvec_z", "gripper")]
+        connection.metadata.update(
+            available_unnorm_keys=["robotwin2_0"], default_unnorm_key="robotwin2_0",
+            action_contracts={"robotwin2_0": {
+                "fields": fields, "scale": [1] * 14,
+                "semantics": "hwm_joint_target:eef7:absolute_observed_joint_target"}},
+        )
+        with mock.patch.dict(os.environ, {"UFLOW_ROBOTWIN_EEF_URDF": "synthetic.urdf",
+                                          "UFLOW_ROBOTWIN_CHUNK_BLEND_STEPS": "0"}), \
+                mock.patch("evaluation.simulation.benchmarks.robotwin2.kinematics.RobotwinEEF7", return_value=solver):
+            client = ModelClient(connection=connection, max_joint_step=max_joint_step)
         client.reset("pick cup")
+        return client
+
+    def test_eef8_quaternion_round_trip_and_sign(self):
+        solver = RobotwinEEF7.__new__(RobotwinEEF7)
+        rotations = [[0.1, -0.2, 0.3], [0.2, 0.0, -0.1]]
+        positions = [[0.2, 0.4, 0.6], [0.1, 0.3, 0.5]]
+        solver.forward = mock.Mock(side_effect=lambda arm, joints: _transform(
+            Rotation.from_rotvec(rotations[arm]).as_matrix(), positions[arm]))
+        joints = np.zeros(14)
+        joints[[6, 13]] = [0.3, 0.8]
+        expected = np.array([*positions[0], *rotations[0], 0.3, *positions[1], *rotations[1], 0.8])
+        eef8 = solver.eef8_from_joints(joints)
+        self.assertGreaterEqual(eef8[3], 0)
+        self.assertGreaterEqual(eef8[11], 0)
+        np.testing.assert_allclose(solver.pose_from_joints(joints), expected, atol=1e-8)
+        np.testing.assert_allclose(solver.eef8_to_eef7(eef8), expected, atol=1e-8)
+        eef8[3:7] *= -2
+        np.testing.assert_allclose(solver.eef8_to_eef7(eef8), expected, atol=1e-8)
+        eef8[3:7] = 0
+        with self.assertRaisesRegex(ValueError, "near-zero"):
+            solver.eef8_to_eef7(eef8)
+
+    def test_blending_uses_short_rotation_arc(self):
+        start = np.zeros(14)
+        start[[6, 13]] = [0.2, 0.4]
+        target = start.copy()
+        start[3:6] = [0, 0, np.pi - 0.1]
+        target[3:6] = [0, 0, -np.pi + 0.1]
+        target[0] += 0.1
+        target[6] = 1.0
+        middle = RobotwinEEF7.blend_pose(start, target, 0.5)
+        self.assertAlmostEqual(middle[0], start[0] + 0.05)
+        self.assertAlmostEqual(middle[6], 0.6)
+        self.assertAlmostEqual(
+            (Rotation.from_rotvec(start[3:6]).inv() * Rotation.from_rotvec(middle[3:6])).magnitude(), 0.1)
+        np.testing.assert_allclose(RobotwinEEF7.blend_pose(start, target, 1.0), target, atol=1e-8)
+
+    def test_reject_invalid_actions_before_fk(self):
+        solver = RobotwinEEF7.__new__(RobotwinEEF7)
+        current = np.zeros(14)
+        target = np.zeros(14)
+        target[6] = 2
+        with self.assertRaisesRegex(ValueError, "grippers outside"):
+            solver.solve(target, current)
+        target[0] = np.nan
+        with self.assertRaisesRegex(ValueError, "finite dual-arm"):
+            solver.solve(target, current)
+
+    def test_reject_unverified_simulator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "unknown.urdf"
+            path.write_text("<robot name='unverified'/>")
+            with self.assertRaisesRegex(ValueError, "unverified RoboTwin simulator URDF"):
+                RobotwinEEF7.verify_simulator(path)
+
+    def test_client_records_failed_ik_without_executing(self):
+        target = np.zeros(14)
+        target[7] = 100
+        solver = SimpleNamespace(solve_transition=mock.Mock(side_effect=ValueError("IK failed")))
+        client = self.transition_client(solver)
         client.chunk = target[None]
         qpos = np.zeros(14)
         with tempfile.TemporaryDirectory() as directory:
@@ -269,7 +283,7 @@ class RobotwinEEF7Test(unittest.TestCase):
         self.assertEqual(client.executed_actions, 0)
 
     def test_intermediate_keeps_chunk_frame_until_target_reached(self):
-        target = self.target(np.zeros(14))
+        target = np.zeros(14)
         solver = SimpleNamespace(solve_transition=mock.Mock(
             side_effect=[(np.zeros(14), [], 0.5), (np.zeros(14), [], 1.0)]))
         client = self.transition_client(solver)
@@ -287,7 +301,7 @@ class RobotwinEEF7Test(unittest.TestCase):
         goal[[0, 1, 7, 6, 13]] = [0.4, -0.2, 0.1, 1, 1]
         solver = SimpleNamespace(solve_transition=mock.Mock(return_value=(goal.copy(), [], 1.0)))
         client = self.transition_client(solver, max_joint_step=0.1)
-        client.chunk = self.target(np.zeros(14))[None]
+        client.chunk = np.zeros((1, 14))
         current = np.zeros(14)
         current[[6, 13]] = [0.2, 0.3]
         result = client.step({"lang": "pick cup"}, 0, current_qpos=current)
@@ -310,7 +324,7 @@ class RobotwinEEF7Test(unittest.TestCase):
         self.assertEqual(result["joint_limited_steps"], 0)
 
     def test_stalled_frame_replans_before_executing_a_new_action(self):
-        target = self.target(np.zeros(14))
+        target = np.zeros(14)
         connection = SimpleNamespace(
             metadata={"action_chunk_size": 1},
             predict_action=mock.Mock(return_value={"ok": True, "data": {"actions": target[None, None]}}))
@@ -329,7 +343,7 @@ class RobotwinEEF7Test(unittest.TestCase):
     def test_intermediate_trace_serializes_float32_observations(self):
         solver = SimpleNamespace(solve_transition=mock.Mock(return_value=(np.zeros(14), [], 0.5)))
         client = self.transition_client(solver)
-        client.chunk = self.target(np.zeros(14))[None]
+        client.chunk = np.zeros((1, 14))
         joints = lambda prefix: [SimpleNamespace(get_name=lambda name=f"{prefix}_joint{index}": name)
                                  for index in range(1, 7)]
         robot = SimpleNamespace(left_arm_joints=joints("fl"), right_arm_joints=joints("fr"),

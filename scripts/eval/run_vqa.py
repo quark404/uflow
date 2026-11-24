@@ -23,6 +23,7 @@ import argparse
 import json
 import time
 from pathlib import Path
+import warnings
 
 import torch
 
@@ -31,6 +32,8 @@ from juice.model.representations import load_image
 
 
 def main() -> None:
+    warnings.warn("Replaced by evaluation/vqa/; this CLI is retained only for historical shard inference.",
+                  DeprecationWarning, stacklevel=2)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True)
     ap.add_argument("--probe", required=True, help="probe_shard<k>.json")

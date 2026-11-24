@@ -23,7 +23,7 @@ from juice.dataloader.common.profiling import captured_data_call, data_phase, me
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
 from juice.dataloader.trajectory.common.publication import (
     LOGICAL_EPISODE_SPLIT, NORM_STATS, PHYSICAL_PACK_SPLIT, VERSION_MARKER, check_logical_catalog,
-    check_publication_packs, read_publication, validate_camera_frames,
+    check_publication_packs, eef8_publication_contract, read_publication, validate_camera_frames,
 )
 from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
 from juice.dataloader.trajectory.abc130k import dataset as abc130k
@@ -72,12 +72,13 @@ def load_source_config(path):
     if split_policy not in (PHYSICAL_PACK_SPLIT, LOGICAL_EPISODE_SPLIT):
         raise ValueError("unsupported trajectory split policy")
     if split_policy == LOGICAL_EPISODE_SPLIT:
+        coordinates = config.get("representations", {})
         if ("publication_root" not in config or config["splits"] != {"train": None, "val": None}
                 or set(config) & {"validation_episodes", "excluded_packs", "episode_manifest"}
                 or config.get("options", {}).get("identity_policy", "uuid") != "uuid"
                 or config["adapter"] != "hwm_representation_lmdb"
-                or any(config.get("representations", {}).get(kind) != "joint" for kind in ("action", "state"))):
-            raise ValueError("logical publication requires catalog-only train/val splits and native joint action/state")
+                or coordinates.get("action") not in ("joint", "eef8") or coordinates.get("action") != coordinates.get("state")):
+            raise ValueError("logical publication requires catalog-only train/val splits and matching joint or EEF8 action/state")
     elif "norm_stats" in config:
         raise ValueError("explicit norm_stats requires a logical episode publication")
     roots = []
@@ -118,6 +119,19 @@ def load_source_config(path):
                 raise ValueError("logical publication must explicitly reference its own norm_stats.json")
             if Path(config["catalog"]) != root / "catalog.sqlite":
                 raise ValueError("logical publication must reference its own filtered catalog.sqlite")
+            if (coordinates["action"] != receipt.get("representation", "joint")
+                    or (coordinates["action"] == "eef8" and eef8_publication_contract(config) != receipt["eef8_contract"])):
+                raise ValueError("source representation, FK or TCP disagrees with the publication")
+            if coordinates["action"] == "eef8":
+                from juice.dataloader.trajectory.common.representation import representation_normalization
+                from juice.dataloader.trajectory.sources import get_source
+
+                native_semantics = get_source(config["name"]).native_semantics
+                for kind in ("action", "state"):
+                    expected = representation_normalization(config["name"], "eef8", native_semantics, observed=kind == "state")
+                    fitted = stats[f"{kind}_stats"]["normalization"]
+                    if any(fitted[key] != expected[key] for key in ("mode", "fields", "semantics")):
+                        raise ValueError(f"{kind}: published EEF8 normalization fields or semantics disagree")
             config["normalization"] = stats["action_stats"]["normalization"]
             config["state_normalization"] = stats["state_stats"]["normalization"]
             return config
@@ -184,7 +198,7 @@ def discover_packs(config):
     return paths
 
 
-def verify_publication(config, paths, report=None, *, episodes=None):
+def verify_publication(config, paths, report=None, *, episodes=None, bad_frames=None):
     root = config.get("publication_root")
     if root is None:
         if ((report is not None and report.get("lmdb_version"))
@@ -201,7 +215,9 @@ def verify_publication(config, paths, report=None, *, episodes=None):
     if split_policy == LOGICAL_EPISODE_SPLIT:
         if episodes is None or report is None or report.get("split_policy") != split_policy:
             raise ValueError("logical publication requires its filtered episode catalog")
-        check_logical_catalog(Path(root), receipt, stats, paths, episodes)
+        masked = check_logical_catalog(Path(root), receipt, stats, paths, episodes)
+        if bad_frames is not None:
+            bad_frames.update(masked)
     else:
         check_publication_packs(Path(root).resolve(), receipt, paths)
     return receipt
@@ -472,6 +488,8 @@ class CatalogEpisodes(Sequence):
 
     def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2, merged_catalog=None):
         self.config = load_source_config(config_path)
+        self.bad_frames = {}
+        self.bad_frames_sha256 = None
         self.merged_catalog = merged_catalog
         if split not in self.config["splits"]:
             raise ValueError("requested split is not in the source config")
@@ -496,7 +514,10 @@ class CatalogEpisodes(Sequence):
                     query = "SELECT split,pack,uuid,length,status FROM episodes"
                     episodes = (connection.execute(query + " WHERE source=?", (self.config["name"],))
                                 if self.merged_catalog is not None else connection.execute(query))
-                verify_publication(self.config, list(paths), self.report, episodes=episodes)
+                publication = verify_publication(self.config, list(paths), self.report, episodes=episodes,
+                                                 bad_frames=self.bad_frames)
+                if publication is not None:
+                    self.bad_frames_sha256 = publication.get("bad_frames_sha256")
             self.raw = self.config["adapter"] in (RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION)
             if self.raw != (self.report.get("storage") == RAW_CLEAN_ADAPTER):
                 raise ValueError("catalog storage does not match the selected trajectory adapter")
@@ -554,8 +575,11 @@ class CatalogEpisodes(Sequence):
         self.split, self.cache_episodes = split, cache_episodes
         self.cameras = tuple(dict.fromkeys((self.config["primary_camera"], *self.config.get("cameras", ()))))
         self.sources = {self.config["name"]: {**self.config, "split": split}}
-        self.config_signature = json.dumps({"source": self.config, "catalog_signature": self.report, "episode_manifest_sha256": manifest_hash,
-                                            "split": split, "max_episodes": max_episodes}, sort_keys=True)
+        config_identity = {"source": self.config, "catalog_signature": self.report, "episode_manifest_sha256": manifest_hash,
+                           "split": split, "max_episodes": max_episodes}
+        if self.bad_frames_sha256 is not None:
+            config_identity["bad_frames_sha256"] = self.bad_frames_sha256
+        self.config_signature = json.dumps(config_identity, sort_keys=True)
         self.connection, self.adapter = None, None
         self.cache = OrderedDict()
         self.references = OrderedDict()
@@ -665,13 +689,24 @@ class CatalogEpisodes(Sequence):
         reference, header = self.reference_data(index)
         return reference, json.loads(header)
 
+    def _read_episode(self, reference):
+        episode = self.adapter.read_episode(reference)
+        if masks := self.bad_frames.get((reference.source, reference.uuid)):
+            episode.metadata.update(masks)
+            full = list(masks.get("all_bad_frames", ()))
+            episode.frame_valid[full] = False
+            episode.action_valid[full + list(masks.get("action_bad_frames", ()))] = False
+            if "robot/state_valid" in episode.observations:
+                episode.observations["robot/state_valid"][full + list(masks.get("state_bad_frames", ()))] = False
+        return episode
+
     def __getitem__(self, index):
         if not 0 <= index < len(self):
             raise IndexError(index)
         self.resources()
         if index not in self.cache:
             reference, _ = self.reference_data(index)
-            episode = self.adapter.read_episode(reference)
+            episode = self._read_episode(reference)
             self.cache[index] = episode
             while len(self.cache) > self.cache_episodes:
                 self.cache.popitem(last=False)
@@ -717,7 +752,7 @@ class CatalogEpisodes(Sequence):
         if pending:
             ordered = sorted(pending, key=lambda index: (pending[index].path, -pending[index].length))
             with ThreadPoolExecutor(max_workers=min(workers, len(pending)), thread_name_prefix="trajectory-read") as executor:
-                loaded.update(zip(ordered, executor.map(self.adapter.read_episode, [pending[index] for index in ordered])))
+                loaded.update(zip(ordered, executor.map(self._read_episode, [pending[index] for index in ordered])))
         result = [loaded[index] for index in indices]
         for index in indices:
             self.cache[index] = loaded[index]

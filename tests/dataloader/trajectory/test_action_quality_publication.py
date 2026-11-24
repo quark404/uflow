@@ -5,6 +5,7 @@ Last modified: 2026-11-24
 
 from contextlib import closing
 from fractions import Fraction
+import hashlib
 from io import BytesIO
 import json
 import os
@@ -24,18 +25,24 @@ import pyarrow.parquet as parquet
 import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, initialize, scan_catalog
+from juice.dataloader.trajectory.common.conversion import source_contract
 from juice.dataloader.trajectory.common.hwm import joint_fields
 from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action
 from juice.dataloader.trajectory.common.publication import VERSION_MARKER
 from juice.dataloader.trajectory.common.representation import state_semantics, target_joint_semantics
+from juice.dataloader.trajectory.common.schema import LanguageSegment
 from juice.dataloader.trajectory.loader import validate_training_sources
 from juice.dataloader.trajectory.sources import get_source
+from juice.dataloader.trajectory.task_cache import read_index, write_index
+from juice.dataloader.trajectory.tasks import SUPPORTED_TASKS, TaskRule, TrajectoryTaskDataset
 from juice.utils.mosaic import MOSAIC_CAMERAS, T_MOSAIC
 from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
 from scripts.data.trajectory.check_sources import audit
 from scripts.data.trajectory.convert_robotwin_clean import convert_version
 from scripts.data.trajectory.publish_filtered import publish as publish_filtered
 from scripts.data.trajectory.publish_robotwin_clean import audit_pack, publish_version
+from tests.dataloader.trajectory.test_piper_fk import synthetic_urdf
+from tests.helpers.trajectories import toy_episode
 
 
 def eef_spec():
@@ -87,6 +94,38 @@ class ActionQualityTests(unittest.TestCase):
         angles = [issue["maximum"] for issue in result if issue["code"] == "rotation_step"]
         np.testing.assert_allclose(angles, [0.7, 0.7], atol=1e-14)
 
+    def test_sparse_failures_retain_indices_and_fit_only_clean_frames(self):
+        spike = self.values.copy()
+        spike[30, 0] = 100
+        spike[70, 7] = np.nan
+        short = self.values[:3].copy()
+        short[1, 7] = np.nan
+        rows = [episode("spike", spike), episode("short", short), episode("held", spike, "holdout")]
+        qa = self.quality.audit(rows, source="agilex", version="fixture",
+                                max_bad_fraction=0.4, minimum_clean_steps=2)
+        masks = {kind: [29, 30, 31, 70] for kind in ("action_bad_frames", "state_bad_frames")}
+        self.assertEqual(qa["bad_frames"]["episodes"], {"spike": masks, "held": masks})
+        self.assertEqual(qa["rejected_episodes"], ["short"])
+        stats = self.quality.fit(rows, qa, version="fixture")
+        self.assertEqual((stats["fit_episode_ids"], stats["frame_count"]), (["spike"], 97))
+        clean = np.delete(self.values, [29, 30, 31, 70], axis=0)
+        np.testing.assert_allclose(stats["action_stats"]["p01"], np.percentile(clean, 1, axis=0))
+
+    def test_declared_initial_action_placeholder_is_not_a_state_failure_or_a_spike(self):
+        state = self.values[:2].copy()
+        for placeholder in (np.nan, 0):
+            with self.subTest(placeholder=placeholder):
+                action = state.copy()
+                action[0] = placeholder
+                rows = [EpisodeValues("aligned", "train", len(state), action, state,
+                                      action_first_step_placeholder=True)]
+                qa = self.quality.audit(rows, source="fixture", version="fixture", max_bad_fraction=0.1)
+                self.assertEqual(qa["rejected_episodes"], [])
+                self.assertEqual(qa["bad_frames"]["episodes"], {"aligned": {"action_bad_frames": [0]}})
+                self.assertEqual([issue["code"] for issue in qa["findings"]["aligned"]],
+                                 ["action_first_step_placeholder"])
+                self.assertEqual(self.quality.fit(rows, qa, version="fixture")["frame_count"], 1)
+
     def test_fit_excludes_holdout_val_and_bad_and_does_not_clip(self):
         import torch
 
@@ -111,6 +150,82 @@ class ActionQualityTests(unittest.TestCase):
         self.assertGreater(float(scaled[-1, 0]), 1.0)
         torch.testing.assert_close(scaled[:, 3:7], raw[:, 3:7], rtol=0, atol=0)
         torch.testing.assert_close(denormalize_action(scaled, policy), raw)
+
+
+class FrameWindowTests(unittest.TestCase):
+    def test_action_placeholder_keeps_first_observation_and_goal_windows(self):
+        samples = toy_episode(length=6)
+        samples.action_targets[0] = np.nan
+        samples.action_valid[0] = False
+        samples.observations["robot/state"] = toy_episode(length=6).action_targets
+        samples.observations["robot/state_valid"] = np.ones_like(samples.action_valid)
+        samples.metadata["action_bad_frames"] = (0, 3, 5)
+        samples.metadata["state_bad_frames"] = (2,)
+        samples.metadata["all_bad_frames"] = (4,)
+        sources = {"toy": {"adapter": "trajectory_test_toy",
+                           "state_normalization": {"lower": [-40] * 2, "upper": [40] * 2}}}
+        rules = [TaskRule(name, horizon=2) for name in ("action_policy", "goal_prediction", "joint_lv")]
+        samples.language_segments = (LanguageSegment(0, 6, "move the object", origin="synthetic"),)
+        with closing(TrajectoryTaskDataset([samples], sources, rules, ["top"])) as dataset:
+            refs = [dataset.task_reference(index) for index in range(len(dataset))]
+        actual = {(rules[ref.rule].name, ref.anchor) for ref in refs}
+        self.assertIn(("action_policy", 0), actual)
+        self.assertNotIn(("action_policy", 1), actual)
+        self.assertIn(("goal_prediction", 0), actual)
+        self.assertNotIn(("goal_prediction", 2), actual)
+        self.assertIn(("joint_lv", 0), actual)
+        self.assertNotIn(("joint_lv", 2), actual)
+
+    def test_exact_task_consumption_with_stride_and_padding(self):
+        samples = toy_episode(length=12)
+        samples.language_segments = (LanguageSegment(0, 12, "move the object", origin="synthetic"),)
+        configured = {"toy": {"adapter": "trajectory_test_toy",
+                              "state_normalization": {"lower": [-40] * 2, "upper": [40] * 2}}}
+        samples.observations["robot/state"] = samples.action_targets.copy()
+        samples.observations["robot/state_valid"] = samples.action_valid.copy()
+        for stride in (1, 2):
+            for tail in ("drop", "pad"):
+                samples.metadata.pop("all_bad_frames", None)
+                rules = [TaskRule(name=name, horizon=3, anchor_stride=stride,
+                                  tail="drop" if name.startswith("joint_l") else tail)
+                         for name in sorted(SUPPORTED_TASKS)]
+                with closing(TrajectoryTaskDataset([samples], configured, rules, ["top"])) as baseline:
+                    unfiltered = [baseline.task_reference(index) for index in range(len(baseline))]
+                self.assertEqual({rule.name for rule in rules}, {rules[ref.rule].name for ref in unfiltered})
+                for bad in ((0,), (3, 5), (11,), (1, 4, 6, 11)):
+                    with self.subTest(stride=stride, tail=tail, bad=bad):
+                        samples.metadata["all_bad_frames"] = bad
+                        with closing(TrajectoryTaskDataset([samples], configured, rules, ["top"])) as filtered:
+                            actual = [filtered.task_reference(index) for index in range(len(filtered))]
+                        expected = [ref for ref in unfiltered
+                                    if not set(bad).intersection((ref.anchor, ref.target_step, *ref.action_steps))]
+                        self.assertEqual(actual, expected)
+
+    def test_cache_identity_rejects_missing_or_changed_frame_mask(self):
+        class Episodes(list):
+            lengths = (12,)
+
+        episodes = Episodes([toy_episode(length=12)])
+        rule = [TaskRule("action_policy", horizon=3)]
+        sources = {"toy": {"adapter": "trajectory_test_toy"}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "index.sqlite"
+            with closing(TrajectoryTaskDataset(episodes, sources, rule, ["top"])) as dataset:
+                write_index(path, dataset)
+            episodes.bad_frames_sha256 = "mask-one"
+            episodes[0].metadata["action_bad_frames"] = (4,)
+            with self.assertRaisesRegex(ValueError, "episode identity"):
+                read_index(path, episodes, rule)
+            with closing(TrajectoryTaskDataset(episodes, sources, rule, ["top"])) as dataset:
+                write_index(path, dataset)
+                self.assertEqual(tuple(read_index(path, episodes, rule)["blocks"]), tuple(dataset.blocks))
+            episodes.bad_frames_sha256 = "mask-two"
+            with self.assertRaisesRegex(ValueError, "episode identity"):
+                read_index(path, episodes, rule)
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute("DELETE FROM metadata WHERE key='episode_identity_sha256'")
+            with self.assertRaisesRegex(ValueError, "verify bad_frames"):
+                read_index(path, episodes, rule)
 
 
 def frame_pixels(value):
@@ -301,6 +416,107 @@ class LogicalPublicationTests(unittest.TestCase):
 
     def write(self, name, data):
         (self.published / name).write_text(json.dumps(data))
+
+    def test_masked_eef8_fit_publish_load_and_contract_guards(self):
+        media = self.pack.parent
+        root = media.parent
+        owned = root / "owned"
+        destination = owned / "agilex" / "fixture"
+        urdf = root / "fixture.urdf"
+        urdf.write_text(synthetic_urdf())
+        pinned = source_contract("agilex")
+        pinned["kinematics"].update(urdf_path=str(urdf), urdf_sha256=hashlib.sha256(urdf.read_bytes()).hexdigest())
+        state = np.broadcast_to(np.linspace(0.02, 0.12, 6, dtype=np.float32)[:, None], (6, 14)).copy()
+        action = state.copy()
+        action[:, [6, 13]] *= 2
+        action[[1, 5], 6] = 2
+        holdout = state + np.float32(0.45)
+        with closing(sqlite3.connect(self.catalog)) as connection, connection:
+            connection.execute("UPDATE episodes SET length=6")
+        for identity, observed, master in (("fitted", state, action), ("held", holdout, holdout)):
+            with lmdb.open(str(self.pack / "meta")) as environment, environment.begin(write=True) as transaction:
+                for key, value in {
+                    "meta_data": {"num_steps": 6}, "camera_names": ["mid"], "instructions": "Pick the object.",
+                    "num_steps_per_shard": None, "observation/robot_state/joint_positions": observed,
+                    "observation/robot_state/master_joint_positions": master,
+                }.items():
+                    transaction.put(f"{identity}/{key}".encode(), pickle.dumps(value))
+            with lmdb.open(str(self.pack / "image")) as environment, environment.begin(write=True) as transaction:
+                for step in range(6):
+                    transaction.put(f"{identity}/mid/{step}".encode(), transaction.get(b"example"))
+        quality = ActionQuality(self.qa["policy"])
+        rows = [episode("fitted", action, state=state), episode("held", holdout, "holdout"),
+                episode("bad", np.full_like(state, np.nan))]
+        qa = {**quality.audit(rows, source="agilex", version="fixture", max_bad_fraction=0.5,
+                              minimum_clean_steps=3), "holdout_uuids": ["held"], "holdout_not_in_ready_catalog": []}
+        self.assertEqual(qa["bad_frames"]["episodes"], {"fitted": {"action_bad_frames": [1, 5]}})
+        self.write("qa_report.json", qa)
+        self.write("norm_stats.json", quality.fit(rows, qa, version="fixture"))
+
+        with patch("juice.dataloader.trajectory.common.conversion._source_contract", return_value=pinned), \
+                patch("scripts.data.trajectory.publish_filtered.BUCKET_ROOT", owned), \
+                patch("scripts.data.trajectory.publish_filtered.MEDIA_MOUNTS", (media,)):
+            receipt = publish_filtered(self.published, destination, media, "jpeg", representation="eef8")
+            self.assertEqual(receipt["clean_train_frames"], 4)
+            self.assertEqual(receipt["holdout_uuids"], ["held"])
+            self.assertEqual(receipt["eef8_contract"]["urdf_sha256"], pinned["kinematics"]["urdf_sha256"])
+            published_path = destination / "source.yaml"
+            self.tasks.write_text(yaml.safe_dump({"episode_config": str(published_path)}))
+            loaded = validate_training_sources(self.tasks)["agilex"]
+            self.assertEqual(loaded["representations"]["action"], "eef8")
+            with self.assertRaisesRegex(ValueError, "automatic holdout overlaps"):
+                validate_training_sources(self.tasks, automatic_holdout=True)
+            stats = json.loads((destination / "norm_stats.json").read_text())
+            clean = [0, 2, 3, 4]
+            for kind, values in (("action", action), ("state", state)):
+                fitted = stats[f"{kind}_stats"]
+                self.assertEqual(fitted["frame_count"], 4)
+                np.testing.assert_allclose(fitted["p99"][7::8], np.percentile(values[clean][:, [6, 13]], 99, axis=0))
+                self.assertEqual(fitted["normalization"]["scale"][3:7], [1] * 4)
+                self.assertEqual(fitted["normalization"]["shift"][3:7], [0] * 4)
+            with closing(CatalogEpisodes(published_path)) as data:
+                self.assertEqual(data[0].metadata["action_bad_frames"], (1, 5))
+                self.assertFalse(data[0].action_valid[[1, 5]].any())
+                self.assertTrue(data[0].observations["robot/state_valid"][[1, 5]].all())
+            smoke = audit(published_path, source_config=True)
+            self.assertEqual(smoke["status"], "passed", smoke)
+            self.assertEqual(smoke["sources"]["agilex"]["episodes"][0]["views"]["eef8"]["skipped_tasks"], [])
+            configured = yaml.safe_load(published_path.read_text())
+            with_xyz = {**configured["representations"], "xyz_stats": {"minimum": [], "maximum": []}}
+            published_path.write_text(yaml.safe_dump({**configured, "representations": with_xyz}))
+            with self.assertRaisesRegex(ValueError, "xyz_stats.*norm_stats"):
+                validate_training_sources(self.tasks)
+            published_path.write_text(yaml.safe_dump(configured))
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps({"sources": {"agilex": {"dataset_type": "agilex"}}}))
+            collection = root / "collection.yaml"
+            self.tasks.write_text(yaml.safe_dump({"episode_config": str(collection)}))
+            collection_config = {"version": 1, "kind": "collection", "inventory": str(inventory),
+                                 "source_bundles": {"agilex": str(published_path)}}
+            for overlay in ({"representations": with_xyz},
+                            {"overrides": {"agilex": {"representations": with_xyz}}}):
+                collection.write_text(yaml.safe_dump({**collection_config, **overlay}))
+                with self.assertRaisesRegex(ValueError, "xyz_stats.*norm_stats"):
+                    validate_training_sources(self.tasks)
+            self.tasks.write_text(yaml.safe_dump({"episode_config": str(published_path)}))
+            with self.assertRaisesRegex(ValueError, "representation, FK or TCP"):
+                CatalogEpisodes({**configured, "representations": {**configured["representations"], "action": "joint",
+                                                                  "state": "joint"}})
+            original_urdf = urdf.read_text()
+            urdf.write_text(original_urdf + "\n")
+            with self.assertRaisesRegex(ValueError, "URDF content"):
+                validate_training_sources(self.tasks)
+            urdf.write_text(original_urdf)
+            bad_fields = {**stats["action_stats"]["normalization"], "fields": [f"joint{index}" for index in range(16)]}
+            wrong_stats = {**stats, "action_stats": {**stats["action_stats"], "normalization": bad_fields}}
+            (destination / "norm_stats.json").write_text(json.dumps(wrong_stats))
+            with self.assertRaisesRegex(ValueError, "published EEF8 normalization fields"):
+                validate_training_sources(self.tasks)
+            (destination / "norm_stats.json").write_text(json.dumps(stats))
+            (destination / "bad_frames.json").write_text(json.dumps({
+                **qa["bad_frames"], "episodes": {"fitted": {"state_bad_frames": [1, 5]}}}))
+            with self.assertRaisesRegex(ValueError, "bad_frames identity"):
+                CatalogEpisodes(published_path)
 
     def test_native_jpeg_shared_pack_and_published_joint_norm(self):
         for split, expected in (("train", "fitted"), ("val", "held")):

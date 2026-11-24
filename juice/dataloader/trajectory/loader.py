@@ -23,7 +23,7 @@ from juice.dataloader.common.profiling import attach_data_timings, data_phase, s
 from juice.dataloader.trajectory.tasks import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import normalize_action, normalization_parameters, validate_normalization_contract
-from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT
+from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT, reject_published_xyz_stats
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_REPRESENTATION
 from juice.model.representations import IMAGE_SPACES, TextBatch
 from juice.training.objectives.vla import CAPTION_TASKS, TASKS
@@ -47,6 +47,8 @@ def load_training_sources(config_path):
             sources = [source]
         for index, source in enumerate(sources):
             if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+                if source.get("norm_stats"):
+                    reject_published_xyz_stats(source["name"], source.get("representations"))
                 with closing(CatalogEpisodes(source)) as indexed:
                     sources[index] = indexed.config
     else:
@@ -57,10 +59,12 @@ def load_training_sources(config_path):
     return sources
 
 
-def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None):
+def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None, automatic_holdout=False):
     """Verify normalization and logical publication indexes before opening encoders or CUDA."""
     contracts, manifest_sets = {}, []
     sources = load_training_sources(config_path)
+    if automatic_holdout and any(source.get("split_policy") == LOGICAL_EPISODE_SPLIT for source in sources):
+        raise ValueError("automatic holdout overlaps the fitted train split; use the published val catalog separately")
     for source in sources:
         bounds = source.get("normalization")
         try:
@@ -75,7 +79,7 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
             if source.get("representations") is not None:
                 from juice.dataloader.trajectory.common.conversion import validate_source_conversion
                 from juice.dataloader.trajectory.common.representation import (
-                    representation_normalization, target_joint_semantics,
+                    representation_normalization,
                 )
 
                 representations = source["representations"]
@@ -98,12 +102,16 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                     raise ValueError("Action representation and normalization semantics disagree")
                 native_semantics = resolved["semantics"][len(prefix):]
                 if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
-                    native_semantics = target_joint_semantics(source["name"])
+                    from juice.dataloader.trajectory.sources import get_source
+
+                    native_semantics = get_source(source["name"]).native_semantics
                 expected = representation_normalization(
                     source["name"], representations["action"], native_semantics,
                     xyz_stats=representations.get("xyz_stats"))
                 identity_keys = ("mode", "fields", "semantics")
-                action_keys = (identity_keys if source.get("publication_root") and representations["action"] == "joint"
+                use_published = source.get("publication_root") and (
+                    representations["action"] == "joint" or source.get("split_policy") == LOGICAL_EPISODE_SPLIT)
+                action_keys = (identity_keys if use_published
                                else (*identity_keys, "scale", "shift", "provenance"))
                 for key in action_keys:
                     if resolved[key] != expected[key]:
@@ -113,7 +121,8 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                     expected_state = representation_normalization(
                         source["name"], representations["state"], "", observed=True,
                         xyz_stats=representations.get("xyz_stats"))
-                    if source.get("publication_root") and representations["state"] == "joint":
+                    if use_published and (representations["state"] == "joint"
+                                          or source.get("split_policy") == LOGICAL_EPISODE_SPLIT):
                         valid_state = all(state_bounds.get(key) == expected_state[key] for key in identity_keys)
                     else:
                         valid_state = state_bounds == expected_state
@@ -462,7 +471,8 @@ class TrajectoryStream(IterableDataset):
         if not 0 <= rank < world:
             raise ValueError("invalid trajectory distributed rank")
         def validate_sources():
-            contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
+            contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
+                                                   automatic_holdout=bool(cfg.validation_every))
             if cfg.validation_every and any(
                 isinstance(item.get("provenance"), dict)
                 and item["provenance"].get("method") == "eef_train_xyz_q01_q99_rotvec_pi_gripper_v1"
@@ -569,8 +579,9 @@ class TrajectoryStream(IterableDataset):
         self._pack_index = self._pack_plan = None
         try:
             if cfg.train_only_without_validation and any(
-                    source.get("validation_episodes") != [] for source in self.dataset.sources.values()):
-                raise ValueError("training without validation requires validation_episodes: [] for every trajectory source")
+                    source.get("validation_episodes") != [] and source.get("split_policy") != LOGICAL_EPISODE_SPLIT
+                    for source in self.dataset.sources.values()):
+                raise ValueError("training without validation requires a published val split or validation_episodes: [] for every source")
             if not cfg.validation_every and any(
                     source.get("validation_episodes")
                     or ((source.get("representations") or {}).get("xyz_stats") or {}).get("validation_episodes")

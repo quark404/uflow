@@ -129,8 +129,9 @@ def training_representation_source(source, action, state=None, *, calibration_pr
 
 
 class HWMRepresentationAdapter(HWMTrajectoryAdapter):
-    def configure(self, source):
+    def configure(self, source, *, verify_urdf=False):
         from copy import deepcopy
+        from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT
 
         source = deepcopy(source)
         self.representation_config = source.pop("representations", None)
@@ -147,7 +148,9 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
             {key: config[key] for key in required - {"action", "state"}} | {"type": "hwm_source_tcp_v1"},
             source["options"]["family"], source["name"], source["options"].get("setting_type"))
         super().configure(source)
-        self.representation_fk = HWMJointConverter(source["name"], config["common_from_base"])
+        self.representation_fk = HWMJointConverter(
+            source["name"], config["common_from_base"],
+            verify_urdf=verify_urdf or (source.get("split_policy") == LOGICAL_EPISODE_SPLIT and config["action"] == "eef8"))
         if (len(self.representation_fk.tcp_slots) != len(self.representation_fk.links)
                 and any(config[key] != "joint" for key in ("action", "state"))):
             raise ValueError("Body sources need their own EEF schema; do not drop body/auxiliary channels")

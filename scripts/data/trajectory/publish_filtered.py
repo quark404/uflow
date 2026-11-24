@@ -1,4 +1,4 @@
-"""Publish a QA-filtered native-joint catalog without copying its historical LMDB packs."""
+"""Publish a QA-filtered joint or EEF8 catalog without copying historical LMDB packs."""
 
 import argparse
 from contextlib import closing
@@ -9,15 +9,21 @@ import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 
+import numpy as np
 from PIL import Image
 import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, completed_catalog_report, connect_readonly, signature
 from juice.dataloader.trajectory.common.publication import (
-    IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, REJECTED_EPISODES, VERSION_MARKER, atomic_json,
+    BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, REJECTED_EPISODES,
+    VERSION_MARKER, atomic_json, bad_frame_union, bad_frames_digest, check_logical_catalog, eef8_publication_contract,
 )
+from juice.dataloader.trajectory.common.representation import representation_normalization
+from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 from juice.dataloader.trajectory.common.storage import HWMStore
+from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import camera_contract
+from scripts.data.trajectory.action_quality import clean_frame_mask, fit_channels
 from scripts.data.trajectory.publish import copy_file, digest
 
 
@@ -32,9 +38,64 @@ def published_source(source, root):
             "splits": {"train": None, "val": None}}
 
 
-def prepare(staging, prepared, destination, source, media_root, image_format, version):
-    for name in SIDECARS:
+def fit_eef8(connection, source, stats, masked, scratch):
+    rows = list(connection.execute(
+        "SELECT split,pack,key,uuid,task,length FROM episodes WHERE split='train' AND status='ready' ORDER BY pack,key"))
+    if ({row["uuid"] for row in rows} != set(stats["fit_episode_ids"])
+            or sum(row["length"] - len(bad_frame_union(masked.get(row["uuid"], {})))
+                   for row in rows) != stats["frame_count"]
+            or stats.get("percentiles") != [1, 99] or stats.get("action_trailing_skip", 0) != 0):
+        raise ValueError("EEF8 fitting requires the exact clean train membership and frame counts with p1/p99 statistics")
+    with closing(make_adapter(source["adapter"])) as adapter, TemporaryDirectory(dir=scratch) as fitted:
+        joint = {**source, "representations": {**source["representations"], "action": "joint", "state": "joint"}}
+        adapter.configure(joint, verify_urdf=True)
+        converter = adapter.representation_fk
+        arms = len(converter.tcp_slots)
+        values = {kind: np.memmap(Path(fitted) / kind, mode="w+", dtype=np.float32,
+                                 shape=(stats["frame_count"], arms * 8)) for kind in ("action", "state")}
+        position = 0
+        for row in rows:
+            reference = EpisodeRef(source["name"], *tuple(row))
+            episode = adapter.read_episode(reference)
+            clean = clean_frame_mask(reference.length, bad_frame_union(masked.get(reference.uuid, {})))
+            stop = position + int(clean.sum())
+            for kind, sequence, valid in (
+                    ("action", episode.action_targets, episode.action_valid),
+                    ("state", episode.observations["robot/state"], episode.observations["robot/state_valid"])):
+                converted, mask = converter.convert(sequence[clean], valid[clean]).representation("eef8")
+                if not mask.all() or not np.isfinite(converted).all():
+                    raise ValueError(f"{reference.uuid}: invalid EEF8 {kind} in the declared clean train frames")
+                values[kind][position:stop] = converted
+            position = stop
+        semantics = get_source(source["name"]).native_semantics
+        for kind, batch in values.items():
+            spec = representation_normalization(source["name"], "eef8", semantics, observed=kind == "state")
+            spec["quaternion"] = [list(range(arm * 8 + 3, arm * 8 + 7)) for arm in range(arms)]
+            stats[f"{kind}_stats"] = fit_channels(batch, spec, 1, stats["version"])
+    return stats
+
+
+def prepare(staging, prepared, destination, source, media_root, image_format, version, *, refit_eef8=False):
+    for name in (QA_REPORT, REJECTED_EPISODES):
         shutil.copyfile(staging / name, prepared / name)
+    stats = json.loads((staging / NORM_STATS).read_text())
+    qa = json.loads((prepared / QA_REPORT).read_text())
+    frame_contract = {}
+    manifest = qa.get("bad_frames")
+    if (staging / BAD_FRAMES).is_file() and json.loads((staging / BAD_FRAMES).read_text()) != manifest:
+        raise ValueError("staged bad_frames.json disagrees with the QA report")
+    if manifest is not None:
+        atomic_json(prepared / BAD_FRAMES, manifest)
+        frame_contract = {"bad_frames_sha256": bad_frames_digest(manifest)}
+    representation = source["representations"]["action"]
+    projection = ({"representation": "eef8", "eef8_contract": eef8_publication_contract(source),
+                   "holdout_uuids": sorted(qa["holdout_uuids"])}
+                  if representation == "eef8" else {})
+    if refit_eef8:
+        stats.update(projection)
+    contract = {"version": version, "camera_layout": source["camera_layout"], "media_root": str(media_root),
+                "split_policy": LOGICAL_EPISODE_SPLIT, "image_encoding": {**IMAGE_ENCODING, "format": image_format},
+                **frame_contract, **projection}
     _, cameras = camera_contract(source["camera_layout"])
     with closing(connect_readonly(staging / "catalog.sqlite")) as original:
         report = completed_catalog_report(original, source["name"], camera=source["primary_camera"])
@@ -48,6 +109,14 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
         mapping = dict(next(iter(mappings)))
         splits = {split: {"episodes": count, "frames": frames} for split, count, frames in original.execute(
             "SELECT split, COUNT(*), SUM(length) FROM episodes GROUP BY split")}
+        receipt = {**contract, "status": "complete", "source_name": source["name"], "camera_mapping": mapping,
+                   "packs": [{"path": pack} for pack in packs], "splits": splits, "destination": str(destination)}
+        if frame_contract:
+            receipt["clean_train_frames"] = stats["frame_count"]
+        if refit_eef8:
+            masks = check_logical_catalog(prepared, receipt, stats, (("train", pack) for pack in packs),
+                                          original.execute("SELECT split,pack,uuid,length,status FROM episodes"))
+            stats = fit_eef8(original, source, stats, {uuid: steps for (_, uuid), steps in masks.items()}, prepared)
         catalog_signature = signature(published_source(source, destination))
         report.update(lmdb_version=version, split_policy=LOGICAL_EPISODE_SPLIT, publication_root=str(destination),
                       signature=catalog_signature)
@@ -57,10 +126,7 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
                                  [(json.dumps(report), "report"), (catalog_signature, "signature")])
             filtered.commit()
         atomic_json(prepared / "catalog.json", report)
-    contract = {"version": version, "camera_layout": source["camera_layout"], "media_root": str(media_root),
-                "split_policy": LOGICAL_EPISODE_SPLIT, "image_encoding": {**IMAGE_ENCODING, "format": image_format}}
-    receipt = {**contract, "status": "complete", "source_name": source["name"], "camera_mapping": mapping,
-               "packs": [{"path": pack} for pack in packs], "splits": splits, "destination": str(destination)}
+    atomic_json(prepared / NORM_STATS, stats)
     atomic_json(prepared / VERSION_MARKER, {**contract, "schema": 1, "source": source["name"]})
     atomic_json(prepared / RECEIPT, receipt)
     with closing(CatalogEpisodes(published_source(source, prepared))), closing(HWMStore()) as store:
@@ -77,10 +143,14 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     return receipt
 
 
-def publish(staging, destination, media_root, image_format, *, dry_run=False):
+def publish(staging, destination, media_root, image_format, *, dry_run=False, representation=None):
     source = yaml.safe_load((staging / "source.yaml").read_text())
     source = {key: value for key, value in source.items() if key not in ("normalization", "state_normalization")}
     version = json.loads((staging / NORM_STATS).read_text())["version"]
+    if representation == "eef8":
+        source["representations"] = {**source["representations"], "action": "eef8", "state": "eef8"}
+    elif representation is not None:
+        raise ValueError("explicit publication refitting supports only eef8")
     if (destination != destination.resolve() or destination.exists()
             or destination.parent.parent != BUCKET_ROOT or destination.parent.name != source["name"]
             or destination.name != version):
@@ -91,12 +161,14 @@ def publish(staging, destination, media_root, image_format, *, dry_run=False):
         raise ValueError("media must reference an independent historical Bucket directory")
     with TemporaryDirectory(prefix="publish-filtered-", dir=staging.resolve().parent) as directory:
         prepared = Path(directory)
-        receipt = prepare(staging, prepared, destination, source, media_root, image_format, version)
+        receipt = prepare(staging, prepared, destination, source, media_root, image_format, version,
+                          refit_eef8=representation == "eef8")
         if dry_run:
             return {**receipt, "status": "validated_not_published"}
         destination.mkdir(parents=True, exist_ok=False)
         files = []
-        for name in (VERSION_MARKER, *SIDECARS, "catalog.sqlite", "catalog.json", "source.yaml"):
+        masks = (BAD_FRAMES,) if "bad_frames_sha256" in receipt else ()
+        for name in (VERSION_MARKER, *SIDECARS, *masks, "catalog.sqlite", "catalog.json", "source.yaml"):
             target = destination / name
             checksum = copy_file(prepared / name, target)
             if digest(target) != checksum:
@@ -119,9 +191,11 @@ def main(argv=None):
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--media-root", type=Path, required=True)
     parser.add_argument("--image-format", choices=("jpeg", "png"), required=True)
+    parser.add_argument("--representation", choices=("eef8",), help="Refit train-only EEF8 action/state p1/p99 using CPU FK")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    receipt = publish(args.staging, args.destination, args.media_root, args.image_format, dry_run=args.dry_run)
+    receipt = publish(args.staging, args.destination, args.media_root, args.image_format,
+                      dry_run=args.dry_run, representation=args.representation)
     print(json.dumps({key: receipt[key] for key in ("status", "version", "destination", "splits")}))
 
 

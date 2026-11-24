@@ -17,7 +17,7 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, connect_readonly, load_source_config, scan_catalog, writable_output
 from juice.dataloader.trajectory.common.hwm import PRIMARY_CAMERAS
-from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT, read_publication
+from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT, read_publication, reject_published_xyz_stats
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, load_source_bundles
 from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
@@ -68,16 +68,19 @@ def collection_sources(config_path, selected_sources=None):
         override = config.get("overrides", {}).get(name, {})
         bundle = bundles.get(name, {})
         if bundle.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+            representations = config.get("representations")
+            if bundle.get("norm_stats"):
+                reject_published_xyz_stats(name, bundle.get("representations"))
+                reject_published_xyz_stats(name, representations)
+                reject_published_xyz_stats(name, override.get("representations"))
             if override:
                 raise ValueError(f"{name}: overrides are not allowed for a logical publication")
             if bundle.get("options", {}).get("family") != family:
                 raise ValueError(f"{name}: published family disagrees with the collection inventory")
-            representations = config.get("representations")
             if representations is not None and (
                     not isinstance(representations, dict)
                     or any(representations.get(kind) != bundle["representations"][kind]
                            for kind in ("action", "state"))
-                    or representations.get("xyz_stats") is not None
                     or representations.get("rotation_branch") is not None):
                 raise ValueError(f"{name}: collection representation disagrees with published action/state")
             sources.append(bundle)
@@ -150,12 +153,13 @@ def collection_sources(config_path, selected_sources=None):
                 source["normalization"] = get_source(name).native_normalization()
             source = get_source(name).represent(source, **representations)
         sources.append(load_source_config(source))
-    if any(source.get("split_policy") == LOGICAL_EPISODE_SPLIT for source in sources) and any(
-            source.get("action_conversion") or any(
-                (source.get("representations") or {}).get(kind) not in (None, "joint")
-                for kind in ("action", "state"))
-            for source in sources):
-        raise ValueError("published joint normalization cannot be combined with non-joint representations")
+    published = {source["representations"]["action"] for source in sources
+                 if source.get("split_policy") == LOGICAL_EPISODE_SPLIT}
+    if published and (len(published) != 1 or any(
+            source.get("action_conversion") or (source.get("representations") or {}).get("action", "joint") not in published
+            or (source.get("representations") or {}).get("state", "joint") not in published
+            for source in sources)):
+        raise ValueError("logical publications require matching action/state representations; cannot mix joint and EEF8")
     if any(source["adapter"].startswith(RAW_CLEAN_ADAPTER) for source in sources) and any(
             not source["adapter"].startswith(RAW_CLEAN_ADAPTER) for source in sources):
         raise ValueError("mixing Clean2500 Parquet/MP4 with LMDB is unsupported; convert to LMDB first")
@@ -250,6 +254,8 @@ class CollectionEpisodes(Sequence):
                 self.datasets.append(CatalogEpisodes(source, split, cache_episodes=cache_episodes,
                                                      merged_catalog=self.merged_catalog))
                 self.sources.update(self.datasets[-1].sources)
+            self.bad_frames_sha256 = tuple((dataset.config["name"], dataset.bad_frames_sha256) for dataset in self.datasets
+                                           if dataset.bad_frames_sha256 is not None)
             pack_counts = Counter()
             for dataset in self.datasets:
                 reader = (closing(connect_readonly(dataset.config["catalog"])) if self.merged_catalog is None

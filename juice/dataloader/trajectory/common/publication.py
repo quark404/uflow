@@ -1,6 +1,7 @@
 """Versioned LMDB publication contract; historical sources need no receipt."""
 
 from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,9 +19,74 @@ QA_REPORT = "qa_report.json"
 NORM_STATS = "norm_stats.json"
 RECEIPT = "PUBLISHED.json"
 REJECTED_EPISODES = "rejected_episodes.json"
+BAD_FRAMES = "bad_frames.json"
+BAD_FRAME_FIELDS = ("action_bad_frames", "state_bad_frames", "all_bad_frames")
 IMAGE_ENCODING = {"format": "png", "resolution": "original", "storage": "per_camera_frame"}
 PHYSICAL_PACK_SPLIT = "physical_pack_split"
 LOGICAL_EPISODE_SPLIT = "logical_episode_split"
+
+
+def bad_frame_indices(findings):
+    masks = {}
+    for issue in findings:
+        if issue["level"] != "fail":
+            continue
+        indices = issue.get("frames", ())
+        edges = issue.get("destination_frames", ())
+        if not (indices or edges):
+            return None
+        field = f"{issue['array']}_bad_frames"
+        steps = masks.setdefault(field if field in BAD_FRAME_FIELDS else "all_bad_frames", set())
+        steps.update(indices)
+        steps.update(edges)
+        steps.update(step - 1 for step in edges)
+    return {field: sorted(steps) for field, steps in masks.items()}
+
+
+def bad_frame_union(masks, *, ignore_initial_action=False):
+    return sorted({step for field, steps in masks.items() for step in steps
+                   if not (ignore_initial_action and field == "action_bad_frames" and step == 0)})
+
+
+def bad_frames_digest(manifest):
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def usable_frame_mask(length, masks, fraction, minimum):
+    steps = bad_frame_union(masks, ignore_initial_action=True)
+    return (bool(masks) and len(steps) / length < fraction
+            and max(right - left - 1 for left, right in zip((-1, *steps), (*steps, length))) >= minimum)
+
+
+def reject_published_xyz_stats(source_name, representations):
+    if isinstance(representations, dict) and "xyz_stats" in representations:
+        raise ValueError(f"{source_name}: legacy xyz_stats cannot be combined with published norm_stats.json")
+
+
+def eef8_publication_contract(source):
+    from juice.dataloader.trajectory.common.conversion import source_contract, validate_source_conversion
+
+    coordinates = source["representations"]
+    options = source["options"]
+    name = source["name"]
+    reject_published_xyz_stats(name, coordinates)
+    frame = {key: coordinates[key] for key in ("frame", "common_from_base", "calibration_provenance")}
+    validate_source_conversion({**frame, "type": "hwm_source_tcp_v1"}, options["family"], name, options.get("setting_type"))
+    pinned = source_contract(name)
+    if pinned["kind"] != "joint_fk" or pinned["family"] in ("behavior", "agibot"):
+        raise ValueError(f"{name}: published EEF8 requires a pinned arm-only joint FK/TCP contract")
+    recipe = pinned["kinematics"]
+    links = recipe["arm_link_keys"]
+    fingers = recipe.get("finger_keys", [[] for _ in links])
+    offsets = recipe.get("ee_to_gripper", [None for _ in links])
+    if (any(not (finger or offset is not None) for finger, offset in zip(fingers, offsets))
+            or "rotation_branch" in coordinates):
+        raise ValueError(f"{name}: published EEF8 requires one TCP per arm and only its bound p1/p99 statistics")
+    if hashlib.sha256(Path(recipe["urdf_path"]).read_bytes()).hexdigest() != recipe["urdf_sha256"]:
+        raise ValueError(f"{name}: URDF content disagrees with the pinned SHA-256")
+    return {**frame, "urdf_sha256": recipe["urdf_sha256"],
+            "tcp": {"arm_link_keys": links, "finger_keys": fingers, "ee_to_gripper": offsets,
+                    "joint_ids": recipe.get("arm_joint_id"), "joint_names": recipe.get("arm_joint_names")}}
 
 
 def atomic_json(path, value):
@@ -68,20 +134,40 @@ def read_publication(root, source, layout):
         training = {key: sum(row[key] for row in receipt["packs"] if row["split"] == "train")
                     for key in ("episodes", "frames")}
     stats = json.loads((root / NORM_STATS).read_text())
+    representation = receipt.get("representation", "joint")
+    eef = receipt.get("eef8_contract")
+    frame_digest = receipt.get("bad_frames_sha256")
+    train_frames = receipt.get("clean_train_frames", training["frames"])
+    if (representation not in ("joint", "eef8") or representation != version.get("representation", "joint")
+            or representation != stats.get("representation", "joint")
+            or (representation == "eef8") != (eef is not None)
+            or eef != version.get("eef8_contract") or eef != stats.get("eef8_contract")
+            or frame_digest != version.get("bad_frames_sha256") or frame_digest != stats.get("bad_frames_sha256")
+            or (frame_digest is not None) != (root / BAD_FRAMES).is_file()
+            or (frame_digest is not None and not logical) or (eef is not None and not logical)
+            or ((frame_digest is not None or eef is not None) and stats.get("action_trailing_skip", 0) != 0)
+            or (eef is not None and (receipt.get("holdout_uuids") != stats.get("holdout_uuids")
+                                    or receipt.get("holdout_uuids") != version.get("holdout_uuids")))
+            or ("clean_train_frames" in receipt) != (frame_digest is not None)
+            or type(train_frames) is not int or not 0 < train_frames <= training["frames"]):
+        raise ValueError(f"{root}: publication representation or bad_frames contract disagrees")
     if (not (root / QA_REPORT).is_file() or stats.get("version") != version_id
             or stats.get("fit_split") != "train"
             or stats.get("episode_count") != training["episodes"]
-            or stats.get("frame_count") != training["frames"]
+            or stats.get("frame_count") != train_frames
             or (logical and (stats.get("percentiles") != [1, 99] or not (root / REJECTED_EPISODES).is_file()))):
         raise ValueError(f"{root}: missing or mismatched publication QA/normalization metadata")
     for kind in ("action", "state"):
         fitted = stats[f"{kind}_stats"]
-        resolved, _, _ = normalization_parameters(fitted["normalization"])
+        resolved, scale, shift = normalization_parameters(fitted["normalization"])
         if (resolved["mode"] != "hwm_affine" or resolved["provenance"].get("lmdb_version") != version_id
                 or resolved["provenance"].get("method") != "train_robust_minmax_v1"
                 or resolved["provenance"].get("clipping") is not False
-                or (logical and fitted.get("frame_count") != training["frames"])):
+                or (logical and fitted.get("frame_count") != train_frames)):
             raise ValueError(f"{root}: invalid published {kind} normalization")
+        if eef is not None and (scale.numel() not in (8, 16) or not (scale.reshape(-1, 8)[:, 3:7] == 1).all()
+                                or not (shift.reshape(-1, 8)[:, 3:7] == 0).all()):
+            raise ValueError(f"{root}: EEF8 quaternion channels must have identity normalization")
     return receipt, stats
 
 
@@ -120,9 +206,29 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     if (qa["version"] != receipt["version"] or rejected != set(qa["rejected_episodes"])
             or rejected != set(stats["rejected_episodes"])):
         raise ValueError(f"{root}: QA, normalization and rejected episodes disagree")
+    manifest = json.loads((root / BAD_FRAMES).read_text()) if receipt.get("bad_frames_sha256") is not None else None
+    masked = {}
+    if manifest is not None:
+        if (not isinstance(manifest, dict) or manifest.get("schema") != 2 or manifest.get("source") != receipt["source_name"]
+                or manifest.get("version") != receipt["version"] or manifest != qa.get("bad_frames")
+                or bad_frames_digest(manifest) != receipt["bad_frames_sha256"]):
+            raise ValueError(f"{root}: bad_frames identity or digest disagrees with QA")
+        masked = manifest.get("episodes")
+        fraction, minimum = manifest.get("max_bad_fraction"), manifest.get("minimum_clean_steps")
+        if (not isinstance(masked, dict) or type(fraction) not in (int, float) or not 0 < fraction < 1
+                or type(minimum) is not int or minimum < 2):
+            raise ValueError(f"{root}: invalid bad_frames policy")
+        failures = {identity: steps for identity, issues in qa["findings"].items()
+                    if (steps := bad_frame_indices(issues)) != {}}
+        if (set(failures) != rejected | masked.keys() or rejected & masked.keys()
+                or any(steps != failures[identity] for identity, steps in masked.items())):
+            raise ValueError(f"{root}: bad_frames and rejected episodes must account for all QA failures")
+    elif "bad_frames" in qa:
+        raise ValueError(f"{root}: QA requires an explicit bad_frames publication contract")
     identities = {"train": set(), "val": set()}
     frames = dict.fromkeys(identities, 0)
     seen = set()
+    clean_train_frames = 0
     declared_paths = set(map(str, declared))
     for split, pack, uuid, length, status in episodes:
         if uuid in seen:
@@ -134,10 +240,22 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
         seen.add(uuid)
         identities[split].add(uuid)
         frames[split] += length
+        masks = masked.get(uuid, {})
+        if uuid in masked and (not isinstance(masks, dict)
+                               or set(masks) - set(BAD_FRAME_FIELDS)
+                               or any(not isinstance(steps, list) or not steps
+                                      or any(type(step) is not int or not 0 <= step < length for step in steps)
+                                      or any(left >= right for left, right in zip(steps, steps[1:]))
+                                      for steps in masks.values())
+                               or not usable_frame_mask(length, masks, fraction, minimum)):
+            raise ValueError(f"{root}: invalid bad_frames for episode {uuid!r}")
+        if split == "train":
+            clean_train_frames += length - len(bad_frame_union(masks))
     holdout = set(qa["holdout_uuids"])
     not_ready = set(qa["holdout_not_in_ready_catalog"])
     excluded = stats["excluded_non_train"]
-    if (not not_ready <= holdout or seen & not_ready or set(excluded) != holdout - not_ready
+    if ((receipt.get("representation") == "eef8" and receipt.get("holdout_uuids") != sorted(holdout))
+            or not not_ready <= holdout or seen & not_ready or set(excluded) != holdout - not_ready
             or set(excluded.values()) - {"holdout", "val"}
             or identities["train"] & holdout or identities["val"] != holdout - rejected - not_ready):
         raise ValueError(f"{root}: holdout identities disagree with the QA and normalization manifests")
@@ -148,6 +266,12 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
             or any(not ids or receipt["splits"][split] != {"episodes": len(ids), "frames": frames[split]}
                    for split, ids in identities.items())):
         raise ValueError(f"{root}: logical catalog episode or frame counts differ from the publication")
+    if (not masked.keys() <= seen or clean_train_frames != stats["frame_count"]
+            or (manifest is not None and qa.get("accepted_clean_frames") !=
+                sum(frames.values()) - sum(len(bad_frame_union(masks)) for masks in masked.values()))):
+        raise ValueError(f"{root}: bad_frames or clean train frame counts differ from the catalog")
+    return {(receipt["source_name"], identity): {field: tuple(steps) for field, steps in masks.items()}
+            for identity, masks in masked.items()}
 
 
 def validate_camera_frames(store, pack, identity, length, mapping, cameras):

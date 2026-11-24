@@ -75,6 +75,8 @@ def _decode_context(value):
 
 def episode_identity_sha256(episodes):
     digest = hashlib.sha256()
+    if frames_digest := getattr(episodes, "bad_frames_sha256", None):
+        digest.update((_json({"bad_frames_sha256": frames_digest}) + "\n").encode())
     if hasattr(episodes, "index_rows"):
         name = episodes.config["name"]
         selected = set(episodes.ids)
@@ -158,6 +160,8 @@ def _read_index(path, episodes, rules, allow_empty):
             raise ValueError("trajectory task cache episode identity or order differs; prepare a separate index")
         missing = sorted({"rules", "episode_identity_sha256"} - metadata.keys())
         if missing:
+            if getattr(episodes, "bad_frames_sha256", None):
+                raise ValueError("trajectory task cache must verify bad_frames identity and rules; prepare a separate index")
             print(json.dumps({"event": "trajectory_task_index_legacy", "path": str(path),
                               "missing_metadata": missing}), flush=True)
         counters = json.loads(metadata["counters"])

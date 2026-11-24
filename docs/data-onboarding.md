@@ -62,9 +62,10 @@
 
 ### Trajectory：清洗历史只读媒体，按轨迹逻辑发布
 
-历史原生 JPEG 或 PNG 可以原分辨率、独立相机 Key **只读引用**；不得重新编码、改写源 pack 或复制全量媒体。新建 Clean 转换仍走 `physical_pack_split`（兼容未声明该字段的旧收据），保持无损 PNG 与物理 split 隔离。仅适用于原生 joint action / observed state 的历史逻辑发布走 `logical_episode_split`。
+历史原生 JPEG 或 PNG 可以原分辨率、独立相机 Key **只读引用**；不得重新编码、改写源 pack 或复制全量媒体。新建 Clean 转换仍走 `physical_pack_split`（兼容未声明该字段的旧收据），保持无损 PNG 与物理 split 隔离。历史逻辑发布走 `logical_episode_split`，支持原生 joint 或有固定 URDF/TCP 的 EEF8 action/state。
 
-1. 从历史 Catalog 全量扫描有效轨迹，按源冻结物理门限；整条剔除拒收轨迹。暂存 `source.yaml`、只含已通过质检轨迹的 `catalog.sqlite`、`qa_report.json`、`rejected_episodes.json`、`norm_stats.json`。Catalog 的 `episodes.split` 标记 `train` / `val`，可共享历史 pack；QA 记录历史 `holdout_uuids` 及 `holdout_not_in_ready_catalog`，统计记录完整 `fit_episode_ids`，只按合格 `train` 独立拟合 `action` / `state` 的 `p1/p99`。
+1. 从历史 Catalog 全量扫描有效轨迹，按源冻结物理门限。默认整条剔除 fail；排查过源数据口径后，可调用 `ActionQuality.audit(..., source=..., version=..., max_bad_fraction=..., minimum_clean_steps=...)` 启用跳窗。`bad_frames.json` schema 2 按轨迹保存 `action_bad_frames`、`state_bad_frames` 及真正影响整帧的 `all_bad_frames`；步差 fail 屏蔽所属数据流的两个端点。建窗查当前观测的 state 掩码、未来动作的 action 掩码，并对所有消费步检查整帧掩码。对于已做目标步对齐的输入，可在 `EpisodeValues` 显式声明 `action_first_step_placeholder=True`；该占位不计入整条拒收门限，不影响合法首帧观测。实际合法窗口仍由任务规则决定。
+   暂存 `source.yaml`、仅含保留轨迹的 `catalog.sqlite`、`qa_report.json`、`rejected_episodes.json`、`norm_stats.json`。发布从 QA 中生成 `bad_frames.json`；若暂存区已提供该文件，两者必须完全一致。原始步号与轨迹长度不变。Catalog 的 `episodes.split` 标记 `train` / `val`，可共享历史 pack；QA 记录 `holdout_uuids` 及 `holdout_not_in_ready_catalog`。统计记录完整 `fit_episode_ids`，在合格 `train` 的双流共同干净帧上独立拟合 action/state 的 `p1/p99`，不额外丢弃末帧。
 2. 先用下列命令加 `--dry-run` 做只读预检；获得发布授权后去掉 `--dry-run`。`$NEW_BUCKET_VERSION` 指向新的个人 `trajectory_cleaned/<source>/<version>`。发布只复制并回读校验 metadata，最后独占创建并回读 `PUBLISHED.json`；不依赖 Bucket 支持重命名或删除，绝不覆盖旧版本。
 
    ```bash
@@ -75,8 +76,10 @@
      --source-config "$NEW_BUCKET_VERSION/source.yaml" --samples-per-source 5
    ```
 
-3. 任务 YAML 的 `episode_config` 直接指向发布的 `source.yaml`。它显式标记 `logical_episode_split`、`splits: {train: null, val: null}`（不从路径推断 split）和本版本 `norm_stats.json`；预检核对可读 pack、唯一 UUID、拒收隔离、holdout 归属及 train 与拟合集恒等。不能对该 source 重跑物理 pack 建索引，也不能套用旧任务索引。启用实际训练前，仍应为选定任务规则按 `prepare_trajectory_cache` 流程生成任务窗口索引。
-   多源任务可改为引用 collection YAML，在 `source_bundles` 中按源名映射到各自已发布的 `source.yaml`。这些源保留各自的 action/state 统计；collection 不得用 `overrides` 覆盖发布契约，且不能将它们与 EEF 表示或动作转换混用。若配置了 `merged_catalog`，切换源路径后须使用与新路径匹配的合并索引。
+   如需发布 EEF8，在新版本的发布命令中加 `--representation eef8`。它从相同干净训练帧通过 CPU FK 分别拟合 action/state，只归一化 XYZ 和夹爪；四元数分量不缩放。收据与统计同时绑定 EEF8 表示、URDF SHA-256、TCP、坐标系和 holdout 身份。已绑定 `norm_stats.json` 的逻辑发布源禁止在单源配置、collection 或逐源 override 中叠加 `xyz_stats`。
+
+3. 任务 YAML 的 `episode_config` 直接指向发布的 `source.yaml`。它显式标记 `logical_episode_split`、`splits: {train: null, val: null}`（不从路径推断 split）和本版本 `norm_stats.json`；预检核对可读 pack、唯一 UUID、拒收隔离、holdout 归属及干净 train 帧数。训练不能从已经参与拟合的 train split 自动再抽 holdout：可运行显式 train-only 配方，并独立使用发布的 `val` split 验证。用 `prepare_trajectory_cache` 为目标任务重新生成窗口索引；`bad_frames` 摘要变化会使旧索引失效。不能对该 source 重跑物理 pack 建索引。
+   多源任务可在 collection 的 `source_bundles` 中按源名映射到各自的 `source.yaml`。各源保留独立统计，不得用 `overrides` 改写发布契约，joint 与 EEF8 不得混用。若配置了 `merged_catalog`，切换源后须使用与新路径匹配的合并索引。
 
 ## VQA：登记、冻结题单与评测
 

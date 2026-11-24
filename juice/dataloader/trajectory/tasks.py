@@ -80,6 +80,28 @@ class TaskRule:
         if self.name in LANGUAGE_TASKS and self.tail != "drop":
             raise ValueError("language joint tasks require complete same-segment windows and tail=drop")
 
+    @property
+    def uses_action(self):
+        return self.name not in ("goal_prediction", "joint_lv")
+
+    @property
+    def uses_future(self):
+        return self.name not in ("action_policy", "joint_la")
+
+
+def bad_window_anchors(rule, length, action_bad_frames, state_bad_frames, all_bad_frames):
+    rejected = set(state_bad_frames) | all_bad_frames
+    if rule.uses_action:
+        for step in set(action_bad_frames) | all_bad_frames:
+            rejected.update(range(max(0, step - rule.horizon), step))
+    if rule.uses_future and not rule.uses_action and rule.name != "goal_prediction":
+        for step in all_bad_frames:
+            if step == length - 1 and rule.tail == "pad":
+                rejected.update(range(max(0, step - rule.horizon), step))
+            elif step >= rule.horizon:
+                rejected.add(step - rule.horizon)
+    return rejected
+
 
 @dataclass(frozen=True)
 class TaskRef:
@@ -165,9 +187,14 @@ class TrajectoryTaskDataset(Dataset):
             length = episode.ref.length
             complete_frames = bool(frame_valid.all())
             complete_actions = bool(episode.action_targets.shape[1] and episode.action_valid.all())
+            action_bad_frames = episode.metadata.get("action_bad_frames", ())
+            state_bad_frames = episode.metadata.get("state_bad_frames", ())
+            all_bad_frames = set(episode.metadata.get("all_bad_frames", ()))
             for rule_number, rule in enumerate(rules):
                 anchors = []
                 if rule.require_success and episode.success is not True:
+                    continue
+                if rule.name == "goal_prediction" and length - 1 in all_bad_frames:
                     continue
                 if complete_frames and (rule.name in ("goal_prediction", "joint_lv") or complete_actions):
                     stop = length - 1 if rule.name == "goal_prediction" or rule.tail == "pad" else max(0, length - rule.horizon)
@@ -183,9 +210,9 @@ class TrajectoryTaskDataset(Dataset):
                     if rule.tail == "drop" and stop - anchor - 1 != rule.horizon:
                         continue
                     validity = episode.action_valid[anchor + 1:stop]
-                    if rule.name != "joint_lv" and not validity.any():
+                    if rule.uses_action and not validity.any():
                         continue
-                    if (rule.name in WORLD_MODEL_TASKS or rule.name in ("joint_va", "inverse_dynamics", "joint_lv", "joint_lva")) and not frame_valid[stop - 1]:
+                    if rule.uses_future and not frame_valid[stop - 1]:
                         continue
                     if rule.name in WORLD_MODEL_TASKS and not validity.all():
                         continue
@@ -208,6 +235,8 @@ class TrajectoryTaskDataset(Dataset):
                     if state.ndim != 2 or state.shape[0] != length or state_mask.shape != state.shape:
                         raise ValueError("Observed states and masks must align with episode frames")
                     rejected.update(np.flatnonzero(~(state_mask & np.isfinite(state)).all(axis=1)).tolist())
+                if action_bad_frames or state_bad_frames or all_bad_frames:
+                    rejected.update(bad_window_anchors(rule, length, action_bad_frames, state_bad_frames, all_bad_frames))
                 groups = segment_anchors(anchors, episode.language_segments, rule.horizon) if rule.name in LANGUAGE_TASKS else [anchors]
                 groups = (part for group in groups for part in exclude_anchors(group, rejected))
                 for group in groups:
@@ -287,8 +316,9 @@ class TrajectoryTaskDataset(Dataset):
         length = self.episode_lengths[episode_number]
         if rule.name == "goal_prediction":
             return TaskRef(episode_number, rule_number, anchor, length - 1, ())
-        steps = () if rule.name == "joint_lv" else tuple(step if step < length else -1 for step in range(anchor + 1, anchor + 1 + rule.horizon))
-        target = min(anchor + rule.horizon, length - 1) if rule.name not in ("action_policy", "joint_la") else None
+        steps = (tuple(step if step < length else -1 for step in range(anchor + 1, anchor + 1 + rule.horizon))
+                 if rule.uses_action else ())
+        target = min(anchor + rule.horizon, length - 1) if rule.uses_future else None
         return TaskRef(episode_number, rule_number, anchor, target, steps)
 
     def _adapter(self, source_name):

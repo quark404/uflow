@@ -26,6 +26,7 @@ from juice.dataloader.trajectory.common.publication import VERSION_MARKER
 from juice.dataloader.trajectory.loader import validate_training_sources
 from juice.utils.mosaic import MOSAIC_CAMERAS, T_MOSAIC
 from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
+from scripts.data.trajectory.check_sources import audit
 from scripts.data.trajectory.convert_robotwin_clean import convert_version
 from scripts.data.trajectory.publish_robotwin_clean import audit_pack, publish_version
 
@@ -193,6 +194,10 @@ class PublicationTests(unittest.TestCase):
             self.assertNotEqual(contract["scale"], contract["state_normalization"]["scale"])
             self.assertEqual(report["lmdb_version"], receipt["version"])
             self.assertEqual(receipt["pts_sync"], {"frames": 3, "max_ms": 0, "p95_ms": 0})
+            smoke = audit(root / "source.yaml", source_config=True)
+            self.assertEqual(smoke["status"], "passed", smoke)
+            checked = smoke["sources"]["robotwin2_clean_2500"]["episodes"][0]["views"]["joint"]
+            self.assertEqual(checked["state_normalization"]["scale"], contract["state_normalization"]["scale"])
             loaded = CatalogEpisodes(source)
             try:
                 np.testing.assert_allclose(loaded[0].action_targets[1:], labels[:2])

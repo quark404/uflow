@@ -135,7 +135,18 @@
         "jfs": "/jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/image_text_lmdb_v1/robopoint"
       },
       "collection": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/robopoint/collection.json",
-      "usage": "not_selected"
+      "usage": "not_selected",
+      "note": "Opt-in single-image training reader only; coordinate-list answers often exceed the default 12-token QA window.",
+      "reader": {
+        "adapter": "lmdb_vqa", "source": "robopoint", "format": "grouped_image_vqa_v2",
+        "collection": "collection.json", "media_group": "images_01", "image_policy": "reference_grid"
+      },
+      "partitions": {
+        "images_01/train": {
+          "names": {"bucket": "bucket_robopoint_vqa_images_01_train"},
+          "reader": {"split": "train", "usage": "train", "training_approved": true}
+        }
+      }
     },
     "coco2014": {
       "task": "caption",

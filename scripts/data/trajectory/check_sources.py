@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from juice.dataloader.trajectory.catalog import CatalogEpisodes
+from juice.dataloader.trajectory.catalog import CatalogEpisodes, load_source_config
 from juice.dataloader.trajectory.collection import collection_sources
 from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action
 from juice.dataloader.trajectory.common.schema import EpisodeWindow, make_adapter
@@ -19,8 +19,8 @@ from juice.utils.mosaic import SINGLE_TOP, camera_contract
 from scripts.data.reports import report_path, write_report
 
 
-def check_representation(profile, source, reference, representation, image_size=224):
-    configured = source if "publication_root" in source else profile.represent(
+def check_representation(profile, source, reference, representation, image_size=224, *, use_configured=False):
+    configured = source if use_configured or "publication_root" in source else profile.represent(
         {**source, "normalization": profile.native_normalization()},
         action=representation, state=representation, calibration_provenance="source_base_cpu_audit_not_physical_calibration")
     adapter = make_adapter(configured["adapter"], configured)
@@ -71,16 +71,19 @@ def check_representation(profile, source, reference, representation, image_size=
                     raise ValueError("nonfinite task tensor")
         if set(loaded) != set(tasks):
             raise ValueError("not all requested tasks have a valid window")
-        return {"status": "passed", "action_width": len(episode.action_fields), "state_width": state_width,
-                "normalization": configured["normalization"], "inverse_max_error": errors,
-                "anchor_state_and_window_equal": True, "tasks": loaded}
+        result = {"status": "passed", "action_width": len(episode.action_fields), "state_width": state_width,
+                  "normalization": configured["normalization"], "inverse_max_error": errors,
+                  "anchor_state_and_window_equal": True, "tasks": loaded}
+        if use_configured:
+            result["state_normalization"] = configured["state_normalization"]
+        return result
     finally:
         if dataset is not None:
             dataset.close()
         adapter.close()
 
 
-def check_source(source, samples, image_size=224):
+def check_source(source, samples, image_size=224, *, use_configured=False):
     profile = get_source(source["name"])
     result = {"module": SOURCE_MODULES[profile.name], "representations": list(profile.representations),
               "episodes": [], "normalization": "pending", "errors": []}
@@ -88,9 +91,14 @@ def check_source(source, samples, image_size=224):
     source = episodes.config
     _, cameras = camera_contract(source.get("camera_layout", SINGLE_TOP))
     try:
+        if use_configured and ("representations" not in source or "state_normalization" not in source):
+            raise ValueError("explicit source acceptance requires declared action/state representations and normalization")
+        published = "publication_root" in source
         try:
-            if "publication_root" in source:
+            if published:
                 result["normalization"] = "published_train_only"
+            elif use_configured:
+                result["normalization"] = "explicit_source_config"
             else:
                 profile.native_normalization()
                 result["normalization"] = "fixed_hwm_affine_available_eef_statistics_still_source_specific"
@@ -110,19 +118,23 @@ def check_source(source, samples, image_size=224):
                      "image_size": sizes[cameras[0]], "source_image_sizes": sizes, "views": {}}
             result["episodes"].append(entry)
             if result["normalization"] != "pending":
-                representations = ((source["representations"]["action"],) if "publication_root" in source
+                representations = ((source["representations"]["action"],) if published or use_configured
                                    else profile.representations)
                 for representation in representations:
-                    entry["views"][representation] = check_representation(profile, source, reference, representation, image_size)
+                    entry["views"][representation] = check_representation(
+                        profile, source, reference, representation, image_size, use_configured=use_configured)
         result["status"] = "native_loaded_norm_pending" if result["normalization"] == "pending" else "passed"
         return result
     finally:
         episodes.close()
 
 
-def audit(config, selected_sources=None, samples=1, image_size=224):
+def audit(config, selected_sources=None, samples=1, image_size=224, *, source_config=False):
     started = time.monotonic()
-    _, sources, _ = collection_sources(config, selected_sources)
+    if source_config:
+        sources = [load_source_config(config)]
+    else:
+        _, sources, _ = collection_sources(config, selected_sources)
     eligible = set(action_sources())
     report = {"checked_at": datetime.now(timezone.utc).isoformat(), "sources": {}, "samples_per_source": samples,
               "scope": "bounded_cpu_load_tasks_state_and_normalization_not_full_media_or_gpu_training"}
@@ -132,7 +144,7 @@ def audit(config, selected_sources=None, samples=1, image_size=224):
             continue
         print(f"checking {name}", flush=True)
         try:
-            report["sources"][name] = check_source(source, samples, image_size)
+            report["sources"][name] = check_source(source, samples, image_size, use_configured=source_config)
         except Exception as error:
             report["sources"][name] = {"status": "failed", "errors": [f"{type(error).__name__}: {error}"]}
     failed = not report["sources"] or any(value["status"] == "failed" for value in report["sources"].values())
@@ -142,7 +154,9 @@ def audit(config, selected_sources=None, samples=1, image_size=224):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="data/trajectory/sources/hwm.yaml")
+    configs = parser.add_mutually_exclusive_group()
+    configs.add_argument("--config", default="data/trajectory/sources/hwm.yaml")
+    configs.add_argument("--source-config", help="check the declared representations and normalization of one source YAML")
     parser.add_argument("--sources", nargs="+")
     parser.add_argument("--samples-per-source", type=int, default=1)
     parser.add_argument("--image-size", type=int, default=224, help="target training resolution (224 for T mosaic)")
@@ -150,9 +164,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.samples_per_source < 1 or args.image_size < 1:
         parser.error("samples-per-source and image-size must be positive")
+    if args.source_config and args.sources:
+        parser.error("--source-config already selects a single source; omit --sources")
     if args.sources and set(args.sources) - set(action_sources()):
         parser.error("select registered robot-action sources; ego/human sources are excluded")
-    report = audit(args.config, args.sources, args.samples_per_source, args.image_size)
+    report = audit(args.source_config or args.config, args.sources, args.samples_per_source, args.image_size,
+                   source_config=args.source_config is not None)
     write_report(report, args.report)
     return int(report["status"] != "passed")
 

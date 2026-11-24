@@ -1,3 +1,5 @@
+"""VQA source registration contracts. Last modified: 2026-11-24."""
+
 import importlib
 import json
 from pathlib import Path
@@ -11,6 +13,15 @@ from juice.dataloader.vqa.catalog import load_catalog, resolve_dataset_sources
 
 
 class VQASourceInterfaceTests(unittest.TestCase):
+    def test_robopoint_is_an_explicit_single_image_train_source(self):
+        selected = resolve_dataset_sources("data/vqa/datasets.json", "robopoint")
+        self.assertEqual(list(selected), ["bucket_robopoint_vqa_images_01_train"])
+        spec = next(iter(selected.values()))
+        self.assertEqual((spec["source"], spec["adapter"], spec["collection"]), ("robopoint", "lmdb_vqa", "collection.json"))
+        self.assertEqual((spec["media_group"], spec["split"], spec["usage"]), ("images_01", "train", "train"))
+        self.assertIs(spec["training_approved"], True)
+        self.assertEqual(resolve_dataset_sources("data/vqa/datasets.json", "robopoint", media_group="images_02"), {})
+
     def test_dataset_owned_lmdb_registration_and_upstream_vqav2_reuse(self):
         registry = json.loads(Path("data/vqa/datasets.json").read_text())
         resolved = load_catalog("data/vqa/datasets.json")

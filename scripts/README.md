@@ -21,7 +21,8 @@
 
 - `eval/build_vqa_probes.py`、`eval/run_vqa.py`、`eval/score_vqa.py` 已由 `evaluation/vqa/` 取代，仅保留历史建题、分片 RNG 和收据协议。新结果不要混用两套收据。
 - `eval/vqav2_testdev_submission.py` 是**独立的 EvalAI 导出工具**：把 VQAv2 test-dev 答案转换为提交格式，不用真值，不是已弃用评分器。
-- `eval/{run_jmaze,run_vsp,generate_t2i_bench}.py`、`train/train_task_head.py` 和旧 WebDataset 打包工具（`data/make_manifests.py`、`data/vqa/packing/`）用于研究复现，不是现代 VQA 或机器人仿真提交入口。
+- `eval/{run_jmaze,run_vsp,generate_t2i_bench}.py`、`train/train_task_head.py` 用于上游研究复现，不是现代 VQA 或机器人仿真提交入口。
+- 既有 WebDataset 流程保留 `data/make_manifests.py` 和 `data/vqa/packing/` 下的 Cambrian、提示词 Caption 打包及标注适配工具；新数据走 LMDB 转换链。
 
 ## 4. 开发与边界纪律（参考 `.agent/instructions/engineering.md`）
 

@@ -1,4 +1,4 @@
-"""Immutable bucket publishing preserves multi-image records. Last modified: 2026-11-23."""
+"""Immutable bucket publishing preserves multi-image records. Last modified: 2026-11-24."""
 
 import hashlib
 import json
@@ -13,7 +13,7 @@ from scripts.data.vqa.media_groups import classify, media_group
 from juice.dataloader.vqa.adapters.lmdb_vqa import checked_source, read_episode
 from juice.dataloader.common.lmdb_reader import ImageReader, unpack
 from juice.dataloader.common.lmdb_writer import Writer
-from tests.helpers.vqa_lmdb import ImageTextFixture
+from tests.helpers.lmdb_vqa import ImageTextFixture
 
 
 class TransferTest(unittest.TestCase):

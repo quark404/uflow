@@ -216,7 +216,7 @@ class MixedTrainingTest(MixedDataTestCase):
 
     def test_sat_infovqa_and_legacy_vqa_share_loader_and_adamw(self):
         from scripts.data.vqa.repack import Package
-        from tests.helpers.vqa_lmdb import ImageTextFixture
+        from tests.helpers.lmdb_vqa import ImageTextFixture
 
         fixture = ImageTextFixture(self.root)
         with mock.patch("scripts.data.vqa.plan.ALLOWED_ROOT", self.root):

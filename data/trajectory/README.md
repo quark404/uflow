@@ -73,7 +73,9 @@ RoboTwin的20个pretrain和5个posttrain来源共用一份选源配置与一份�
 
 固定本体/URDF/关节顺序在 `juice/dataloader/trajectory/common/hwm_contracts.json`，
 实现为同目录的 `conversion.py`；
-历史数值回归在 `tests/fixtures/kinematics/`，动作/state契约及训练入口见 [robotwin.md](robotwin.md)。
+Piper 数值回归继续使用 [`piper_20261106_v2.json`](../../tests/fixtures/kinematics/piper_20261106_v2.json) 和
+[`piper_expansion_20261106_v2.json`](../../tests/fixtures/kinematics/piper_expansion_20261106_v2.json)；
+动作/state 契约及训练入口见 [robotwin.md](robotwin.md)。
 catalog在自有bucket的 `catalog/`，媒体和URDF保留原位置；实际路径以来源配置和inventory为准。
 19 源合并 catalog 位于 `/horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/trajectory_catalog/merged_20261117T125000Z/catalog.sqlite`，可用 `--merged-catalog` 指定。
 

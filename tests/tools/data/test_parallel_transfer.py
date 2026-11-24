@@ -1,4 +1,4 @@
-"""Exercise isolated transfers and receipts. Last modified: 2026-11-23."""
+"""Exercise isolated transfers and receipts. Last modified: 2026-11-24."""
 
 import hashlib
 import json
@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.data.vqa import parallel_transfer, transfer
-from tests.helpers.vqa_lmdb import ImageTextFixture
+from tests.helpers.lmdb_vqa import ImageTextFixture
 
 
 class ParallelTransferTest(unittest.TestCase):

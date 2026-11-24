@@ -1,4 +1,4 @@
-"""Generate paired ABC-130K VL2V/VA2V examples from an explicit local checkpoint."""
+"""Generate paired VL2V/VA2V examples for a trajectory source and its matching checkpoint."""
 
 import argparse
 from datetime import datetime, timezone
@@ -114,6 +114,7 @@ def run(args):
         "started_at": datetime.now(timezone.utc).isoformat(), "checkpoint": str(checkpoint),
         "checkpoint_step": checkpoint_step, "weights": args.weights,
         "checkpoint_size": status.st_size, "checkpoint_mtime_ns": status.st_mtime_ns,
+        "trajectory_source": str(Path(args.source).resolve()),
         "source_code": str(root), "seed": args.seed, "sampling_steps": args.steps,
         "sampler": "existing trajectory Euler sampler; no additional CFG",
         "selection": "random distinct fixed-heldout episodes, random shared eligible anchor",
@@ -191,7 +192,7 @@ def run(args):
                     if label == "VA2V":
                         np.save(folder / "condition_actions_native.npy",
                                 item["condition"]["action"].numpy(), allow_pickle=False)
-                        np.save(folder / "condition_actions_normalized_32.npy",
+                        np.save(folder / "condition_actions_normalized.npy",
                                 encoded["A"].float().cpu().numpy(), allow_pickle=False)
                     row = {"sample": selected + 1, "label": label, "task": task,
                            "episode_id": item["episode_id"], "source_pack": episode.ref.path,
@@ -225,12 +226,13 @@ def run(args):
     write_json(output / "result.json", {"status": "complete", "samples": rows,
                                       "elapsed_seconds": time.monotonic() - started})
     (output / "README.md").write_text(
-        "# ABC-130K 视觉生成样例\n\n"
+        "# 轨迹视觉生成样例\n\n"
+        f"- 轨迹源配置：`{provenance['trajectory_source']}`。\n"
         f"- 本地 checkpoint：`{checkpoint}`，step={checkpoint_step}，权重 `{args.weights}`。\n"
         f"- 固定留出集中随机选 {args.count} 条不同轨迹，每条取一个有效锚点；seed={args.seed}。\n"
         f"- 两类任务各生成一次，共 {len(rows)} 张；原有 Euler 采样 {args.steps} 步，无额外 CFG。\n"
         "- VL2V：`goal_prediction`，当前图像＋全局语言指令 → **轨迹末帧**。\n"
-        "- VA2V：`world_model_no_language`，当前图像＋真实归一化动作 → **t+16未来帧**，不输入语言。\n"
+        f"- VA2V：`world_model_no_language`，当前图像＋真实归一化动作 → **t+{config.action_horizon} 未来帧**，不输入语言。\n"
         "- 两类目标时间不同，不应把它们的图像误差直接当同任务比较。\n"
         "- 总览每行依次为：当前帧、真实目标、模型生成、真实目标的编码/解码重建。\n"
         "- `generated.png` 为模型采样状态经官方冻结 RAE decoder 反编码的像素图，不是真值拷贝。\n"
@@ -245,10 +247,12 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--output", required=True)
+    parser.add_argument("--output", required=True,
+                        help="unused run directory, e.g. examples/.vision/runs/<run-id>")
     parser.add_argument("--validation-split", required=True)
     parser.add_argument("--weights", choices=("model", "ema", "ema_fast"), default="model")
-    parser.add_argument("--source", default="data/trajectory/sources/abc130k_subtasks.yaml")
+    parser.add_argument("--source", required=True,
+                        help="trajectory source YAML matching the checkpoint and held-out split")
     parser.add_argument("--count", type=int, default=10)
     parser.add_argument("--seed", type=int, default=4242)
     parser.add_argument("--steps", type=int, default=25)

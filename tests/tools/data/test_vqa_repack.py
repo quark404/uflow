@@ -1,4 +1,4 @@
-"""Physical image-count stores, merging and preservation. Last modified: 2026-11-18."""
+"""Physical image-count stores, merging and preservation. Last modified: 2026-11-24."""
 
 import json
 import hashlib
@@ -13,8 +13,7 @@ from juice.dataloader.vqa.catalog import load_image_captions
 from juice.dataloader.common.lmdb_reader import ImageReader
 from juice.training.config import TrainConfig
 from juice.dataloader.mixed import VQAStream
-from tests.helpers.vqa_lmdb import ImageTextFixture
-from tests.helpers.lmdb_vqa import Tokenizer
+from tests.helpers.lmdb_vqa import ImageTextFixture, Tokenizer
 
 
 class VQARepackTest(unittest.TestCase):

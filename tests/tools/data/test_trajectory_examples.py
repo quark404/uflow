@@ -1,7 +1,12 @@
+"""CPU checks for trajectory example exports and the prediction CLI. Last modified: 2026-11-24."""
+
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -11,6 +16,28 @@ from juice.dataloader.trajectory.common.normalization import HWM_ABC130K_MIN_MAX
 from juice.dataloader.trajectory.common.schema import LanguageSegment
 from juice.training.config import TrainConfig
 from tests.helpers.trajectories import FakeTextEncoder, toy_dataset, toy_episode
+
+
+class TrajectoryVisionCLITest(unittest.TestCase):
+    def test_requires_explicit_source_and_output(self):
+        from examples import predict_trajectory_vision
+
+        command = ["predict_trajectory_vision.py", "--checkpoint", "model.pt",
+                   "--validation-split", "validation_split.json"]
+        with patch.object(predict_trajectory_vision, "run") as run:
+            with patch("sys.argv", command), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    predict_trajectory_vision.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("--source", stderr.getvalue().splitlines()[-1])
+            self.assertIn("--output", stderr.getvalue().splitlines()[-1])
+            run.assert_not_called()
+            with patch("sys.argv", command + ["--source", "custom_source.yaml",
+                                               "--output", "examples/.vision/runs/custom"]):
+                predict_trajectory_vision.main()
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0].source, "custom_source.yaml")
+            self.assertEqual(run.call_args.args[0].output, "examples/.vision/runs/custom")
 
 
 class TrajectoryExamplesTest(unittest.TestCase):

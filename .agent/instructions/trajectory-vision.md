@@ -5,7 +5,7 @@ description: Generate and inspect qualitative model-predicted held-out trajector
 
 # Trajectory Image Generation SOP
 
-> **Script Rule:** Use `examples/predict_abc130k.py` for model predictions (**not** `examples/generate.py`, which only exports ground-truth dataset samples). Despite its name, pass any trajectory source config the checkpoint was trained on via `--source`; the command below uses ABC-130K only as an example.
+> **Script Rule:** Use `examples/predict_trajectory_vision.py` for model predictions (**not** `examples/generate.py`, which only exports ground-truth dataset samples). Pass the checkpoint's matching trajectory source config explicitly via `--source`; the command below uses ABC-130K only as an example.
 
 ## 1. Pre-Flight & Environment Setup
 
@@ -14,15 +14,15 @@ description: Generate and inspect qualitative model-predicted held-out trajector
 
 ## 2. Run Generation & Manage Artifacts
 
-Execute from the frozen source directory using an unused output directory under `examples/.vision/`:
+Execute from the frozen source directory with an explicit, unused `--output` under `examples/.vision/runs/`:
 
 ```bash
 CUDA_VISIBLE_DEVICES="$GPU" PYTHONPATH="$FROZEN_SOURCE" \
-  python "$REPO_ROOT/examples/predict_abc130k.py" \
+  python "$REPO_ROOT/examples/predict_trajectory_vision.py" \
   --checkpoint "$CHECKPOINT" --validation-split "$VALIDATION_SPLIT" \
   --source "$FROZEN_SOURCE/data/trajectory/sources/abc130k_subtasks.yaml" \
-  --output "$REPO_ROOT/examples/.vision/$RUN_ID" \
+  --output "$REPO_ROOT/examples/.vision/runs/$RUN_ID" \
   --weights ema_fast --count 10 --steps 25 --seed 4242
 ```
 
-- **Artifact Hygiene:** Keep outputs strictly inside the Git-ignored `examples/.vision/$RUN_ID` folder. Remove failed or incomplete run directories rather than overwriting them, and never move generated media into tracked repository paths.
+- **Artifact Hygiene:** Keep outputs in the Git-ignored `examples/.vision/runs/$RUN_ID` folder, never in the tracked `examples/.vision/abc130k/` reference snapshot. Remove failed or incomplete run directories rather than overwriting them.

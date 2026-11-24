@@ -70,6 +70,10 @@ class TrainConfig(YamlConfig):
     data_profile_every: int = 0
     profile_image_io: bool = False
     trajectory_image_read_mode: str = "parallel"
+    trajectory_sampling: Literal["global_random", "pack_block_v1"] = "global_random"
+    trajectory_active_packs: int = 4
+    trajectory_pack_window_batches: int = 64
+    trajectory_pack_scope: Literal["rank_shared", "worker_independent"] = "rank_shared"
     trajectory_task_cache_dir: str | None = None
     trajectory_color_jitter: dict[str, float] | None = None
 
@@ -242,6 +246,15 @@ class TrainConfig(YamlConfig):
             raise ValueError("trajectory_image_read_mode must be parallel, serial or batched")
         if self.trajectory_image_read_mode != "parallel" and not self.mixed_training:
             raise ValueError("trajectory_image_read_mode experiments require mixed_training")
+        if self.trajectory_sampling not in ("global_random", "pack_block_v1"):
+            raise ValueError("trajectory_sampling must be global_random or pack_block_v1")
+        if self.trajectory_sampling == "pack_block_v1" and (not self.trajectory_config or self.image_text_only_training):
+            raise ValueError("pack_block_v1 requires active catalog-backed LMDB trajectory training")
+        if self.trajectory_pack_scope not in ("rank_shared", "worker_independent"):
+            raise ValueError("trajectory_pack_scope must be rank_shared or worker_independent")
+        for name in ("trajectory_active_packs", "trajectory_pack_window_batches"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 1:
+                raise ValueError(f"{name} must be a positive integer")
         if self.trajectory_task_cache_dir is not None:
             if (not isinstance(self.trajectory_task_cache_dir, str)
                     or not Path(self.trajectory_task_cache_dir).is_absolute()

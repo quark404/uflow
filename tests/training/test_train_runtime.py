@@ -1,4 +1,4 @@
-"""Training runtime checks. Last modified: 2026-11-23."""
+"""Training runtime checks. Last modified: 2026-11-24."""
 
 import contextlib
 import copy
@@ -290,6 +290,20 @@ class TrainRuntimeTests(unittest.TestCase):
         with patch("juice.training.monitoring.profiling.time.perf_counter", side_effect=[0., .5]):
             self.assertEqual(profiler.next_batch(iter([[1, 2]])), [1, 2])
         self.assertEqual(profiler.results(), {"cpu_data_wait_seconds": .5})
+
+    def test_log_clock_counts_only_batch_fetch_without_detailed_profiling(self):
+        from juice.training.monitoring.profiling import StepProfiler
+
+        profiler = StepProfiler(False, torch.device("cpu"), track_data_wait=True)
+        trajectory = {"domain": "trajectory", "items": [{"_data_profile": "not inspected"}]}
+        plain_batch = [1, 2]
+        batches = iter((trajectory, plain_batch))
+        with patch("juice.training.monitoring.profiling.time.perf_counter", side_effect=[2., 2.25, 30., 30.5]):
+            self.assertIs(profiler.next_batch(batches), trajectory)
+            self.assertIs(profiler.next_batch(batches), plain_batch)
+        self.assertEqual(profiler.data_wait_s, .75)
+        self.assertEqual(profiler.data_samples, [])
+        self.assertEqual(profiler.results(), {})
 
     def test_runtime_validation(self):
         for values in ({"max_runtime_seconds": 0}, {"max_runtime_seconds": float("inf")},

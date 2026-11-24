@@ -61,10 +61,12 @@ python -m scripts.train.train \
   - `--resume` 恢复完整训练状态（含优化器与步数），`init_from` 仅加载初始化权重；**模型协议或动作/归一化契约不一致时禁止直接续训**。
   - 后训练使用 `posttrain_from=<checkpoint>` 严格加载全部 Raw `model`，重新初始化优化器、双 EMA 和步数；目标数据使用自己的训练集归一化。`use_objective_embedding` 从头训练默认关闭，后训练和续训继承检查点中的嵌入状态和 `num_objectives`；旧检查点可通过配置或权重识别。后训练的 `--dry-run` 不读取权重，自动配置未解析时不报告参数量。
   - 轨迹训练可设 `trajectory_color_jitter: {prob: 0.8, brightness: 0.3, contrast: 0.3, saturation: 0.3, hue: 0.05}`；提供空映射使用这些默认强度，省略、`null` 或 `prob: 0` 则关闭。同一训练样本的当前帧、未来帧及各相机共享本次采样的变换参数和顺序；图文训练、验证及推理不做此增广。
+  - Catalog LMDB 轨迹可选 `trajectory_sampling: pack_block_v1`（默认 `global_random`）、`trajectory_active_packs: 4`、`trajectory_pack_window_batches: 64`、`trajectory_pack_scope: rank_shared`。共享模式按 rank 交付的轨迹微批计轮，各 worker 使用同一个加权分位数选组，保留各自的原采样边际；若分片权重不同，则缩小子组以保证逻辑轮内的并集不超过上限。采样器在通过上限预检的确定性分组方案间周期轮换；没有可行分组时启动报错，可调大上限或改用 `worker_independent`（每 worker 计轮）。预取可能同时持有相邻轮次的 pack；关闭句柄不强制回收文件页缓存。续训仍按 step 重建数据流，不回放预取队列。
   - 无图文的纯轨迹训练可显式设 `validation_every: 0` 与 `validation_trajectory_episodes: 0`。所有源必须声明 `validation_episodes: []`，统计也不得绑定任何留出；仍保存 checkpoint，但不能在此模式下续跑带验证分割的 checkpoint。
 - **TensorBoard 排查与耗时估算：**
   - 事件目录优先级：显式 `tensorboard_dir` → 环境变量 `TENSORBOARD_DIR` → 运行输出目录；集群提交器自动挂载至 `/job_tboard/<run_name>`，禁止在配置中硬编码平台内部物理路径。
   - **空面板排查：** 依次核对日志中的 `tensorboard_ready` 真实路径、事件文件是否生成、首条 scalar 是否写入，最后检查平台看板的挂载映射。
   - **标量口径：** stdout、JSONL 和 TensorBoard 共用同一份精简记录。单域训练省略域损失分项；未激活的目标不补零。验证域标量位于 `validation/vqa/`、`validation/trajectory/`；固定样本身份与计数仍以 `validation_split.json` 为准。
+  - `data_wait_s`（TensorBoard `train/data_wait_s`）是当步所有梯度累积微批在 `next(loader)` 内的墙钟耗时之和，分布式日志取各 rank 的最大值，不包含主进程批处理准备、编码或 H2D。
   - **EEF8 诊断：** `eef8_diagnostics` 默认关闭；启用后常规日志仅输出 XYZ、四元数和夹爪的 `flow_mse` 与 `prediction_mae`。需要逐臂夹爪细项时，再显式设置 `eef8_diagnostics_detailed: true`。
   - **耗时估算：** `last_step_seconds` 是最近一步在各 rank 上的最大训练用时；`sec_per_step` 是扣除验证用时的运行均值，包含此前步的 checkpoint 保存等循环开销。

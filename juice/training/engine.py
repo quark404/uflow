@@ -468,7 +468,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         profiling = step - start_step < cfg.profile_steps
         if step_trace is not None:
             step_trace.begin_step(step + 1)
-        profiler = StepProfiler(profiling, device, tail_monitor if profiling else None, step_trace)
+        profiler = StepProfiler(profiling, device, tail_monitor if profiling else None, step_trace,
+                                track_data_wait=True)
         if tail_monitor is not None and profiling:
             tail_monitor.begin_step(step + 1, watchdog=step != start_step)
         step_started = time.monotonic()
@@ -492,8 +493,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             if cfg.mixed_training:
                 batch = batches[accum]
             else:
-                with profiler.phase("data_wait", cuda=False):
-                    batch = next(data)
+                batch = profiler.next_batch(data)
             if cfg.mixed_training:
                 from juice.training.objectives.pre_vl import encode_batch
 
@@ -593,14 +593,15 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             if distributed:
                 dist.all_reduce(values)
                 values /= world
-            usage = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30], device=device)
+            usage = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
+                                  profiler.data_wait_s], device=device)
             if distributed:
                 dist.all_reduce(usage, op=dist.ReduceOp.MAX)
             if rank == 0:
                 record = {"step": done, "lr": lr, "grad_norm": float(grad_norm),
                           "sec_per_step": (time.monotonic() - t_start - validation_seconds) / (done - start_step),
                           "last_step_seconds": float(usage[0]),
-                          "peak_allocated_gib": float(usage[1])}
+                          "peak_allocated_gib": float(usage[1]), "data_wait_s": float(usage[2])}
                 logged_metrics = training_loss_fields(dict(zip(keys, values.tolist())), cfg, world)
                 record.update({key: round(value, 6) for key, value in logged_metrics.items()})
                 if done % cfg.console_every == 0 or done == start_step + 1 or final_step:

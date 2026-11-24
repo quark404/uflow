@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing, nullcontext
 from contextvars import copy_context
+from copy import copy
 from datetime import datetime
 import fcntl
 import glob
@@ -543,6 +544,30 @@ class CatalogEpisodes(Sequence):
             else:
                 for uuid in sorted(uuids):
                     yield from connection.execute(query + " AND uuid=?", (*parameters, uuid))
+
+    def episode_pack_paths(self):
+        if self.raw:
+            raise ValueError("pack_block_v1 requires LMDB packs, not direct trajectory media")
+        selected = {int(identity): position for position, identity in enumerate(self.ids)}
+        paths = [None] * len(selected)
+        canonical = {}
+        for identity, path, _, _, _ in self.index_rows():
+            if identity in selected:
+                if path not in canonical:
+                    canonical[path] = str(Path(path).resolve())
+                paths[selected[identity]] = canonical[path]
+        if None in paths:
+            raise ValueError("selected trajectory episode missing from the pack index")
+        return paths
+
+    def retain_packs(self, active_pack_ids):
+        if self.adapter is not None and self.pid == os.getpid():
+            self.adapter.store.retain_packs(active_pack_ids)
+
+    def validation_reader(self, merged_catalog=None):
+        reader = copy(self)
+        reader.merged_catalog = merged_catalog
+        return reader
 
     def set_contexts(self, contexts):
         if contexts is not None and len(contexts) != len(self):

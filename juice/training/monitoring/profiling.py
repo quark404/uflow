@@ -239,23 +239,30 @@ def check_cuda_headroom(device, minimum_gib):
 
 
 class StepProfiler:
-    def __init__(self, enabled, device, tail_monitor=None, trace=None):
+    def __init__(self, enabled, device, tail_monitor=None, trace=None, *, track_data_wait=False):
         self.enabled, self.device = enabled, device
         self.tail_monitor = tail_monitor
         self.trace = trace
         self.cpu, self.events = defaultdict(float), defaultdict(list)
         self.data_samples = []
+        self.track_data_wait = track_data_wait
+        self.data_wait_s = 0.
 
     def next_batch(self, iterator):
-        if not self.enabled:
+        if not self.enabled and not self.track_data_wait:
             return next(iterator)
-        started = time.perf_counter()
-        if self.tail_monitor is None and self.trace is None:
+        if not self.enabled or (self.tail_monitor is None and self.trace is None):
+            started = time.perf_counter()
             batch = next(iterator)
+            seconds = time.perf_counter() - started
         else:
             with self.tail_phase("data_wait"), self.trace.scope("data_wait") if self.trace else nullcontext():
+                started = time.perf_counter()
                 batch = next(iterator)
-        seconds = time.perf_counter() - started
+                seconds = time.perf_counter() - started
+        self.data_wait_s += seconds
+        if not self.enabled:
+            return batch
         self.cpu["data_wait"] += seconds
         if isinstance(batch, dict) and batch.get("domain") in ("vqa", "trajectory"):
             self.cpu[f"data_wait_{batch['domain']}"] += seconds

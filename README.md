@@ -10,7 +10,7 @@ Python 核心包名为 `juice`；目录整理不改变模型参数、动作定�
 | 配置环境 | [环境说明](docs/install.md) |
 | 理解模型与模态条件 | [架构](docs/architecture.md)、[Loss](docs/loss.md)、[动作表示](docs/actions.md) |
 | 启动训练 | [训练手册](docs/train.md)、[H20 部署](deployment/H20/README.md)、[5090 部署](deployment/5090/README.md) |
-| 接入或查询数据 | [数据总览](data/README.md)、[图文数据](data/vqa/README.md)、[轨迹数据](data/trajectory/README.md) |
+| 接入或查询数据 | [标准接入流程](docs/data-onboarding.md)、[数据总览](data/README.md)、[图文数据](data/vqa/README.md)、[轨迹数据](data/trajectory/README.md) |
 | 查看大规模训练配方版本 | [训练数据版本](data/readiness.md) |
 | 跑评测 | [evaluation/README.md](evaluation/README.md) |
 | 找代码放哪里 | [工程布局](docs/layout.md)、[数据读取](docs/loading.md) |

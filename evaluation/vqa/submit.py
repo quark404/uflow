@@ -22,7 +22,9 @@ from evaluation.vqa.core.registry import FULL_PROBE_COUNTS, get_benchmark
 from evaluation.vqa.run import add_profile_arguments, load_entries
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ("juice", "evaluation/__init__.py", "evaluation/outputs.py", "evaluation/vqa")
+BOOTSTRAP = "evaluation/vqa/cluster_entry.py"
+SOURCE = ("juice", "evaluation/__init__.py", "evaluation/outputs.py", "evaluation/vqa",
+          f":(exclude){BOOTSTRAP}", ":(exclude)evaluation/vqa/submit.py", ":(exclude)evaluation/vqa/README.md")
 QUEUES = {
     "h20": "project-h20-robot-lab-acloud-langfang",
     "h20-bj": "project-h20-robot-lab-tcloud-bj",
@@ -43,7 +45,7 @@ cd "${WORKING_PATH:-$(pwd)}"
 export NODE_RANK="${NODE_RANK:-${GROUP_RANK:-${MACHINE_RANK:-}}}"
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
-exec python3 -m evaluation.vqa.run --cluster-manifest vqa_bundle/manifest.json
+exec python3 vqa_bundle/cluster_entry.py vqa_bundle/manifest.json
 """
 
 
@@ -218,13 +220,10 @@ def verify_media(data, bundle, allow_jfs):
         list(workers.map(verify, sorted(paths)))
 
 
-def output_inspection(root, mirror=None):
-    root = writable_output_path(root)
-    if not root.is_relative_to(JOB_DATA) or root == JOB_DATA:
-        raise ValueError("VQA output must be an isolated directory under /job_data")
-    mount = writable_output_path(mirror or JOB_DATA)
+def inspect_mirror(root, mirror):
+    mount = writable_output_path(mirror)
     if not mount.is_dir():
-        raise FileNotFoundError("/job_data is not mounted here; dry-run needs an explicit --job-data-mirror")
+        raise FileNotFoundError(f"VQA output mirror is not a directory: {mount}")
     inspection = (mount / root.relative_to(JOB_DATA)).resolve()
     if not inspection.is_relative_to(mount):
         raise ValueError("VQA output escapes the inspected /job_data root")
@@ -246,21 +245,22 @@ def check_output(root, entries, resume):
 
 
 def preflight(entries, root, inspection, bundle, spec, chunk_size, resume, allow_jfs):
-    check_output(inspection, entries, resume)
+    if inspection is not None:
+        check_output(inspection, entries, resume)
     reports, protocols = {}, {}
     for label, run, data in sweep.prepared_runs(entries, root, chunk_size):
         validate_assets(run, allow_jfs)
         verify_media(data, bundle.resolve(), allow_jfs)
         protocols[label] = sweep.protocol_contract(run)
-        previous = sweep.sweep_path(inspection, label)
-        if resume and previous.exists():
+        previous = sweep.sweep_path(inspection, label) if resume and inspection is not None else None
+        if previous is not None and previous.exists():
             original = runner.read_json(previous / "run.json")
             runner.check_frozen_run(original, run)
             if (previous / "COMPLETED.json").is_file():
                 sweep.validate_completed(previous, original, data)
             run = original
         chunks = runner.campaign_chunks(run, data)
-        complete = runner.completed_chunks(previous, run, chunks, data) if resume else {}
+        complete = runner.completed_chunks(previous, run, chunks, data) if previous is not None else {}
         pending = [chunk for chunk in chunks if chunk["id"] not in complete]
         allocation = [len(pending[rank::spec["world_size"]]) for rank in range(spec["world_size"])]
         reports[label] = {"questions": sum(len(part["items"]) for part in data.values()),
@@ -281,8 +281,7 @@ def freeze(args):
     if any(profile["config"]["device"] != "cuda" for profile in entries.values()):
         raise ValueError("cluster VQA requires device=cuda and uses all visible GPU ordinals")
     root = JOB_DATA / "uflow" / "vqa" / args.run_name
-    inspection = output_inspection(root, args.job_data_mirror)
-    check_output(inspection, entries, args.resume)
+    inspection = inspect_mirror(root, args.job_data_mirror) if args.job_data_mirror else None
     directory = writable_output_path(args.directory or Path.home() / "uflow-operations" / args.run_name)
     if directory.is_relative_to(JFS):
         raise ValueError("operation artifacts must use a private directory, not shared JFS")
@@ -292,13 +291,14 @@ def freeze(args):
     revision = snapshot(source, preview_worktree=args.preview_worktree)
     bundle = source / "vqa_bundle"
     bundle.mkdir()
+    shutil.copy2(ROOT / BOOTSTRAP, bundle / "cluster_entry.py")
     portable = portable_entries(entries, bundle, stage_local=args.stage_probes, allow_jfs=args.allow_jfs)
     reports, protocols = preflight(cluster.resolved_entries(portable, bundle), root, inspection, bundle,
                                    spec, args.chunk_size, args.resume, args.allow_jfs)
     mounts = {str(path): "read-only input" for path in BUCKETS}
     mounts[str(JOB_DATA)] = "writable job output (must be shared across nodes)"
     mounts[str(JFS)] = "externally provisioned read-only input" if args.allow_jfs else "not required"
-    manifest = {"version": 1, **revision, "job_name": args.run_name, "queue": queue, "image": image,
+    manifest = {"version": 2, **revision, "job_name": args.run_name, "queue": queue, "image": image,
                 "topology": spec, "wall_minutes": minutes, "output_path": str(root), "mounts": mounts,
                 "resume": args.resume, "chunk_size": args.chunk_size, "attempt_id": secrets.token_hex(16),
                 "entries": portable, "protocols": protocols, "selection": args.suite or args.bench,
@@ -309,8 +309,11 @@ def freeze(args):
     receipt = {key: manifest[key] for key in ("git_head", "source_mode", "job_name", "queue", "image",
                                                "topology", "wall_minutes", "output_path", "mounts", "selection")}
     receipt.update(status="dry_run_passed", submitted=False, output_inspection="local_mirror" if args.job_data_mirror
-                   else "job_data_mount", reports=reports,
-                   warnings=["queue quota, image availability and cross-node mounts are not queried in dry-run",
+                   else "cluster_startup", reports=reports,
+                   warnings=["the cluster launcher checks output storage before inference",
+                             "queue quota and image availability are not queried in dry-run",
+                             *(["resume allocation is an upper bound until the cluster inspects completed chunks"]
+                               if args.resume and inspection is None else []),
                              *[f"{label}: idle ranks {report['idle_ranks']}" for label, report in reports.items()
                                if report["idle_ranks"]]])
     runner.atomic_write(directory / "accepted_job.json", receipt)
@@ -323,11 +326,11 @@ def execute(directory):
     receipt_path = directory / "accepted_job.json"
     receipt = runner.read_json(receipt_path)
     manifest = runner.read_json(source / "vqa_bundle" / "manifest.json")
-    if (receipt["status"] != "dry_run_passed" or receipt["output_inspection"] != "job_data_mount"
+    if (receipt["status"] != "dry_run_passed" or receipt["output_inspection"] != "cluster_startup"
+            or manifest["version"] != 2 or not (source / "vqa_bundle" / "cluster_entry.py").is_file()
             or manifest["source_mode"] != "git_archive" or manifest["git_head"] != git("rev-parse", "HEAD").strip()
             or git("status", "--porcelain", "--untracked-files=all", "--", *SOURCE)):
-        raise ValueError("execute requires a preflight from the current committed source and real /job_data")
-    check_output(output_inspection(manifest["output_path"]), manifest["entries"], manifest["resume"])
+        raise ValueError("execute requires a standard preflight from the current committed inference source")
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
 

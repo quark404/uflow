@@ -46,9 +46,10 @@ class FixtureTest(unittest.TestCase):
         self.profile["config"].update({field: str(self.inputs) for field in ("vision_dir", "t5_dir", "text_head")})
         self.tokenizer = mock.Mock(side_effect=lambda texts, **kwargs: {"input_ids": [[2] * 5 for _ in texts]})
 
-    def dry_run(self, *args, profile=None):
+    def dry_run(self, *args, profile=None, mirror=False):
         profile = profile or self.profile
         profile = {**profile, "config": {**profile["config"], "device": "cuda"}}
+        inspection = ["--job-data-mirror", str(self.output)] if mirror else []
         with mock.patch.object(submit, "BUCKETS", (self.inputs,)), \
                 mock.patch.object(submit, "snapshot", return_value={"git_head": "fixture",
                                                                   "source_mode": "git_archive"}), \
@@ -58,22 +59,26 @@ class FixtureTest(unittest.TestCase):
                 mock.patch("torch.cuda.device_count", side_effect=AssertionError("dry-run must not probe GPUs")), \
                 mock.patch("builtins.print"):
             submit.main(["--dry-run", "--run-name", "fixture", "--directory", str(self.root / "operations"),
-                         "--job-data-mirror", str(self.output), *args])
+                         *inspection, *args])
         execute.assert_not_called()
         return runner.read_json(self.root / "operations/accepted_job.json")
 
     def test_strict_preflight_writes_only_a_dry_run_receipt_and_reports_idle_ranks(self):
-        result = self.dry_run("--queue", "5090", "--nodes", "2", "--gpus-per-node", "4", "--chunk-size", "2")
+        mount = self.root / "missing-job-data"
+        with mock.patch.object(submit, "JOB_DATA", mount):
+            result = self.dry_run("--queue", "5090", "--nodes", "2", "--gpus-per-node", "4", "--chunk-size", "2")
         self.assertEqual(result["status"], "dry_run_passed")
+        self.assertEqual(result["output_inspection"], "cluster_startup")
         self.assertFalse(result["submitted"])
         self.assertEqual(result["reports"]["five"]["chunks_per_rank"], [1, 1, 1, 1, 0, 0, 0, 0])
         self.assertEqual(result["reports"]["five"]["idle_ranks"], [4, 5, 6, 7])
-        self.assertFalse(any(self.output.iterdir()))
+        self.assertFalse(mount.exists())
         encoded = json.dumps(result).lower()
         for forbidden in ("job_id", "credential", "password", "token", "download", "https://"):
             self.assertNotIn(forbidden, encoded)
         launcher = self.root / "operations/source/vqa_bundle/launch.sh"
-        self.assertIn("evaluation.vqa.run --cluster-manifest", launcher.read_text())
+        self.assertIn("vqa_bundle/cluster_entry.py", launcher.read_text())
+        self.assertTrue((launcher.parent / "cluster_entry.py").is_file())
         manifest = runner.read_json(launcher.parent / "manifest.json")
         command = manifest["aidi_command"][0]
         result = subprocess.check_output(["bash", "-c", f'MACHINE_RANK=1; {command}; bash -c \'echo "$NODE_RANK"\''],
@@ -85,7 +90,50 @@ class FixtureTest(unittest.TestCase):
             self.dry_run("--nodes", "0")
         (self.output / "uflow/vqa/fixture").mkdir(parents=True)
         with self.assertRaisesRegex(FileExistsError, "already exists"):
-            self.dry_run()
+            self.dry_run(mirror=True)
+
+    def test_cluster_checks_storage_before_launching_and_never_touches_existing_output(self):
+        from evaluation.vqa import cluster_entry
+
+        mount = self.root / "runtime-job-data"
+        destination = mount / "uflow/vqa/fixture"
+        manifest_path = self.root / "manifest.json"
+        runner.atomic_write(manifest_path, {"output_path": str(destination), "resume": False,
+                                           "topology": cluster.topology(1, 8), "attempt_id": "1" * 32})
+        with mock.patch.object(cluster_entry, "JOB_DATA", mount), \
+                mock.patch.object(cluster, "launch") as launch:
+            with self.assertRaisesRegex(FileNotFoundError, "mount"):
+                cluster_entry.launch(manifest_path)
+            self.assertFalse(mount.exists())
+            launch.assert_not_called()
+            mount.mkdir()
+            cluster_entry.launch(manifest_path)
+            self.assertTrue(destination.is_dir())
+            launch.assert_called_once_with(manifest_path)
+            (destination / "keep").touch()
+            launch.reset_mock()
+            with self.assertRaisesRegex(FileExistsError, "already exists"):
+                cluster_entry.launch(manifest_path)
+            self.assertEqual(list(destination.iterdir()), [destination / "keep"])
+            launch.assert_not_called()
+
+    def test_cluster_peer_waits_for_current_attempt_before_writing(self):
+        from evaluation.vqa import cluster_entry
+
+        destination = self.output / "uflow/vqa/fixture"
+        manifest_path = self.root / "manifest.json"
+        attempt = "1" * 32
+        runner.atomic_write(manifest_path, {"output_path": str(destination), "resume": False,
+                                           "topology": cluster.topology(2, 4), "attempt_id": attempt})
+        with mock.patch.object(cluster_entry, "JOB_DATA", self.output), \
+                mock.patch.dict(os.environ, {"NODE_RANK": "1"}, clear=True), \
+                mock.patch.object(runner, "wait_for_plan", side_effect=TimeoutError) as wait, \
+                mock.patch.object(cluster, "launch") as launch:
+            with self.assertRaises(TimeoutError):
+                cluster_entry.launch(manifest_path)
+            self.assertEqual(wait.call_args.args[0], destination / "nodes" / attempt / "ready.json")
+            self.assertFalse(destination.exists())
+            launch.assert_not_called()
 
     def test_rejects_missing_checkpoint(self):
         self.checkpoint.unlink()

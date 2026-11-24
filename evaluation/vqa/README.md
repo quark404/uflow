@@ -223,8 +223,8 @@ python -m evaluation.vqa.submit --dry-run --queue h20 --nodes 1 --gpus-per-node 
 
 - `--checkpoints-file` 可替代重复的 `--checkpoint`，格式为 JSON 字符串数组，支持 `label=path` 和相对于列表文件的路径。一次扫表共用一个 profile（同为原生 checkpoint 或同为 release）。每卡按给定顺序运行；兼容的冻结视觉编码器、T5 和外部 head 只加载一次。每个标签有独立的 `run.json`、分片、`summary.json` 和 `COMPLETED.json`；相同扫表加 `--resume` 仅补跑缺失块。`sweep_summary.json` / `sweep_summary.md` 按套餐列出各基准分数，不将 MME 分值和准确率混为一个平均数。
 - `--queue` 接受 `h20`、`h20-bj`、`5090`、`5090-bj` 或完整队列名。单机直接评分；多机每节点只推理，rank 0 等待本次 attempt 的 `nodes/<attempt>/node_<rank>.done.json` 后集中评分，发现 `.failed.json` 立即退出。`/job_data/uflow/vqa/<run_name>` 必须在各节点可读写且共享；`--allow-jfs` 仅声明依赖已经由平台提供的只读挂载，不会申请或创建挂载。
-- 提交器 `--dry-run` 不调用 AIDI、不探测 GPU。它解析真实题单和画布、核查权重版本与本地可读文件、检查输出碰撞并冻结 rank 分配。`--stage-probes` 将选中的本地新题单、图片及评分掩码放入私有上传附件，旧 Bucket 题单保持只读引用。冻结文件与脱敏 `accepted_job.json` 默认为 `~/uflow-operations/<run_name>/`，预检回执仅是 `submitted: false`。
-- 无本机 `/job_data` 时可用 `--job-data-mirror` 做本地演练；未提交代码只能用 `--preview-worktree` 打包预览。两者都不具备正式提交资格。远端队列配额、镜像可用性和共享挂载无法通过离线预检确认。日后获批提交需在已提交的 VQA 源码及可检查的 `/job_data` 上重新预检，然后单独运行 `python -m evaluation.vqa.submit --execute <preflight-dir>`。
+- 提交器 `--dry-run` 不调用 AIDI、不探测 GPU，也不要求本机有 `/job_data`。它核查真实题单、媒体、画布与权重，并冻结 rank 分配。作业容器在推理前检查 `/job_data` 的可写性；rank 0 为新评测独占创建结果目录，或者在 `--resume` 下验证现有 sweep。没有在本地检查过续评数据时，预检只报告待补跑块数的上限。
+- `--stage-probes` 将选中的本地新题单、图片及评分掩码放入私有上传附件，旧 Bucket 题单保持只读引用。推理代码从 Git 提取，容器启动入口作为独立附件冻结。`--job-data-mirror` 和 `--preview-worktree` 仅用于本地演练；正式提交用标准预检并运行 `python -m evaluation.vqa.submit --execute <preflight-dir>`。冻结文件与脱敏 `accepted_job.json` 默认为 `~/uflow-operations/<run_name>/`，未提交时回执为 `submitted: false`。
 
 ### 推理协议与输出契约
 - **协议对齐：** 默认使用 `ema_fast`、16 步去噪、seed 0。`language_protocol=pre` 启用 question-only 前缀与 time-swap CFG 3；未记录协议的旧权重自动回退至 `separate_v1`（CFG 1，槽位 0）。旧权重不能只更换采样协议并视为等价修复。

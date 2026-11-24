@@ -3,10 +3,13 @@
 Last modified: 2026-11-24
 """
 
+from contextlib import closing
 from fractions import Fraction
+from io import BytesIO
 import json
 from pathlib import Path
 import pickle
+import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -19,15 +22,18 @@ import pyarrow as pa
 import pyarrow.parquet as parquet
 import yaml
 
-from juice.dataloader.trajectory.catalog import CatalogEpisodes, scan_catalog
+from juice.dataloader.trajectory.catalog import CatalogEpisodes, initialize, scan_catalog
 from juice.dataloader.trajectory.common.hwm import joint_fields
 from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action
 from juice.dataloader.trajectory.common.publication import VERSION_MARKER
+from juice.dataloader.trajectory.common.representation import state_semantics, target_joint_semantics
 from juice.dataloader.trajectory.loader import validate_training_sources
+from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import MOSAIC_CAMERAS, T_MOSAIC
 from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
 from scripts.data.trajectory.check_sources import audit
 from scripts.data.trajectory.convert_robotwin_clean import convert_version
+from scripts.data.trajectory.publish_filtered import publish as publish_filtered
 from scripts.data.trajectory.publish_robotwin_clean import audit_pack, publish_version
 
 
@@ -134,7 +140,7 @@ class PublicationTests(unittest.TestCase):
                 "options": {"family": "robotwin", "setting_type": "aloha_v2"}}
 
     def test_missing_receipt_fails_before_catalog_or_data_load(self):
-        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = self.source(root, root / "data")
             with self.assertRaisesRegex(ValueError, "missing PUBLISHED.json"):
@@ -156,7 +162,7 @@ class PublicationTests(unittest.TestCase):
             return (Video(stream_values[path.parent.suffix[1:]]),
                     SimpleNamespace(start_time=0, time_base=Fraction(1, 50)), 1)
 
-        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             data = root / "data/chunk-000"
             data.mkdir(parents=True)
@@ -178,6 +184,7 @@ class PublicationTests(unittest.TestCase):
             self.assertFalse(published.exists())
             marker.write_text(original)
             receipt = publish_version(converted, published, 1, require_full=False)
+            self.assertEqual(receipt["split_policy"], "physical_pack_split")
             source = self.source(root, published)
             report = scan_catalog(source, root / "work", 1)
             undeclared = {key: value for key, value in source.items() if key != "publication_root"}
@@ -220,3 +227,134 @@ class PublicationTests(unittest.TestCase):
                 audit_pack(pack, quality=ActionQuality(policy), split="train", max_pts_skew_ms=1)
             with self.assertRaisesRegex(ValueError, "right_wrist has 2 image frames"):
                 scan_catalog(source, root / "fresh_scan", 1)
+
+
+class LogicalPublicationTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        self.published = root / "published"
+        self.published.mkdir()
+        self.pack = root / "legacy" / "shared"
+        encoded = BytesIO()
+        Image.fromarray(frame_pixels(50)).save(encoded, format="JPEG")
+        for component in ("index", "meta", "image"):
+            directory = self.pack / component
+            directory.mkdir(parents=True)
+            with lmdb.open(str(directory)) as environment, environment.begin(write=True) as transaction:
+                transaction.put(b"example", pickle.dumps(encoded.getvalue() if component == "image" else 1))
+
+        profile = get_source("agilex")
+        self.catalog = self.published / "catalog.sqlite"
+        self.source = profile.represent({
+            "version": 1, "name": "agilex", "adapter": "hwm_lmdb", "primary_camera": "top",
+            "camera_layout": "single_top", "catalog": str(self.catalog),
+            "splits": {"train": None, "val": None}, "publication_root": str(self.published),
+            "split_policy": "logical_episode_split", "norm_stats": str(self.published / "norm_stats.json"),
+            "options": {"family": "agilex", "setting_type": "agilex"},
+            "normalization": profile.native_normalization(),
+        }, action="joint", state="joint", calibration_provenance="cpu_test")
+        with closing(sqlite3.connect(self.catalog)) as connection, connection:
+            initialize(connection, self.source)
+            connection.execute("INSERT INTO metadata VALUES ('report', ?)", (json.dumps({
+                "status": "complete", "source": "agilex", "primary_camera": "top", "pack_failures": 0,
+                "lmdb_version": "fixture", "split_policy": "logical_episode_split",
+            }),))
+            connection.execute("INSERT INTO packs VALUES (?, 'train', '', 'scanned', 3, 3, NULL)", (str(self.pack),))
+            header = json.dumps({"metadata": {"camera_mapping": {"top": "mid"}}})
+            connection.executemany("INSERT INTO episodes VALUES (?, ?, ?, ?, ?, 'pick', 3, ?, 'ready')", [
+                (1, str(self.pack), "train", "1", "fitted", header), (2, str(self.pack), "val", "2", "held", header),
+            ])
+        fields = list(joint_fields(14, "agilex")[0])
+        spec = {"fields": fields, "joint": [list(range(6)), list(range(7, 13))],
+                "encoder_gripper": [[6], [13]], "bounds": {field: [-1, 1] for field in fields},
+                "step_thresholds": {"joint": [1, 2]}}
+        quality = ActionQuality({
+            "action": {**spec, "semantics": "hwm_joint_target:joint:" + target_joint_semantics("agilex")},
+            "state": {**spec, "semantics": state_semantics("agilex")},
+        })
+        values = np.broadcast_to(np.array([[0.1], [0.2], [0.4]]), (3, 14))
+        rows = [episode("fitted", values), episode("held", values, "holdout"),
+                episode("bad", np.full_like(values, np.nan))]
+        self.qa = {**quality.audit(rows), "version": "fixture", "holdout_uuids": ["held"],
+                   "holdout_not_in_ready_catalog": []}
+        self.stats = {**quality.fit(rows, self.qa, version="fixture"), "fit_episode_ids": ["fitted"]}
+        contract = {"version": "fixture", "split_policy": "logical_episode_split",
+                    "camera_layout": "single_top", "media_root": str(self.pack.parent),
+                    "image_encoding": {"format": "jpeg", "resolution": "original", "storage": "per_camera_frame"}}
+        self.receipt = {**contract, "status": "complete", "source_name": "agilex", "camera_mapping": {"top": "mid"},
+                        "packs": [{"path": str(self.pack)}],
+                        "splits": {split: {"episodes": 1, "frames": 3} for split in ("train", "val")}}
+        self.write(VERSION_MARKER, {**contract, "source": "agilex", "schema": 1})
+        self.write("PUBLISHED.json", self.receipt)
+        self.write("qa_report.json", self.qa)
+        self.write("norm_stats.json", self.stats)
+        self.write("rejected_episodes.json", ["bad"])
+        self.source_path = self.published / "source.yaml"
+        self.source_path.write_text(yaml.safe_dump(self.source))
+        self.tasks = root / "tasks.yaml"
+        self.tasks.write_text(yaml.safe_dump({"episode_config": str(self.source_path)}))
+
+    def write(self, name, data):
+        (self.published / name).write_text(json.dumps(data))
+
+    def test_native_jpeg_shared_pack_and_published_joint_norm(self):
+        for split, expected in (("train", "fitted"), ("val", "held")):
+            with closing(CatalogEpisodes(self.source, split)) as dataset:
+                self.assertEqual([(pack, uuid) for _, pack, _, uuid, _ in dataset.index_rows()],
+                                 [(str(self.pack), expected)])
+        loaded = validate_training_sources(self.tasks, "hwm_affine")["agilex"]
+        self.assertNotEqual(loaded["scale"], self.source["normalization"]["scale"])
+        self.assertEqual(loaded["scale"], self.stats["action_stats"]["normalization"]["scale"])
+        self.assertEqual(loaded["state_normalization"], self.stats["state_stats"]["normalization"])
+
+    def test_rejects_split_overlap_bad_episode_and_fit_id_drift(self):
+        with closing(sqlite3.connect(self.catalog)) as connection:
+            for identity, reason in (("fitted", "duplicate episode UUID"), ("bad", "rejected episode"),
+                                     ("other", "holdout identities")):
+                with self.subTest(identity=identity):
+                    with connection:
+                        connection.execute("UPDATE episodes SET uuid=? WHERE split='val'", (identity,))
+                    with self.assertRaisesRegex(ValueError, reason):
+                        validate_training_sources(self.tasks)
+            with connection:
+                connection.execute("UPDATE episodes SET uuid='held' WHERE split='val'")
+                connection.execute("UPDATE episodes SET uuid='new_train' WHERE split='train'")
+            with self.assertRaisesRegex(ValueError, "fit identities"):
+                CatalogEpisodes(self.source)
+
+    def test_rejects_unreadable_pack_missing_opt_in_and_bad_scale(self):
+        image_store = self.pack / "image/data.mdb"
+        image_store.unlink()
+        with self.assertRaisesRegex(ValueError, "unreadable media"):
+            validate_training_sources(self.tasks)
+        with self.assertRaisesRegex(ValueError, "norm_stats"):
+            CatalogEpisodes({key: value for key, value in self.source.items() if key != "norm_stats"})
+        self.stats["state_stats"]["normalization"]["scale"][0] = 0
+        self.write("norm_stats.json", self.stats)
+        with self.assertRaisesRegex(ValueError, "nonzero scale"):
+            validate_training_sources(self.tasks)
+
+    def test_publisher_dry_run_and_atomic_metadata_only_publication(self):
+        owned = self.published.parent / "owned"
+        destination = owned / "agilex" / "fixture"
+        media = self.pack.parent
+        image_store = self.pack / "image/data.mdb"
+        before = image_store.read_bytes()
+        with patch("scripts.data.trajectory.publish_filtered.BUCKET_ROOT", owned), \
+                patch("scripts.data.trajectory.publish_filtered.MEDIA_MOUNTS", (media,)):
+            with self.assertRaisesRegex(ValueError, "does not match declared png"):
+                publish_filtered(self.published, destination, media, "png", dry_run=True)
+            report = publish_filtered(self.published, destination, media, "jpeg", dry_run=True)
+            self.assertEqual(report["status"], "validated_not_published")
+            self.assertFalse(destination.exists())
+            receipt = publish_filtered(self.published, destination, media, "jpeg")
+            self.assertEqual(receipt["status"], "complete")
+            self.assertEqual(set(destination.iterdir()), {destination / item["file"] for item in receipt["files"]}
+                             | {destination / "PUBLISHED.json"})
+            with self.assertRaisesRegex(ValueError, "new owned"):
+                publish_filtered(self.published, destination, media, "jpeg")
+        self.assertEqual(image_store.read_bytes(), before)
+        with closing(CatalogEpisodes(destination / "source.yaml")) as dataset:
+            self.assertEqual(len(dataset), 1)

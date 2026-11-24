@@ -21,8 +21,10 @@ import yaml
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import captured_data_call, data_phase, merge_data_timings
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
-from juice.dataloader.trajectory.common.publication import (VERSION_MARKER, check_publication_packs, read_publication,
-                                                           validate_camera_frames)
+from juice.dataloader.trajectory.common.publication import (
+    LOGICAL_EPISODE_SPLIT, NORM_STATS, PHYSICAL_PACK_SPLIT, VERSION_MARKER, check_logical_catalog,
+    check_publication_packs, read_publication, validate_camera_frames,
+)
 from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
 from juice.dataloader.trajectory.abc130k import dataset as abc130k
 from juice.dataloader.trajectory.common import hwm
@@ -36,7 +38,8 @@ def load_source_config(path):
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
     fields = {"version", "name", "adapter", "splits", "primary_camera", "catalog", "normalization", "options",
               "annotations", "action_conversion", "episode_manifest", "representations", "state_normalization",
-              "task_index", "validation_episodes", "cameras", "excluded_packs", "camera_layout", "publication_root"}
+              "task_index", "validation_episodes", "cameras", "excluded_packs", "camera_layout", "publication_root",
+              "split_policy", "norm_stats"}
     if not isinstance(config, dict) or config.get("version") != 1 or set(config) - fields:
         raise ValueError("source-only config requires version=1; task/horizon settings belong in task config")
     if config.get("adapter") not in ("abc130k_lmdb", "hwm_lmdb", "hwm_representation_lmdb",
@@ -65,8 +68,22 @@ def load_source_config(path):
         raise ValueError("excluded_packs and episode_manifest cannot both select catalog rows")
     if not isinstance(config.get("splits"), dict) or not config["splits"]:
         raise ValueError("explicit split roots required")
+    split_policy = config.get("split_policy", PHYSICAL_PACK_SPLIT)
+    if split_policy not in (PHYSICAL_PACK_SPLIT, LOGICAL_EPISODE_SPLIT):
+        raise ValueError("unsupported trajectory split policy")
+    if split_policy == LOGICAL_EPISODE_SPLIT:
+        if ("publication_root" not in config or config["splits"] != {"train": None, "val": None}
+                or set(config) & {"validation_episodes", "excluded_packs", "episode_manifest"}
+                or config.get("options", {}).get("identity_policy", "uuid") != "uuid"
+                or config["adapter"] != "hwm_representation_lmdb"
+                or any(config.get("representations", {}).get(kind) != "joint" for kind in ("action", "state"))):
+            raise ValueError("logical publication requires catalog-only train/val splits and native joint action/state")
+    elif "norm_stats" in config:
+        raise ValueError("explicit norm_stats requires a logical episode publication")
     roots = []
     for split, root in config["splits"].items():
+        if split_policy == LOGICAL_EPISODE_SPLIT:
+            continue
         if isinstance(root, dict) and config["adapter"] != "abc130k_lmdb":
             if split not in ("train", "val", "test") or set(root) - {"patterns", "exclude_patterns"}:
                 raise ValueError("invalid split pack selection")
@@ -92,8 +109,18 @@ def load_source_config(path):
         if (not root.is_absolute() or "camera_layout" not in config or config.get("validation_episodes")
                 or config.get("action_conversion") is not None
                 or config["adapter"] not in ("hwm_lmdb", "hwm_representation_lmdb")):
-            raise ValueError("versioned LMDB requires an absolute publication_root, declared layout and physical splits")
-        _, stats = read_publication(root, config["name"], config["camera_layout"])
+            raise ValueError("versioned LMDB requires an absolute publication_root and declared layout")
+        receipt, stats = read_publication(root, config["name"], config["camera_layout"])
+        if receipt.get("split_policy", PHYSICAL_PACK_SPLIT) != split_policy:
+            raise ValueError("source split policy does not match the publication")
+        if split_policy == LOGICAL_EPISODE_SPLIT:
+            if config.get("norm_stats") != str(root / NORM_STATS):
+                raise ValueError("logical publication must explicitly reference its own norm_stats.json")
+            if Path(config["catalog"]) != root / "catalog.sqlite":
+                raise ValueError("logical publication must reference its own filtered catalog.sqlite")
+            config["normalization"] = stats["action_stats"]["normalization"]
+            config["state_normalization"] = stats["state_stats"]["normalization"]
+            return config
         if config["name"] == "robotwin2_clean_2500" and config["adapter"] == "hwm_lmdb":
             from juice.dataloader.trajectory.sources import get_source
 
@@ -125,10 +152,14 @@ def signature(config):
         identity["options"] = config["options"]
     if "publication_root" in config or config.get("camera_layout") == T_MOSAIC:
         identity.update(camera_layout=config["camera_layout"], publication_root=config.get("publication_root"))
+    if config.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+        identity["split_policy"] = LOGICAL_EPISODE_SPLIT
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
 def discover_packs(config):
+    if config.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+        raise ValueError("logical publication requires a prefiltered episode catalog; do not rescan media as physical splits")
     paths = []
     for split, root in sorted(config["splits"].items()):
         if isinstance(root, dict):
@@ -153,7 +184,7 @@ def discover_packs(config):
     return paths
 
 
-def verify_publication(config, paths, report=None):
+def verify_publication(config, paths, report=None, *, episodes=None):
     root = config.get("publication_root")
     if root is None:
         if ((report is not None and report.get("lmdb_version"))
@@ -163,10 +194,16 @@ def verify_publication(config, paths, report=None):
                                     and Path(pack).parent.name in ("train", "val", "test")})):
             raise ValueError("versioned LMDB requires publication_root and a complete PUBLISHED.json")
         return None
-    receipt, _ = read_publication(root, config["name"], config["camera_layout"])
-    check_publication_packs(Path(root).resolve(), receipt, paths)
+    receipt, stats = read_publication(root, config["name"], config["camera_layout"])
+    split_policy = receipt.get("split_policy", PHYSICAL_PACK_SPLIT)
     if report is not None and receipt["version"] != report.get("lmdb_version"):
         raise ValueError("catalog does not match the published LMDB version; rebuild the index")
+    if split_policy == LOGICAL_EPISODE_SPLIT:
+        if episodes is None or report is None or report.get("split_policy") != split_policy:
+            raise ValueError("logical publication requires its filtered episode catalog")
+        check_logical_catalog(Path(root), receipt, stats, paths, episodes)
+    else:
+        check_publication_packs(Path(root).resolve(), receipt, paths)
     return receipt
 
 
@@ -454,7 +491,12 @@ class CatalogEpisodes(Sequence):
                 pack_query = "SELECT split,path FROM packs"
                 paths = (connection.execute(pack_query + " WHERE source=?", (self.config["name"],))
                          if self.merged_catalog is not None else connection.execute(pack_query))
-                verify_publication(self.config, list(paths), self.report)
+                episodes = None
+                if self.config.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+                    query = "SELECT split,pack,uuid,length,status FROM episodes"
+                    episodes = (connection.execute(query + " WHERE source=?", (self.config["name"],))
+                                if self.merged_catalog is not None else connection.execute(query))
+                verify_publication(self.config, list(paths), self.report, episodes=episodes)
             self.raw = self.config["adapter"] in (RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION)
             if self.raw != (self.report.get("storage") == RAW_CLEAN_ADAPTER):
                 raise ValueError("catalog storage does not match the selected trajectory adapter")

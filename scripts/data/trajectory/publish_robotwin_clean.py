@@ -11,8 +11,10 @@ import numpy as np
 
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.trajectory.common.language import require_english_text
-from juice.dataloader.trajectory.common.publication import (IMAGE_ENCODING, NORM_STATS, QA_REPORT, RECEIPT, VERSION_MARKER,
-                                                           atomic_json, validate_camera_frames)
+from juice.dataloader.trajectory.common.publication import (
+    IMAGE_ENCODING, NORM_STATS, PHYSICAL_PACK_SPLIT, QA_REPORT, RECEIPT, VERSION_MARKER, atomic_json,
+    validate_camera_frames,
+)
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.utils.mosaic import SINGLE_TOP, T_MOSAIC, camera_contract
 from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
@@ -204,7 +206,7 @@ def publish_version(source, destination, workers, *, require_full=True):
         files = list(pool.map(copy_checked, [(source / path, destination / path) for path in paths]))
     for name in (QA_REPORT, NORM_STATS):
         atomic_json(destination / name, sidecars[name])
-    receipt.update(status="complete", destination=str(destination), files=files)
+    receipt.update(status="complete", split_policy=PHYSICAL_PACK_SPLIT, destination=str(destination), files=files)
     atomic_json(destination / RECEIPT, receipt)
     return receipt
 

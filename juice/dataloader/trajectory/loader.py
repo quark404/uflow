@@ -1,6 +1,7 @@
 """Opt-in bridge from regenerated raw trajectory tasks to existing VLA objectives."""
 
 from bisect import bisect_right
+from contextlib import closing
 from functools import lru_cache
 import json
 import math
@@ -21,6 +22,7 @@ from juice.dataloader.common.profiling import attach_data_timings, data_phase, s
 from juice.dataloader.trajectory.tasks import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import normalize_action, normalization_parameters, validate_normalization_contract
+from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_REPRESENTATION
 from juice.model.representations import IMAGE_SPACES, TextBatch
 from juice.training.objectives.vla import CAPTION_TASKS, TASKS
@@ -38,20 +40,26 @@ def load_training_sources(config_path):
 
             _, sources, _ = collection_sources(source_path, config.get("episode_sources"))
         else:
-            if "publication_root" in source:
+            if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+                from juice.dataloader.trajectory.catalog import CatalogEpisodes
+
+                with closing(CatalogEpisodes(source)) as indexed:
+                    source = indexed.config
+            elif "publication_root" in source or "norm_stats" in source:
                 from juice.dataloader.trajectory.catalog import load_source_config
 
                 source = load_source_config(source)
             sources = [source]
     else:
         sources = config["sources"]
-        if any("publication_root" in source for source in sources):
+        if any("publication_root" in source or "norm_stats" in source
+               or source.get("split_policy") == LOGICAL_EPISODE_SPLIT for source in sources):
             raise ValueError("versioned LMDB training sources require a catalog-backed episode_config")
     return sources
 
 
 def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None):
-    """Reject unresolved normalization before opening catalogs, encoders or CUDA."""
+    """Verify normalization and logical publication indexes before opening encoders or CUDA."""
     contracts, manifest_sets = {}, []
     sources = load_training_sources(config_path)
     for source in sources:

@@ -511,7 +511,8 @@ class CatalogEpisodes(Sequence):
                          if self.merged_catalog is not None else connection.execute(pack_query))
                 episodes = None
                 if self.config.get("split_policy") == LOGICAL_EPISODE_SPLIT:
-                    query = "SELECT split,pack,uuid,length,status FROM episodes"
+                    query = ("SELECT split,pack,uuid,length,status,"
+                             "json_extract(header, '$.metadata.camera_mapping') FROM episodes")
                     episodes = (connection.execute(query + " WHERE source=?", (self.config["name"],))
                                 if self.merged_catalog is not None else connection.execute(query))
                 publication = verify_publication(self.config, list(paths), self.report, episodes=episodes,

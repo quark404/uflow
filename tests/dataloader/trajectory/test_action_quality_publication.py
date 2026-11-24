@@ -362,6 +362,13 @@ class LogicalPublicationTests(unittest.TestCase):
             directory.mkdir(parents=True)
             with lmdb.open(str(directory)) as environment, environment.begin(write=True) as transaction:
                 transaction.put(b"example", pickle.dumps(encoded.getvalue() if component == "image" else 1))
+                for identity in ("fitted", "held"):
+                    if component == "meta":
+                        for key, value in {"camera_names": ["mid"], "instructions": "Pick the object."}.items():
+                            transaction.put(f"{identity}/{key}".encode(), pickle.dumps(value))
+                    elif component == "image":
+                        for step in range(3):
+                            transaction.put(f"{identity}/mid/{step}".encode(), transaction.get(b"example"))
 
         profile = get_source(name)
         self.catalog = self.published / "catalog.sqlite"
@@ -416,6 +423,40 @@ class LogicalPublicationTests(unittest.TestCase):
 
     def write(self, name, data):
         (self.published / name).write_text(json.dumps(data))
+
+    def test_per_episode_camera_ids_are_validated_and_bound_to_the_catalog(self):
+        destination = self.published.parent / "owned/agilex/fixture"
+        media = self.pack.parent
+        header = json.dumps({"metadata": {"camera_mapping": {"top": "front"}}})
+        with closing(sqlite3.connect(self.catalog)) as connection, connection:
+            connection.execute("UPDATE episodes SET header=? WHERE uuid='held'", (header,))
+        with patch("scripts.data.trajectory.publish_filtered.BUCKET_ROOT", destination.parent.parent), \
+                patch("scripts.data.trajectory.publish_filtered.MEDIA_MOUNTS", (media,)):
+            with self.assertRaisesRegex(ValueError, "held:.*camera mapping"):
+                publish_filtered(self.published, destination, media, "jpeg")
+            with lmdb.open(str(self.pack / "meta")) as environment, environment.begin(write=True) as transaction:
+                transaction.put(b"held/camera_names", pickle.dumps(["front"]))
+            with lmdb.open(str(self.pack / "image")) as environment, environment.begin(write=True) as transaction:
+                for step in (0, 2):
+                    transaction.put(f"held/front/{step}".encode(), transaction.get(b"example"))
+            with self.assertRaisesRegex(ValueError, "held: top has 2 image frames; expected 3"):
+                publish_filtered(self.published, destination, media, "jpeg")
+            self.assertFalse(destination.exists())
+            with lmdb.open(str(self.pack / "image")) as environment, environment.begin(write=True) as transaction:
+                transaction.put(b"held/front/1", transaction.get(b"example"))
+            receipt = publish_filtered(self.published, destination, media, "jpeg")
+        self.assertEqual(receipt["camera_ids_by_view"], {"top": ["front", "mid"]})
+        for split in ("train", "val"):
+            with closing(CatalogEpisodes(destination / "source.yaml", split=split)) as dataset:
+                with dataset.read_image(0, 1, "top") as image:
+                    self.assertEqual(image.mode, "RGB")
+        for name in (VERSION_MARKER, "PUBLISHED.json"):
+            path = destination / name
+            payload = json.loads(path.read_text())
+            payload["camera_ids_by_view"]["top"] = ["mid"]
+            path.write_text(json.dumps(payload))
+        with self.assertRaisesRegex(ValueError, "camera inventory differs from the catalog"):
+            CatalogEpisodes(destination / "source.yaml")
 
     def test_masked_eef8_fit_publish_load_and_contract_guards(self):
         media = self.pack.parent

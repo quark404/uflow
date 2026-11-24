@@ -103,6 +103,25 @@ def atomic_json(path, value):
             temporary.unlink(missing_ok=True)
 
 
+def episode_camera_mapping(encoded, cameras, identity):
+    mapping = json.loads(encoded) if encoded is not None else None
+    if (not isinstance(mapping, dict) or set(mapping) != set(cameras)
+            or any(not isinstance(physical, str) or not physical for physical in mapping.values())
+            or len(set(mapping.values())) != len(mapping)):
+        raise ValueError(f"{identity}: invalid catalog camera mapping for {tuple(cameras)}")
+    return mapping
+
+
+def valid_camera_receipt(receipt, version, cameras, logical):
+    if "camera_ids_by_view" not in receipt and "camera_ids_by_view" not in version:
+        return set(receipt.get("camera_mapping", {})) == set(cameras)
+    inventory = receipt.get("camera_ids_by_view")
+    return (logical and "camera_mapping" not in receipt and isinstance(inventory, dict)
+            and inventory == version.get("camera_ids_by_view") and set(inventory) == set(cameras)
+            and all(isinstance(ids, list) and ids and all(isinstance(physical, str) and physical for physical in ids)
+                    and ids == sorted(set(ids)) for ids in inventory.values()))
+
+
 def read_publication(root, source, layout):
     root = Path(root)
     if not (root / RECEIPT).is_file():
@@ -121,7 +140,7 @@ def read_publication(root, source, layout):
             or encoding not in (IMAGE_ENCODING, {**IMAGE_ENCODING, "format": "jpeg"} if logical else IMAGE_ENCODING)
             or receipt.get("version") != version_id or receipt.get("status") != "complete"
             or receipt.get("source_name") != source or receipt.get("camera_layout") != layout
-            or set(receipt.get("camera_mapping", {})) != set(cameras) or not receipt.get("packs")):
+            or not valid_camera_receipt(receipt, version, cameras, logical) or not receipt.get("packs")):
         raise ValueError(f"{root}: publication receipt and source contract disagree")
     if logical:
         media = Path(receipt.get("media_root", ""))
@@ -230,13 +249,18 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     seen = set()
     clean_train_frames = 0
     declared_paths = set(map(str, declared))
-    for split, pack, uuid, length, status in episodes:
+    camera_ids = receipt.get("camera_ids_by_view")
+    actual_ids = {camera: set() for camera in camera_ids} if camera_ids is not None else None
+    for split, pack, uuid, length, status, encoded_mapping in episodes:
         if uuid in seen:
             raise ValueError(f"{root}: duplicate episode UUID {uuid!r} in logical catalog")
         if uuid in rejected:
             raise ValueError(f"{root}: rejected episode {uuid!r} in logical catalog")
         if not uuid or split not in identities or pack not in declared_paths or length < 2 or status != "ready":
             raise ValueError(f"{root}: invalid episode row {uuid!r} in logical catalog")
+        if actual_ids is not None:
+            for camera, physical in episode_camera_mapping(encoded_mapping, actual_ids, uuid).items():
+                actual_ids[camera].add(physical)
         seen.add(uuid)
         identities[split].add(uuid)
         frames[split] += length
@@ -251,6 +275,8 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
             raise ValueError(f"{root}: invalid bad_frames for episode {uuid!r}")
         if split == "train":
             clean_train_frames += length - len(bad_frame_union(masks))
+    if actual_ids is not None and {camera: sorted(ids) for camera, ids in actual_ids.items()} != camera_ids:
+        raise ValueError(f"{root}: physical camera inventory differs from the catalog")
     holdout = set(qa["holdout_uuids"])
     not_ready = set(qa["holdout_not_in_ready_catalog"])
     excluded = stats["excluded_non_train"]

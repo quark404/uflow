@@ -17,10 +17,10 @@ from juice.dataloader.trajectory.catalog import CatalogEpisodes, completed_catal
 from juice.dataloader.trajectory.common.publication import (
     BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, REJECTED_EPISODES,
     VERSION_MARKER, atomic_json, bad_frame_union, bad_frames_digest, check_logical_catalog, eef8_publication_contract,
+    episode_camera_mapping, validate_camera_frames,
 )
 from juice.dataloader.trajectory.common.representation import representation_normalization
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
-from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import camera_contract
 from scripts.data.trajectory.action_quality import clean_frame_mask, fit_channels
@@ -102,20 +102,27 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
         if original.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("staged catalog failed SQLite quick_check")
         packs = [row[0] for row in original.execute("SELECT path FROM packs ORDER BY path")]
-        mappings = {tuple(sorted(json.loads(row[0]).items())) for row in original.execute(
-            "SELECT DISTINCT json_extract(header, '$.metadata.camera_mapping') FROM episodes")}
-        if len(mappings) != 1 or set(dict(next(iter(mappings)))) != set(cameras):
-            raise ValueError("catalog does not declare a consistent layout/camera mapping")
-        mapping = dict(next(iter(mappings)))
+        episodes = list(original.execute(
+            "SELECT split,pack,key,uuid,task,length,status,json_extract(header, '$.metadata.camera_mapping') "
+            "FROM episodes ORDER BY pack,key"))
+        mapped_episodes = []
+        camera_ids = {camera: set() for camera in cameras}
+        for split, pack, key, uuid, task, length, _, encoded in episodes:
+            mapping = episode_camera_mapping(encoded, cameras, uuid)
+            mapped_episodes.append((EpisodeRef(source["name"], split, pack, key, uuid, task, length), mapping))
+            for camera, physical in mapping.items():
+                camera_ids[camera].add(physical)
+        contract["camera_ids_by_view"] = {camera: sorted(ids) for camera, ids in camera_ids.items()}
         splits = {split: {"episodes": count, "frames": frames} for split, count, frames in original.execute(
             "SELECT split, COUNT(*), SUM(length) FROM episodes GROUP BY split")}
-        receipt = {**contract, "status": "complete", "source_name": source["name"], "camera_mapping": mapping,
+        receipt = {**contract, "status": "complete", "source_name": source["name"],
                    "packs": [{"path": pack} for pack in packs], "splits": splits, "destination": str(destination)}
         if frame_contract:
             receipt["clean_train_frames"] = stats["frame_count"]
         if refit_eef8:
             masks = check_logical_catalog(prepared, receipt, stats, (("train", pack) for pack in packs),
-                                          original.execute("SELECT split,pack,uuid,length,status FROM episodes"))
+                                          ((split, pack, uuid, length, status, encoded)
+                                           for split, pack, _, uuid, _, length, status, encoded in episodes))
             stats = fit_eef8(original, source, stats, {uuid: steps for (_, uuid), steps in masks.items()}, prepared)
         catalog_signature = signature(published_source(source, destination))
         report.update(lmdb_version=version, split_policy=LOGICAL_EPISODE_SPLIT, publication_root=str(destination),
@@ -129,7 +136,15 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     atomic_json(prepared / NORM_STATS, stats)
     atomic_json(prepared / VERSION_MARKER, {**contract, "schema": 1, "source": source["name"]})
     atomic_json(prepared / RECEIPT, receipt)
-    with closing(CatalogEpisodes(published_source(source, prepared))), closing(HWMStore()) as store:
+    with closing(CatalogEpisodes(published_source(source, prepared))) as dataset, \
+            closing(make_adapter(source["adapter"], dataset.config)) as adapter:
+        store = adapter.store
+        for reference, mapping in mapped_episodes:
+            if adapter.read_metadata(reference)["metadata"]["camera_mapping"] != mapping:
+                raise ValueError(f"{reference.uuid}: catalog camera mapping disagrees with the source metadata")
+            storage_mapping = ({camera: f"rgb_{physical}" for camera, physical in mapping.items()}
+                               if source["options"]["family"] == "behavior" else mapping)
+            validate_camera_frames(store, Path(reference.path), reference.uuid, reference.length, storage_mapping, cameras)
         for pack in packs:
             directory = Path(pack) / "image"
             with store.transaction(directory) as transaction, transaction.cursor() as cursor:

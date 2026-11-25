@@ -4,7 +4,6 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import closing, nullcontext
-from copy import copy
 import hashlib
 from itertools import groupby
 import json
@@ -344,19 +343,6 @@ class CollectionEpisodes(Sequence):
     def descriptor(self, index):
         dataset, local = self.locate(index)
         return dataset.descriptor(local)
-
-    def episode_pack_paths(self):
-        return [path for dataset in self.datasets if len(dataset) for path in dataset.episode_pack_paths()]
-
-    def retain_packs(self, active_pack_ids):
-        for dataset in self.datasets:
-            dataset.retain_packs(active_pack_ids)
-
-    def validation_reader(self):
-        reader = copy(self)
-        reader.merged_catalog = copy(self.merged_catalog)
-        reader.datasets = [dataset.validation_reader(reader.merged_catalog) for dataset in self.datasets]
-        return reader
 
     def __getitem__(self, index):
         dataset, local = self.locate(index)

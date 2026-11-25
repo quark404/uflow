@@ -103,7 +103,6 @@ class ReadonlyStore:
         self.pid = os.getpid()
         self.lock = RLock()
         self.active = {}
-        self.retired = set()
         self.readahead = False
 
     def set_readahead(self, enabled):
@@ -133,10 +132,6 @@ class ReadonlyStore:
         return self.environments[path]
 
     def _trim(self, limit):
-        for key in tuple(self.retired):
-            environment = self.environments[key]
-            if not self.active.get(environment):
-                self._release(key, environment)
         for key, environment in list(self.environments.items()):
             if len(self.environments) <= limit:
                 break
@@ -145,18 +140,7 @@ class ReadonlyStore:
 
     def _release(self, key, environment):
         self.environments.pop(key)
-        self.retired.discard(key)
         release_environment(key, environment)
-
-    def retain_packs(self, active_pack_ids):
-        with self.lock:
-            self.retired = {key for key in self.environments if os.path.dirname(key) not in active_pack_ids}
-            self._trim(self.max_open)
-
-    def evict_pack(self, pack_id):
-        with self.lock:
-            self.retired.update(key for key in self.environments if os.path.dirname(key) == pack_id)
-            self._trim(self.max_open)
 
     @contextmanager
     def transaction(self, path):
@@ -213,7 +197,6 @@ class ReadonlyStore:
                 if self.pid == os.getpid():
                     release_environment(path, environment)
             self.environments.clear()
-            self.retired.clear()
 
 
 class ABC130KAdapter:

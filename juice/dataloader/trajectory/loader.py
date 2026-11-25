@@ -347,133 +347,6 @@ class _TaskSlotSampler:
         return int(firsts[position]) + self.indices.step * self.rng.randrange(int(counts[position]))
 
 
-class _PackWindowIndex:
-    def __init__(self, dataset, task_weights):
-        pack_paths = getattr(dataset.episodes, "episode_pack_paths", None)
-        if pack_paths is None:
-            raise ValueError("pack_block_v1 requires catalog-backed LMDB trajectories")
-        paths = pack_paths()
-        self.ends = np.asarray(dataset.ends, dtype=np.int64)
-        self.starts = np.concatenate(([0], self.ends[:-1]))
-        rules = np.asarray([rule for _, rule, _ in dataset.blocks], dtype=np.intp)
-        unit = np.asarray([task_weights[rule.name] / max(1, dataset.counts.get(rule.name, 0))
-                           for rule in dataset.rules])
-        self.unit_weights = unit[rules]
-        self.packs = tuple(dict.fromkeys(paths))
-        pack_numbers = {path: position for position, path in enumerate(self.packs)}
-        self.pack_ids = np.fromiter((pack_numbers[paths[episode]] for episode, _, _ in dataset.blocks),
-                                    dtype=np.intp, count=len(dataset.blocks))
-
-    def slot(self, slot, stride):
-        firsts = self.starts + (slot - self.starts) % stride
-        counts = (self.ends - firsts + stride - 1) // stride
-        return firsts, counts
-
-    def plan(self, slots, stride, capacity, seed):
-        masses = np.stack([np.bincount(self.pack_ids, self.slot(slot, stride)[1] * self.unit_weights,
-                                      minlength=len(self.packs)) for slot in slots])
-        order = np.flatnonzero(masses.any(axis=0)).tolist()
-        random.Random(seed).shuffle(order)
-        if not order or not masses.any(axis=1).all():
-            raise ValueError("pack_block_v1 has a worker without positive sampling mass")
-        primary = self._layout(masses, order, capacity)
-        layouts = [] if primary is None else [primary]
-        if primary is None or len(primary[1]) > 1:
-            shuffled = order.copy()
-            random.Random(f"{seed}:regroup").shuffle(shuffled)
-            if shuffled != order and (alternate := self._layout(masses, shuffled, capacity)) is not None:
-                layouts.append(alternate)
-        if not layouts:
-            raise ValueError("rank_shared found no layout preserving worker sampling probabilities within this pack cap; "
-                             "increase trajectory_active_packs or use worker_independent")
-        return _PackWindowPlan(layouts, self.packs, seed)
-
-    def _layout(self, masses, order, capacity):
-        width = min(capacity, len(order))
-        while True:
-            offsets = np.arange(0, len(order), width)
-            cdf = np.add.reduceat(masses[:, order], offsets, axis=1).cumsum(axis=1)
-            cdf /= cdf[:, -1:]
-            groups = tuple(tuple(order[start:start + width]) for start in offsets)
-            if self._fits_shared_window(cdf, groups, capacity):
-                group_ids = np.full(len(self.packs), -1, dtype=np.intp)
-                group_ids[order] = np.repeat(np.arange(len(groups)), [len(group) for group in groups])
-                return cdf, groups, group_ids
-            if width == 1:
-                return None
-            width = max(1, width // 2)
-
-    @staticmethod
-    def _fits_shared_window(cdf, groups, capacity):
-        """Check the union on every interval of the shared quantile, not a random subset."""
-        if len(cdf) == 1 or sum(map(len, groups)) <= capacity:
-            return True
-        boundaries = np.unique(np.concatenate(([0.], cdf.ravel())))[:-1]
-        choices = np.sort([np.searchsorted(row, boundaries, side="right") for row in cdf], axis=0)
-        sizes = np.asarray([len(group) for group in groups])
-        return bool(np.all(sizes[choices[0]] + (sizes[choices[1:]] * (choices[1:] != choices[:-1])).sum(axis=0)
-                           <= capacity))
-
-
-class _PackWindowPlan:
-    def __init__(self, layouts, packs, seed):
-        self.layouts, self.packs, self.seed = layouts, packs, seed
-        self.regroup_windows = len(layouts[0][1])
-
-    def window(self, number, worker):
-        layout = (number // self.regroup_windows) % len(self.layouts)
-        cdf, groups, _ = self.layouts[layout]
-        quantile = random.Random(f"{self.seed}:{number}").random()
-        selected = tuple(int(np.searchsorted(row, quantile, side="right")) for row in cdf)
-        active = frozenset(str(self.packs[pack]) for group in set(selected) for pack in groups[group])
-        return (layout, selected[worker]), active
-
-
-class _PackSlotSampler:
-    def __init__(self, index, plan, slot, worker, workers, stride, cfg, rng):
-        self.index, self.slot = index, slot
-        self.plan, self.rng, self.stride = plan, rng, stride
-        self.shared = cfg.trajectory_pack_scope == "rank_shared"
-        self.worker, self.workers = worker, workers
-        self.batch_size, self.batches = cfg.micro_batch_size, cfg.trajectory_pack_window_batches
-        self.stagger = worker * cfg.trajectory_pack_stagger_batches // max(1, workers - 1) if self.shared else 0
-        self.number, self.layout = -1, -1
-
-    def prepare_layout(self, layout):
-        index = self.index
-        firsts, counts = index.slot(self.slot, self.stride)
-        _, groups, group_ids = self.plan.layouts[layout]
-        group_by_block = group_ids[index.pack_ids]
-        valid = np.flatnonzero((counts > 0) & (index.unit_weights > 0))
-        order = valid[np.argsort(group_by_block[valid], kind="stable")]
-        self.offsets = np.searchsorted(group_by_block[order], np.arange(len(groups) + 1))
-        self.firsts, self.counts = firsts[order], counts[order]
-        self.cumulative = np.cumsum(self.counts * index.unit_weights[order])
-        self.layout = layout
-
-    def rotate(self, sample_number):
-        batch = sample_number // self.batch_size
-        if self.shared:
-            batch = max(0, batch * self.workers + self.worker - self.stagger)
-        number = batch // self.batches
-        if number == self.number:
-            return None
-        self.number = number
-        (layout, group), active = self.plan.window(number, self.worker if self.shared else 0)
-        if layout != self.layout:
-            self.prepare_layout(layout)
-        start, stop = map(int, self.offsets[group:group + 2])
-        self.bounds = start, stop
-        return active
-
-    def sample(self):
-        start, stop = self.bounds
-        low = self.cumulative[start - 1] if start else 0.
-        threshold = low + self.rng.random() * (self.cumulative[stop - 1] - low)
-        position = bisect_right(self.cumulative, threshold, start, stop - 1)
-        return int(self.firsts[position]) + self.stride * self.rng.randrange(int(self.counts[position]))
-
-
 class TrajectoryStream(IterableDataset):
     def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None, *, build_task_cache=False):
         if not 0 <= rank < world:
@@ -586,7 +459,6 @@ class TrajectoryStream(IterableDataset):
         self.validation = None
         self.cfg, self.rank, self.world = cfg, rank, world
         self.seed = cfg.seed + resume_key * 7_368_787
-        self._pack_index = self._pack_plan = None
         try:
             if cfg.train_only_without_validation and any(
                     source.get("validation_episodes") != [] and source.get("split_policy") != LOGICAL_EPISODE_SPLIT
@@ -614,16 +486,6 @@ class TrajectoryStream(IterableDataset):
                 raise ValueError("fewer trajectory tasks than rank/worker slots")
 
             def build_proposal():
-                if getattr(cfg, "trajectory_sampling", "global_random") == "pack_block_v1":
-                    self._pack_index = _PackWindowIndex(self.dataset, cfg.vla_tasks)
-                    if cfg.trajectory_pack_scope == "rank_shared":
-                        workers = max(cfg.num_workers, 1)
-                        self._pack_plan = self._pack_index.plan(range(rank * workers, (rank + 1) * workers),
-                                                                world * workers, cfg.trajectory_active_packs,
-                                                                self._pack_seed())
-                    if not cfg.num_workers and self.validation is not None:
-                        self.validation.dataset.episodes = self.dataset.episodes.validation_reader()
-                    return None
                 if cfg.num_workers > 1 and multiprocessing.get_context().get_start_method() == "fork":
                     return _SharedTaskProposal(self.dataset, cfg.vla_tasks, world * cfg.num_workers)
                 return None
@@ -637,9 +499,6 @@ class TrajectoryStream(IterableDataset):
 
     def indices_for_slot(self, worker, workers):
         return range(self.rank * workers + worker, len(self.dataset), self.world * workers)
-
-    def _pack_seed(self):
-        return f"trajectory-pack-v1:{self.seed}:{self.rank}"
 
     def __getstate__(self):
         return {**self.__dict__, "_sampling_proposal": None}
@@ -661,15 +520,7 @@ class TrajectoryStream(IterableDataset):
         proposal = getattr(self, "_sampling_proposal", None)
         sampler = (_TaskSlotSampler(proposal, self.dataset, self.cfg.vla_tasks, indices, rng)
                    if proposal is not None and proposal.matches(self.dataset, self.cfg.vla_tasks, indices.step) else None)
-        pack_sampler = None
-        if getattr(self, "_pack_index", None) is not None:
-            plan = self._pack_plan
-            if plan is None:
-                plan = self._pack_index.plan([indices.start], indices.step, self.cfg.trajectory_active_packs,
-                                             f"{self._pack_seed()}:{worker}")
-            pack_sampler = _PackSlotSampler(self._pack_index, plan, indices.start, worker, workers,
-                                            indices.step, self.cfg, rng)
-        elif sampler is None:
+        if sampler is None:
             firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices)
             partitions = range(len(firsts))
         try:
@@ -678,12 +529,7 @@ class TrajectoryStream(IterableDataset):
                 enabled = self.cfg.data_profile_every > 0 and sample_number % self.cfg.data_profile_every == 0
                 with sample_timings(enabled or self.cfg.profile_image_io, image_io=self.cfg.profile_image_io) as timings:
                     with data_phase("sample_select"):
-                        if pack_sampler is not None:
-                            active = pack_sampler.rotate(sample_number)
-                            if active is not None:
-                                self.dataset.episodes.retain_packs(active)
-                            index = pack_sampler.sample()
-                        elif sampler is None:
+                        if sampler is None:
                             partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
                             index = int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
                         else:

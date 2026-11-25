@@ -20,6 +20,7 @@
 | 2026-11-23 | `defer-render` | [评测与基础设施](evaluation_and_infra.md) | 满足条件时仅在策略重规划时取观测。 | 保留 |
 | 2026-11-23 | `server-microbatch` | [评测与基础设施](evaluation_and_infra.md) | Server 微合批提升吞吐，但不保证逐位一致。 | 保留 |
 | 2026-11-23 | `prepared-seed-cache-10k` | [评测与基础设施](evaluation_and_infra.md) | 成品已发布，逐条核对 10,000 / 10,000 条（9,804 strict + 196 fallback，123 替换）。 | 保留 |
+| 2026-11-25 | 轨迹局部采样 | [预训练与数据](pretrain_and_data.md) | 移除按包切窗，保留全局加权随机采样与 I/O 防护。 | 清理 |
 
 ## 记录规范
 

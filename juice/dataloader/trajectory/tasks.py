@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from bisect import bisect_right
 from contextlib import ExitStack
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 import json
 import os
@@ -484,6 +484,13 @@ class TrajectoryTaskDataset(Dataset):
 
     def __getstate__(self):
         return {**self.__dict__, "adapters": {}}
+
+    def thread_reader(self):
+        """Share the immutable task index, with private per-thread readers and caches."""
+        reader = copy(self)
+        if hasattr(self.episodes, "thread_reader"):
+            reader.episodes = self.episodes.thread_reader()
+        return reader
 
 
 def build_task_dataset(config_path, allowed_split="train", selected_sources=None, dataset_factory=TrajectoryTaskDataset,

@@ -1,8 +1,11 @@
 """Opt-in bridge from regenerated raw trajectory tasks to existing VLA objectives."""
 
 from bisect import bisect_right
-from contextlib import closing
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
 from functools import lru_cache
+from itertools import count
 import json
 import math
 import multiprocessing
@@ -11,6 +14,8 @@ import resource
 import sqlite3
 import time
 from pathlib import Path
+from queue import SimpleQueue
+from threading import local
 
 import numpy as np
 import torch
@@ -523,26 +528,64 @@ class TrajectoryStream(IterableDataset):
         if sampler is None:
             firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices)
             partitions = range(len(firsts))
-        try:
-            sample_number = 0
-            while True:
-                enabled = self.cfg.data_profile_every > 0 and sample_number % self.cfg.data_profile_every == 0
-                with sample_timings(enabled or self.cfg.profile_image_io, image_io=self.cfg.profile_image_io) as timings:
+
+        def draw():
+            if sampler is not None:
+                return sampler.sample()
+            partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
+            return int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
+
+        def read(dataset, sample_number, index=None):
+            enabled = self.cfg.data_profile_every > 0 and sample_number % self.cfg.data_profile_every == 0
+            with sample_timings(enabled or self.cfg.profile_image_io, image_io=self.cfg.profile_image_io) as timings:
+                if index is None:
                     with data_phase("sample_select"):
-                        if sampler is None:
-                            partition = rng.choices(partitions, cum_weights=cumulative, k=1)[0]
-                            index = int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition]))
-                        else:
-                            index = sampler.sample()
-                    item = self.dataset[index]
-                    if jitter is not None:
-                        with data_phase("trajectory_color_jitter"):
-                            jitter(item)
-                    item["normalization"] = self.dataset.sources[item["source"]].get("normalization")
-                attach_data_timings(item, timings, sampled=enabled, image_io=self.cfg.profile_image_io,
-                                    worker=worker, sample_number=sample_number)
-                sample_number += 1
-                yield item
+                        index = draw()
+                item = dataset[index]
+            return item, timings, enabled
+
+        def finish(sample_number, item, timings, enabled):
+            if jitter is not None:
+                with sample_timings(timings is not None) as jitter_timings, data_phase("trajectory_color_jitter"):
+                    jitter(item)
+                if timings is not None:
+                    timings.update(trajectory_color_jitter_seconds=jitter_timings["trajectory_color_jitter_seconds"])
+                    timings["sample_total_seconds"] += jitter_timings["sample_total_seconds"]
+            item["normalization"] = self.dataset.sources[item["source"]].get("normalization")
+            attach_data_timings(item, timings, sampled=enabled, image_io=self.cfg.profile_image_io,
+                                worker=worker, sample_number=sample_number)
+            return item
+
+        try:
+            threads = self.cfg.trajectory_io_threads
+            if not threads:
+                for sample_number in count():
+                    yield finish(sample_number, *read(self.dataset, sample_number))
+                return
+
+            with ExitStack() as stack:
+                readers, state = SimpleQueue(), local()
+                for _ in range(threads):
+                    readers.put(stack.enter_context(closing(self.dataset.thread_reader())))
+
+                def init_reader():
+                    state.dataset = readers.get_nowait()
+
+                def read_thread(sample_number, index):
+                    return read(state.dataset, sample_number, index)
+
+                pool = ThreadPoolExecutor(max_workers=threads, initializer=init_reader, thread_name_prefix="trajectory-io")
+                stack.callback(pool.shutdown, wait=True, cancel_futures=True)
+                numbers = count()
+
+                def submit():
+                    return pool.submit(read_thread, next(numbers), draw())
+
+                pending = deque(submit() for _ in range(2 * threads))
+                for sample_number in count():
+                    sample = pending.popleft().result()
+                    pending.append(submit())
+                    yield finish(sample_number, *sample)
         finally:
             self.dataset.close()
 

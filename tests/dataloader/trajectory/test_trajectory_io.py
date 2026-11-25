@@ -2,23 +2,30 @@
 
 from collections import Counter
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from itertools import accumulate, islice
 import json
+from pathlib import Path
 import random
 import resource
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import torch
+import yaml
 
 from juice.dataloader.mixed import MixedLoader
+from juice.dataloader.trajectory.catalog import scan_catalog
 from juice.dataloader.trajectory.loader import (
     TrajectoryStream, configure_trajectory_nofile, make_trajectory_loader, task_partitions, trajectory_worker_init,
 )
 from juice.training.config import TrainConfig
 from juice.training.engine import _log_trajectory_nofile
+from tests.helpers.trajectories import training_config, write_pack
 
 
 class Fixture:
@@ -111,11 +118,64 @@ class TrajectoryIOTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trajectory_worker_sharing_strategy"):
             TrainConfig(run_name="test", trajectory_worker_sharing_strategy="bad")
 
+    def test_io_threads_default_off_and_reject_invalid_counts(self):
+        self.assertEqual(TrainConfig(run_name="test").trajectory_io_threads, 0)
+        for value in (-1, True, 4.5, "4"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "trajectory_io_threads"):
+                TrainConfig(run_name="test", trajectory_io_threads=value)
+
+    def test_threaded_lmdb_dataloader_preserves_samples_with_same_seed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for index in range(3):
+                write_pack(root / "train" / "test task" / f"chunk_{index:03}",
+                           identity=f"test task_episode_{index}", length=7 + index)
+            source = {"version": 1, "name": "abc", "adapter": "abc130k_lmdb", "primary_camera": "top",
+                      "catalog": str(root / "catalog.sqlite"), "splits": {"train": str(root / "train")},
+                      "normalization": {"lower": [-4] * 14, "upper": [4] * 14, "provenance": "test"}}
+            source_path = root / "source.yaml"
+            source_path.write_text(yaml.safe_dump(source))
+            scan_catalog(source_path, root / "work", workers=1)
+            recipe = root / "tasks.yaml"
+            recipe.write_text(yaml.safe_dump({
+                "version": 1, "episode_config": source_path.name, "cameras": ["top"], "image_size": 8,
+                "tasks": [{"name": name, "horizon": 2} for name in
+                          ("action_policy", "goal_prediction", "world_model")],
+            }))
+            cfg = replace(training_config(recipe, workers=2),
+                          trajectory_color_jitter={"prob": 1., "brightness": 0.3})
+
+            def batches(threads):
+                config = replace(cfg, trajectory_io_threads=threads)
+                loader = make_trajectory_loader(config, rank=1, world=2, resume_key=3)
+                mixed = MixedLoader({"trajectory": loader}, ["trajectory"])
+                try:
+                    return [item for batch in islice(mixed, 12) for item in batch["items"]]
+                finally:
+                    mixed.close()
+
+            serial, threaded = batches(0), batches(4)
+            self.assertEqual(len(serial), 24)
+            for expected, actual in zip(serial, threaded, strict=True):
+                self.assert_sample_equal(actual, expected)
+
+    def assert_sample_equal(self, actual, expected):
+        if isinstance(expected, torch.Tensor):
+            self.assertTrue(torch.equal(actual, expected))
+        elif isinstance(expected, np.ndarray):
+            np.testing.assert_array_equal(actual, expected)
+        elif isinstance(expected, dict):
+            self.assertEqual(actual.keys(), expected.keys())
+            for key in expected:
+                self.assert_sample_equal(actual[key], expected[key])
+        else:
+            self.assertEqual(actual, expected)
+
     def test_stream_preserves_global_seeded_sequence(self):
         trajectory = TrajectoryStream.__new__(TrajectoryStream)
         trajectory.dataset = dataset = Fixture()
         trajectory.cfg = SimpleNamespace(vla_tasks=dataset.weights, data_profile_every=0,
-                                         profile_image_io=False, trajectory_color_jitter=None)
+                                         profile_image_io=False, trajectory_color_jitter=None, trajectory_io_threads=0)
         trajectory.seed, trajectory.rank, trajectory.world = 231, 1, 2
         rng = random.Random(231 + 104729 * 2)
         indices = range(1, len(dataset), 2)

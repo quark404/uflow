@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing, nullcontext
 from contextvars import copy_context
+from copy import copy
 from datetime import datetime
 import fcntl
 import glob
@@ -235,8 +236,9 @@ def writable_output(path):
     return path
 
 
-def connect_readonly(path):
-    connection = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+def connect_readonly(path, *, check_same_thread=True):
+    connection = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True,
+                                 check_same_thread=check_same_thread)
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -587,6 +589,7 @@ class CatalogEpisodes(Sequence):
         self.prepared_packs = set()
         self.image_executor = None
         self.image_read_mode = "parallel"
+        self.threaded_reader = False
         self.pid = os.getpid()
 
     def __len__(self):
@@ -625,7 +628,7 @@ class CatalogEpisodes(Sequence):
             self.pid = os.getpid()
         if self.connection is None:
             if self.merged_catalog is None:
-                self.connection = connect_readonly(self.config["catalog"])
+                self.connection = connect_readonly(self.config["catalog"], check_same_thread=not self.threaded_reader)
                 row = self.connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
             else:
                 self.connection = self.merged_catalog.get()
@@ -746,7 +749,7 @@ class CatalogEpisodes(Sequence):
 
     def read_views(self, index, step, cameras):
         reference, _ = self.reference_data(index)
-        if self.raw and self.image_read_mode != "serial":
+        if self.raw and self.image_read_mode != "serial" and not self.threaded_reader:
             return self.adapter.read_views(reference, step, cameras)
         with ExitStack() as stack:
             views = {camera: stack.enter_context(self.adapter.read_image(reference, step, camera))
@@ -771,7 +774,7 @@ class CatalogEpisodes(Sequence):
     def _read_images(self, reference, steps):
         if self.image_read_mode == "batched":
             return self.adapter.read_images(reference, steps, self.cameras[0])
-        if self.image_read_mode == "serial" or self.config["adapter"] != "abc130k_lmdb":
+        if self.threaded_reader or self.image_read_mode == "serial" or self.config["adapter"] != "abc130k_lmdb":
             images = []
             try:
                 for step in steps:
@@ -817,7 +820,7 @@ class CatalogEpisodes(Sequence):
                 return (self._read_images(reference, steps) if len(steps) == 2
                         else [self.adapter.read_image(reference, steps[0], self.cameras[0])])
 
-        if self.config["adapter"] == "abc130k_lmdb":
+        if self.threaded_reader or self.config["adapter"] == "abc130k_lmdb":
             with data_phase("trajectory_window"):
                 window = self.read_window(index, action_steps, anchor=anchor)
             return window, read_images()
@@ -855,6 +858,12 @@ class CatalogEpisodes(Sequence):
     def __getstate__(self):
         return {**self.__dict__, "connection": None, "adapter": None, "cache": OrderedDict(),
                 "references": OrderedDict(), "image_executor": None}
+
+    def thread_reader(self, merged_catalog=None):
+        reader = copy(self)
+        reader.threaded_reader = True
+        reader.merged_catalog = merged_catalog
+        return reader
 
 
 def build_episode_dataset(config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,

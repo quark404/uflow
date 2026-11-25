@@ -70,6 +70,7 @@ class TrainConfig(YamlConfig):
     data_profile_every: int = 0
     profile_image_io: bool = False
     trajectory_image_read_mode: str = "parallel"
+    trajectory_io_threads: int = 0
     trajectory_worker_sharing_strategy: Literal["default", "file_system"] = "default"
     trajectory_persistent_workers: bool = True
     trajectory_nofile_soft_limit: int = 65536
@@ -250,7 +251,8 @@ class TrainConfig(YamlConfig):
             raise ValueError("trajectory_worker_sharing_strategy must be default or file_system")
         if type(self.trajectory_persistent_workers) is not bool:
             raise ValueError("trajectory_persistent_workers must be boolean")
-        for name, minimum in (("num_workers", 0), ("prefetch", 1), ("trajectory_nofile_soft_limit", 0)):
+        for name, minimum in (("num_workers", 0), ("prefetch", 1), ("trajectory_nofile_soft_limit", 0),
+                              ("trajectory_io_threads", 0)):
             if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
         if self.trajectory_task_cache_dir is not None:

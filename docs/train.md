@@ -65,6 +65,7 @@ python -m scripts.train.train \
   - 轨迹训练只使用全局加权随机采样，按 rank / worker 分区，不按 LMDB pack 限制候选窗口。续训按 step 重建数据流，不回放预取队列。复用历史配置时须删掉局部采样相关字段。
   - 若轨迹 DataLoader 在高并发下出现 `received 0 items of ancdata` 等 FD 交接故障，可设置 `trajectory_worker_sharing_strategy: file_system`（默认 `default`）。仅轨迹训练与留出集 worker 改用 PyTorch 命名共享内存，仍需为 `/dev/shm` 留足空间。
   - 轨迹 DataLoader 默认使用 `prefetch: 4`（每 worker 的 `prefetch_factor`）与 `trajectory_persistent_workers: true`。
+  - `trajectory_io_threads` 默认 `0`；可按需设为 `4` 或 `8`，在每个轨迹 worker 内并发读取、解码和拼图。采样仍由 worker 主线程生成，按原顺序交付；同时在途的样本不超过线程数的两倍。并发线程各自维护 reader 缓存，选型时需计入 CPU、FD 与存储 I/O 预算。
   - `num_workers` 按每训练 rank、每活跃数据域计。纯轨迹可从 2 卡 / 24 CPU 的 `8` workers/rank、8 卡 / 24 CPU 的 `2` workers/rank 起测，给训练进程、解码和编译留余量；混训还需计入图文 workers。双卡本地 `32` workers/rank 不适用于相同 CPU 预算的集群 Pod。通用配方默认仍为 `8`，持久化仅在有 worker 时生效。
   - 轨迹训练启动将 FD 软上限尝试提至 `trajectory_nofile_soft_limit: 65536`，不得超过继承的硬上限且不降低已有软上限；`0` 保持继承值。HWM 每源每 worker 的 LMDB LRU 容量为 `64` 个环境，ABC-130K 独立 `ReadonlyStore` 默认为 `4`。
   - 每节点 `LOCAL_RANK=0` 的 `trajectory_nofile` 启动日志记录生效的 FD 软/硬上限、CPU affinity 核数、可读取的 cgroup v2 CPU 配额和 `/dev/shm` 可用字节；不要用 affinity 核数替代容器 CPU 配额。

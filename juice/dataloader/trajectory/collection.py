@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from collections import Counter
+from copy import copy
 from collections.abc import Sequence
 from contextlib import closing, nullcontext
 import hashlib
@@ -199,6 +200,7 @@ class MergedCatalog:
             raise ValueError("merged catalog requires an existing absolute path")
         self.pid = os.getpid()
         self.connection = None
+        self.threaded_reader = False
         connection = self.get()
         if connection.execute("SELECT value FROM manifest WHERE key='status'").fetchone()[0] != "complete":
             raise ValueError("merged catalog is incomplete")
@@ -211,7 +213,7 @@ class MergedCatalog:
             self.close()
             self.pid = os.getpid()
         if self.connection is None:
-            self.connection = connect_readonly(self.path)
+            self.connection = connect_readonly(self.path, check_same_thread=not self.threaded_reader)
         return self.connection
 
     def verify_report(self, source, report):
@@ -227,6 +229,11 @@ class MergedCatalog:
 
     def __getstate__(self):
         return {**self.__dict__, "connection": None}
+
+    def thread_reader(self):
+        reader = copy(self)
+        reader.threaded_reader = True
+        return reader
 
 
 class CollectionEpisodes(Sequence):
@@ -384,6 +391,12 @@ class CollectionEpisodes(Sequence):
     def set_image_read_mode(self, mode):
         for dataset in self.datasets:
             dataset.set_image_read_mode(mode)
+
+    def thread_reader(self):
+        reader = copy(self)
+        reader.merged_catalog = self.merged_catalog.thread_reader() if self.merged_catalog is not None else None
+        reader.datasets = [dataset.thread_reader(reader.merged_catalog) for dataset in self.datasets]
+        return reader
 
     def close(self):
         for dataset in self.datasets:

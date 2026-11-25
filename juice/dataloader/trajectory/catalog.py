@@ -218,6 +218,8 @@ def verify_publication(config, paths, report=None, *, episodes=None, bad_frames=
         masked = check_logical_catalog(Path(root), receipt, stats, paths, episodes)
         if bad_frames is not None:
             bad_frames.update(masked)
+        if "bad_frames_sha256" in stats:
+            receipt["bad_frames_sha256"] = stats["bad_frames_sha256"]
     else:
         check_publication_packs(Path(root).resolve(), receipt, paths)
     return receipt

@@ -1,3 +1,8 @@
+"""Verify manifest-pinned trajectory EEF statistics.
+
+Last modified: 2026-11-25
+"""
+
 import unittest
 import json
 import pickle
@@ -98,7 +103,10 @@ class EEFStatisticsTests(unittest.TestCase):
                 {"source": "fixture", "pack": str(pack), "uuid": "episode"}]}
             result = fit(wanted, [path], 4)
             self.assertEqual(result["fixture"]["provenance"]["sampled_frames_by_source"], {"fixture": 4})
-            self.assertIn("catalog_sha256", result["fixture"]["provenance"]["source_catalogs"]["fixture"])
+            provenance = result["fixture"]["provenance"]["source_catalogs"]["fixture"]
+            self.assertEqual(provenance["source_config"], str(path))
+            self.assertEqual(provenance["catalog"], config["catalog"])
+            self.assertNotIn("catalog_sha256", provenance)
             manifest_path = root / "manifest.json"
             manifest_path.write_text(json.dumps(wanted))
             config["episode_manifest"] = str(manifest_path)

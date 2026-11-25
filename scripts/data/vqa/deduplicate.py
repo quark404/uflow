@@ -60,7 +60,7 @@ def _parallel_native_records(catalog, workers, chunk_size):
         ordered = sorted(catalog.items(), key=lambda item: item[1]["source"] == "cambrian10m")
         for name, spec in ordered:
             for member in collection_members(spec):
-                directory, child, count, expected_pairs, _ = member
+                directory, child, count, expected_pairs = member
                 verify_member(member)
                 pending = deque()
                 pairs_seen = 0
@@ -100,7 +100,7 @@ def native_records(catalog, workers=1, chunk_size=32):
         ordered = sorted(catalog.items(), key=lambda item: item[1]["source"] == "cambrian10m")
         for name, spec in ordered:
             for member in collection_members(spec):
-                directory, child, count, expected_pairs, _ = member
+                directory, child, count, expected_pairs = member
                 verify_member(member)
                 pairs_seen = 0
                 for index in range(count):
@@ -155,7 +155,7 @@ def _scan_cache_rank(name, spec, rank, ranks, io_threads, chunk_size, path):
             connection.execute("CREATE TABLE records (seq INTEGER PRIMARY KEY, directory TEXT, "
                                "image_index INTEGER, pair_index INTEGER, image_hash BLOB, signature BLOB)")
             for member in collection_members(spec):
-                directory, child, total, _, _ = member
+                directory, child, total, _ = member
                 verify_member(member)
                 start = total * rank // ranks
                 stop = total * (rank + 1) // ranks
@@ -192,7 +192,7 @@ def _scan_cache_rank(name, spec, rank, ranks, io_threads, chunk_size, path):
 
 def _build_parallel_cache(name, spec, path, ranks, io_threads, chunk_size):
     members = collection_members(spec)
-    order = {str(directory): position for position, (directory, _, _, _, _) in enumerate(members)}
+    order = {str(directory): position for position, (directory, _, _, _) in enumerate(members)}
     with tempfile.TemporaryDirectory(prefix=".ranks-", dir=path.parent) as scratch:
         parts = [str(Path(scratch) / f"{rank:05}.sqlite") for rank in range(ranks)]
         with ProcessPoolExecutor(max_workers=ranks, mp_context=multiprocessing.get_context("spawn")) as executor:
@@ -203,7 +203,7 @@ def _build_parallel_cache(name, spec, path, ranks, io_threads, chunk_size):
                 counts.update(future.result())
                 print(json.dumps({"event": "dataset_cache_rank_complete", "dataset": name,
                                   "rank": rank, "ranks": ranks}), flush=True)
-        for directory, _, _, expected_pairs, _ in members:
+        for directory, _, _, expected_pairs in members:
             if counts[str(directory)] != expected_pairs:
                 raise ValueError(f"{directory}: full dedup scan disagrees with the published pair count")
         with sqlite3.connect(path) as connection:

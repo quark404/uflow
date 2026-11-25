@@ -5,20 +5,11 @@ Prints JSON to stdout; it never writes to LMDB, catalogs, or configuration files
 
 import argparse
 from contextlib import ExitStack
-import hashlib
 import json
 from pathlib import Path
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes
 from juice.dataloader.trajectory.common.eef_statistics import fit_eef_normalization
-
-
-def digest(path):
-    hashed = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            hashed.update(chunk)
-    return hashed.hexdigest()
 
 
 def fit(manifest, config_paths, max_frames_per_episode):
@@ -33,7 +24,7 @@ def fit(manifest, config_paths, max_frames_per_episode):
             if name in datasets:
                 raise ValueError("duplicate source configuration")
             datasets[name] = ds
-            config_provenance[name] = {"config_sha256": digest(path), "catalog_sha256": digest(ds.config["catalog"]),
+            config_provenance[name] = {"source_config": str(Path(path).resolve()), "catalog": ds.config["catalog"],
                                        "catalog_signature": ds.report["signature"]}
         requested = {}
         for item in manifest["episodes"]:

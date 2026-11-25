@@ -10,7 +10,7 @@ from juice.dataloader.vqa.catalog import source_path
 def collection_members(spec):
     if "collection" not in spec:
         _, _, members = checked_sources(spec)
-        return [(directory, child, marker["images"], marker["questions"], None)
+        return [(directory, child, marker["images"], marker["questions"])
                 for directory, child, marker in members]
     root = Path(spec["root"]).resolve(strict=True)
     path = source_path(root, spec["collection"]).resolve(strict=True)
@@ -48,7 +48,6 @@ def collection_members(spec):
         if spec.get("media_group") is not None and spec["media_group"] not in Path(location).parts:
             continue
         images, pairs = member.get("images"), member.get("pairs")
-        marker_hash = member.get("marker_sha256")
         if type(images) is not int or images <= 0 or type(pairs) is not int or pairs <= 0:
             raise ValueError("collection member needs positive counts")
         identity = (location, child["split"])
@@ -59,14 +58,14 @@ def collection_members(spec):
                      english_only=spec.get("english_only") is True)
         if kind == "caption":
             child["caption_overflow"] = spec.get("caption_overflow", "reject")
-        members.append((Path(location) / "train", child, images, pairs, marker_hash))
+        members.append((Path(location) / "train", child, images, pairs))
     if not members:
         raise ValueError("empty LMDB collection")
     return members
 
 
 def verify_member(member):
-    directory, spec, images, pairs, _ = member
+    directory, spec, images, pairs = member
     actual, marker, nested = checked_sources(spec)
     if len(nested) != 1 or actual != directory.resolve() or (marker["images"], marker["questions"]) != (images, pairs):
         raise ValueError(f"{directory}: member identity or counts differ from collection")

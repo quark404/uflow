@@ -81,8 +81,7 @@ def run(args):
     payload = torch.load(checkpoint, map_location="cpu", mmap=True, weights_only=True)
     config = SimpleNamespace(**payload["config"])
     split_path = Path(args.validation_split)
-    split_bytes = split_path.read_bytes()
-    split = json.loads(split_bytes)
+    split = json.loads(split_path.read_bytes())
     split_fingerprint = hashlib.sha256(json.dumps(
         {key: value for key, value in split.items() if key != "split_sha256"},
         sort_keys=True,
@@ -119,13 +118,9 @@ def run(args):
         "sampler": "existing trajectory Euler sampler; no additional CFG",
         "selection": "random distinct fixed-heldout episodes, random shared eligible anchor",
         "split_sha256": split["split_sha256"],
-        "split_file_sha256": hashlib.sha256(split_bytes).hexdigest(),
         "task_mapping": TASK_NAMES, "count_per_task": args.count,
         "targets_enter_model": False, "training_run": False,
         "input_preprocessing": "unchanged checkpoint training trajectory preprocessing",
-        "source_sha256": {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-                          for name in ("model/backbone.py", "model/vla_sampling.py", "model/representations.py",
-                                       "dataloader/trajectory/loader.py")},
         "normalizations": normalizations,
     }
     write_json(output / "run.json", provenance)

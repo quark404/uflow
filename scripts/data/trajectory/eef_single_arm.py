@@ -2,7 +2,6 @@
 
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import importlib.util
 import itertools
 import json
@@ -234,7 +233,7 @@ def audit(root, base, output, frames=32, episodes=2, packs=2):
                         if payload is not None:
                             cache = f"{name}_{len(result['episodes'])}.npz"
                             np.savez_compressed(output / cache, **payload)
-                            episode.update(sidecar=cache, sidecar_sha256=hashlib.sha256((output / cache).read_bytes()).hexdigest())
+                            episode["sidecar"] = cache
                         result["episodes"].append(episode)
                     except (ValueError, KeyError, TypeError) as error:
                         result["errors"].append({"uuid": uuid, "error": str(error)})

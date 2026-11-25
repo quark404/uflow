@@ -1,4 +1,8 @@
-import hashlib
+"""Single-arm EEF conversion and sidecar contracts.
+
+Last modified: 2026-11-25
+"""
+
 import json
 from pathlib import Path
 import tempfile
@@ -62,19 +66,18 @@ class SingleArmEEFTests(unittest.TestCase):
         self.assertIsNone(cache)
         self.assertEqual(details["checks"]["quaternion_norm_max_abs_from_one"], 0)
 
-    def test_saved_sidecar_verification_and_corruption(self):
+    def test_saved_sidecar_accepts_legacy_hash_but_verifies_step_alignment(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             details, cache = convert("libero", {"action": np.zeros((3, 7))}, None)
             path = directory / "sample.npz"
             np.savez_compressed(path, **cache)
             report = {"summary": {"converted_episodes": 1}, "sources": {"fixture": {"family": "libero", "episodes": [
-                {"uuid": "fixture", "sidecar": path.name, "sidecar_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), **details}
+                {"uuid": "fixture", "sidecar": path.name, "sidecar_sha256": "legacy", **details}
             ]}}}
             (directory / "results.json").write_text(json.dumps(report))
             self.assertEqual(verify(directory)["verified_frames"], 3)
-            with path.open("ab") as target:
-                target.write(b"changed")
+            np.savez_compressed(path, **{**cache, "destination_step": np.arange(1, 4)})
             with self.assertRaises(AssertionError):
                 verify(directory)
 

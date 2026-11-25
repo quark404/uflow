@@ -1,7 +1,6 @@
 """Verify saved bounded EEF experiments without reopening any source dataset."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
@@ -18,7 +17,6 @@ def verify(directory):
                 continue
             path = (directory / episode["sidecar"]).resolve()
             assert path.parent == directory
-            assert hashlib.sha256(path.read_bytes()).hexdigest() == episode["sidecar_sha256"]
             with np.load(path, allow_pickle=False) as cache:
                 target, valid = cache["eef"], cache["valid"]
                 native, native_valid = cache["native_eef"], cache["native_valid"]
@@ -40,7 +38,7 @@ def verify(directory):
                     np.testing.assert_array_equal(cache["source_step"], np.arange(count))
             checked.append({"source": name, "uuid": episode["uuid"], "file": path.name, "frames": count})
     assert len(checked) == report["summary"]["converted_episodes"] and checked
-    evidence = {"status": "passed", "scope": "saved hashes, shapes, finite outputs, gripper bounds, masks and original-step alignment; not physical pose validation",
+    evidence = {"status": "passed", "scope": "shapes, finite outputs, gripper bounds, masks and original-step alignment; not physical pose validation",
                 "verified_files": len(checked), "verified_frames": sum(item["frames"] for item in checked), "files": checked}
     (directory / "sidecar_verification.json").write_text(json.dumps(evidence, indent=2) + "\n")
     return evidence

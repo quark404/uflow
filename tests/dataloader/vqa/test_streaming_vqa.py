@@ -1,8 +1,7 @@
-"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-23."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-25."""
 
 from collections import Counter
 from dataclasses import replace
-import hashlib
 import itertools
 import json
 from pathlib import Path
@@ -114,7 +113,7 @@ class StreamingImageTextTest(MixedDataTestCase):
 
     def test_slot_assignment_covers_shards_and_split_images_once(self):
         for shard_count, slots in ((1, 4), (3, 5), (7, 4)):
-            members = [(Path(f"/shard/{index}"), None, 12, 12, None)
+            members = [(Path(f"/shard/{index}"), None, 12, 12)
                        for index in range(shard_count)]
             partitions = []
             for slot in range(slots):
@@ -127,7 +126,7 @@ class StreamingImageTextTest(MixedDataTestCase):
     def test_slot_assignment_checks_retained_images_without_truncating_native_indices(self):
         from juice.dataloader.vqa.deduplication import MemberSelection
 
-        member = (Path("/shard"), None, 10, 20, None)
+        member = (Path("/shard"), None, 10, 20)
         selection = MemberSelection("/shard", set(), {}, set(range(8)))
         partitions = []
         for slot in range(2):
@@ -310,29 +309,25 @@ class StreamingImageTextTest(MixedDataTestCase):
         self.assertEqual(resumed["step"], 3)
         self.assertEqual(resumed["validation_split_sha256"], manifest["split_sha256"])
 
-    def test_collection_and_marker_hashes_are_not_verified(self):
+    def test_ignore_legacy_collection_and_marker_hashes(self):
         spec = dict(self.caption.spec, adapter="lmdb_caption")
-        marker = self.caption.directory / "COMPLETED.json"
         collection = {"format": "canonical_image_text_lmdb_v1", "families": {"fixture": {
             "members": [{"kind": "caption", "spec": spec, "images": 12, "pairs": 24,
-                         "marker_sha256": hashlib.sha256(marker.read_bytes()).hexdigest()}],
+                         "marker_sha256": "legacy-marker"}],
         }}}
         path = self.root / "collection.json"
         path.write_text(json.dumps(collection))
         parent = dict(spec, root=str(self.root), collection=path.name,
-                      collection_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                      collection_sha256="legacy-collection",
                       training_approved=True)
         members = collection_members(parent)
+        self.assertEqual(len(members[0]), 4)
         self.assertEqual(verify_member(members[0]), self.caption.directory)
-        marker.write_text(marker.read_text() + " ")
-        self.assertEqual(verify_member(members[0]), self.caption.directory)
-        path.write_text(path.read_text() + " ")
-        self.assertEqual(verify_member(collection_members(parent)[0]), self.caption.directory)
 
     def test_bucket_members_reject_symlink_escape_on_first_use(self):
         directory = Path("/horizon-bucket/robot_lab/images/train")
         marker = {"images": 12, "questions": 24}
-        member = (directory, {}, 12, 24, None)
+        member = (directory, {}, 12, 24)
         with mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda path: path), \
                 mock.patch("juice.dataloader.common.shard_catalog.checked_sources",
                            return_value=(directory, marker, [None])):
@@ -349,15 +344,12 @@ class StreamingImageTextTest(MixedDataTestCase):
 
     def test_collection_family_can_contain_a_different_physical_source(self):
         spec = dict(self.caption.spec, adapter="lmdb_caption")
-        marker = self.caption.directory / "COMPLETED.json"
         collection = {"format": "canonical_image_text_lmdb_v1", "families": {"combined": {
-            "members": [{"kind": "caption", "spec": spec, "images": 12, "pairs": 24,
-                         "marker_sha256": hashlib.sha256(marker.read_bytes()).hexdigest()}],
+            "members": [{"kind": "caption", "spec": spec, "images": 12, "pairs": 24}],
         }}}
         path = self.root / "combined.json"
         path.write_text(json.dumps(collection))
         parent = dict(spec, root=str(self.root), source="combined", collection=path.name,
-                      collection_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
                       training_approved=True)
         members = collection_members(parent)
         self.assertEqual(members[0][1]["source"], "fixture")

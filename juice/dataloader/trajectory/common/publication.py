@@ -127,6 +127,7 @@ def read_publication(root, source, layout):
     if not (root / RECEIPT).is_file():
         raise ValueError(f"{root}: missing {RECEIPT}; do not index or load an unpublished LMDB version")
     receipt = json.loads((root / RECEIPT).read_text())
+    receipt.pop("bad_frames_sha256", None)
     version = json.loads((root / VERSION_MARKER).read_text())
     version_id = version["version"]
     split_policy = receipt.get("split_policy", PHYSICAL_PACK_SPLIT)
@@ -155,13 +156,12 @@ def read_publication(root, source, layout):
     stats = json.loads((root / NORM_STATS).read_text())
     representation = receipt.get("representation", "joint")
     eef = receipt.get("eef8_contract")
-    frame_digest = receipt.get("bad_frames_sha256")
+    frame_digest = stats.get("bad_frames_sha256")
     train_frames = receipt.get("clean_train_frames", training["frames"])
     if (representation not in ("joint", "eef8") or representation != version.get("representation", "joint")
             or representation != stats.get("representation", "joint")
             or (representation == "eef8") != (eef is not None)
             or eef != version.get("eef8_contract") or eef != stats.get("eef8_contract")
-            or frame_digest != version.get("bad_frames_sha256") or frame_digest != stats.get("bad_frames_sha256")
             or (frame_digest is not None) != (root / BAD_FRAMES).is_file()
             or (frame_digest is not None and not logical) or (eef is not None and not logical)
             or ((frame_digest is not None or eef is not None) and stats.get("action_trailing_skip", 0) != 0)
@@ -225,13 +225,15 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     if (qa["version"] != receipt["version"] or rejected != set(qa["rejected_episodes"])
             or rejected != set(stats["rejected_episodes"])):
         raise ValueError(f"{root}: QA, normalization and rejected episodes disagree")
-    manifest = json.loads((root / BAD_FRAMES).read_text()) if receipt.get("bad_frames_sha256") is not None else None
+    fit_digest = stats.get("bad_frames_sha256")
     masked = {}
-    if manifest is not None:
+    if fit_digest is not None:
+        manifest = json.loads((root / BAD_FRAMES).read_text())
         if (not isinstance(manifest, dict) or manifest.get("schema") != 2 or manifest.get("source") != receipt["source_name"]
-                or manifest.get("version") != receipt["version"] or manifest != qa.get("bad_frames")
-                or bad_frames_digest(manifest) != receipt["bad_frames_sha256"]):
-            raise ValueError(f"{root}: bad_frames identity or digest disagrees with QA")
+                or manifest.get("version") != receipt["version"] or manifest != qa.get("bad_frames")):
+            raise ValueError(f"{root}: bad_frames identity disagrees with QA")
+        if bad_frames_digest(manifest) != fit_digest:
+            raise ValueError(f"{root}: bad_frames disagree with the normalization fit")
         masked = manifest.get("episodes")
         fraction, minimum = manifest.get("max_bad_fraction"), manifest.get("minimum_clean_steps")
         if (not isinstance(masked, dict) or type(fraction) not in (int, float) or not 0 < fraction < 1
@@ -293,7 +295,7 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
                    for split, ids in identities.items())):
         raise ValueError(f"{root}: logical catalog episode or frame counts differ from the publication")
     if (not masked.keys() <= seen or clean_train_frames != stats["frame_count"]
-            or (manifest is not None and qa.get("accepted_clean_frames") !=
+            or (fit_digest is not None and qa.get("accepted_clean_frames") !=
                 sum(frames.values()) - sum(len(bad_frame_union(masks)) for masks in masked.values()))):
         raise ValueError(f"{root}: bad_frames or clean train frame counts differ from the catalog")
     return {(receipt["source_name"], identity): {field: tuple(steps) for field, steps in masks.items()}

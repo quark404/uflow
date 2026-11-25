@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-19."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-25."""
 
 import json
 import os
@@ -600,7 +600,7 @@ class V0BaselineTests(unittest.TestCase):
                          for name in cfg.train_datasets}
         source = {"catalog": f"{root}/catalog.sqlite", "splits": {"train": f"{root}/train"},
                   "annotations": {"root": f"{root}/annotations"}}
-        member = [(Path(f"{root}/images/train"), {}, 5, 5, None)]
+        member = [(Path(f"{root}/images/train"), {}, 5, 5)]
         connection = MagicMock()
         connection.__enter__.return_value.execute.return_value = [(f"{root}/train/pack",)]
         with patch.object(Path, "resolve", autospec=True, side_effect=lambda path, **kwargs: path), \
@@ -615,7 +615,7 @@ class V0BaselineTests(unittest.TestCase):
             dedup.return_value.__enter__.return_value.require_members.assert_called_once_with(
                 {name: member for name in cfg.train_datasets})
             self.assertEqual(members.call_count, len(cfg.train_datasets))
-            members.return_value = [(Path("/jfs-public/images/train"), {}, 5, 5, None)]
+            members.return_value = [(Path("/jfs-public/images/train"), {}, 5, 5)]
             with self.assertRaisesRegex(ValueError, "input bucket"):
                 module.verify_bucket_inputs(cfg)
             members.return_value = member

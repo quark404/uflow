@@ -3,7 +3,6 @@
 import argparse
 from dataclasses import replace
 from datetime import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -127,10 +126,9 @@ def export_examples(dataset, cfg, tokenizer, output, anchor=300):
         "padding": {"columns": [len(fields), cfg.action_dim], "value": 0,
                     "supervised_for_action_targets": True},
         "action_mask": "one boolean per horizon step; applies to all 32 dimensions including padded zeros",
-        "text_canvas": cfg.text_canvas, "task_config_signature_sha256": hashlib.sha256(dataset.config_signature.encode()).hexdigest(),
+        "text_canvas": cfg.text_canvas,
         "scope": "seven raw-media examples before frozen encoders; not full-data training or a feature cache",
         "model_training_run": False, "samples": manifest,
-        "assets_sha256": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(shared.iterdir())},
     })
     return manifest
 

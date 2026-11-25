@@ -26,7 +26,7 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 | H20 test | 64 | 2 | — |
 | 5090 test | 8 | 16 | `mmrit_sdpa_backend=cudnn`, `trajectory_checkpoint_every=2` |
 
-- For 2–32 GPUs, use the same [trajectory DataLoader defaults](../../docs/train.md#轨迹-dataloader) per rank: `8w/p8/t8`, persistent workers and `file_system` sharing. Check CPU, `/dev/shm` and FD capacity before launch.
+- For 2–32 GPUs, use the same [trajectory DataLoader defaults](../../docs/train.md) per rank: `8w/p8/t8`, persistent workers and `file_system` sharing. Check CPU, `/dev/shm` and FD capacity before launch.
 - CPU preparation ranks, loader workers, and GPUs are independent settings — never derive one from another.
 
 ## 3. Data Feeding

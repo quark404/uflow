@@ -16,7 +16,7 @@ import yaml
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, completed_catalog_report, connect_readonly, signature
 from juice.dataloader.trajectory.common.publication import (
     BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, REJECTED_EPISODES,
-    VERSION_MARKER, atomic_json, bad_frame_union, bad_frames_digest, check_logical_catalog, eef8_publication_contract,
+    VERSION_MARKER, atomic_json, bad_frame_union, check_logical_catalog, eef8_publication_contract,
     episode_camera_mapping, validate_camera_frames,
 )
 from juice.dataloader.trajectory.common.representation import representation_normalization
@@ -80,13 +80,11 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
         shutil.copyfile(staging / name, prepared / name)
     stats = json.loads((staging / NORM_STATS).read_text())
     qa = json.loads((prepared / QA_REPORT).read_text())
-    frame_contract = {}
     manifest = qa.get("bad_frames")
     if (staging / BAD_FRAMES).is_file() and json.loads((staging / BAD_FRAMES).read_text()) != manifest:
         raise ValueError("staged bad_frames.json disagrees with the QA report")
     if manifest is not None:
         atomic_json(prepared / BAD_FRAMES, manifest)
-        frame_contract = {"bad_frames_sha256": bad_frames_digest(manifest)}
     representation = source["representations"]["action"]
     projection = ({"representation": "eef8", "eef8_contract": eef8_publication_contract(source),
                    "holdout_uuids": sorted(qa["holdout_uuids"])}
@@ -95,7 +93,7 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
         stats.update(projection)
     contract = {"version": version, "camera_layout": source["camera_layout"], "media_root": str(media_root),
                 "split_policy": LOGICAL_EPISODE_SPLIT, "image_encoding": {**IMAGE_ENCODING, "format": image_format},
-                **frame_contract, **projection}
+                **projection}
     _, cameras = camera_contract(source["camera_layout"])
     with closing(connect_readonly(staging / "catalog.sqlite")) as original:
         report = completed_catalog_report(original, source["name"], camera=source["primary_camera"])
@@ -117,7 +115,7 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
             "SELECT split, COUNT(*), SUM(length) FROM episodes GROUP BY split")}
         receipt = {**contract, "status": "complete", "source_name": source["name"],
                    "packs": [{"path": pack} for pack in packs], "splits": splits, "destination": str(destination)}
-        if frame_contract:
+        if manifest is not None:
             receipt["clean_train_frames"] = stats["frame_count"]
         if refit_eef8:
             masks = check_logical_catalog(prepared, receipt, stats, (("train", pack) for pack in packs),
@@ -182,7 +180,7 @@ def publish(staging, destination, media_root, image_format, *, dry_run=False, re
             return {**receipt, "status": "validated_not_published"}
         destination.mkdir(parents=True, exist_ok=False)
         files = []
-        masks = (BAD_FRAMES,) if "bad_frames_sha256" in receipt else ()
+        masks = (BAD_FRAMES,) if (prepared / BAD_FRAMES).is_file() else ()
         for name in (VERSION_MARKER, *SIDECARS, *masks, "catalog.sqlite", "catalog.json", "source.yaml"):
             target = destination / name
             checksum = copy_file(prepared / name, target)

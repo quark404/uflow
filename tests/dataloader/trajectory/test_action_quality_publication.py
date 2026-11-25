@@ -1,6 +1,6 @@
 """Offline tests for trajectory QA, publication and independent camera storage.
 
-Last modified: 2026-11-24
+Last modified: 2026-11-25
 """
 
 from contextlib import closing
@@ -501,6 +501,12 @@ class LogicalPublicationTests(unittest.TestCase):
             self.assertEqual(receipt["clean_train_frames"], 4)
             self.assertEqual(receipt["holdout_uuids"], ["held"])
             self.assertEqual(receipt["eef8_contract"]["urdf_sha256"], pinned["kinematics"]["urdf_sha256"])
+            self.assertNotIn("bad_frames_sha256", receipt)
+            for name in (VERSION_MARKER, "PUBLISHED.json"):
+                path = destination / name
+                metadata = json.loads(path.read_text())
+                self.assertNotIn("bad_frames_sha256", metadata)
+                path.write_text(json.dumps({**metadata, "bad_frames_sha256": f"legacy-{name}"}))
             published_path = destination / "source.yaml"
             self.tasks.write_text(yaml.safe_dump({"episode_config": str(published_path)}))
             loaded = validate_training_sources(self.tasks)["agilex"]
@@ -516,6 +522,7 @@ class LogicalPublicationTests(unittest.TestCase):
                 self.assertEqual(fitted["normalization"]["scale"][3:7], [1] * 4)
                 self.assertEqual(fitted["normalization"]["shift"][3:7], [0] * 4)
             with closing(CatalogEpisodes(published_path)) as data:
+                self.assertEqual(data.bad_frames_sha256, stats["bad_frames_sha256"])
                 self.assertEqual(data[0].metadata["action_bad_frames"], (1, 5))
                 self.assertFalse(data[0].action_valid[[1, 5]].any())
                 self.assertTrue(data[0].observations["robot/state_valid"][[1, 5]].all())
@@ -554,9 +561,12 @@ class LogicalPublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "published EEF8 normalization fields"):
                 validate_training_sources(self.tasks)
             (destination / "norm_stats.json").write_text(json.dumps(stats))
-            (destination / "bad_frames.json").write_text(json.dumps({
-                **qa["bad_frames"], "episodes": {"fitted": {"state_bad_frames": [1, 5]}}}))
+            wrong_mask = {**qa["bad_frames"], "episodes": {"fitted": {"state_bad_frames": [1, 5]}}}
+            (destination / "bad_frames.json").write_text(json.dumps(wrong_mask))
             with self.assertRaisesRegex(ValueError, "bad_frames identity"):
+                CatalogEpisodes(published_path)
+            (destination / "qa_report.json").write_text(json.dumps({**qa, "bad_frames": wrong_mask}))
+            with self.assertRaisesRegex(ValueError, "bad_frames disagree with the normalization fit"):
                 CatalogEpisodes(published_path)
 
     def test_native_jpeg_shared_pack_and_published_joint_norm(self):

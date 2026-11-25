@@ -85,7 +85,7 @@ def verify_bucket_inputs(cfg):
         if spec["adapter"] not in ("lmdb_vqa", "lmdb_caption"):
             raise ValueError("All injected training datasets must use LMDB")
         selected_members[name] = collection_members(spec)
-        for directory, _, _, _, _ in selected_members[name]:
+        for directory, _, _, _ in selected_members[name]:
             bucket_input(directory, resolve=False)
             shard_count += 1
     if cfg.image_text_dedup_index:

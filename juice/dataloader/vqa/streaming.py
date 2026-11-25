@@ -95,7 +95,7 @@ def select_holdout(name, members, count, tokenizer, cfg, dedup=None):
         for candidate in candidates:
             position = bisect_right(ends, candidate)
             member = members[position]
-            directory, spec, _, _, _ = member
+            directory, spec, _, _ = member
             index = candidate - (ends[position - 1] if position else 0)
             if dedup is not None and str(directory) not in selections:
                 selections[str(directory)] = dedup.member(name, str(directory))
@@ -229,7 +229,7 @@ class StreamingImageText(IterableDataset):
 
             def candidates():
                 for member, part, parts in order:
-                    directory, spec, images, _, _ = member
+                    directory, spec, images, _ = member
                     selection = selections.get(str(directory))
                     if directory not in verified:
                         verify_member(member)

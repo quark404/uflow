@@ -212,3 +212,291 @@ sources:
       published: true
       smoke_verified: true
       enabled_in_recipe: false
+  challenge_finetune:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge_finetune/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge_finetune/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 100
+        train: 95
+        holdout: 5
+        rejected: 0
+      bad_frames:
+        masked_episodes: 92
+        unique_frames: 368
+        action_bad_frames: 368
+        state_bad_frames: 368
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 73550
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 350419
+        by_rule:
+          action_policy: 69241
+          goal_prediction: 73455
+          world_model: 69241
+          joint_va: 69241
+          world_model_no_language: 69241
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  challenge_self_collect:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge_self_collect/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge_self_collect/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 149
+        train: 147
+        holdout: 2
+        rejected: 0
+      bad_frames:
+        masked_episodes: 0
+        unique_frames: 0
+        action_bad_frames: 0
+        state_bad_frames: 0
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 103095
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 505920
+        by_rule:
+          action_policy: 100743
+          goal_prediction: 102948
+          world_model: 100743
+          joint_va: 100743
+          world_model_no_language: 100743
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robotwin2_0_ur5_wsg:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_ur5_wsg/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_ur5_wsg/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 2032
+        train: 1985
+        holdout: 47
+        rejected: 0
+      bad_frames:
+        masked_episodes: 0
+        unique_frames: 0
+        action_bad_frames: 0
+        state_bad_frames: 0
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 294819
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 1344760
+        by_rule:
+          action_policy: 262989
+          goal_prediction: 292734
+          world_model: 262989
+          joint_va: 262989
+          world_model_no_language: 263059
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robotwin2_0_arx_x5a:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_arx_x5a/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_arx_x5a/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 2304
+        train: 2255
+        holdout: 49
+        rejected: 2
+      bad_frames:
+        masked_episodes: 3
+        unique_frames: 8
+        action_bad_frames: 8
+        state_bad_frames: 8
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 359513
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 1649712
+        by_rule:
+          action_policy: 323136
+          goal_prediction: 356919
+          world_model: 323136
+          joint_va: 323136
+          world_model_no_language: 323385
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robotwin1_0:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin1_0/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin1_0/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 1700
+        train: 1682
+        holdout: 18
+        rejected: 0
+      bad_frames:
+        masked_episodes: 100
+        unique_frames: 100
+        action_bad_frames: 100
+        state_bad_frames: 100
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 539450
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 2587920
+        by_rule:
+          action_policy: 512538
+          goal_prediction: 537768
+          world_model: 512538
+          joint_va: 512538
+          world_model_no_language: 512538
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  horizon_shanghai_lowcam:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_lowcam/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_lowcam/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 11431
+        train: 11364
+        holdout: 67
+        rejected: 0
+      bad_frames:
+        masked_episodes: 13
+        unique_frames: 38
+        action_bad_frames: 38
+        state_bad_frames: 38
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 4554420
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 22032596
+        by_rule:
+          action_policy: 4372385
+          goal_prediction: 4543056
+          world_model: 4372385
+          joint_va: 4372385
+          world_model_no_language: 4372385
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  horizon_grasp_anything:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_grasp_anything/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_grasp_anything/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 5839
+        train: 5818
+        holdout: 21
+        rejected: 0
+      bad_frames:
+        masked_episodes: 0
+        unique_frames: 0
+        action_bad_frames: 0
+        state_bad_frames: 0
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 5163410
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 25438880
+        by_rule:
+          action_policy: 5070322
+          goal_prediction: 5157592
+          world_model: 5070322
+          joint_va: 5070322
+          world_model_no_language: 5070322
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robotwin2_0:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 29324
+        train: 29026
+        holdout: 298
+        rejected: 16
+      bad_frames:
+        masked_episodes: 2
+        unique_frames: 4
+        action_bad_frames: 4
+        state_bad_frames: 4
+      normalization:
+        fit_split: train
+        percentiles:
+        - 1
+        - 99
+        clean_train_frames: 6678053
+      train_windows:
+        action_horizon: 16
+        anchor_stride: 1
+        total: 31489650
+        by_rule:
+          action_policy: 6210332
+          goal_prediction: 6645049
+          world_model: 6210332
+          joint_va: 6210332
+          world_model_no_language: 6213605
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false

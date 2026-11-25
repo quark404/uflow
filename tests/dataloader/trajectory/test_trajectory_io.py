@@ -103,9 +103,20 @@ class TrajectoryIOTests(unittest.TestCase):
                     self.assertIsNone(loader._iterator)
                     self.assertTrue(all(not worker.is_alive() for worker in first._workers))
 
-    def test_file_system_ipc_is_opt_in_and_worker_local(self):
-        self.assertIsNone(trajectory_worker_init(TrainConfig(run_name="default")))
-        cfg = TrainConfig(run_name="named-ipc", trajectory_worker_sharing_strategy="file_system")
+    def test_trajectory_loader_uses_same_defaults_at_each_scale(self):
+        cfg = TrainConfig(run_name="defaults")
+        for world in (2, 8, 32):
+            with self.subTest(world=world), \
+                    patch("juice.dataloader.trajectory.loader.TrajectoryStream", return_value=torch.arange(4)):
+                loader = make_trajectory_loader(cfg, rank=0, world=world)
+                self.assertEqual((loader.num_workers, loader.prefetch_factor, cfg.trajectory_io_threads), (8, 8, 8))
+                self.assertTrue(loader.persistent_workers)
+                self.assertIsNotNone(loader.worker_init_fn)
+
+    def test_file_system_ipc_is_default_and_worker_local(self):
+        self.assertIsNone(trajectory_worker_init(
+            TrainConfig(run_name="platform-ipc", trajectory_worker_sharing_strategy="default")))
+        cfg = TrainConfig(run_name="named-ipc")
         original = torch.multiprocessing.get_sharing_strategy()
         loader = torch.utils.data.DataLoader(torch.arange(4), batch_size=2, num_workers=1,
                                              collate_fn=sharing_batch, worker_init_fn=trajectory_worker_init(cfg))
@@ -118,8 +129,7 @@ class TrajectoryIOTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trajectory_worker_sharing_strategy"):
             TrainConfig(run_name="test", trajectory_worker_sharing_strategy="bad")
 
-    def test_io_threads_default_off_and_reject_invalid_counts(self):
-        self.assertEqual(TrainConfig(run_name="test").trajectory_io_threads, 0)
+    def test_io_threads_reject_invalid_counts(self):
         for value in (-1, True, 4.5, "4"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "trajectory_io_threads"):
                 TrainConfig(run_name="test", trajectory_io_threads=value)
@@ -145,8 +155,7 @@ class TrajectoryIOTests(unittest.TestCase):
             cfg = replace(training_config(recipe, workers=2),
                           trajectory_color_jitter={"prob": 1., "brightness": 0.3})
 
-            def batches(threads):
-                config = replace(cfg, trajectory_io_threads=threads)
+            def batches(config):
                 loader = make_trajectory_loader(config, rank=1, world=2, resume_key=3)
                 mixed = MixedLoader({"trajectory": loader}, ["trajectory"])
                 try:
@@ -154,7 +163,7 @@ class TrajectoryIOTests(unittest.TestCase):
                 finally:
                     mixed.close()
 
-            serial, threaded = batches(0), batches(4)
+            serial, threaded = batches(replace(cfg, trajectory_io_threads=0)), batches(cfg)
             self.assertEqual(len(serial), 24)
             for expected, actual in zip(serial, threaded, strict=True):
                 self.assert_sample_equal(actual, expected)

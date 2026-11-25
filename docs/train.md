@@ -34,6 +34,24 @@ python -m scripts.train.train \
 
 > **契约隔离：** 上述采样权重仅控制数据进入批次的概率，**不替代**模态 loss 权重（V/L/A 固定为 `1 / 0.25 / 1`）。模型结构见 [架构](architecture.md)，目标函数见 [损失](loss.md)；优化器（AdamW）、EMA、精度、编译及硬件并发参数均以冻结配置为准。
 
+### 轨迹 DataLoader
+
+2–32 卡轨迹训练统一采用 `8w/p8/t8`，不随卡数调整：
+
+```yaml
+num_workers: 8
+prefetch: 8
+trajectory_io_threads: 8
+trajectory_persistent_workers: true
+trajectory_worker_sharing_strategy: file_system
+```
+
+- `num_workers` 按每训练 rank、每活跃数据域计；`prefetch` 是每个 worker 的 `prefetch_factor`。混训需另计图文 worker；只有轨迹 worker 使用这里的 `trajectory_*` 设置。旧配方的显式值仍优先于默认值。
+- 采样只走全局加权随机（`global_random`），按 rank / worker 分区，不按 LMDB pack 限制候选窗口。worker 主线程生成样本索引，I/O 线程并发读取、解码和拼图，按原顺序交付；在途样本数不超过线程数的两倍。续训按 step 重建数据流，不回放预取队列。复用历史配置时须删掉局部采样相关字段。
+- `file_system` 仅在轨迹训练和留出集 worker 内启用 PyTorch 命名共享内存；持久化只在有 worker 时生效。启动前核对容器的 CPU、`/dev/shm` 和 FD 预算，I/O 线程各自持有 reader 缓存。排障时可显式设置 `trajectory_io_threads: 0` 或 `trajectory_worker_sharing_strategy: default`。
+- 训练启动尝试将 FD 软上限提至 `trajectory_nofile_soft_limit: 65536`，不超过继承的硬上限，也不降低已有软上限；`0` 保持继承值。HWM 每个 reader 的 LMDB LRU 容量为 `64` 个环境，ABC-130K 独立 `ReadonlyStore` 默认为 `4`。
+- 每节点 `LOCAL_RANK=0` 的 `trajectory_nofile` 日志记录生效的 FD 软/硬上限、CPU affinity 核数、可读取的 cgroup v2 CPU 配额和 `/dev/shm` 可用字节；不要用 affinity 核数替代容器 CPU 配额。
+
 ## 3. 固定验证集（Fixed Holdout Validation）
 
 - **启动时静态隔离：** 启动时依据 `validation_seed` 确定性划分留出集，单次训练过程中不重复随机重划：
@@ -62,13 +80,6 @@ python -m scripts.train.train \
   - `--resume` 恢复完整训练状态（含优化器与步数），`init_from` 仅加载初始化权重；**模型协议或动作/归一化契约不一致时禁止直接续训**。
   - 后训练使用 `posttrain_from=<checkpoint>` 严格加载全部 Raw `model`，重新初始化优化器、双 EMA 和步数；目标数据使用自己的训练集归一化。`use_objective_embedding` 从头训练默认关闭，后训练和续训继承检查点中的嵌入状态和 `num_objectives`；旧检查点可通过配置或权重识别。后训练的 `--dry-run` 不读取权重，自动配置未解析时不报告参数量。
   - 轨迹训练可设 `trajectory_color_jitter: {prob: 0.8, brightness: 0.3, contrast: 0.3, saturation: 0.3, hue: 0.05}`；提供空映射使用这些默认强度，省略、`null` 或 `prob: 0` 则关闭。同一训练样本的当前帧、未来帧及各相机共享本次采样的变换参数和顺序；图文训练、验证及推理不做此增广。
-  - 轨迹训练只使用全局加权随机采样，按 rank / worker 分区，不按 LMDB pack 限制候选窗口。续训按 step 重建数据流，不回放预取队列。复用历史配置时须删掉局部采样相关字段。
-  - 若轨迹 DataLoader 在高并发下出现 `received 0 items of ancdata` 等 FD 交接故障，可设置 `trajectory_worker_sharing_strategy: file_system`（默认 `default`）。仅轨迹训练与留出集 worker 改用 PyTorch 命名共享内存，仍需为 `/dev/shm` 留足空间。
-  - 轨迹 DataLoader 默认使用 `prefetch: 4`（每 worker 的 `prefetch_factor`）与 `trajectory_persistent_workers: true`。
-  - `trajectory_io_threads` 默认 `0`；可按需设为 `4` 或 `8`，在每个轨迹 worker 内并发读取、解码和拼图。采样仍由 worker 主线程生成，按原顺序交付；同时在途的样本不超过线程数的两倍。并发线程各自维护 reader 缓存，选型时需计入 CPU、FD 与存储 I/O 预算。
-  - `num_workers` 按每训练 rank、每活跃数据域计。纯轨迹可从 2 卡 / 24 CPU 的 `8` workers/rank、8 卡 / 24 CPU 的 `2` workers/rank 起测，给训练进程、解码和编译留余量；混训还需计入图文 workers。双卡本地 `32` workers/rank 不适用于相同 CPU 预算的集群 Pod。通用配方默认仍为 `8`，持久化仅在有 worker 时生效。
-  - 轨迹训练启动将 FD 软上限尝试提至 `trajectory_nofile_soft_limit: 65536`，不得超过继承的硬上限且不降低已有软上限；`0` 保持继承值。HWM 每源每 worker 的 LMDB LRU 容量为 `64` 个环境，ABC-130K 独立 `ReadonlyStore` 默认为 `4`。
-  - 每节点 `LOCAL_RANK=0` 的 `trajectory_nofile` 启动日志记录生效的 FD 软/硬上限、CPU affinity 核数、可读取的 cgroup v2 CPU 配额和 `/dev/shm` 可用字节；不要用 affinity 核数替代容器 CPU 配额。
   - 若 `--max-steps` 覆盖范围内没有验证步，仍构建并记录固定 holdout，但不启动验证 worker 或其预取；`save_checkpoints: false` 可单独关闭测速落盘。
   - 无图文的纯轨迹训练可显式设 `validation_every: 0` 与 `validation_trajectory_episodes: 0`。所有源必须声明 `validation_episodes: []`，统计也不得绑定任何留出；仍保存 checkpoint，但不能在此模式下续跑带验证分割的 checkpoint。
 - **TensorBoard 排查与耗时估算：**

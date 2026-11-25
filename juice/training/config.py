@@ -61,7 +61,7 @@ class TrainConfig(YamlConfig):
     text_canvas: int = TEXT_CANVAS
     shuffle_buffer: int = 1000
     num_workers: int = 8                 # data workers per GPU
-    prefetch: int = 4
+    prefetch: int = 8
     wds_shard_seed: int = 4242
     dataset_info_path: str = "data/vqa/datasets.json"
     train_datasets: list[str] = field(default_factory=list)
@@ -70,8 +70,8 @@ class TrainConfig(YamlConfig):
     data_profile_every: int = 0
     profile_image_io: bool = False
     trajectory_image_read_mode: str = "parallel"
-    trajectory_io_threads: int = 0
-    trajectory_worker_sharing_strategy: Literal["default", "file_system"] = "default"
+    trajectory_io_threads: int = 8
+    trajectory_worker_sharing_strategy: Literal["default", "file_system"] = "file_system"
     trajectory_persistent_workers: bool = True
     trajectory_nofile_soft_limit: int = 65536
     trajectory_task_cache_dir: str | None = None

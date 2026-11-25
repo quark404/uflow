@@ -49,6 +49,7 @@ trajectory_worker_sharing_strategy: file_system
 - `num_workers` 按每训练 rank、每活跃数据域计；`prefetch` 是每个 worker 的 `prefetch_factor`。混训需另计图文 worker；只有轨迹 worker 使用这里的 `trajectory_*` 设置。旧配方的显式值仍优先于默认值。
 - 采样只走全局加权随机（`global_random`），按 rank / worker 分区，不按 LMDB pack 限制候选窗口。worker 主线程生成样本索引，I/O 线程并发读取、解码和拼图，按原顺序交付；在途样本数不超过线程数的两倍。续训按 step 重建数据流，不回放预取队列。复用历史配置时须删掉局部采样相关字段。
 - `file_system` 仅在轨迹训练和留出集 worker 内启用 PyTorch 命名共享内存；持久化只在有 worker 时生效。启动前核对容器的 CPU、`/dev/shm` 和 FD 预算，I/O 线程各自持有 reader 缓存。排障时可显式设置 `trajectory_io_threads: 0` 或 `trajectory_worker_sharing_strategy: default`。
+- 启用 `file_system` 时，训练入口会在创建进程组和 DataLoader 前检查 `TMPDIR`（未设时依次检查 `TEMP`、`TMP`）。路径超过 48 字节或不可写时，使用权限为 `0700` 的 `/tmp/u_<uid>` 并记录 `trajectory_shm_tmpdir_fallback`，避免 PyTorch 共享内存管理器的 Unix socket 路径超限。
 - 训练启动尝试将 FD 软上限提至 `trajectory_nofile_soft_limit: 65536`，不超过继承的硬上限，也不降低已有软上限；`0` 保持继承值。HWM 每个 reader 的 LMDB LRU 容量为 `64` 个环境，ABC-130K 独立 `ReadonlyStore` 默认为 `4`。
 - 每节点 `LOCAL_RANK=0` 的 `trajectory_nofile` 日志记录生效的 FD 软/硬上限、CPU affinity 核数、可读取的 cgroup v2 CPU 配额和 `/dev/shm` 可用字节；不要用 affinity 核数替代容器 CPU 配额。
 

@@ -18,6 +18,8 @@ import copy
 import json
 import math
 import os
+import stat
+import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -211,8 +213,34 @@ def finish_mixed_preparation(loader, rank, training_world_size):
     return True
 
 
+def ensure_short_tmpdir_for_shm() -> None:
+    """Keep PyTorch's named shared-memory socket inside the Unix path limit."""
+    original = next((value for name in ("TMPDIR", "TEMP", "TMP") if (value := os.environ.get(name))), None)
+    if original is None:
+        return
+    absolute = original if os.path.isabs(original) else os.path.join(os.getcwd(), original)
+    if (len(os.fsencode(absolute)) <= 48
+            and os.path.isdir(original) and os.access(original, os.W_OK | os.X_OK)):
+        return
+
+    uid = os.getuid()
+    fallback = Path("/tmp") / f"u_{uid}"
+    fallback.mkdir(mode=0o700, exist_ok=True)
+    directory = fallback.lstat()
+    if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != uid
+            or stat.S_IMODE(directory.st_mode) != 0o700 or not os.access(fallback, os.W_OK | os.X_OK)):
+        raise RuntimeError(f"PyTorch file_system sharing requires {fallback} to be a writable, owner-only directory; "
+                           "set TMPDIR to a writable path of at most 48 bytes")
+    os.environ["TMPDIR"] = str(fallback)
+    tempfile.tempdir = str(fallback)
+    print(json.dumps({"event": "trajectory_shm_tmpdir_fallback", "original": original, "tmpdir": str(fallback)}),
+          flush=True)
+
+
 def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = None,
           training_world_size: int | None = None) -> None:
+    if cfg.trajectory_config and cfg.trajectory_worker_sharing_strategy == "file_system":
+        ensure_short_tmpdir_for_shm()
     with contextlib.ExitStack() as resources:
         _train(cfg, resume, max_steps, resources, training_world_size=training_world_size)
 

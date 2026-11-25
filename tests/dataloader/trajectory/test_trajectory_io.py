@@ -6,9 +6,12 @@ from dataclasses import replace
 from io import StringIO
 from itertools import accumulate, islice
 import json
+import os
 from pathlib import Path
 import random
 import resource
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -55,6 +58,56 @@ def sharing_batch(items):
 
 
 class TrajectoryIOTests(unittest.TestCase):
+    def test_long_tmpdir_fallback_supports_file_system_sharing(self):
+        script = """
+import json
+import os
+import stat
+import tempfile
+
+import torch
+
+from juice.training.engine import ensure_short_tmpdir_for_shm
+
+tempfile.gettempdir()
+ensure_short_tmpdir_for_shm()
+torch.multiprocessing.set_sharing_strategy("file_system")
+shared = torch.ones(8).share_memory_()
+print(json.dumps({
+    "tmpdir": os.environ["TMPDIR"], "python_tmpdir": tempfile.gettempdir(),
+    "mode": stat.S_IMODE(os.stat(os.environ["TMPDIR"]).st_mode), "shared": shared.is_shared(),
+}))
+"""
+        names = ("TMPDIR", "TEMP", "TMP")
+        with tempfile.TemporaryDirectory() as temporary:
+            long_path = Path(temporary) / ("long-training-run-" * 6)
+            long_path.mkdir()
+            self.assertGreater(len(os.fsencode(long_path)), 90)
+            for name in names:
+                with self.subTest(variable=name):
+                    environment = {key: value for key, value in os.environ.items() if key not in names}
+                    environment[name] = str(long_path)
+                    result = subprocess.run([sys.executable, "-B", "-c", script], env=environment,
+                                            capture_output=True, text=True, timeout=60)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    event, sharing = [json.loads(line) for line in result.stdout.splitlines()]
+                    fallback = f"/tmp/u_{os.getuid()}"
+                    self.assertEqual(event["event"], "trajectory_shm_tmpdir_fallback")
+                    self.assertEqual((event["original"], event["tmpdir"]), (str(long_path), fallback))
+                    self.assertEqual(sharing, {"tmpdir": fallback, "python_tmpdir": fallback, "mode": 0o700,
+                                               "shared": True})
+
+    def test_short_writable_tmpdir_is_kept(self):
+        from juice.training.engine import ensure_short_tmpdir_for_shm
+
+        output = StringIO()
+        with (patch.dict(os.environ, {"TMPDIR": "/tmp", "TEMP": "/" + "a" * 100}),
+              patch.object(tempfile, "tempdir", "/tmp"), redirect_stdout(output)):
+            ensure_short_tmpdir_for_shm()
+            self.assertEqual(os.environ["TMPDIR"], "/tmp")
+            self.assertEqual(tempfile.tempdir, "/tmp")
+            self.assertEqual(output.getvalue(), "")
+
     def test_startup_telemetry_reports_affinity_quota_shm_and_effective_fd_limits(self):
         output = StringIO()
         with (patch("juice.training.engine.os.sched_getaffinity", return_value=range(48)),

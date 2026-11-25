@@ -63,6 +63,13 @@ python -m scripts.train.train \
   - 后训练使用 `posttrain_from=<checkpoint>` 严格加载全部 Raw `model`，重新初始化优化器、双 EMA 和步数；目标数据使用自己的训练集归一化。`use_objective_embedding` 从头训练默认关闭，后训练和续训继承检查点中的嵌入状态和 `num_objectives`；旧检查点可通过配置或权重识别。后训练的 `--dry-run` 不读取权重，自动配置未解析时不报告参数量。
   - 轨迹训练可设 `trajectory_color_jitter: {prob: 0.8, brightness: 0.3, contrast: 0.3, saturation: 0.3, hue: 0.05}`；提供空映射使用这些默认强度，省略、`null` 或 `prob: 0` 则关闭。同一训练样本的当前帧、未来帧及各相机共享本次采样的变换参数和顺序；图文训练、验证及推理不做此增广。
   - Catalog LMDB 轨迹可选 `trajectory_sampling: pack_block_v1`（默认 `global_random`）、`trajectory_active_packs: 4`、`trajectory_pack_window_batches: 64`、`trajectory_pack_scope: rank_shared`。共享模式按 rank 交付的轨迹微批计轮，各 worker 使用同一个加权分位数选组，保留各自的原采样边际；若分片权重不同，则缩小子组以保证逻辑轮内的并集不超过上限。采样器在通过上限预检的确定性分组方案间周期轮换；没有可行分组时启动报错，可调大上限或改用 `worker_independent`（每 worker 计轮）。预取可能同时持有相邻轮次的 pack；关闭句柄不强制回收文件页缓存。续训仍按 step 重建数据流，不回放预取队列。
+  - `trajectory_pack_stagger_batches` 默认 `0`；在 `rank_shared` 下可设为小于窗口长度的正数，按 worker 确定性错开切窗，组权重及 worker 分片不变。逻辑切换期的 rank 并集上限为 `2 × trajectory_active_packs`，每 worker 的上限不变；该并集不包含 DataLoader 预取造成的额外在途轮次。
+  - 若轨迹 DataLoader 在高并发下出现 `received 0 items of ancdata` 等 FD 交接故障，可设置 `trajectory_worker_sharing_strategy: file_system`（默认 `default`）。仅轨迹训练与留出集 worker 改用 PyTorch 命名共享内存，仍需为 `/dev/shm` 留足空间。
+  - Clean2500 集群测速推荐显式配置 `trajectory_sampling: pack_block_v1`、`trajectory_active_packs: 2`、`trajectory_pack_window_batches: 512`、`trajectory_pack_scope: rank_shared`、`trajectory_pack_stagger_batches: 0`、`prefetch: 4`（DataLoader 的 `prefetch_factor`）、`trajectory_persistent_workers: true` 与 `trajectory_worker_sharing_strategy: file_system`。
+  - `num_workers` 按每训练 rank、每活跃数据域计。纯轨迹可从 2 卡 / 24 CPU 的 `8` workers/rank、8 卡 / 24 CPU 的 `2` workers/rank 起测，给训练进程、解码和编译留余量；混训还需计入图文 workers。双卡本地 `32` workers/rank 不适用于相同 CPU 预算的集群 Pod。通用配方默认仍为 `8`，持久化仅在有 worker 时生效。
+  - 轨迹训练启动将 FD 软上限尝试提至 `trajectory_nofile_soft_limit: 65536`，不得超过继承的硬上限且不降低已有软上限；`0` 保持继承值。HWM 每源每 worker 的 LMDB LRU 保留 `64` 个环境容量，ABC-130K 独立 `ReadonlyStore` 默认 `4`；`pack_block_v1` 继续按 pack 定向回收。
+  - 每节点 `LOCAL_RANK=0` 的 `trajectory_nofile` 启动日志记录生效的 FD 软/硬上限、CPU affinity 核数、可读取的 cgroup v2 CPU 配额和 `/dev/shm` 可用字节；不要用 affinity 核数替代容器 CPU 配额。
+  - 若 `--max-steps` 覆盖范围内没有验证步，仍构建并记录固定 holdout，但不启动验证 worker 或其预取；`save_checkpoints: false` 可单独关闭测速落盘。
   - 无图文的纯轨迹训练可显式设 `validation_every: 0` 与 `validation_trajectory_episodes: 0`。所有源必须声明 `validation_episodes: []`，统计也不得绑定任何留出；仍保存 checkpoint，但不能在此模式下续跑带验证分割的 checkpoint。
 - **TensorBoard 排查与耗时估算：**
   - 事件目录优先级：显式 `tensorboard_dir` → 环境变量 `TENSORBOARD_DIR` → 运行输出目录；集群提交器自动挂载至 `/job_tboard/<run_name>`，禁止在配置中硬编码平台内部物理路径。

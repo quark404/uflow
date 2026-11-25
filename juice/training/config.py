@@ -73,7 +73,11 @@ class TrainConfig(YamlConfig):
     trajectory_sampling: Literal["global_random", "pack_block_v1"] = "global_random"
     trajectory_active_packs: int = 4
     trajectory_pack_window_batches: int = 64
+    trajectory_pack_stagger_batches: int = 0
     trajectory_pack_scope: Literal["rank_shared", "worker_independent"] = "rank_shared"
+    trajectory_worker_sharing_strategy: Literal["default", "file_system"] = "default"
+    trajectory_persistent_workers: bool = True
+    trajectory_nofile_soft_limit: int = 65536
     trajectory_task_cache_dir: str | None = None
     trajectory_color_jitter: dict[str, float] | None = None
 
@@ -256,6 +260,18 @@ class TrainConfig(YamlConfig):
         for name in ("trajectory_active_packs", "trajectory_pack_window_batches"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        stagger = self.trajectory_pack_stagger_batches
+        if (type(stagger) is not int or not 0 <= stagger < self.trajectory_pack_window_batches
+                or (stagger and (self.trajectory_sampling != "pack_block_v1"
+                                 or self.trajectory_pack_scope != "rank_shared"))):
+            raise ValueError("trajectory_pack_stagger_batches must be zero or smaller than the rank_shared pack window")
+        if self.trajectory_worker_sharing_strategy not in ("default", "file_system"):
+            raise ValueError("trajectory_worker_sharing_strategy must be default or file_system")
+        if type(self.trajectory_persistent_workers) is not bool:
+            raise ValueError("trajectory_persistent_workers must be boolean")
+        for name, minimum in (("num_workers", 0), ("prefetch", 1), ("trajectory_nofile_soft_limit", 0)):
+            if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
+                raise ValueError(f"{name} must be an integer >= {minimum}")
         if self.trajectory_task_cache_dir is not None:
             if (not isinstance(self.trajectory_task_cache_dir, str)
                     or not Path(self.trajectory_task_cache_dir).is_absolute()

@@ -165,6 +165,13 @@ class MixedLoader:
     def __iter__(self):
         return MixedIterator(self.loaders, self.cycle, self.start_micro_step)
 
+    def close(self):
+        for loader in self.loaders.values():
+            iterator = getattr(loader, "_iterator", None)
+            if iterator is not None:
+                iterator._shutdown_workers()
+                loader._iterator = None
+
 
 class MixedIterator:
     def __init__(self, loaders, cycle, position):

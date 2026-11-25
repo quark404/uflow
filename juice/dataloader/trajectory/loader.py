@@ -7,6 +7,7 @@ import json
 import math
 import multiprocessing
 import random
+import resource
 import sqlite3
 import time
 from pathlib import Path
@@ -435,6 +436,7 @@ class _PackSlotSampler:
         self.shared = cfg.trajectory_pack_scope == "rank_shared"
         self.worker, self.workers = worker, workers
         self.batch_size, self.batches = cfg.micro_batch_size, cfg.trajectory_pack_window_batches
+        self.stagger = worker * cfg.trajectory_pack_stagger_batches // max(1, workers - 1) if self.shared else 0
         self.number, self.layout = -1, -1
 
     def prepare_layout(self, layout):
@@ -452,7 +454,7 @@ class _PackSlotSampler:
     def rotate(self, sample_number):
         batch = sample_number // self.batch_size
         if self.shared:
-            batch = batch * self.workers + self.worker
+            batch = max(0, batch * self.workers + self.worker - self.stagger)
         number = batch // self.batches
         if number == self.number:
             return None
@@ -703,6 +705,26 @@ def collate_tasks(items):
     return items
 
 
+def configure_trajectory_nofile(target):
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != resource.RLIM_INFINITY:
+        desired = target if hard == resource.RLIM_INFINITY else min(target, hard)
+        if desired > soft:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (desired, hard))
+            soft = desired
+    return soft, hard
+
+
+def _use_file_system_sharing(_worker_id):
+    torch.multiprocessing.set_sharing_strategy("file_system")
+
+
+def trajectory_worker_init(cfg):
+    if cfg.trajectory_worker_sharing_strategy == "file_system":
+        return _use_file_system_sharing
+    return None
+
+
 class TokenizedTaskCollator:
     def __init__(self, cfg, tokenizer):
         if tokenizer is None:
@@ -722,6 +744,8 @@ def make_trajectory_loader(cfg, rank, world, resume_key=0, tokenizer=None, prepa
     return DataLoader(stream, batch_size=cfg.micro_batch_size, num_workers=cfg.num_workers,
                       collate_fn=TokenizedTaskCollator(cfg, tokenizer) if cfg.mixed_worker_tokenize else collate_tasks,
                       drop_last=True,
+                      worker_init_fn=trajectory_worker_init(cfg),
+                      persistent_workers=bool(cfg.num_workers and cfg.trajectory_persistent_workers),
                       prefetch_factor=cfg.prefetch if cfg.num_workers else None)
 
 

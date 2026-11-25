@@ -15,7 +15,7 @@ from torch.utils.data import DataLoader, Dataset, Subset
 
 from juice.dataloader.common.lmdb_reader import ImageReader
 from juice.dataloader.trajectory.common.schema import EpisodeRef, episode_public_id
-from juice.dataloader.trajectory.loader import collate_tasks
+from juice.dataloader.trajectory.loader import collate_tasks, trajectory_worker_init
 from juice.training.monitoring.metrics import vla_loss_fields
 from juice.training.objectives.pre_vl import prepare_batch, encode_batch
 from juice.training.objectives.vla import summarize_vla_metrics, vla_flow_loss
@@ -304,7 +304,8 @@ class HeldOutValidation:
                     Subset(dataset, range(self.rank, len(dataset), self.world)),
                     batch_size=self.cfg.micro_batch_size, num_workers=workers,
                     collate_fn=collate_tasks, shuffle=False, drop_last=False, generator=generator,
-                    persistent_workers=True, prefetch_factor=self.cfg.prefetch)
+                    persistent_workers=True, prefetch_factor=self.cfg.prefetch,
+                    worker_init_fn=trajectory_worker_init(self.cfg) if domain == "trajectory" else None)
                 self.loaders[domain] = loader
                 self.pending[domain] = iter(loader)
         except BaseException:

@@ -217,6 +217,22 @@ def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = N
         _train(cfg, resume, max_steps, resources, training_world_size=training_world_size)
 
 
+def _log_trajectory_nofile(soft, hard, target):
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
+        cpu_quota = None if quota == "max" else int(quota) / int(period)
+    except OSError:
+        cpu_quota = None
+    try:
+        shm = os.statvfs("/dev/shm")
+        shm_available = shm.f_bavail * shm.f_frsize
+    except OSError:
+        shm_available = None
+    print(json.dumps({"event": "trajectory_nofile", "soft": soft, "hard": hard, "target": target,
+                      "cpu_affinity_cores": len(os.sched_getaffinity(0)), "cpu_quota_cores": cpu_quota,
+                      "dev_shm_available_bytes": shm_available}), flush=True)
+
+
 def _train(cfg, resume, max_steps, resources, training_world_size=None):
     run_started = time.monotonic()
     if cfg.compile_model and cfg.mmrit_sdpa_backend == "cudnn" and torch.__version__.startswith("2.7."):
@@ -236,6 +252,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
     check_tensorboard_available(cfg)
     payload = torch.load(resume, map_location="cpu", weights_only=True, mmap=True) if resume else None
     start_step = int(payload["step"]) if payload is not None else 0
+    end_step = cfg.num_steps if max_steps is None else min(cfg.num_steps, start_step + max_steps)
     gc_resume_experiment = (os.environ.get("JUICE_GC_RESUME_EXPERIMENT") == "1"
                             and cfg.gc_after_first_step == "freeze" and not cfg.profile_gc_objects)
     if resume and (cfg.gc_after_first_step != "off" or cfg.profile_gc_objects) and not gc_resume_experiment:
@@ -255,7 +272,11 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
     if cfg.image_text_only_training and (payload is not None or posttrain_payload is not None):
         normalization_contract = (payload if payload is not None else posttrain_payload)["trajectory_normalization"]
     if cfg.trajectory_config:
-        from juice.dataloader.trajectory.loader import validate_training_sources
+        from juice.dataloader.trajectory.loader import configure_trajectory_nofile, validate_training_sources
+
+        soft, hard = configure_trajectory_nofile(cfg.trajectory_nofile_soft_limit)
+        if int(os.environ.get("LOCAL_RANK", 0)) == 0:
+            _log_trajectory_nofile(soft, hard, cfg.trajectory_nofile_soft_limit)
 
         source_layouts = {}
         normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
@@ -303,15 +324,20 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                               "preparation_io_threads": cfg.data_preparation_threads,
                               "preparation_readahead": cfg.data_preparation_readahead}), flush=True)
         prefetch_started = time.monotonic()
+        resources.callback(loader.close)
         data = resources.enter_context(contextlib.closing(iter(loader)))
         validation = loader.validation
+        interval = cfg.validation_every
+        start_validation = validation is not None and interval > 0 and end_step // interval > start_step // interval
         if validation is not None:
             resources.callback(validation.close)
+        if start_validation:
             validation.start()
         if rank == 0:
             print(json.dumps({"event": "data_prefetch_started", "seconds": time.monotonic() - prefetch_started,
                               "workers_per_domain_per_rank": cfg.num_workers,
-                              "prefetch_batches_per_worker": cfg.prefetch}), flush=True)
+                              "prefetch_batches_per_worker": cfg.prefetch,
+                              "validation_workers_started": start_validation}), flush=True)
     distributed = "RANK" in os.environ
     owns_process_group = distributed and not dist.is_initialized()
     if owns_process_group:
@@ -419,7 +445,6 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             loader = make_loader(cfg, rank, world, text_encoder.tokenizer, resume_key=start_step)
     if data is None:
         data = iter(loader)
-    end_step = cfg.num_steps if max_steps is None else min(cfg.num_steps, start_step + max_steps)
     log_file = resources.enter_context((out_dir / "log.jsonl").open("a")) if rank == 0 else None
     validation_log = resources.enter_context((out_dir / "validation.jsonl").open("a")) if rank == 0 and validation is not None else None
     torch.cuda.synchronize(device)

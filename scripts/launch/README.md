@@ -1,23 +1,40 @@
 # 训练 / 评测速查
 
-先激活项目 Python 环境，修改脚本顶部变量或通过环境覆盖。无参数或 `--dry-run` 只预检；`--submit` 才会启动或入队，且仍先预检。
+从仓库根目录执行。无参数或 `--dry-run` 只预检；`--submit` 才会启动或入队，且仍先预检。
 
 | 脚本 | 用途 |
 | --- | --- |
-| `train_cluster.sh` | H20 / 5090 集群训练；指定 `CONFIG`，默认纯全局随机、每卡 8w/p8/t8。 |
-| `train_local.sh` | 本地 `torchrun`；指定 `CONFIG` 与已确认空闲的 `GPUS`，卡数须与配方的全局 batch 一致。 |
-| `eval_robotwin.sh` | RoboTwin 2.0 集群全量 10k 评测（1×8）；指定 Bucket 权重和 prepared seed cache。 |
-| `eval_vqa.sh` | VQA 集群评测；指定权重和 `BENCHES`，由正式提交器冻结并执行预检。 |
+| `train_cluster.sh` | H20 / 5090 集群训练；默认纯全局随机、每卡 8w/p8/t8。 |
+| `train_local.sh` | 本地 `torchrun`；仅在确认所选 GPU 空闲后开跑。 |
+| `eval_robotwin.sh` | RoboTwin 2.0 全量 10k 闭环评测（1×8）。 |
+| `eval_vqa.sh` | 从 Bucket 权重与题单冻结 VQA 评测。 |
 
+## 1. 集群训练
 ```bash
-CONFIG=/path/to/recipe/train.yaml RUN_NAME=my-train scripts/launch/train_cluster.sh
-CONFIG=/path/to/recipe/train.yaml RUN_NAME=my-train scripts/launch/train_cluster.sh --submit
+# 廊坊 1×2 H20：Clean2500 单视角 mix-state，关闭 BF16 梯度通信压缩。
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" PLATFORM=h20 QUEUE=project-h20-robot-lab-acloud-langfang NODES=1 GPUS_PER_NODE=2 DDP_BF16_COMPRESS=false CONFIG="$HOME/uflow-operations/clean2500-mixstate-lr-ablation-30k-lf-20261125/peak5e-5/recipe/train.yaml" scripts/launch/train_cluster.sh --submit
+# 廊坊 4×8 H20：复用已提交的 60k cosine 图文 + 轨迹混训配方。
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" PLATFORM=h20 QUEUE=project-h20-robot-lab-acloud-langfang NODES=4 GPUS_PER_NODE=8 DDP_BF16_COMPRESS=true CONFIG="$HOME/uflow-operations/uf_1125_c19_noobj_lf_60k_cosine/submission/source/run_recipe/train.yaml" scripts/launch/train_cluster.sh --submit
 ```
 
-- `EXTRA_OVERRIDES` / `EXTRA_ARGS` 是 Bash 数组；环境覆盖时每行一个 `KEY=VALUE` 或 CLI 参数，不做 shell 展开。训练的 `MAX_STEPS` 设置配方 `num_steps`。
-- H20 外部 `CONFIG` 应位于独立配方目录，依赖与配方同目录或使用 `run_recipe/` 相对路径。正式提交将冻结源码及回执保留在 `~/uflow-operations/<RUN_NAME>/`。
-- 本地不启动额外 CPU rank，配方的 `data_preparation_ranks` 不得超过可见卡数。
-- 5090 用 `deployment/5090/` 下的已提交配方、原生 1×8 / 4×8 混训预设（`micro_batch_size=8`、`data_preparation_ranks=32`）及 `APSW_WHEEL`；`RUN_NAME` 仅命名本地回执，集群作业名由提交器生成。
-- RoboTwin 默认 prepared cache 含历史 fallback seed，不等同于原始 HWM 固定种子。按 checkpoint 的训练域设置 `--unnorm-key`。
-- H20 与 RoboTwin 按工作区打包，若打包范围有未提交改动，封装会拒绝正式提交。
-- VQA 的 `--preview-worktree` 仅允许预检，不能执行。预检通过不代表集群镜像、配额或运行时已经验证。
+## 2. 本地双卡 200 步短测
+```bash
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" GPUS=4,5 CONFIG="$HOME/uflow-operations/clean2500-uf1118-60k-single-top-all2500-30k-local-20261125-r1/recipe/train.yaml" MAX_STEPS=200 EXTRA_OVERRIDES=$'data_preparation_ranks=2\nwarmup_steps=20\nsave_checkpoints=false' scripts/launch/train_local.sh --submit
+```
+
+## 3. RoboTwin 2.0 全量 10k
+```bash
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/posttrain/clean2500-mixstate-fp32ddp-15k/v1_20261126/checkpoint_015000.pt SEED_CACHE=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json EMA_KEY=ema_fast EXTRA_ARGS=--unnorm-key=robotwin2_clean_2500 scripts/launch/eval_robotwin.sh --dry-run
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/posttrain/clean2500-mixstate-fp32ddp-15k/v1_20261126/checkpoint_015000.pt SEED_CACHE=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json EMA_KEY=ema_fast EXTRA_ARGS=--unnorm-key=robotwin2_clean_2500 scripts/launch/eval_robotwin.sh --submit
+```
+
+## 4. VQA 四项评测
+```bash
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/pretrain/uf_1118_234250_32h20/v1_20261123T062847Z/checkpoint_060000.pt BENCHES=vqav2_n1000,gqa,vizwiz,scienceqa_img EXTRA_ARGS=$'--preview-worktree\n--probe-root=/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1/probes\n--image-root=/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1' scripts/launch/eval_vqa.sh --dry-run
+PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/pretrain/uf_1118_234250_32h20/v1_20261123T062847Z/checkpoint_060000.pt BENCHES=vqav2_n1000,gqa,vizwiz,scienceqa_img EXTRA_ARGS=$'--probe-root=/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1/probes\n--image-root=/horizon-bucket/robot_lab/users/yaoting.huang-labs/evaluation/vqa/reference_20261104_v1' scripts/launch/eval_vqa.sh --submit
+```
+
+- H20、RoboTwin 和 VQA 正式提交需各自的打包范围干净；VQA 的 `--preview-worktree` 仅允许预检。回执保存在 `~/uflow-operations/`。
+- 5090 正式提交另需官方提交器要求的 `APSW_WHEEL` 和验证过的镜像；集群作业名由提交器生成。
+- RoboTwin 的 prepared cache 含历史 fallback seed，不等同于原始 HWM 固定种子。
+- `EXTRA_OVERRIDES` / `EXTRA_ARGS` 环境覆盖时每行一个参数。预检不代表集群配额、镜像或实际运行已验证。

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Edit here or override through the environment.
-CHECKPOINT="${CHECKPOINT:-}"
+CHECKPOINT="${CHECKPOINT:-/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/pretrain/uf_1118_234250_32h20/v1_20261123T062847Z/checkpoint_060000.pt}"
 RUN_NAME="${RUN_NAME:-launch-vqa-$(date -u +%Y%m%dT%H%M%SZ)}"
 QUEUE="${QUEUE:-h20}"
 NODES="${NODES:-1}"

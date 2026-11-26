@@ -7,13 +7,22 @@ QUEUE="${QUEUE:-}"
 NODES="${NODES:-1}"
 GPUS_PER_NODE="${GPUS_PER_NODE:-}"
 RUN_NAME="${RUN_NAME:-launch-train-$(date -u +%Y%m%dT%H%M%SZ)}"
-CONFIG="${CONFIG:-}"
 MAX_STEPS="${MAX_STEPS:-}"
 DDP_BF16_COMPRESS="${DDP_BF16_COMPRESS:-false}"
 INIT_FROM="${INIT_FROM:-}"
 POSTTRAIN_FROM="${POSTTRAIN_FROM:-}"
 PYTHON="${PYTHON:-python}"
 APSW_WHEEL="${APSW_WHEEL:-}"
+if [[ -z "${CONFIG:-}" && "$PLATFORM" == 5090 ]]; then
+    CONFIG=deployment/5090/configs/v0_local_4gpu_smoke.yaml
+    MAX_STEPS="${MAX_STEPS:-10000}"
+    if [[ "$NODES" == 4 ]]; then
+        EXTRA_OVERRIDES="${EXTRA_OVERRIDES-batch_size=2048}"
+    else
+        EXTRA_OVERRIDES="${EXTRA_OVERRIDES-batch_size=512}"
+    fi
+fi
+CONFIG="${CONFIG:-$HOME/uflow-operations/clean2500-mixstate-lr-ablation-30k-lf-20261125/peak5e-5/recipe/train.yaml}"
 mapfile -t EXTRA_OVERRIDES < <(printf '%s' "${EXTRA_OVERRIDES:-}")
 
 fail() { printf '%s\n' "$*" >&2; exit 2; }

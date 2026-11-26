@@ -3,10 +3,14 @@ set -euo pipefail
 
 # Edit here or override through the environment.
 GPUS="${GPUS:-4,5}"
-CONFIG="${CONFIG:-}"
 RUN_NAME="${RUN_NAME:-launch-local-$(date -u +%Y%m%dT%H%M%SZ)}"
 MAX_STEPS="${MAX_STEPS:-}"
 PYTHON="${PYTHON:-python}"
+if [[ -z "${CONFIG:-}" ]]; then
+    CONFIG="$HOME/uflow-operations/clean2500-uf1118-60k-single-top-all2500-30k-local-20261125-r1/recipe/train.yaml"
+    MAX_STEPS="${MAX_STEPS:-200}"
+    EXTRA_OVERRIDES="${EXTRA_OVERRIDES-$'data_preparation_ranks=2\nwarmup_steps=20\nsave_checkpoints=false'}"
+fi
 mapfile -t EXTRA_OVERRIDES < <(printf '%s' "${EXTRA_OVERRIDES:-}")
 
 fail() { printf '%s\n' "$*" >&2; exit 2; }

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Edit here or override through the environment.
-CHECKPOINT="${CHECKPOINT:-}"
+CHECKPOINT="${CHECKPOINT:-/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/posttrain/clean2500-mixstate-fp32ddp-15k/v1_20261126/checkpoint_015000.pt}"
 RUN_NAME="${RUN_NAME:-launch-robotwin-$(date -u +%Y%m%dT%H%M%SZ)}"
 QUEUE="${QUEUE:-project-5090-horizon-labs-aidc}"
 EMA_KEY="${EMA_KEY:-ema_fast}"

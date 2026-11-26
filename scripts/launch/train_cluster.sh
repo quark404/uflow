@@ -165,21 +165,29 @@ PY
     )"
     read -r batch steps <<< "$budget"
     command=("$PYTHON" -m deployment.5090.submit.submit submit --config deployment/5090/launch_recipe.yaml
+             --run-name "$RUN_NAME"
              --directory "$directory/submission" --full-nodes "$NODES" --global-batch-size "$batch"
              --num-steps "$steps" --apsw-wheel "${APSW_WHEEL:-<verified-wheel>}")
     [[ -z "$QUEUE" ]] || command+=(--full-queue "$QUEUE")
     preflight=("$PYTHON" -m scripts.train.train --config "$effective" --dry-run --world-size "$((NODES * 8))")
     printf '%q ' "${preflight[@]}"; printf '\n'
     CUDA_VISIBLE_DEVICES='' "${preflight[@]}"
-    printf '5090 submission runs from a frozen checkout and generates its own job name; RUN_NAME labels the receipt directory.\n'
+    printf '5090 submission uses RUN_NAME=%s for the job and training output.\n' "$RUN_NAME"
     printf '%q ' "${command[@]}"; printf '\n'
     if [[ "$mode" == --submit ]]; then
         [[ -f "$APSW_WHEEL" ]] || fail "Set APSW_WHEEL to the verified offline wheel"
         mkdir -p -- "$HOME/uflow-operations"
         mkdir -m 700 -- "$directory"
         mkdir -- "$directory/checkout"
-        git rev-parse HEAD > "$directory/git-head.txt"
-        git archive HEAD | tar -xf - -C "$directory/checkout"
+        source_commit="$(git rev-parse HEAD)"
+        printf '%s\n' "$source_commit" > "$directory/git-head.txt"
+        git archive "$source_commit" | tar -xf - -C "$directory/checkout"
+        submitter=deployment/5090/submit/submit.py
+        git diff --no-ext-diff "$source_commit" -- "$submitter" > "$directory/submitter.patch"
+        if [[ -s "$directory/submitter.patch" ]]; then
+            printf 'Including the local 5090 submitter only; diff: %s\n' "$directory/submitter.patch"
+            cp -- "$submitter" "$directory/checkout/$submitter"
+        fi
         cp -- "$rendered" "$directory/checkout/deployment/5090/launch_recipe.yaml"
         cp -- "$effective" "$directory/effective.yaml"
         unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY

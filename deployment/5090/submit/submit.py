@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import shlex
 import shutil
@@ -240,7 +241,10 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
 
 def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, ablation=None,
            optimized=False, full_queue=None, bf16_comparison=False,
-           global_batch_size=None, num_steps=None, tensorboard_2gpu=False, tensorboard_queue=None):
+           global_batch_size=None, num_steps=None, tensorboard_2gpu=False, tensorboard_queue=None,
+           run_name=None):
+    if run_name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", run_name):
+        raise ValueError("invalid run name; use letters, digits, hyphens or underscores")
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
     from robo_orchard_jobs.job_submit.aidi.aidi_submit_job import AIDISDKSubmitConfig
@@ -283,11 +287,15 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
         prefix = "juice_language_ddp_bf16_comparison_"
     if tensorboard_2gpu:
         prefix = "juice_tensorboard_2gpu_500_"
-    run_name = prefix + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if run_name is None:
+        run_name = prefix + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        active_prefix = prefix
+    else:
+        active_prefix = f"{run_name}_"
     cfg.run_name = overrides["run_name"] = run_name
     active = manager().list_jobs(cluster=cluster, queue=queue, history=False, limit=200)
-    if any((job.job_name or "").startswith(prefix) for job in active):
-        raise RuntimeError("an active V0 job of this test type already exists")
+    if any(job.job_name == run_name or (job.job_name or "").startswith(active_prefix) for job in active):
+        raise RuntimeError(f"an active V0 job already matches {active_prefix}")
     directory.mkdir(parents=True, mode=0o700)
     source = directory / "source"
     spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
@@ -562,6 +570,7 @@ if __name__ == "__main__":
                ablation=args.ablation, optimized=args.optimized, full_queue=args.full_queue,
                bf16_comparison=args.bf16_comparison,
                global_batch_size=args.global_batch_size, num_steps=args.num_steps,
-               tensorboard_2gpu=args.tensorboard_2gpu, tensorboard_queue=args.tensorboard_queue)
+               tensorboard_2gpu=args.tensorboard_2gpu, tensorboard_queue=args.tensorboard_queue,
+               run_name=args.run_name)
     else:
         parser.error("submit requires --directory and --apsw-wheel")

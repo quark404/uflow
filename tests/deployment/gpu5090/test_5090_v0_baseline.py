@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-25."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-26."""
 
 import json
 import os
@@ -425,6 +425,11 @@ class V0BaselineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "optimized recipe"):
                 module.training_config("invalid", optimized=True, **kwargs)
 
+    def test_submit_rejects_unsafe_custom_run_name(self):
+        module = load_5090("submit/submit")
+        with self.assertRaisesRegex(ValueError, "invalid run name"):
+            module.submit(Path("."), apsw_wheel=Path(module.APSW_WHEEL), run_name="unsafe name")
+
     def test_full_submissions_select_queue_and_network_without_submitting(self):
         try:
             from robo_orchard_jobs.job_submit.aidi.aidi_submit_job import AIDISDKSubmitConfig
@@ -441,6 +446,7 @@ class V0BaselineTests(unittest.TestCase):
         cases += [{"ablation": name} for name in module.ABLATIONS]
         cases += [{"optimized": True}, *({"optimized": True, "full_nodes": nodes} for nodes in (1, 4))]
         cases += [{"optimized": True, "full_nodes": 1, "full_queue": "project-5090-horizon-labs-aidc"}]
+        cases += [{"full_nodes": 1, "run_name": "c19-mixed-5090-r1"}]
         cases += [{"optimized": True, "full_nodes": nodes, "global_batch_size": 4096, "num_steps": 60000}
                   for nodes in (1, 4)]
         cases += [{"bf16_comparison": True}, {"tensorboard_2gpu": True},
@@ -489,6 +495,12 @@ class V0BaselineTests(unittest.TestCase):
                 params = config.call_args.kwargs
                 nodes = mode.get("full_nodes")
                 receipt = json.loads((directory / "accepted_job.json").read_text())
+                if run_name := mode.get("run_name"):
+                    self.assertEqual(params["job_name"], run_name)
+                    self.assertIn(f"--run-name {run_name}", params["python_executable"])
+                    self.assertEqual(params["env"]["JUICE_RUN_NAME"], run_name)
+                    frozen = json.loads((directory / "training_config.json").read_text())
+                    self.assertEqual(frozen["run_name"], run_name)
                 optimized = mode.get("optimized", False)
                 self.assertEqual(receipt["optimized"], optimized)
                 expected_recipe = module.OPTIMIZED | ({"grad_accum_steps": 8} if nodes else {})

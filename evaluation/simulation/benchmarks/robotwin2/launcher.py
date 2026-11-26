@@ -5,8 +5,8 @@ from pathlib import Path
 import subprocess
 
 from evaluation.outputs import writable_output_path
+from evaluation.simulation.benchmarks.robotwin2 import ROBOTWIN_IMAGE
 
-IMAGE = 'docker.hobot.cc/imagesys/starvla-robotwin:20260806'
 ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -16,7 +16,8 @@ def launch_container(arguments, *, gpu, prepare):
     target = writable_output_path(arguments[index])
     arguments[index] = str(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    image_id = subprocess.check_output(['docker', 'image', 'inspect', IMAGE, '--format', '{{.Id}}'], text=True).strip()
+    image_id = subprocess.check_output(['docker', 'image', 'inspect', ROBOTWIN_IMAGE, '--format', '{{.Id}}'],
+                                       text=True).strip()
     command = ['docker', 'run', '--rm', '--user', f'{os.getuid()}:{os.getgid()}',
                '--gpus', f'device={gpu}', '--network', 'host', '--shm-size=1g']
     for group in os.getgroups():
@@ -46,6 +47,6 @@ export __EGL_VENDOR_LIBRARY_FILENAMES="$SAPIEN_DIR/vulkan_library/10_nvidia.json
 export XDG_RUNTIME_DIR="$(mktemp -d /tmp/uflow-robotwin-XXXXXX)"
 exec python3 -u -B -m evaluation.simulation.benchmarks.robotwin2.run "$@"
 '''
-    command += ['--workdir', str(ROOT), '--entrypoint', '/bin/bash', IMAGE, '-c', shell, 'robotwin']
+    command += ['--workdir', str(ROOT), '--entrypoint', '/bin/bash', ROBOTWIN_IMAGE, '-c', shell, 'robotwin']
     command += (['--prepare'] if prepare else []) + arguments
     subprocess.run(command, check=True)

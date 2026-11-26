@@ -1,9 +1,10 @@
-"""Multi-process campaign integration without GPU or SAPIEN. Last modified: 2026-11-22."""
+"""Multi-process campaign integration without GPU or SAPIEN. Last modified: 2026-11-25."""
 
 import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 import signal
 import subprocess
 import sys
@@ -15,6 +16,18 @@ from evaluation.simulation.runners.process import _descendants, _identity, stop_
 
 
 class CampaignIntegrationTest(unittest.TestCase):
+    def test_startup_failure_includes_tail_of_server_log(self):
+        from evaluation.simulation.runners.campaign import _ready
+
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "server.log"
+            log_path.write_text("early debug line\n" + "x" * 9000 + "\nModel initialization failed\n")
+            process = SimpleNamespace(poll=lambda: 1, returncode=1)
+            with self.assertRaisesRegex(RuntimeError, "Model initialization failed") as error:
+                _ready(process, 41237, time.monotonic() + 30, log_path)
+            self.assertIn(str(log_path), str(error.exception))
+            self.assertNotIn("early debug line", str(error.exception))
+
     def command(self, root, *extra):
         return [sys.executable, "-u", "-m", "tests.evaluation.simulation.mock_campaign",
                 "--root", str(root), *extra]
@@ -143,16 +156,19 @@ class CampaignIntegrationTest(unittest.TestCase):
         from evaluation.simulation.runners.campaign import _ports, _ready
         with tempfile.TemporaryDirectory() as directory:
             ports = _ports(2)
-            servers = []
+            servers, logs = [], []
             try:
                 for port in ports:
-                    servers.append(subprocess.Popen(
-                        [sys.executable, "-u", "-m", "tests.evaluation.simulation.mock_server",
-                         "--host", "127.0.0.1", "--port", str(port)],
-                        env={**os.environ, "UFLOW_MOCK_ROOT": directory},
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
-                for server, port in zip(servers, ports):
-                    _ready(server, port, time.monotonic() + 30)
+                    log_path = Path(directory) / f"server-{port}.log"
+                    with log_path.open("w") as log:
+                        servers.append(subprocess.Popen(
+                            [sys.executable, "-u", "-m", "tests.evaluation.simulation.mock_server",
+                             "--host", "127.0.0.1", "--port", str(port)],
+                            env={**os.environ, "UFLOW_MOCK_ROOT": directory},
+                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True))
+                    logs.append(log_path)
+                for server, port, log_path in zip(servers, ports, logs):
+                    _ready(server, port, time.monotonic() + 30, log_path)
                 values = []
                 for port in reversed(ports):
                     connection = PolicyConnection("127.0.0.1", port)

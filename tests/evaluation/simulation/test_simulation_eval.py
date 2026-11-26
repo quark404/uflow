@@ -1,7 +1,9 @@
-"""Offline evaluation contracts. Last modified: 2026-11-23."""
+"""Offline evaluation contracts. Last modified: 2026-11-26."""
 
 import asyncio
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -57,6 +59,16 @@ def make_policy():
 
 
 class PolicyTest(unittest.TestCase):
+    def test_checkpoint_policy_does_not_require_lmdb(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-c",
+             "import sys; sys.modules['lmdb'] = None; "
+             "from juice.model.inference import CheckpointPolicy; "
+             "assert 'juice.dataloader.trajectory.catalog' not in sys.modules; "
+             "assert 'juice.dataloader.trajectory.tasks' not in sys.modules"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_checkpoint_loading_is_strict_and_does_not_load_optimizer(self):
         policy = make_policy()
         payload = {"architecture": policy.model.cfg.to_dict(), "config": vars(policy.config),

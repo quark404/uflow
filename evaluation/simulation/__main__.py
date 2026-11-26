@@ -9,6 +9,7 @@ import sys
 import uuid
 
 from evaluation.simulation.runners.manifest import DEFAULT_SEEDS, DEFAULT_MODES, build_manifest, load_seed_cache
+from evaluation.simulation.benchmarks.robotwin2 import ROBOTWIN_IMAGE
 from evaluation.simulation.benchmarks.robotwin2.run import ROBOTWIN_TASKS
 
 
@@ -93,7 +94,7 @@ def main(argv=None):
     submit.add_argument("--queue", help="explicit queue; defaults to AIDC, or the debug queue with --debug")
     submit.add_argument("--debug", action="store_true",
                         help="limit to 240 minutes; default to the debug queue unless --queue is set")
-    submit.add_argument("--image", default="docker.hobot.cc/imagesys/starvla-robotwin:20260806")
+    submit.add_argument("--image", default=ROBOTWIN_IMAGE)
     submit.add_argument("--run-name", required=True)
     submit.add_argument("--directory", type=Path, required=True)
     submit.add_argument("--tasks", nargs="+", choices=ROBOTWIN_TASKS)
@@ -131,7 +132,7 @@ def main(argv=None):
     cache.add_argument("--queue", default="project-5090-robot-lab-bcloud-bj")
     cache.add_argument("--debug", action="store_true", help="use the 240-minute debug queue")
     cache.add_argument("--gpus-per-node", type=int, default=8)
-    cache.add_argument("--image", default="docker.hobot.cc/imagesys/starvla-robotwin:20260806")
+    cache.add_argument("--image", default=ROBOTWIN_IMAGE)
     cache.add_argument("--dry-run", action="store_true")
     report = commands.add_parser("report", help="render a campaign summary as Markdown")
     report.add_argument("summary", type=Path)

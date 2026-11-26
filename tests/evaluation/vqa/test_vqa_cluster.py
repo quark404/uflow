@@ -1,4 +1,4 @@
-"""VQA cluster dry runs, node synchronization and sweeps. Last modified: 2026-11-24."""
+"""VQA cluster dry runs, node synchronization and sweeps. Last modified: 2026-11-25."""
 
 import json
 import os
@@ -68,6 +68,7 @@ class FixtureTest(unittest.TestCase):
         with mock.patch.object(submit, "JOB_DATA", mount):
             result = self.dry_run("--queue", "5090", "--nodes", "2", "--gpus-per-node", "4", "--chunk-size", "2")
         self.assertEqual(result["status"], "dry_run_passed")
+        self.assertEqual(result["image"], "docker.hobot.cc/imagesys/starvla-robotwin:20260806")
         self.assertEqual(result["output_inspection"], "cluster_startup")
         self.assertFalse(result["submitted"])
         self.assertEqual(result["reports"]["five"]["chunks_per_rank"], [1, 1, 1, 1, 0, 0, 0, 0])
@@ -84,6 +85,14 @@ class FixtureTest(unittest.TestCase):
         result = subprocess.check_output(["bash", "-c", f'MACHINE_RANK=1; {command}; bash -c \'echo "$NODE_RANK"\''],
                                          env={"PATH": os.environ["PATH"]}, text=True)
         self.assertEqual(result.strip(), "1")
+
+    def test_5090_image_default_and_override(self):
+        for queue in ("5090-bj", "project-5090-horizon-labs-aidc"):
+            with self.subTest(queue=queue):
+                self.assertEqual(submit.resources(queue, 1, 1)[1],
+                                 "docker.hobot.cc/imagesys/starvla-robotwin:20260806")
+                override = "registry.example/eval:custom"
+                self.assertEqual(submit.resources(queue, 1, 1, image=override)[1], override)
 
     def test_rejects_output_collision_and_invalid_topology(self):
         with self.assertRaisesRegex(ValueError, "positive"):

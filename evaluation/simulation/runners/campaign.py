@@ -43,19 +43,29 @@ def _reconcile(queue, ledger):
         ledger.apply_receipt(path)
 
 
-def _ready(process, port, deadline):
+def _server_log_tail(path):
+    limit = 8192
+    with path.open("rb") as stream:
+        end = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, end - limit))
+        tail = stream.read(limit).decode("utf-8", errors="replace").strip()
+    return f"log: {path}\n{tail or '(empty)'}"
+
+
+def _ready(process, port, deadline, log_path):
     from deployment.model_server.protocol import PolicyConnection
 
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"policy server on port {port} exited with {process.returncode}")
+            raise RuntimeError(
+                f"policy server on port {port} exited with {process.returncode}; {_server_log_tail(log_path)}")
         try:
             connection = PolicyConnection("127.0.0.1", port, timeout=1)
             connection.close()
             return
         except (OSError, TimeoutError):
             time.sleep(0.1)
-    raise TimeoutError(f"policy server on port {port} did not become ready")
+    raise TimeoutError(f"policy server on port {port} did not become ready; {_server_log_tail(log_path)}")
 
 
 def _work(manifest, rows):
@@ -136,8 +146,9 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                 previous[sig] = signal.signal(sig, interrupted)
             try:
                 ports = _ports(len(gpus))
-                for index, (gpu, port) in enumerate(zip(gpus, ports)):
-                    log = (root / f"server-{run_id}-{index}.log").open("w")
+                server_logs = [root / f"server-{run_id}-{index}.log" for index in range(len(gpus))]
+                for gpu, port, log_path in zip(gpus, ports, server_logs):
+                    log = log_path.open("w")
                     logs.append(log)
                     command = [server_python, "-u", "-m", server_module, "--checkpoint", settings["checkpoint"],
                                "--weights", settings["weights"], "--steps", str(settings["steps"]),
@@ -152,8 +163,8 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                         pass_fds=(lock.fileno(),)))
                 deadline = time.monotonic() + startup_timeout
-                for server, port in zip(servers, ports):
-                    _ready(server, port, deadline)
+                for server, port, log_path in zip(servers, ports, server_logs):
+                    _ready(server, port, deadline, log_path)
                 for index, (gpu, port) in enumerate(zip(gpus, ports)):
                     for client in range(clients_per_gpu):
                         name = f"{run_id}-gpu{index}-client{client}"

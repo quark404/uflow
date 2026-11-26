@@ -1,4 +1,4 @@
-"""Policy microbatch scheduling and independent streams. Last modified: 2026-11-23."""
+"""Policy microbatch scheduling and independent streams. Last modified: 2026-11-25."""
 
 import asyncio
 import socket
@@ -10,7 +10,7 @@ import torch
 from websockets.asyncio.client import connect
 
 from deployment.model_server.protocol import pack_message, unpack_message
-from evaluation.simulation.server.server_policy import serve_policy
+from evaluation.simulation.server.server_policy import dispatch_batch, serve_policy
 from evaluation.simulation.server.policy_wrapper import EpisodePolicy
 from juice.model.inference import CheckpointPolicy
 from juice.utils.mosaic import MOSAIC_CAMERAS, T_MOSAIC
@@ -127,6 +127,47 @@ class MicrobatchTest(unittest.IsolatedAsyncioTestCase):
 
 
 class EncodingTest(unittest.TestCase):
+    def test_action_targets_match_sampler_in_batch_and_serial(self):
+        from juice.dataloader.trajectory.common.normalization import denormalize_action
+        from juice.model.vla_sampling import sample_vla
+        from tests.evaluation.simulation.test_simulation_eval import make_policy
+
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(42)
+            policy = make_policy()
+        wrapped = EpisodePolicy(policy)
+        requests = [{"request_id": str(index), "episode_seed": 13 + index, "replan_idx": index,
+                     "examples": [{"lang": "pick " * (index + 1),
+                                   "image": [np.full((8, 8, 3), index * 30, dtype=np.uint8)]}]}
+                    for index in range(4)]
+        examples = [request["examples"][0] for request in requests]
+        encoded = policy._encode(policy.trajectory_images(examples, "test"),
+                                 [example["lang"] for example in examples],
+                                 domain="trajectory", native_dim=3)
+        outputs = {}
+        for target in ("x", "v"):
+            with self.subTest(target=target):
+                policy.action_prediction_target = target
+                reference = sample_vla(
+                    policy.model, encoded, task="action_policy", steps=policy.steps,
+                    generator=[wrapped.generator(request["episode_seed"], request["replan_idx"])
+                               for request in requests],
+                    noise_scales={"V": policy.config.noise_scale, "L": policy.config.text_noise_scale,
+                                  "A": policy.config.action_noise_scale},
+                    action_prediction_target=target)
+                expected = denormalize_action(reference["A"].float(), policy.normalizations["test"]).numpy()
+                responses = dispatch_batch(wrapped, requests)
+                self.assertTrue(all(response["ok"] and response["timings"]["server_batch_size"] == 4
+                                    for response in responses))
+                batched = np.concatenate([response["data"]["actions"] for response in responses])
+                singles = [wrapped.predict_action(**{key: value for key, value in request.items()
+                                                     if key != "request_id"})["actions"][0]
+                           for request in requests]
+                np.testing.assert_allclose(batched, expected, atol=1e-5, rtol=1e-5)
+                np.testing.assert_allclose(batched, singles, atol=1e-5, rtol=1e-5)
+                outputs[target] = batched
+        self.assertFalse(np.allclose(outputs["x"], outputs["v"]))
+
     def test_batch_keeps_each_state_with_its_request(self):
         from tests.evaluation.simulation.test_simulation_eval import make_policy
 

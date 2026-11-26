@@ -1,3 +1,8 @@
+"""Trajectory task and ABC adapter regressions.
+
+Last modified: 2026-11-25
+"""
+
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import pickle
@@ -13,6 +18,7 @@ import yaml
 
 from juice.dataloader.trajectory import build_task_dataset
 from juice.dataloader.trajectory.abc130k.dataset import ABC130KAdapter, ReadonlyStore, unpack_array
+from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.training.config import TrainConfig
 from juice.dataloader.trajectory.loader import encode_trajectory_batch, normalize_action, tile_views, TrajectoryStream, validate_dataset
@@ -215,6 +221,24 @@ class ABCAdapterTest(unittest.TestCase):
             self.assertEqual(process.exitcode, 0)
             self.assertEqual(result, ("ok", "move the object"))
             self.assertEqual(parent.get(path, "instruction"), "move the object")
+
+    def test_random_trajectory_reads_disable_readahead(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "pack"
+            write_pack(root)
+            for store_type in (ReadonlyStore, HWMStore):
+                with self.subTest(store=store_type.__name__):
+                    store = store_type()
+                    try:
+                        with patch.object(lmdb, "open", wraps=lmdb.open) as opened:
+                            for component in ("meta", "image"):
+                                store.environment(root / component)
+                        self.assertEqual(
+                            [call.kwargs for call in opened.call_args_list],
+                            [dict(readonly=True, lock=False, create=False, readahead=False)] * 2,
+                        )
+                    finally:
+                        store.close()
 
     def test_scan_readahead_is_metadata_only_and_cannot_change_active_handles(self):
         with tempfile.TemporaryDirectory() as temporary:

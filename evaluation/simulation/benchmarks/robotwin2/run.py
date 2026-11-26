@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from evaluation.outputs import writable_output_path
+from evaluation.simulation.benchmarks.robotwin2 import ROBOTWIN_IMAGE
 
 
 DONE = re.compile(
@@ -185,7 +186,7 @@ def run_benchmark(args, plan, seed_cache, driver):
     required = [runtime_driver, runtime / "assets/objects/objaverse/list.json", driver]
     required += [runtime / f"task_config/{mode}.yml" for mode in args.modes]
     if not all(path.is_file() for path in required):
-        raise FileNotFoundError("use the HWM starvla-robotwin:20260806 runtime with installed assets")
+        raise FileNotFoundError(f"use the RoboTwin runtime {ROBOTWIN_IMAGE} with installed assets")
     prepared = json.loads(seed_cache.read_text())
     verify_prepared_environment(prepared)
     result_root = writable_output_path(args.result_root)

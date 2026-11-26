@@ -32,7 +32,7 @@ QUEUES = {
     "5090-bj": "project-5090-robot-lab-bcloud-bj",
 }
 IMAGES = {"h20": "docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1",
-          "5090": "docker.hobot.cc/imagesys/juice:m-n_1.1"}
+          "5090": "docker.hobot.cc/imagesys/starvla-robotwin:20260806"}
 BUCKETS = (Path("/horizon-bucket/robot_lab"), Path("/horizon-bucket/robot_lab2"))
 JFS = Path("/jfs-public")
 JOB_DATA = Path("/job_data")

@@ -8,6 +8,8 @@
 | `train_local.sh` | 本地 `torchrun`；仅在确认所选 GPU 空闲后开跑。 |
 | `eval_robotwin.sh` | RoboTwin 2.0 全量 10k 闭环评测（1×8）。 |
 | `eval_vqa.sh` | 从 Bucket 权重与题单冻结 VQA 评测。 |
+| `inspect_job.sh` | 只读查看 AIDI 状态、训练指标和 checkpoint 大小。 |
+| `publish_ckpt.sh` | 预检或复制指定 checkpoint 到个人 Bucket 的新版本目录。 |
 
 ## 1. 集群训练
 ```bash
@@ -38,3 +40,11 @@ PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" CHECKPOINT=/horizon-bucket/r
 - 5090 正式提交另需官方提交器要求的 `APSW_WHEEL` 和验证过的镜像；集群作业名由提交器生成。
 - RoboTwin 的 prepared cache 含历史 fallback seed，不等同于原始 HWM 固定种子。
 - `EXTRA_OVERRIDES` / `EXTRA_ARGS` 环境覆盖时每行一个参数。预检不代表集群配额、镜像或实际运行已验证。
+
+## 5. 查看结果 / 发布权重
+```bash
+RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/clean2500-3view-mixstate-local-15k TAIL_LINES=1 scripts/launch/inspect_job.sh
+SRC_RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/clean2500-3view-mixstate-local-15k CKPT_NAME=checkpoint_010000.pt RELEASE_NAME=clean2500-3view-mixstate-10k-v1 scripts/launch/publish_ckpt.sh --dry-run
+```
+用 `JOB_ID` 查询状态时请指定带 AIDI SDK 的 `PYTHON`。未挂载的 `/job_data/` 输出会从 AIDI 只读查看；没有回执时可手动指定 `RUN_DIR`。
+发布命令改为 `--submit` 才写入 Bucket；如需从已结束的集群作业拉取，另设 `JOB_ID`、将 `SRC_RUN_DIR` 设为回执中的 `/job_data/` 路径，脚本会先下载至本地暂存。复制失败的版本不会被自动覆盖或删除。

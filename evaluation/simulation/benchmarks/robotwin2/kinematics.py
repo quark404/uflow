@@ -5,6 +5,7 @@ must be verified separately before its output can be sent to a robot.
 """
 
 import hashlib
+import logging
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from scipy.spatial.transform import Rotation
 TRAINING_URDF_SHA256 = "8259dd23b5997c15807add48ea54fb88ac2debb3654683ce84c141bf1e71c58d"
 SIMULATOR_URDF_SHA256 = "097c59fb19a7b482249c6097df8319586ea7cfd268c015516f103b289a7e761a"
 SIMULATOR_URDF = "/opt/RoboTwin/assets/embodiments/aloha-agilex/urdf/arx5_description_isaac.urdf"
+_JOINT_LIMIT_TOLERANCE = 0.05
+_JOINT_LIMIT_EPS = 1e-6
 
 
 class IKSolutionError(ValueError):
@@ -157,13 +160,28 @@ class RobotwinEEF7:
         for arm in (0, 1):
             offset = arm * 7
             target = action[offset:offset + 7]
-            start = current_qpos[offset:offset + 6]
+            observed = current_qpos[offset:offset + 6]
             target_rotation = Rotation.from_rotvec(target[3:6])
-            limits = self.limits[arm]
-            lower = np.maximum(start - max_joint_delta, limits[:, 0])
-            upper = np.minimum(start + max_joint_delta, limits[:, 1])
-            if np.any(start <= lower) or np.any(start >= upper):
-                raise ValueError("current simulator joints must be strictly inside the training URDF limits")
+            urdf_lower, urdf_upper = self.limits[arm].T
+            if np.any((observed < urdf_lower - _JOINT_LIMIT_TOLERANCE)
+                      | (observed > urdf_upper + _JOINT_LIMIT_TOLERANCE)):
+                raise ValueError(f"current simulator joints exceed the training URDF limits "
+                                 f"by more than {_JOINT_LIMIT_TOLERANCE} rad (arm {arm})")
+            lower = np.maximum(observed - max_joint_delta, urdf_lower)
+            upper = np.minimum(observed + max_joint_delta, urdf_upper)
+            at_limit = (observed <= urdf_lower) | (observed >= urdf_upper)
+            start = observed
+            if np.any(at_limit):
+                start = observed.copy()
+                start[at_limit] = np.clip(observed[at_limit], urdf_lower[at_limit] + _JOINT_LIMIT_EPS,
+                                          urdf_upper[at_limit] - _JOINT_LIMIT_EPS)
+            if np.any((lower >= upper) | (start < lower) | (start > upper)):
+                raise ValueError("cannot initialize IK within both training URDF limits and max_joint_delta")
+            if np.any(at_limit):
+                logging.getLogger(__name__).warning(
+                    "Clamped simulator joints to the interior of the training URDF limits (rad): "
+                    "indices=%s original=%s clipped=%s", (np.flatnonzero(at_limit) + offset).tolist(),
+                    observed[at_limit].tolist(), start[at_limit].tolist())
 
             def residual(joints):
                 pose = self.forward(arm, joints)
@@ -183,7 +201,7 @@ class RobotwinEEF7:
             output[offset:offset + 6] = result.x
             output[offset + 6] = target[6]
             diagnostics.append({"position_error_m": position_error, "rotation_error_rad": rotation_error,
-                                "max_joint_delta_rad": float(np.max(np.abs(result.x - start)))})
+                                "max_joint_delta_rad": float(np.max(np.abs(result.x - observed)))})
         return output, diagnostics
 
     def solve_transition(self, action, current_qpos):

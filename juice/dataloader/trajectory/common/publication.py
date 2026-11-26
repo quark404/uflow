@@ -7,8 +7,6 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-import lmdb
-
 from juice.dataloader.trajectory.common.normalization import normalization_parameters
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.utils.mosaic import camera_contract
@@ -199,6 +197,8 @@ def check_publication_packs(root, receipt, split_packs):
 
 
 def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
+    import lmdb
+
     media = Path(receipt["media_root"]).resolve()
     declared = [Path(row["path"]) for row in receipt["packs"]]
     allowed = {pack.resolve() for pack in declared}

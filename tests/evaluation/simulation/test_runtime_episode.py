@@ -20,6 +20,7 @@ from evaluation.simulation.benchmarks.robotwin2.shard import evaluate_shard
 from evaluation.simulation.runners.ledger import Ledger
 from evaluation.simulation.runners.manifest import build_manifest
 from evaluation.simulation.runners.shard_queue import ShardQueue
+from evaluation.simulation.runners.summary import summarize
 
 
 class RuntimeEpisodeTest(unittest.TestCase):
@@ -287,22 +288,53 @@ print(episode_instruction(upstream, episode, {}))
         self.assertEqual(receipt["status"], "execution_error")
         self.assertIn("planner failed", receipt["error"])
 
-    def test_strict_shard_persists_each_result_and_stops_on_execution_error(self):
+    def test_shard_continues_after_execution_error_and_persists_both_episodes(self):
+        for seed_policy in ("strict", "hwm_fallback"):
+            with self.subTest(seed_policy=seed_policy), tempfile.TemporaryDirectory() as directory:
+                task, model, upstream, args, _ = self.make_runtime()
+                evaluator = mock.Mock(side_effect=[ValueError("IK failed"), None])
+
+                def evaluate(env, *inputs):
+                    evaluator(env, *inputs)
+                    env.eval_success = True
+
+                upstream.eval_function_decorator = lambda _name, function: (
+                    evaluate if function == "eval" else mock.Mock())
+                manifest = build_manifest({"tasks": {"demo_clean/adjust_bottle": list(range(100))}},
+                                          tasks=["adjust_bottle"], modes=["clean"], seeds=[12, 13],
+                                          seed_policy=seed_policy)
+                episodes = manifest["episodes"]
+                queue = ShardQueue(directory, [0])
+                self.assertEqual(evaluate_shard(
+                    task, args, model, upstream, episodes, queue, worker="client", count=2,
+                    seed_policy=seed_policy, fallback_seed_start=100000), 1)
+                self.assertEqual(model.start_episode.call_args_list, [mock.call(12), mock.call(13)])
+                self.assertEqual(task.test_num, 1)
+                with Ledger(Path(directory) / "ledger.sqlite", manifest) as ledger:
+                    for receipt in queue.receipts.glob("*/*.json"):
+                        ledger.apply_receipt(receipt)
+                    rows = ledger.rows()
+                self.assertEqual([row["status"] for row in rows], ["execution_error", "success"])
+                self.assertEqual(rows[0]["error"], "ValueError: IK failed")
+                report = summarize(rows, manifest)
+                self.assertEqual((report["completed"], report["execution_error"], report["status"]),
+                                 (1, 1, "incomplete"))
+
+    def test_shard_isolates_exceptions_escaping_run_episode(self):
         task, model, upstream, args, episode = self.make_runtime()
         episodes = [{**episode, "seed": seed, "model_seed": seed, "shard_episode_index": seed}
-                    for seed in range(3)]
+                    for seed in range(2)]
         queue = mock.Mock()
-        results = [
-            {"status": "policy_fail", "instruction": "turn"},
-            {"status": "execution_error", "error": "server down"},
-        ]
+        results = [RuntimeError("episode setup failed"), {"status": "success", "instruction": "turn"}]
         with mock.patch("evaluation.simulation.benchmarks.robotwin2.shard.run_episode",
                         side_effect=results) as run:
             evaluate_shard(task, args, model, upstream, episodes, queue,
                            worker="gpu0-client0", count=10)
         self.assertEqual(run.call_count, 2)
-        self.assertEqual(queue.write_receipt.call_count, 2)
-        self.assertEqual(queue.write_receipt.call_args_list[0].args[2]["seed"], 0)
+        first, second = [call.args[2] for call in queue.write_receipt.call_args_list]
+        self.assertEqual((first["seed"], first["status"], first["error"]),
+                         (0, "execution_error", "RuntimeError: episode setup failed"))
+        self.assertEqual((second["seed"], second["status"]), (1, "success"))
         self.assertEqual(task.test_num, 1)
 
     def test_fallback_does_not_reassign_a_seed_after_policy_setup_error(self):

@@ -256,6 +256,40 @@ class RobotwinEEF7Test(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite dual-arm"):
             solver.solve(target, current)
 
+    def test_clips_borderline_joints_and_keeps_delta_relative_to_simulator(self):
+        solver = RobotwinEEF7.__new__(RobotwinEEF7)
+        solver.limits = [np.tile([-1.0, 1.0], (6, 1))] * 2
+        solver.forward = mock.Mock(return_value=np.eye(4))
+        current = np.zeros(14)
+        current[[0, 1, 7, 8]] = [1.0, 1.02, -1.05, -1.0]
+        original = current.copy()
+        module = "evaluation.simulation.benchmarks.robotwin2.kinematics"
+        with self.assertLogs(module, level="WARNING") as logs, \
+                mock.patch(f"{module}.least_squares",
+                           side_effect=lambda _residual, start, **_: SimpleNamespace(x=start, success=True)) as solve:
+            output, diagnostics = solver.solve(np.zeros(14), current)
+        np.testing.assert_array_equal(current, original)
+        np.testing.assert_allclose(output[[0, 1, 7, 8]], [0.999999, 0.999999, -0.999999, -0.999999])
+        self.assertIn("indices=[0, 1]", logs.output[0])
+        self.assertIn("original=[1.0, 1.02]", logs.output[0])
+        self.assertIn("clipped=[0.999999, 0.999999]", logs.output[0])
+        self.assertIn("indices=[7, 8]", logs.output[1])
+        self.assertAlmostEqual(solve.call_args_list[0].kwargs["bounds"][0][1], 0.52)
+        self.assertAlmostEqual(solve.call_args_list[1].kwargs["bounds"][1][0], -0.55)
+        self.assertAlmostEqual(diagnostics[1]["max_joint_delta_rad"], 0.050001)
+
+    def test_rejects_large_joint_limit_violations_and_nonfinite_observations(self):
+        solver = RobotwinEEF7.__new__(RobotwinEEF7)
+        solver.limits = [np.tile([-1.0, 1.0], (6, 1))] * 2
+        solver.forward = mock.Mock()
+        for value, error in ((1.051, "training URDF limits"), (-1.051, "training URDF limits"),
+                             (np.nan, "finite dual-arm"), (np.inf, "finite dual-arm")):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, error):
+                current = np.zeros(14)
+                current[0] = value
+                solver.solve(np.zeros(14), current)
+        solver.forward.assert_not_called()
+
     def test_reject_unverified_simulator(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "unknown.urdf"

@@ -29,11 +29,15 @@ def evaluate_shard(task, args, model, upstream, episodes, queue, *, worker, coun
             actual_episode = {**episode, "seed": actual_seed, "model_seed": actual_seed}
             if actual_seed != episode["seed"]:
                 actual_episode.pop("instruction", None)
-            result = run_episode(task, args, model, upstream, actual_episode,
-                                 episode_index=episode["shard_episode_index"], count=count,
-                                 video_size=video_size,
-                                 online_expert_check=online_expert_check or seed_policy == "hwm_fallback",
-                                 defer_observations=defer_observations)
+            try:
+                result = run_episode(task, args, model, upstream, actual_episode,
+                                     episode_index=episode["shard_episode_index"], count=count,
+                                     video_size=video_size,
+                                     online_expert_check=online_expert_check or seed_policy == "hwm_fallback",
+                                     defer_observations=defer_observations)
+            except (Exception, SystemExit) as error:
+                result = {"status": "execution_error", "error_phase": "episode", "instruction": None,
+                          "error": f"{type(error).__name__}: {error}"}
             for name, value in result.get("timings", {}).items():
                 previous = attempt_timings.get(name, 0.0)
                 attempt_timings[name] = (
@@ -51,13 +55,12 @@ def evaluate_shard(task, args, model, upstream, episodes, queue, *, worker, coun
             result.update(seed=episode["seed"], planned_seed=episode["seed"],
                           actual_seed=actual_seed, model_seed=actual_episode["model_seed"])
             queue.write_receipt(worker, episode["shard_id"], {**episode, **result})
-            if result["status"] in ("success", "policy_fail"):
+            if result["status"] in ("success", "policy_fail", "execution_error"):
                 used.add(actual_seed)
             break
         if result["status"] in ("success", "policy_fail"):
             task.test_num += 1
             task.suc += result["status"] == "success"
-        if (result["status"] == "execution_error"
-                or (seed_policy == "hwm_fallback" and result["status"] == "env_error")):
+        if seed_policy == "hwm_fallback" and result["status"] == "env_error":
             break
     return task.suc

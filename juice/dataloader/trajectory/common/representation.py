@@ -14,6 +14,23 @@ from juice.dataloader.trajectory.common.schema import register_adapter, validate
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION
 
 
+AGIBOT_DROPPED_BODY_DIMS = ("head_joint_1", "head_joint_2", "body_joint_1", "body_lift")
+
+
+def project_joint_tcp(converter, values, valid, representation):
+    projected, mask = converter.convert(values, valid).representation(representation)
+    if converter.source == "agibot" and representation == "eef8":
+        scale, shift = np.asarray(converter.contract["joint_min_max"])[[7, 15]].T
+        projected[:, [7, 15]] = np.where(
+            mask[:, [7, 15]], 0.5 + 0.5 * (projected[:, [7, 15]] - shift) / scale, 0)
+    return projected, mask
+
+
+def _tcp_units(arms, representation, *, unit_aperture=False):
+    rotation = ["rotation_vector_radian"] * 3 if representation == "eef7" else ["unit_quaternion"] * 4
+    return (["meter"] * 3 + rotation + ["unit_aperture" if unit_aperture else "native_gripper_coordinate"]) * arms
+
+
 def target_joint_semantics(source, native_semantics="absolute_observed_joint_target"):
     if _source_contract(source)["family"] in ("agilex", "interna1"):
         if native_semantics not in (
@@ -55,7 +72,8 @@ def representation_normalization(source, representation, native_semantics, *, ob
     native_fields, grippers = joint_fields(len(statistics), contract["family"])
     arms = len(grippers)
     arm_only = len(native_fields) == sum(len(links) + 1 for links in contract["kinematics"]["arm_link_keys"])
-    if contract["family"] == "behavior" or representation != "joint" and not arm_only:
+    agibot_eef8 = source == "agibot" and representation == "eef8"
+    if contract["family"] == "behavior" or (representation != "joint" and not (arm_only or agibot_eef8)):
         raise ValueError("Body/auxiliary joints require an explicit separate training schema")
     if representation == "joint":
         fields = native_fields
@@ -77,8 +95,8 @@ def representation_normalization(source, representation, native_semantics, *, ob
                 raise ValueError("XYZ statistics need finite nondegenerate per-arm min/max")
             scale.reshape(arms, width)[:, :3] = (maximum - minimum) / 2
             shift.reshape(arms, width)[:, :3] = (maximum + minimum) / 2
-        scale.reshape(arms, width)[:, -1] = statistics[list(grippers), 0]
-        shift.reshape(arms, width)[:, -1] = statistics[list(grippers), 1]
+        scale.reshape(arms, width)[:, -1] = 0.5 if agibot_eef8 else statistics[list(grippers), 0]
+        shift.reshape(arms, width)[:, -1] = 0.5 if agibot_eef8 else statistics[list(grippers), 1]
         scale, shift = scale.tolist(), shift.tolist()
     else:
         raise ValueError("Representation must be joint, eef7 or eef8")
@@ -162,12 +180,16 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
         validate_source_conversion(
             {key: config[key] for key in required - {"action", "state"}} | {"type": "hwm_source_tcp_v1"},
             source["options"]["family"], source["name"], source["options"].get("setting_type"))
+        views = {config["action"], config["state"]}
+        self.agibot_eef8 = source["name"] == "agibot" and "eef8" in views and views <= {"joint", "eef8"}
+        if self.agibot_eef8 and config["frame"] != "base":
+            raise ValueError("AgiBot EEF8 requires the pinned URDF base frame")
         super().configure(source)
         self.representation_fk = HWMJointConverter(
             source["name"], config["common_from_base"],
             verify_urdf=verify_urdf or (source.get("split_policy") == LOGICAL_EPISODE_SPLIT and config["action"] == "eef8"))
         if (len(self.representation_fk.tcp_slots) != len(self.representation_fk.links)
-                and any(config[key] != "joint" for key in ("action", "state"))):
+                and views != {"joint"} and not self.agibot_eef8):
             raise ValueError("Body sources need their own EEF schema; do not drop body/auxiliary channels")
 
     def _represent_joints(self, values, valid, representation):
@@ -181,7 +203,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
                 rows = (valid & np.isfinite(values)).all(axis=1)
                 mask = np.broadcast_to(rows[:, None], values.shape).copy()
             return np.where(mask, values, 0).astype(np.float32), mask
-        return self.representation_fk.convert(values, valid).representation(representation)
+        return project_joint_tcp(self.representation_fk, values, valid, representation)
 
     def _convert_action(self, episode):
         fields, semantics = episode.action_fields, episode.action_semantics
@@ -195,16 +217,16 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
             width = 7 if config["action"] == "eef7" else 8
             episode.metadata.update(
                 gripper_indices=list(range(width - 1, arms * width, width)),
-                action_units=(["meter"] * 3 + (["rotation_vector_radian"] * 3 if width == 7 else ["unit_quaternion"] * 4)
-                              + ["native_gripper_coordinate"]) * arms)
+                action_units=_tcp_units(arms, config["action"], unit_aperture=self.agibot_eef8))
+        if self.agibot_eef8:
+            episode.metadata["dropped_body_dims"] = list(AGIBOT_DROPPED_BODY_DIMS)
         target_semantics = target_joint_semantics(self.config["name"], semantics)
         episode.action_semantics = f"hwm_joint_target:{config['action']}:{target_semantics}"
         episode.metadata.update(
             representations=dict(config), native_action_semantics=semantics,
             state_fields=list(fields if config["state"] == "joint" else tcp_fields(arms, config["state"])),
             state_units=(list(native_units) if config["state"] == "joint" else
-                         (["meter"] * 3 + (["rotation_vector_radian"] * 3 if config["state"] == "eef7"
-                                          else ["unit_quaternion"] * 4) + ["native_gripper_coordinate"]) * arms),
+                         _tcp_units(arms, config["state"], unit_aperture=self.agibot_eef8)),
             state_semantics=state_semantics(self.config["name"]),
             coordinate_frame=config["frame"], raw_action_width=len(episode.action_fields),
             urdf_sha256=self.representation_fk.contract["kinematics"]["urdf_sha256"])

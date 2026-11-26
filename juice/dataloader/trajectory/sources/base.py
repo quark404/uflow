@@ -42,6 +42,8 @@ class TrajectorySource:
             return ()
         if contract["kind"] != "joint_fk":
             return ("eef7", "eef8")
+        if self.name == "agibot":
+            return ("joint", "eef8")
         links = contract["kinematics"]["arm_link_keys"]
         fingers = contract["kinematics"].get("finger_keys", [[] for _ in links])
         offsets = contract["kinematics"].get("ee_to_gripper", [None for _ in links])

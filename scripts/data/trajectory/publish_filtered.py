@@ -19,7 +19,7 @@ from juice.dataloader.trajectory.common.publication import (
     VERSION_MARKER, atomic_json, bad_frame_union, check_logical_catalog, eef8_publication_contract,
     episode_camera_mapping, validate_camera_frames,
 )
-from juice.dataloader.trajectory.common.representation import representation_normalization
+from juice.dataloader.trajectory.common.representation import project_joint_tcp, representation_normalization
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import camera_contract
@@ -62,7 +62,7 @@ def fit_eef8(connection, source, stats, masked, scratch):
             for kind, sequence, valid in (
                     ("action", episode.action_targets, episode.action_valid),
                     ("state", episode.observations["robot/state"], episode.observations["robot/state_valid"])):
-                converted, mask = converter.convert(sequence[clean], valid[clean]).representation("eef8")
+                converted, mask = project_joint_tcp(converter, sequence[clean], valid[clean], "eef8")
                 if not mask.all() or not np.isfinite(converted).all():
                     raise ValueError(f"{reference.uuid}: invalid EEF8 {kind} in the declared clean train frames")
                 values[kind][position:stop] = converted
@@ -71,6 +71,8 @@ def fit_eef8(connection, source, stats, masked, scratch):
         for kind, batch in values.items():
             spec = representation_normalization(source["name"], "eef8", semantics, observed=kind == "state")
             spec["quaternion"] = [list(range(arm * 8 + 3, arm * 8 + 7)) for arm in range(arms)]
+            if source["name"] == "agibot":
+                spec["unit_gripper"] = [[7], [15]]
             stats[f"{kind}_stats"] = fit_channels(batch, spec, 1, stats["version"])
     return stats
 

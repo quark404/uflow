@@ -1,6 +1,6 @@
 """Trajectory source registration and representation contracts.
 
-Last modified: 2026-11-24
+Last modified: 2026-11-26
 """
 
 import importlib
@@ -36,7 +36,7 @@ class TrajectorySourceInterfaceTests(unittest.TestCase):
         self.assertNotIn("egodex", action_sources())
         self.assertEqual(get_source("egodex").representations, ())
         self.assertEqual(get_source("droid").representations, ("joint", "eef7", "eef8"))
-        self.assertEqual(get_source("agibot").representations, ("joint",))
+        self.assertEqual(get_source("agibot").representations, ("joint", "eef8"))
         self.assertEqual(get_source("libero_goal").representations, ("eef7", "eef8"))
 
     def test_all_arm_only_sources_expose_normalized_action_and_observed_state(self):

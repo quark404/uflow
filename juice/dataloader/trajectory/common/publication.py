@@ -63,6 +63,7 @@ def reject_published_xyz_stats(source_name, representations):
 
 def eef8_publication_contract(source):
     from juice.dataloader.trajectory.common.conversion import source_contract, validate_source_conversion
+    from juice.dataloader.trajectory.common.representation import AGIBOT_DROPPED_BODY_DIMS
 
     coordinates = source["representations"]
     options = source["options"]
@@ -71,18 +72,27 @@ def eef8_publication_contract(source):
     frame = {key: coordinates[key] for key in ("frame", "common_from_base", "calibration_provenance")}
     validate_source_conversion({**frame, "type": "hwm_source_tcp_v1"}, options["family"], name, options.get("setting_type"))
     pinned = source_contract(name)
-    if pinned["kind"] != "joint_fk" or pinned["family"] in ("behavior", "agibot"):
+    if pinned["kind"] != "joint_fk" or pinned["family"] == "behavior":
         raise ValueError(f"{name}: published EEF8 requires a pinned arm-only joint FK/TCP contract")
     recipe = pinned["kinematics"]
     links = recipe["arm_link_keys"]
     fingers = recipe.get("finger_keys", [[] for _ in links])
     offsets = recipe.get("ee_to_gripper", [None for _ in links])
-    if (any(not (finger or offset is not None) for finger, offset in zip(fingers, offsets))
-            or "rotation_branch" in coordinates):
+    projection = {}
+    if name == "agibot":
+        if (frame["frame"] != "base" or list(map(len, links)) != [7, 7, 2]
+                or fingers != [["Link7_l_tcp"], ["Link7_r_tcp"], []] or any(offset is not None for offset in offsets)):
+            raise ValueError("AgiBot EEF8 requires two pinned TCPs and the body chain in base frame")
+        projection = {"dropped_body_dims": list(AGIBOT_DROPPED_BODY_DIMS),
+                      "gripper_encoding": "hwm_affine_to_unit_aperture_0_closed_1_open_unclipped",
+                      "native_gripper_scale_shift": [pinned["joint_min_max"][index] for index in (7, 15)]}
+    elif any(not (finger or offset is not None) for finger, offset in zip(fingers, offsets)):
+        raise ValueError(f"{name}: published EEF8 requires one TCP per arm")
+    if "rotation_branch" in coordinates:
         raise ValueError(f"{name}: published EEF8 requires one TCP per arm and only its bound p1/p99 statistics")
     if hashlib.sha256(Path(recipe["urdf_path"]).read_bytes()).hexdigest() != recipe["urdf_sha256"]:
         raise ValueError(f"{name}: URDF content disagrees with the pinned SHA-256")
-    return {**frame, "urdf_sha256": recipe["urdf_sha256"],
+    return {**frame, **projection, "urdf_sha256": recipe["urdf_sha256"],
             "tcp": {"arm_link_keys": links, "finger_keys": fingers, "ee_to_gripper": offsets,
                     "joint_ids": recipe.get("arm_joint_id"), "joint_names": recipe.get("arm_joint_names")}}
 
@@ -185,6 +195,9 @@ def read_publication(root, source, layout):
         if eef is not None and (scale.numel() not in (8, 16) or not (scale.reshape(-1, 8)[:, 3:7] == 1).all()
                                 or not (shift.reshape(-1, 8)[:, 3:7] == 0).all()):
             raise ValueError(f"{root}: EEF8 quaternion channels must have identity normalization")
+        if source == "agibot" and eef is not None and (
+                scale.numel() != 16 or not (scale[[7, 15]] == 0.5).all() or not (shift[[7, 15]] == 0.5).all()):
+            raise ValueError(f"{root}: AgiBot EEF8 requires two arm slots with unit-aperture normalization")
     return receipt, stats
 
 

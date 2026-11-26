@@ -1,4 +1,4 @@
-"""HWM action and representation conversion. Last modified: 2026-11-24."""
+"""HWM action and representation conversion. Last modified: 2026-11-26."""
 
 import importlib.util
 import os
@@ -201,6 +201,78 @@ class HWMControlConversionTests(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("pytorch_kinematics"), "optional FK dependencies")
 class HWMJointConversionTests(unittest.TestCase):
+    @requires_pinned_urdf
+    def test_agibot_eef8_uses_full_body_fk_and_keeps_fitted_gripper_polarity(self):
+        from contextlib import closing
+        import pickle
+        import sqlite3
+
+        import lmdb
+
+        from juice.dataloader.trajectory.common.publication import eef8_publication_contract
+        from juice.dataloader.trajectory.common.schema import EpisodeRef
+        from juice.dataloader.trajectory.sources import get_source
+        from scripts.data.trajectory.publish_filtered import fit_eef8
+        from tests.helpers.trajectories import write_hwm_pack
+
+        profile = get_source("agibot")
+        source = profile.represent({
+            "name": "agibot", "adapter": "hwm_lmdb", "primary_camera": "top", "cameras": ["top"],
+            "options": profile.options({"dataset_type": "agibot"}, None),
+            "normalization": profile.native_normalization(),
+        }, action="eef8", state="eef8", calibration_provenance="pinned_hwm_urdf_source_base_native")
+        scale, shift = np.asarray(source_contract("agibot")["joint_min_max"])[[7, 15]].T
+        joints = np.zeros((6, 20), dtype=np.float32)
+        joints[:, [7, 15]] = shift - scale
+        joints[1, 19] = 0.1
+        joints[2, 18] = 0.2
+        joints[3, 16:18] = 0.4
+        joints[4, [7, 15]] = shift + scale
+        joints[5, 19] = np.nan
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pack = root / "pack"
+            write_hwm_pack(pack, "agibot", identity="agibot-episode")
+            with lmdb.open(str(pack / "meta")) as env, env.begin(write=True) as transaction:
+                transaction.put(b"agibot-episode/observation/robot_state/joint_positions", pickle.dumps(joints))
+            reference = EpisodeRef("agibot", "train", str(pack), "0", "agibot-episode", "pick object", len(joints))
+            with closing(HWMRepresentationAdapter()) as adapter:
+                adapter.configure(source, verify_urdf=True)
+                episode = adapter.read_episode(reference)
+                values = episode.action_targets
+                self.assertEqual(values.shape, (6, 16))
+                self.assertTrue(np.isfinite(values).all())
+                self.assertTrue(episode.action_valid[:5].all())
+                self.assertFalse(episode.action_valid[5].any())
+                np.testing.assert_allclose(values[1] - values[0], [0, 0, 0.1, 0, 0, 0, 0, 0] * 2, atol=1e-6)
+                for start in (0, 8):
+                    self.assertGreater(np.linalg.norm(values[2, start:start + 3] - values[0, start:start + 3]), 0.01)
+                np.testing.assert_array_equal(values[3], values[0])
+                np.testing.assert_allclose(values[np.ix_([0, 4], [7, 15])], [[0, 0], [1, 1]], atol=1e-6)
+                np.testing.assert_allclose(np.linalg.norm(values[:5].reshape(5, 2, 8)[:, :, 3:7], axis=-1), 1, atol=1e-6)
+                observed, valid = adapter.read_state(reference, 1)
+                np.testing.assert_allclose(observed, values[1], atol=1e-6)
+                self.assertTrue(valid.all())
+                self.assertEqual(episode.metadata["camera_mapping"], {"top": "head"})
+                self.assertEqual(episode.metadata["dropped_body_dims"],
+                                 ["head_joint_1", "head_joint_2", "body_joint_1", "body_lift"])
+            receipt = eef8_publication_contract(source)
+            self.assertEqual(receipt["dropped_body_dims"], episode.metadata["dropped_body_dims"])
+            with closing(sqlite3.connect(":memory:")) as database:
+                database.row_factory = sqlite3.Row
+                database.execute("CREATE TABLE episodes(split,pack,key,uuid,task,length,status)")
+                database.execute("INSERT INTO episodes VALUES (?,?,?,?,?,?,?)",
+                                 ("train", str(pack), "0", reference.uuid, reference.task, reference.length, "ready"))
+                stats = fit_eef8(database, source, {"fit_episode_ids": [reference.uuid], "frame_count": 5,
+                                                   "percentiles": [1, 99], "version": "fixture"},
+                                 {reference.uuid: {"all_bad_frames": [5]}}, root)
+            for kind in ("action", "state"):
+                fitted = stats[f"{kind}_stats"]
+                np.testing.assert_allclose(np.asarray(fitted["max"])[[7, 15]], 1, atol=1e-6)
+                np.testing.assert_allclose(np.asarray(fitted["min"])[[7, 15]], 0, atol=1e-6)
+                self.assertEqual(np.asarray(fitted["normalization"]["scale"])[[7, 15]].tolist(), [0.5, 0.5])
+                self.assertEqual(np.asarray(fitted["normalization"]["shift"])[[7, 15]].tolist(), [0.5, 0.5])
+
     def test_optional_master_targets_keep_one_semantic_policy_and_raw_gripper_values(self):
         import lmdb
         from juice.dataloader.trajectory.common.normalization import validate_normalization_contract

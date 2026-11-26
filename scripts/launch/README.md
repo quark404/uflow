@@ -9,6 +9,7 @@
 | `eval_robotwin.sh` | RoboTwin 2.0 全量 10k 闭环评测（1×8）。 |
 | `eval_vqa.sh` | 从 Bucket 权重与题单冻结 VQA 评测。 |
 | `inspect_job.sh` | 只读查看 AIDI 状态、训练指标和 checkpoint 大小。 |
+| `download_ckpt.sh` | 从已结束的 AIDI 作业下载权重与训练元数据到个人 JFS。 |
 | `publish_ckpt.sh` | 预检或复制指定 checkpoint 到个人 Bucket 的新版本目录。 |
 
 ## 1. 集群训练
@@ -41,10 +42,21 @@ PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" CHECKPOINT=/horizon-bucket/r
 - RoboTwin 的 prepared cache 含历史 fallback seed，不等同于原始 HWM 固定种子。
 - `EXTRA_OVERRIDES` / `EXTRA_ARGS` 环境覆盖时每行一个参数。预检不代表集群配额、镜像或实际运行已验证。
 
-## 5. 查看结果 / 发布权重
+## 5. 查看、下载与发布权重
+
+**集群训练：查作业 → 下到 JFS → 发布到 Bucket。** 可逐条执行（逐条复制时去掉行尾 `&&`），也可整段串行。
+
+```bash
+JOB_ID=acloud-langfang-7f7ece16ba90 scripts/launch/inspect_job.sh &&
+JOB_ID=acloud-langfang-7f7ece16ba90 CKPT_NAME=checkpoint_015000.pt JFS_DEST_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-downloads/acloud-langfang-7f7ece16ba90 scripts/launch/download_ckpt.sh --submit &&
+SRC_RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-downloads/acloud-langfang-7f7ece16ba90 CKPT_NAME=checkpoint_015000.pt RELEASE_NAME=clean2500-mixstate-15k-20261118 scripts/launch/publish_ckpt.sh --submit
+```
+
+**本地训练：查目录 → 直接发布，不用下载。**
+
 ```bash
 RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/clean2500-3view-mixstate-local-15k TAIL_LINES=1 scripts/launch/inspect_job.sh
-SRC_RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/clean2500-3view-mixstate-local-15k CKPT_NAME=checkpoint_010000.pt RELEASE_NAME=clean2500-3view-mixstate-10k-v1 scripts/launch/publish_ckpt.sh --dry-run
+SRC_RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/clean2500-3view-mixstate-local-15k CKPT_NAME=checkpoint_010000.pt RELEASE_NAME=clean2500-3view-mixstate-10k-v1 scripts/launch/publish_ckpt.sh --submit
 ```
-用 `JOB_ID` 查询状态时请指定带 AIDI SDK 的 `PYTHON`。未挂载的 `/job_data/` 输出会从 AIDI 只读查看；没有回执时可手动指定 `RUN_DIR`。
-发布命令改为 `--submit` 才写入 Bucket；如需从已结束的集群作业拉取，另设 `JOB_ID`、将 `SRC_RUN_DIR` 设为回执中的 `/job_data/` 路径，脚本会先下载至本地暂存。复制失败的版本不会被自动覆盖或删除。
+
+查看和下载默认使用 `~/miniconda3/envs/uflow-h20/bin/python`。若 AIDI 有多个输出目录，查看时设 `RUN_DIR`、下载时设 `SRC_RUN_DIR` 为确切的 `/job_data/` 路径。下载与发布省略 `--submit` 或改为 `--dry-run` 都只预检；两者都拒绝覆盖已有目录。

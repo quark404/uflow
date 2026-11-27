@@ -1,5 +1,7 @@
 # Project Instructions & Agent Operations Guide (`uflow`)
 
+> **Mandatory AIDI submit guard:** All AIDI submissions must run inside `prepare_aidi_submit_env()` from `scripts/launch/aidi_common.py`; never call `aidisdk` unguarded. The guard removes HTTP/HTTPS/ALL proxy variables in both cases and sets `TMPDIR`/`TMP`/`TEMP` to a private path under `/tmp` shorter than 20 bytes. Only this SDK scratch directory is exempt from the personal temporary-root rule. For existing CLI submitters, run `python -m scripts.launch.aidi_common --` followed by the canonical submit command.
+
 > **Golden Rule:** Read this file before acting, then load only the task-specific files routed in §3 (index: `.agent/README.md`). The user's latest prompt takes precedence. **Repo access does NOT grant authorization** to submit/restart/cancel cluster jobs, publish to `/horizon-bucket/`, modify recipes, install packages, or delete unverified data/checkpoints. **Execution Mode is code-read-only:** requests to submit, smoke-test, run evaluation, resume, or monitor must **not** edit Git-tracked files; stop and ask to switch to Dev Mode if a CLI knob is missing or code fixes are needed.
 
 ---

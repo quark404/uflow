@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 
+from scripts.launch.aidi_common import prepare_aidi_submit_env
+
 _sdk = importlib.import_module("deployment.5090.submit.sdk")
 ROOT = _sdk.ROOT
 TENSORBOARD_IMAGE_DIGEST = _sdk.TENSORBOARD_IMAGE_DIGEST
@@ -239,6 +241,7 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
             monitor.wait()
 
 
+@prepare_aidi_submit_env()
 def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, ablation=None,
            optimized=False, full_queue=None, bf16_comparison=False,
            global_batch_size=None, num_steps=None, tensorboard_2gpu=False, tensorboard_queue=None,
@@ -455,6 +458,7 @@ def prepare_robotwin(directory, draft_root, runtime, state_cache):
             print(json.dumps({"prepared": name, "nodes": nodes, "mode": mode, "batch": cfg.batch_size}), flush=True)
 
 
+@prepare_aidi_submit_env()
 def submit_robotwin(directory, mode):
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter

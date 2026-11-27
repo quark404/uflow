@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 import yaml
 
+from scripts.launch.aidi_common import prepare_aidi_submit_env
+
 
 ROOT = Path(__file__).resolve().parents[3]
 RUNTIME_SITE = Path(
@@ -27,11 +29,6 @@ TARGETS = {
 }
 IMAGE = "docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.local.json", ".result", ".git")
-
-
-def clear_proxies():
-    for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-        os.environ.pop(name, None)
 
 
 def git_state():
@@ -334,6 +331,7 @@ def external_submission(args):
     print(json.dumps(receipt), flush=True)
 
 
+@prepare_aidi_submit_env()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=TARGETS)
@@ -353,7 +351,6 @@ def main():
         parser.error("--nodes requires --config and a positive node count")
     if args.gpus_per_node != 8 and (args.config is None or args.nodes != 1):
         parser.error("--gpus-per-node 2 requires --config and --nodes 1")
-    clear_proxies()
     if args.config:
         return external_submission(args)
     if args.dry_run or args.source_root != ROOT:

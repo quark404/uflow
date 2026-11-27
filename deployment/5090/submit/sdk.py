@@ -8,6 +8,8 @@ import secrets
 import shutil
 import subprocess
 
+from scripts.launch.aidi_common import prepare_aidi_submit_env
+
 
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT_ROOT = Path("/job_data/juice_train")
@@ -191,6 +193,7 @@ def prepare(directory, evidence, regression, *, debug_4gpu=False, queue=DEBUG_QU
     print(json.dumps(manifest), flush=True)
 
 
+@prepare_aidi_submit_env()
 def submit(directory):
     manifest = json.loads((directory / "run_manifest.json").read_text())
     debug = (manifest.get("debug_4gpu") is True and manifest.get("full_48gpu", False) is False

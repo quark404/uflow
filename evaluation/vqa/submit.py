@@ -20,6 +20,7 @@ from evaluation.vqa.core import cluster, runner, sweep
 from evaluation.vqa.core.manifest import PROBE_FIELDS, dataset_roots
 from evaluation.vqa.core.registry import FULL_PROBE_COUNTS, get_benchmark
 from evaluation.vqa.run import add_profile_arguments, load_entries
+from scripts.launch.aidi_common import prepare_aidi_submit_env
 
 ROOT = Path(__file__).resolve().parents[2]
 BOOTSTRAP = "evaluation/vqa/cluster_entry.py"
@@ -320,6 +321,7 @@ def freeze(args):
     return receipt
 
 
+@prepare_aidi_submit_env()
 def execute(directory):
     directory = Path(directory).expanduser().resolve()
     source = directory / "source"
@@ -338,8 +340,6 @@ def execute(directory):
     with (directory / "submit_started.json").open("x") as started:
         json.dump({"job_name": manifest["job_name"], "queue": manifest["queue"], "git_head": manifest["git_head"]},
                   started)
-    proxies = {key: os.environ.pop(key) for key in ("http_proxy", "https_proxy", "all_proxy",
-                                                    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY") if key in os.environ}
     try:
         with TemporaryDirectory(prefix="sdk-", dir=directory) as workspace:
             params = JobSubmitParamForAIDI(
@@ -355,8 +355,6 @@ def execute(directory):
             job = AIDIJobSubmitter(params).build_sdk_submit_config(prepared.yaml_path).command_impl()
     except Exception as error:
         raise RuntimeError(f"AIDI {type(error).__name__}; check the run name before any retry") from None
-    finally:
-        os.environ.update(proxies)
     result = {**receipt, "status": "accepted", "submitted": True, "job_id": job.job_id, "job_name": job.job_name}
     runner.atomic_write(receipt_path, result)
     return result

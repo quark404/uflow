@@ -1,4 +1,4 @@
-"""Offline tests for external H20 submission. Last modified: 2026-11-24."""
+"""Offline tests for external H20 submission. Last modified: 2026-11-27."""
 
 import builtins
 import contextlib
@@ -252,7 +252,7 @@ class ExternalSubmitTests(unittest.TestCase):
                     contextlib.redirect_stdout(output):
                 submit.main()
                 for name in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-                    self.assertNotIn(name, os.environ)
+                    self.assertEqual(os.environ[name], "test-proxy")
             report = json.loads(output.getvalue())
             saved = json.loads((destination / "submission_spec.json").read_text())
             self.assertEqual(report, saved)
@@ -299,9 +299,14 @@ class ExternalSubmitTests(unittest.TestCase):
                 submit.main()
             with patch.object(sys, "argv", base + ["--dry-run"]), contextlib.redirect_stdout(io.StringIO()):
                 submit.main()
+
+            def fake_submit():
+                self.assertFalse("HTTP_PROXY" in os.environ)
+                self.assertLess(len(os.fsencode(os.environ["TMPDIR"])), 20)
+                return SimpleNamespace(job_id="fake", job_name="test_external_fake")
+
             submitter = Mock()
-            submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl.return_value = \
-                SimpleNamespace(job_id="fake", job_name="test_external_fake")
+            submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl.side_effect = fake_submit
             job_config = Mock()
             manager = Mock()
             manager.list_jobs.return_value = []
@@ -311,10 +316,10 @@ class ExternalSubmitTests(unittest.TestCase):
                 "sdk": SimpleNamespace(manager=lambda: manager, protect_launcher=Mock()),
             }
             with patch.object(sys, "argv", base + ["--reuse-prepared"]), patch.dict(sys.modules, modules), \
-                    patch.object(sys, "path", list(sys.path)), patch.dict(os.environ, {"HTTP_PROXY": "secret-proxy"}), \
+                    patch.object(sys, "path", list(sys.path)), patch.dict(os.environ, {"HTTP_PROXY": "test-proxy"}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 submit.main()
-                self.assertNotIn("HTTP_PROXY", os.environ)
+                self.assertEqual(os.environ["HTTP_PROXY"], "test-proxy")
             receipt = json.loads((destination / "accepted_job.json").read_text())
             marker = json.loads((destination / "submit_started.json").read_text())
             self.assertEqual(receipt["job_id"], "fake")

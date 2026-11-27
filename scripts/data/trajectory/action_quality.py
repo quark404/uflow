@@ -1,6 +1,10 @@
 """Offline numeric QA and train-only normalization for explicitly described trajectories."""
 
+from contextlib import ExitStack
 from dataclasses import dataclass
+from itertools import chain
+from pathlib import Path
+from tempfile import TemporaryFile
 
 import numpy as np
 
@@ -11,6 +15,8 @@ from juice.dataloader.trajectory.common.publication import (
 
 PERCENTILES = (0, 0.1, 0.5, 1, 50, 99, 99.5, 99.9, 100)
 QUANTILE_NAMES = ("min", "p0.1", "p0.5", "p1", "p50", "p99", "p99.5", "p99.9", "max")
+_FIT_BLOCK_FRAMES = 65536
+_EPISODE_ID_ERROR = "QA requires unique episode identities and explicit train/val/holdout/test splits"
 
 
 @dataclass(frozen=True)
@@ -40,12 +46,16 @@ def clean_frame_mask(length, bad_frames):
 def fit_channels(values, spec, percentile, version):
     quantiles = [0, percentile, 1, 99, 100 - percentile, 100]
     if isinstance(values, np.memmap):
-        minimum, lower, p01, p99, upper, maximum = np.stack(
-            [np.percentile(column, quantiles) for column in values.T], axis=1)
+        edges = np.stack([np.percentile(column, quantiles) for column in values.T], axis=1)
         std = [column.std(dtype=np.float64) for column in values.T]
     else:
-        minimum, lower, p01, p99, upper, maximum = np.percentile(values, quantiles, axis=0)
+        edges = np.percentile(values, quantiles, axis=0)
         std = values.std(axis=0, dtype=np.float64).tolist()
+    return _channel_stats(edges, values.mean(axis=0, dtype=np.float64).tolist(), std, len(values), spec, version)
+
+
+def _channel_stats(edges, mean, std, frame_count, spec, version):
+    minimum, lower, p01, p99, upper, maximum = edges
     rotations = [index for key in ("quaternion", "rotation_6d")
                  for group in spec.get(key, ()) for index in group]
     grippers = [group[0] for group in spec.get("unit_gripper", ())]
@@ -55,16 +65,64 @@ def fit_channels(values, spec, percentile, version):
     scale, shift = (upper - lower) / 2, (upper + lower) / 2
     scale[constant] = 1
     return {
-        "frame_count": len(values), "q_min": lower.tolist(), "q_max": upper.tolist(),
+        "frame_count": frame_count, "q_min": lower.tolist(), "q_max": upper.tolist(),
         "min": minimum.tolist(), "max": maximum.tolist(), "p01": p01.tolist(), "p99": p99.tolist(),
-        "mean": values.mean(axis=0, dtype=np.float64).tolist(),
-        "std": std,
+        "mean": mean, "std": std,
         "constant_channels": np.flatnonzero(constant).tolist(),
         "normalization": {"mode": "hwm_affine", "fields": list(spec["fields"]), "semantics": spec["semantics"],
                           "scale": scale.tolist(), "shift": shift.tolist(),
                           "provenance": {"method": "train_robust_minmax_v1", "lmdb_version": version,
                                          "clipping": False}},
     }
+
+
+def _fit_spooled_channels(spool, *, scratch, frame_count, dtype, spec, percentile, version):
+    """Transpose the episode spool on disk, then partition one mapped column at a time."""
+    column_bytes = frame_count * dtype.itemsize
+    quantiles = [0, percentile, 1, 99, 100 - percentile, 100]
+    edges, means, deviations = [], [], []
+    with TemporaryFile(dir=scratch) as workspace:
+        spool.seek(0)
+        position = 0
+        while position < frame_count:
+            batch = np.load(spool, allow_pickle=False)
+            for index, column in enumerate(batch.T):
+                workspace.seek(index * column_bytes + position * dtype.itemsize)
+                workspace.write(np.ascontiguousarray(column, dtype=dtype))
+            position += len(batch)
+        workspace.flush()
+        for index in range(len(spec["fields"])):
+            column = np.memmap(workspace, mode="r+", dtype=dtype, offset=index * column_bytes, shape=(frame_count,))
+            mean = column.mean(dtype=np.float64)
+            squared = 0.0
+            for start in range(0, frame_count, _FIT_BLOCK_FRAMES):
+                delta = np.subtract(column[start:start + _FIT_BLOCK_FRAMES], mean, dtype=np.float64)
+                np.square(delta, out=delta)
+                squared += delta.sum(dtype=np.float64)
+            means.append(float(mean))
+            deviations.append(float(np.sqrt(squared / frame_count)))
+            edges.append(np.percentile(column, quantiles, overwrite_input=True))
+            del column
+    return _channel_stats(np.stack(edges, axis=1), means, deviations, frame_count, spec, version)
+
+
+def _frame_skip_manifest(source, version, max_bad_fraction, minimum_clean_steps):
+    if (not source or not version or max_bad_fraction is None or not 0 < max_bad_fraction < 1
+            or type(minimum_clean_steps) is not int or minimum_clean_steps < 2):
+        raise ValueError("frame-skip QA requires source/version, a fraction in (0,1) and minimum_clean_steps >= 2")
+    return {"schema": 2, "source": source, "version": version, "episodes": {},
+            "max_bad_fraction": max_bad_fraction, "minimum_clean_steps": minimum_clean_steps}
+
+
+def _fit_summary(qa_report, train_ids, excluded_non_train, *, version, percentile, action_trailing_skip, frame_count):
+    result = {"version": version, "fit_split": "train", "episode_count": len(train_ids),
+              "frame_count": frame_count, "rejected_episodes": sorted(set(qa_report["rejected_episodes"])),
+              "excluded_non_train": excluded_non_train,
+              "percentiles": [percentile, 100 - percentile], "action_trailing_skip": action_trailing_skip}
+    manifest = qa_report.get("bad_frames")
+    if manifest is not None:
+        result.update(bad_frames_sha256=bad_frames_digest(manifest), fit_episode_ids=sorted(train_ids))
+    return result
 
 
 class ActionQuality:
@@ -173,40 +231,61 @@ class ActionQuality:
                                 destination_frames=(np.flatnonzero(mask) + 1).tolist())
         return findings
 
-    def audit(self, episodes, *, source=None, version=None, max_bad_fraction=None, minimum_clean_steps=2):
-        ids = {episode.identity for episode in episodes}
-        if not ids or len(ids) != len(episodes) or any(
-                episode.split not in ("train", "val", "holdout", "test") for episode in episodes):
-            raise ValueError("QA requires unique episode identities and explicit train/val/holdout/test splits")
-        if max_bad_fraction is None and any(episode.action_first_step_placeholder for episode in episodes):
-            raise ValueError("aligned first-step action placeholders require frame-skip QA")
-        findings = {episode.identity: issues for episode in episodes if (issues := self.inspect(episode))}
-        if max_bad_fraction is not None and (
-                not source or not version or not 0 < max_bad_fraction < 1
-                or type(minimum_clean_steps) is not int or minimum_clean_steps < 2):
-            raise ValueError("frame-skip QA requires source/version, a fraction in (0,1) and minimum_clean_steps >= 2")
-        masked, rejected_set = {}, set()
+    def _audit_episodes(self, episodes, manifest, on_episode):
+        identities = set()
+        findings, rejected = {}, {}
+        input_frames = accepted_frames = clean_frames = 0
         for episode in episodes:
-            masks = bad_frame_indices(findings.get(episode.identity, ()))
-            if masks == {}:
-                continue
-            if (max_bad_fraction is not None and masks is not None
-                    and usable_frame_mask(episode.length, masks, max_bad_fraction, minimum_clean_steps)):
-                masked[episode.identity] = masks
+            identity = episode.identity
+            if identity in identities or episode.split not in ("train", "val", "holdout", "test"):
+                raise ValueError(_EPISODE_ID_ERROR)
+            if manifest is None and episode.action_first_step_placeholder:
+                raise ValueError("aligned first-step action placeholders require frame-skip QA")
+            identities.add(identity)
+            input_frames += episode.length
+            issues = self.inspect(episode)
+            if issues:
+                findings[identity] = issues
+            masks = bad_frame_indices(issues)
+            if masks == {} or (manifest is not None and masks is not None and usable_frame_mask(
+                    episode.length, masks, manifest["max_bad_fraction"], manifest["minimum_clean_steps"])):
+                if masks:
+                    manifest["episodes"][identity] = masks
+                clean = clean_frame_mask(episode.length, bad_frame_union(masks))
+                accepted_frames += episode.length
+                clean_frames += int(clean.sum())
             else:
-                rejected_set.add(episode.identity)
-        accepted = [episode for episode in episodes if episode.identity not in rejected_set]
-        clean = [clean_frame_mask(episode.length, bad_frame_union(masked.get(episode.identity, {})))
-                 for episode in accepted]
-        channels = {}
+                rejected[identity] = episode.length
+                clean = None
+            on_episode(episode, clean)
+        if not identities:
+            raise ValueError(_EPISODE_ID_ERROR)
+        report = {"policy": self.policy, "rejected_episodes": sorted(rejected), "findings": findings,
+                  "episode_count": len(identities), "input_frames": input_frames, "rejected_frames": rejected,
+                  "accepted_episodes": len(identities) - len(rejected), "accepted_frames": accepted_frames,
+                  "channels": {}}
+        if manifest is not None:
+            report.update(version=manifest["version"], bad_frames=manifest, accepted_clean_frames=clean_frames)
+        return report
+
+    def audit(self, episodes, *, source=None, version=None, max_bad_fraction=None, minimum_clean_steps=2):
+        manifest = (_frame_skip_manifest(source, version, max_bad_fraction, minimum_clean_steps)
+                    if max_bad_fraction is not None else None)
+        accepted = []
+
+        def collect(episode, clean):
+            if clean is not None:
+                accepted.append((episode, clean))
+
+        report = self._audit_episodes(episodes, manifest, collect)
         for kind, spec in self.policy.items():
             if not accepted:
                 break
-            values = np.concatenate([getattr(episode, kind)[mask] for episode, mask in zip(accepted, clean)])
+            values = np.concatenate([getattr(episode, kind)[mask] for episode, mask in accepted])
             statistics = describe_channels(values)
             lower, upper = statistics["p0.1"], statistics["p99.9"]
             ranking = []
-            for episode, mask in zip(accepted, clean):
+            for episode, mask in accepted:
                 array = getattr(episode, kind)[mask]
                 counts = np.count_nonzero((array < lower) | (array > upper), axis=0)
                 if counts.any():
@@ -214,19 +293,48 @@ class ActionQuality:
                                     "outside_fraction": float(counts.sum() / array.size),
                                     "per_channel": counts.tolist()})
             ranking.sort(key=lambda row: (-row["outside_fraction"], -row["outside_count"], row["episode_id"]))
-            channels[kind] = {"fields": spec["fields"], **statistics, "tail_episodes": ranking[:self.top_k]}
-        report = {"policy": self.policy, "rejected_episodes": sorted(rejected_set), "findings": findings,
-                  "episode_count": len(episodes), "input_frames": sum(episode.length for episode in episodes),
-                  "rejected_frames": {episode.identity: episode.length for episode in episodes
-                                      if episode.identity in rejected_set},
-                  "accepted_episodes": len(accepted),
-                  "accepted_frames": sum(episode.length for episode in accepted), "channels": channels}
-        if max_bad_fraction is not None:
-            report["version"] = version
-            report["bad_frames"] = {"schema": 2, "source": source, "version": version, "episodes": masked,
-                                    "max_bad_fraction": max_bad_fraction, "minimum_clean_steps": minimum_clean_steps}
-            report["accepted_clean_frames"] = sum(int(mask.sum()) for mask in clean)
+            report["channels"][kind] = {"fields": spec["fields"], **statistics, "tail_episodes": ranking[:self.top_k]}
         return report
+
+    def audit_and_fit_shards(self, shards, *, source, version, scratch, max_bad_fraction=0.05, minimum_clean_steps=17):
+        """Audit a one-pass shard iterable and fit exact global clean-train p1/p99.
+
+        Use an existing scratch directory for temporary files. Keep QA findings,
+        masks and counts, but omit diagnostic distributions and tail rankings
+        (the report's ``channels`` is empty).
+        """
+        manifest = _frame_skip_manifest(source, version, max_bad_fraction, minimum_clean_steps)
+        scratch = Path(scratch)
+        train_ids, excluded = [], {}
+        dtypes = {kind: {} for kind in self.policy}
+        frame_count = 0
+
+        with ExitStack() as stack:
+            spools = {kind: stack.enter_context(TemporaryFile(dir=scratch)) for kind in self.policy}
+
+            def spool_train(episode, clean):
+                nonlocal frame_count
+                if episode.split != "train":
+                    excluded[episode.identity] = episode.split
+                elif clean is not None:
+                    train_ids.append(episode.identity)
+                    frame_count += int(clean.sum())
+                    for kind, spool in spools.items():
+                        values = getattr(episode, kind)[clean]
+                        dtypes[kind][values.dtype] = None
+                        np.save(spool, values, allow_pickle=False)
+
+            report = self._audit_episodes(chain.from_iterable(shards), manifest, spool_train)
+            if not train_ids:
+                raise ValueError("no accepted train episodes for normalization")
+            percentile = 1.0
+            stats = _fit_summary(report, train_ids, excluded, version=version, percentile=percentile,
+                                 action_trailing_skip=0, frame_count=frame_count)
+            for kind, spec in self.policy.items():
+                stats[f"{kind}_stats"] = _fit_spooled_channels(
+                    spools[kind], scratch=scratch, frame_count=frame_count, dtype=np.result_type(*dtypes[kind]),
+                    spec=spec, percentile=percentile, version=version)
+        return report, stats
 
     def fit(self, episodes, qa_report, *, version, percentile=1.0, action_trailing_skip=0):
         if percentile not in (0.5, 1.0) or action_trailing_skip not in (0, 1):
@@ -240,14 +348,10 @@ class ActionQuality:
             raise ValueError("frame-skip fitting requires the same QA version and untrimmed time alignment")
         masked = manifest["episodes"] if manifest else {}
         masks = [clean_frame_mask(episode.length, bad_frame_union(masked.get(episode.identity, {}))) for episode in train]
-        result = {"version": version, "fit_split": "train", "episode_count": len(train),
-                  "frame_count": sum(int(mask.sum()) for mask in masks),
-                  "rejected_episodes": sorted(rejected),
-                  "excluded_non_train": {episode.identity: episode.split for episode in episodes
-                                         if episode.split != "train"},
-                  "percentiles": [percentile, 100 - percentile], "action_trailing_skip": action_trailing_skip}
-        if manifest is not None:
-            result.update(bad_frames_sha256=bad_frames_digest(manifest), fit_episode_ids=sorted(row.identity for row in train))
+        excluded = {episode.identity: episode.split for episode in episodes if episode.split != "train"}
+        result = _fit_summary(qa_report, [episode.identity for episode in train], excluded, version=version,
+                              percentile=percentile, action_trailing_skip=action_trailing_skip,
+                              frame_count=sum(int(mask.sum()) for mask in masks))
         for kind, spec in self.policy.items():
             selected = masks
             if kind == "action" and action_trailing_skip:

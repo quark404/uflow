@@ -1,6 +1,6 @@
 """Offline tests for trajectory QA, publication and independent camera storage.
 
-Last modified: 2026-11-25
+Last modified: 2026-11-27
 """
 
 from contextlib import closing
@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import pickle
+import shutil
 import sqlite3
 import tempfile
 from types import SimpleNamespace
@@ -28,7 +29,7 @@ from juice.dataloader.trajectory.catalog import CatalogEpisodes, initialize, sca
 from juice.dataloader.trajectory.common.conversion import source_contract
 from juice.dataloader.trajectory.common.hwm import joint_fields
 from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action
-from juice.dataloader.trajectory.common.publication import VERSION_MARKER
+from juice.dataloader.trajectory.common.publication import RECEIPT, VERSION_MARKER
 from juice.dataloader.trajectory.common.representation import state_semantics, target_joint_semantics
 from juice.dataloader.trajectory.common.schema import LanguageSegment
 from juice.dataloader.trajectory.loader import validate_training_sources
@@ -295,11 +296,14 @@ class PublicationTests(unittest.TestCase):
             marker = converted / VERSION_MARKER
             original = marker.read_text()
             marker.write_text(json.dumps({**json.loads(original), "image_encoding": {"format": "jpeg"}}))
-            with self.assertRaisesRegex(ValueError, "original-resolution PNG"):
-                publish_version(converted, published, 1, require_full=False)
-            self.assertFalse(published.exists())
-            marker.write_text(original)
-            receipt = publish_version(converted, published, 1, require_full=False)
+            is_relative_to = Path.is_relative_to
+            with patch.object(Path, "is_relative_to", autospec=True,
+                              side_effect=lambda path, base: is_relative_to(path, root if base == "/tmp" else base)):
+                with self.assertRaisesRegex(ValueError, "original-resolution PNG"):
+                    publish_version(converted, published, 1, require_full=False)
+                self.assertFalse(published.exists())
+                marker.write_text(original)
+                receipt = publish_version(converted, published, 1, require_full=False)
             self.assertEqual(receipt["split_policy"], "physical_pack_split")
             source = self.source(root, published)
             report = scan_catalog(source, root / "work", 1)
@@ -349,7 +353,11 @@ class LogicalPublicationTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.make_publication(Path(scratch.name))
+        root = Path(scratch.name)
+        self.mounts = (root / "legacy", root / "other_media")
+        self.enterContext(patch("juice.dataloader.trajectory.common.publication.MEDIA_MOUNTS",
+                                (*self.mounts, root / "challenge/legacy")))
+        self.make_publication(root)
 
     def make_publication(self, root, name="agilex", multiplier=1):
         self.published = root / "published"
@@ -423,6 +431,88 @@ class LogicalPublicationTests(unittest.TestCase):
 
     def write(self, name, data):
         (self.published / name).write_text(json.dumps(data))
+
+    def publish_with_media_roots(self, *, component_targets=None, roots=None):
+        owned = self.published.parent / "owned"
+        destination = owned / "agilex" / "fixture"
+        with patch("scripts.data.trajectory.publish_filtered.BUCKET_ROOT", owned), \
+                patch("scripts.data.trajectory.publish_filtered.MEDIA_MOUNTS", self.mounts):
+            return publish_filtered(self.published, destination, None, "jpeg",
+                                    media_roots=self.mounts if roots is None else roots,
+                                    component_targets=component_targets)
+
+    def test_versioned_media_roots_allow_packs_from_two_mounts(self):
+        other_pack = self.mounts[1] / "second"
+        shutil.copytree(self.pack, other_pack)
+        with closing(sqlite3.connect(self.catalog)) as connection, connection:
+            connection.execute("INSERT INTO packs SELECT ?,split,fingerprint,status,records,declared,error FROM packs",
+                               (str(other_pack),))
+            connection.execute("UPDATE episodes SET pack=? WHERE uuid='held'", (str(other_pack),))
+        with self.assertRaisesRegex(ValueError, "pack.*declared media roots"):
+            self.publish_with_media_roots(roots=self.mounts[:1])
+        receipt = self.publish_with_media_roots()
+        self.assertEqual(receipt["media_roots_version"], 1)
+        self.assertEqual(receipt["media_roots"], list(map(str, self.mounts)))
+        self.assertNotIn("media_root", receipt)
+        with closing(CatalogEpisodes(Path(receipt["destination"]) / "source.yaml", split="val")) as dataset:
+            self.assertEqual(len(dataset), 1)
+
+    def test_cross_root_component_requires_exact_pinned_targets(self):
+        target = self.mounts[1] / "remote_image"
+        target.parent.mkdir()
+        (self.pack / "image").rename(target)
+        (self.pack / "image").symlink_to(target, target_is_directory=True)
+        components = {str(self.pack): {"image": {"directory": str(target), "data_mdb": str(target / "data.mdb")}}}
+        with self.assertRaisesRegex(ValueError, "undeclared or changed component"):
+            self.publish_with_media_roots()
+        with self.assertRaisesRegex(ValueError, "outside declared media roots"):
+            self.publish_with_media_roots(component_targets=components, roots=self.mounts[:1])
+        receipt = self.publish_with_media_roots(component_targets=components)
+        self.assertEqual(receipt["packs"][0]["component_targets"], components[str(self.pack)])
+        alternate = shutil.copytree(target, target.parent / "alternate_image")
+        (self.pack / "image").unlink()
+        (self.pack / "image").symlink_to(alternate, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "undeclared or changed component"):
+            CatalogEpisodes(Path(receipt["destination"]) / "source.yaml")
+
+    def test_media_roots_reject_unapproved_ancestor_and_symlink_escape(self):
+        with self.assertRaisesRegex(ValueError, "approved Bucket"):
+            self.publish_with_media_roots(roots=(Path("/horizon-bucket"),))
+        with self.assertRaisesRegex(ValueError, "approved Bucket"):
+            self.publish_with_media_roots(roots=(self.pack.parent.parent,))
+        self.mounts[1].symlink_to(self.pack.parent.parent, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "approved Bucket"):
+            self.publish_with_media_roots()
+        self.mounts[1].unlink()
+        self.mounts[1].mkdir()
+        outside = self.pack.parent.parent / "unapproved"
+        shutil.move(self.pack / "meta", outside)
+        (self.pack / "meta").symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "outside declared media roots"):
+            self.publish_with_media_roots()
+
+    def test_versioned_media_roots_reject_empty_lmdb(self):
+        self.mounts[1].mkdir()
+        with lmdb.open(str(self.pack / "meta")) as environment, environment.begin(write=True) as transaction:
+            transaction.drop(environment.open_db())
+        with self.assertRaisesRegex(ValueError, "empty LMDB database"):
+            self.publish_with_media_roots()
+
+    def test_versioned_media_roots_validate_data_file_and_version(self):
+        self.mounts[1].mkdir()
+        original = self.pack / "meta/data.mdb"
+        redirected = self.mounts[1] / "redirected.mdb"
+        original.rename(redirected)
+        original.symlink_to(redirected)
+        with self.assertRaisesRegex(ValueError, "undeclared or changed component"):
+            self.publish_with_media_roots()
+        targets = {str(self.pack): {"meta": {"directory": str(original.parent), "data_mdb": str(redirected)}}}
+        destination = Path(self.publish_with_media_roots(component_targets=targets)["destination"])
+        for name in (RECEIPT, VERSION_MARKER):
+            marker = destination / name
+            marker.write_text(json.dumps({**json.loads(marker.read_text()), "media_roots_version": 2}))
+        with self.assertRaisesRegex(ValueError, "unsupported .*media_roots contract"):
+            CatalogEpisodes(destination / "source.yaml")
 
     def test_per_episode_camera_ids_are_validated_and_bound_to_the_catalog(self):
         destination = self.published.parent / "owned/agilex/fixture"

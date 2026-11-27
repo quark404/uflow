@@ -22,6 +22,10 @@ BAD_FRAME_FIELDS = ("action_bad_frames", "state_bad_frames", "all_bad_frames")
 IMAGE_ENCODING = {"format": "png", "resolution": "original", "storage": "per_camera_frame"}
 PHYSICAL_PACK_SPLIT = "physical_pack_split"
 LOGICAL_EPISODE_SPLIT = "logical_episode_split"
+MEDIA_MOUNTS = (Path("/horizon-bucket/robot_lab"), Path("/horizon-bucket/robot_lab2"))
+TRAJECTORY_PUBLICATION_ROOT = MEDIA_MOUNTS[0] / "users/yaoting.huang-labs/trajectory_cleaned"
+MEDIA_FIELDS = ("media_root", "media_roots", "media_roots_version")
+MEDIA_COMPONENTS = ("index", "meta", "image")
 
 
 def bad_frame_indices(findings):
@@ -130,6 +134,86 @@ def valid_camera_receipt(receipt, version, cameras, logical):
                     and ids == sorted(set(ids)) for ids in inventory.values()))
 
 
+def logical_media_roots(metadata, *, publication_root, mounts=None):
+    mounts = MEDIA_MOUNTS if mounts is None else mounts
+    if "media_roots" in metadata:
+        roots = metadata["media_roots"]
+        if (type(metadata.get("media_roots_version")) is not int or metadata["media_roots_version"] != 1
+                or "media_root" in metadata or not isinstance(roots, list) or not roots):
+            raise ValueError("unsupported logical publication media_roots contract")
+    else:
+        if "media_roots_version" in metadata or "media_root" not in metadata:
+            raise ValueError("missing logical publication media root")
+        roots = [metadata["media_root"]]
+    if any(not isinstance(value, str) or not value for value in roots):
+        raise ValueError("logical publication requires nonempty media root paths")
+    paths = tuple(map(Path, roots))
+    resolved = tuple(path.resolve() for path in paths)
+    excluded = (TRAJECTORY_PUBLICATION_ROOT, TRAJECTORY_PUBLICATION_ROOT.resolve(), publication_root.resolve())
+    if (len(set(resolved)) != len(paths) or any(not path.is_absolute() or ".." in path.parts
+            or not any(path.is_relative_to(mount) for mount in mounts)
+            or any(path.is_relative_to(root) for root in excluded) for path in (*paths, *resolved))):
+        raise ValueError("media roots must be independent historical directories within approved Bucket mounts")
+    return paths, resolved, excluded
+
+
+def resolve_logical_media_pack(root, pack, roots, resolved_roots, excluded):
+    def within(path, bases):
+        return (path.is_absolute() and ".." not in path.parts
+                and any(path.is_relative_to(base) and path != base for base in bases)
+                and not any(path.is_relative_to(base) for base in excluded))
+
+    real_pack = pack.resolve()
+    if not within(pack, roots) or not within(real_pack, resolved_roots):
+        raise ValueError(f"{root}: pack outside declared media roots: {pack}")
+    pack_roots = tuple(base for base in resolved_roots if real_pack.is_relative_to(base))
+    component_targets = {}
+    directories = []
+    for component in MEDIA_COMPONENTS:
+        directory = real_pack / component
+        path = directory / "data.mdb"
+        real_directory, real_path = directory.resolve(), path.resolve()
+        if not within(real_directory, resolved_roots) or not within(real_path, resolved_roots):
+            raise ValueError(f"{root}: unreadable media {path}: outside declared media roots")
+        if not any(real_directory.is_relative_to(base) and real_path.is_relative_to(base) for base in pack_roots):
+            component_targets[component] = {"directory": str(real_directory), "data_mdb": str(real_path)}
+        directories.append((real_directory, real_path))
+    return real_pack, component_targets, directories
+
+
+def validate_logical_media_packs(root, receipt, catalog_packs):
+    import lmdb
+
+    roots = logical_media_roots(receipt, publication_root=root)
+    versioned = "media_roots" in receipt
+    records = receipt["packs"]
+    declared = [Path(row["path"]) for row in records]
+    if len(set(declared)) != len(declared) or set(map(str, declared)) != {path for _, path in catalog_packs}:
+        raise ValueError(f"{root}: logical catalog packs do not match the read-only media inventory")
+
+    resolved = set()
+    with closing(HWMStore()) as store:
+        for record, pack in zip(records, declared):
+            real_pack, component_targets, directories = resolve_logical_media_pack(root, pack, *roots)
+            if real_pack in resolved:
+                raise ValueError(f"{root}: duplicate resolved media pack: {real_pack}")
+            resolved.add(real_pack)
+            if versioned and record.get("resolved_path") != str(real_pack):
+                raise ValueError(f"{root}: undeclared or changed pack target: {pack}")
+            if component_targets != (record.get("component_targets", {}) if versioned else {}):
+                raise ValueError(f"{root}: undeclared or changed component target: {pack}")
+            for directory, path in directories:
+                try:
+                    if not directory.is_dir() or not path.is_file():
+                        raise OSError("missing LMDB directory or data.mdb")
+                    with store.transaction(directory) as transaction:
+                        if not transaction.stat()["entries"]:
+                            raise OSError("empty LMDB database")
+                except (OSError, lmdb.Error) as error:
+                    raise ValueError(f"{root}: unreadable media {path}: {error}") from error
+    return set(map(str, declared))
+
+
 def read_publication(root, source, layout):
     root = Path(root)
     if not (root / RECEIPT).is_file():
@@ -152,11 +236,11 @@ def read_publication(root, source, layout):
             or not valid_camera_receipt(receipt, version, cameras, logical) or not receipt.get("packs")):
         raise ValueError(f"{root}: publication receipt and source contract disagree")
     if logical:
-        media = Path(receipt.get("media_root", ""))
-        if (not media.is_absolute() or media.resolve().is_relative_to(root.resolve())
-                or version.get("media_root") != str(media)
+        if ({key: receipt[key] for key in MEDIA_FIELDS if key in receipt}
+                != {key: version[key] for key in MEDIA_FIELDS if key in version}
                 or set(receipt.get("splits", {})) != {"train", "val"}):
             raise ValueError(f"{root}: logical publication requires an independent media root and train/val splits")
+        logical_media_roots(receipt, publication_root=root)
         training = receipt["splits"]["train"]
     else:
         training = {key: sum(row[key] for row in receipt["packs"] if row["split"] == "train")
@@ -210,29 +294,7 @@ def check_publication_packs(root, receipt, split_packs):
 
 
 def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
-    import lmdb
-
-    media = Path(receipt["media_root"]).resolve()
-    declared = [Path(row["path"]) for row in receipt["packs"]]
-    allowed = {pack.resolve() for pack in declared}
-    if (len(allowed) != len(declared) or any(not pack.is_absolute() for pack in declared)
-            or any(pack == media or not pack.is_relative_to(media) for pack in allowed)
-            or set(map(str, declared)) != {path for _, path in catalog_packs}):
-        raise ValueError(f"{root}: logical catalog packs do not match the read-only media inventory")
-    with closing(HWMStore()) as store:
-        for pack in sorted(allowed):
-            for component in ("index", "meta", "image"):
-                directory = pack / component
-                path = directory / "data.mdb"
-                try:
-                    if not path.resolve().is_relative_to(media) or not path.is_file():
-                        raise OSError("not a file within the media root")
-                    with store.transaction(directory) as transaction:
-                        if not transaction.stat()["entries"]:
-                            raise OSError("empty LMDB database")
-                except (OSError, lmdb.Error) as error:
-                    raise ValueError(f"{root}: unreadable media {path}") from error
-
+    declared_paths = validate_logical_media_packs(root, receipt, catalog_packs)
     qa = json.loads((root / QA_REPORT).read_text())
     rejected = set(json.loads((root / REJECTED_EPISODES).read_text()))
     if (qa["version"] != receipt["version"] or rejected != set(qa["rejected_episodes"])
@@ -263,7 +325,6 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     frames = dict.fromkeys(identities, 0)
     seen = set()
     clean_train_frames = 0
-    declared_paths = set(map(str, declared))
     camera_ids = receipt.get("camera_ids_by_view")
     actual_ids = {camera: set() for camera in camera_ids} if camera_ids is not None else None
     for split, pack, uuid, length, status, encoded_mapping in episodes:

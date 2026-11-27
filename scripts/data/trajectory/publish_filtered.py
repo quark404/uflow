@@ -15,9 +15,10 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, completed_catalog_report, connect_readonly, signature
 from juice.dataloader.trajectory.common.publication import (
-    BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, REJECTED_EPISODES,
-    VERSION_MARKER, atomic_json, bad_frame_union, check_logical_catalog, eef8_publication_contract,
-    episode_camera_mapping, validate_camera_frames,
+    BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, MEDIA_MOUNTS, NORM_STATS, QA_REPORT, RECEIPT,
+    REJECTED_EPISODES, TRAJECTORY_PUBLICATION_ROOT, VERSION_MARKER, atomic_json, bad_frame_union,
+    check_logical_catalog, eef8_publication_contract, episode_camera_mapping, logical_media_roots,
+    validate_camera_frames,
 )
 from juice.dataloader.trajectory.common.representation import project_joint_tcp, representation_normalization
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
@@ -27,8 +28,7 @@ from scripts.data.trajectory.action_quality import clean_frame_mask, fit_channel
 from scripts.data.trajectory.publish import copy_file, digest
 
 
-BUCKET_ROOT = Path("/horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned")
-MEDIA_MOUNTS = (Path("/horizon-bucket/robot_lab"), Path("/horizon-bucket/robot_lab2"))
+BUCKET_ROOT = TRAJECTORY_PUBLICATION_ROOT
 SIDECARS = (QA_REPORT, REJECTED_EPISODES, NORM_STATS)
 
 
@@ -51,6 +51,9 @@ def fit_eef8(connection, source, stats, masked, scratch):
         adapter.configure(joint, verify_urdf=True)
         converter = adapter.representation_fk
         arms = len(converter.tcp_slots)
+        bytes_needed = stats["frame_count"] * arms * 8 * np.dtype(np.float32).itemsize * 2
+        if shutil.disk_usage(fitted).free < bytes_needed:
+            raise OSError(f"exact EEF8 fit requires {bytes_needed / 1024**3:.2f} GiB of free staging space")
         values = {kind: np.memmap(Path(fitted) / kind, mode="w+", dtype=np.float32,
                                  shape=(stats["frame_count"], arms * 8)) for kind in ("action", "state")}
         position = 0
@@ -77,7 +80,15 @@ def fit_eef8(connection, source, stats, masked, scratch):
     return stats
 
 
-def prepare(staging, prepared, destination, source, media_root, image_format, version, *, refit_eef8=False):
+def media_fields(media_root, media_roots):
+    if (media_root is None) == (media_roots is None):
+        raise ValueError("provide either media_root or media_roots")
+    return ({"media_root": str(media_root)} if media_roots is None
+            else {"media_roots": [str(root) for root in media_roots], "media_roots_version": 1})
+
+
+def prepare(staging, prepared, destination, source, media_root, image_format, version, *, refit_eef8=False,
+            media_roots=None, component_targets=None):
     for name in (QA_REPORT, REJECTED_EPISODES):
         shutil.copyfile(staging / name, prepared / name)
     stats = json.loads((staging / NORM_STATS).read_text())
@@ -93,7 +104,7 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
                   if representation == "eef8" else {})
     if refit_eef8:
         stats.update(projection)
-    contract = {"version": version, "camera_layout": source["camera_layout"], "media_root": str(media_root),
+    contract = {"version": version, "camera_layout": source["camera_layout"], **media_fields(media_root, media_roots),
                 "split_policy": LOGICAL_EPISODE_SPLIT, "image_encoding": {**IMAGE_ENCODING, "format": image_format},
                 **projection}
     _, cameras = camera_contract(source["camera_layout"])
@@ -102,6 +113,16 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
         if original.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError("staged catalog failed SQLite quick_check")
         packs = [row[0] for row in original.execute("SELECT path FROM packs ORDER BY path")]
+        targets = {} if component_targets is None else component_targets
+        if not isinstance(targets, dict) or targets.keys() - set(packs) or (targets and media_roots is None):
+            raise ValueError("component targets must be keyed by versioned Catalog pack paths")
+        pack_records = [{"path": pack} for pack in packs]
+        if media_roots is not None:
+            for record in pack_records:
+                path = record["path"]
+                record["resolved_path"] = str(Path(path).resolve())
+                if path in targets:
+                    record["component_targets"] = targets[path]
         episodes = list(original.execute(
             "SELECT split,pack,key,uuid,task,length,status,json_extract(header, '$.metadata.camera_mapping') "
             "FROM episodes ORDER BY pack,key"))
@@ -116,7 +137,7 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
         splits = {split: {"episodes": count, "frames": frames} for split, count, frames in original.execute(
             "SELECT split, COUNT(*), SUM(length) FROM episodes GROUP BY split")}
         receipt = {**contract, "status": "complete", "source_name": source["name"],
-                   "packs": [{"path": pack} for pack in packs], "splits": splits, "destination": str(destination)}
+                   "packs": pack_records, "splits": splits, "destination": str(destination)}
         if manifest is not None:
             receipt["clean_train_frames"] = stats["frame_count"]
         if refit_eef8:
@@ -158,7 +179,8 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     return receipt
 
 
-def publish(staging, destination, media_root, image_format, *, dry_run=False, representation=None):
+def publish(staging, destination, media_root, image_format, *, dry_run=False, representation=None,
+            media_roots=None, component_targets=None):
     source = yaml.safe_load((staging / "source.yaml").read_text())
     source = {key: value for key, value in source.items() if key not in ("normalization", "state_normalization")}
     version = json.loads((staging / NORM_STATS).read_text())["version"]
@@ -170,14 +192,14 @@ def publish(staging, destination, media_root, image_format, *, dry_run=False, re
             or destination.parent.parent != BUCKET_ROOT or destination.parent.name != source["name"]
             or destination.name != version):
         raise ValueError("destination must be the new owned trajectory_cleaned/<source>/<version> directory")
-    if (not media_root.is_absolute() or not all(any(path.is_relative_to(mount) for mount in MEDIA_MOUNTS)
-                                                 for path in (media_root, media_root.resolve()))
-            or any(path.is_relative_to(BUCKET_ROOT) for path in (media_root, media_root.resolve()))):
-        raise ValueError("media must reference an independent historical Bucket directory")
+    logical_media_roots(media_fields(media_root, media_roots), publication_root=BUCKET_ROOT, mounts=MEDIA_MOUNTS)
+    extra = {} if media_roots is None and component_targets is None else {
+        "media_roots": media_roots, "component_targets": component_targets,
+    }
     with TemporaryDirectory(prefix="publish-filtered-", dir=staging.resolve().parent) as directory:
         prepared = Path(directory)
         receipt = prepare(staging, prepared, destination, source, media_root, image_format, version,
-                          refit_eef8=representation == "eef8")
+                          refit_eef8=representation == "eef8", **extra)
         if dry_run:
             return {**receipt, "status": "validated_not_published"}
         destination.mkdir(parents=True, exist_ok=False)
@@ -204,13 +226,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staging", type=Path, required=True)
     parser.add_argument("--destination", type=Path, required=True)
-    parser.add_argument("--media-root", type=Path, required=True)
+    media = parser.add_mutually_exclusive_group(required=True)
+    media.add_argument("--media-root", type=Path)
+    media.add_argument("--media-roots", type=Path, nargs="+")
+    parser.add_argument("--component-targets", type=Path, help="JSON mapping Catalog pack paths to cross-root directory/data.mdb targets")
     parser.add_argument("--image-format", choices=("jpeg", "png"), required=True)
     parser.add_argument("--representation", choices=("eef8",), help="Refit train-only EEF8 action/state p1/p99 using CPU FK")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    receipt = publish(args.staging, args.destination, args.media_root, args.image_format,
-                      dry_run=args.dry_run, representation=args.representation)
+    targets = json.loads(args.component_targets.read_text()) if args.component_targets else None
+    receipt = publish(args.staging, args.destination, args.media_root, args.image_format, dry_run=args.dry_run,
+                      representation=args.representation, media_roots=args.media_roots, component_targets=targets)
     print(json.dumps({key: receipt[key] for key in ("status", "version", "destination", "splits")}))
 
 

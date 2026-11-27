@@ -1,0 +1,355 @@
+"""Stage a QA-filtered historical Catalog and native train statistics without copying media."""
+
+import argparse
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import hashlib
+from itertools import islice
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+
+import numpy as np
+import yaml
+
+from juice.dataloader.trajectory.catalog import catalog_report, completed_catalog_report, connect_readonly
+from juice.dataloader.trajectory.collection import collection_sources
+from juice.dataloader.trajectory.common.conversion import source_contract
+from juice.dataloader.trajectory.common.hwm import joint_fields
+from juice.dataloader.trajectory.common.publication import (
+    BAD_FRAMES, NORM_STATS, QA_REPORT, REJECTED_EPISODES, TRAJECTORY_PUBLICATION_ROOT, atomic_json,
+    bad_frame_indices, episode_camera_mapping, logical_media_roots, resolve_logical_media_pack, usable_frame_mask,
+)
+from juice.dataloader.trajectory.common.representation import target_joint_semantics
+from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
+from juice.dataloader.trajectory.common.storage import unpack_numeric
+from juice.dataloader.trajectory.sources import get_source
+from juice.utils.mosaic import SINGLE_TOP
+from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
+
+
+SOURCES = ("abc130k", "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_pnp")
+ABC_SPLITS = {"train": 106165, "val": 1359}
+SOURCE_CONFIGS = Path(__file__).resolve().parents[3] / "data" / "trajectory" / "sources"
+OBSERVED = "observation/robot_state/joint_positions"
+MAX_BAD_FRACTION = 0.05
+MINIMUM_CLEAN_STEPS = 17
+
+
+def source_config(name):
+    profile = get_source(name)
+    contract = source_contract(name)
+    if name == "abc130k":
+        base = yaml.safe_load((SOURCE_CONFIGS / "abc130k.yaml").read_text())
+        base.update(adapter="hwm_lmdb", options=profile.options(
+            {"dataset_type": contract["family"], "setting_type": contract["setting"]}, None))
+    else:
+        _, (base,), _ = collection_sources(SOURCE_CONFIGS / "robotwin.yaml", [name])
+    return profile.represent({**base, "camera_layout": SINGLE_TOP, "cameras": ["top"],
+                              "normalization": profile.native_normalization()},
+                             action="joint", state="joint", calibration_provenance="pinned_hwm_urdf_source_base_native")
+
+
+def native_quality(base):
+    name = base["name"]
+    contract = source_contract(name)
+    fields, grippers = joint_fields(len(contract["joint_min_max"]), contract["family"])
+    grip_bounds = (-0.10, 1.10) if name == "abc130k" else (-0.20, 0.20)
+    policy = {
+        "fields": list(fields),
+        "joint": [list(range(start, stop)) for start, stop in zip((0, *(index + 1 for index in grippers)), grippers)],
+        "encoder_gripper": [[index] for index in grippers],
+        "bounds": {field: grip_bounds if index in grippers else (-2 * np.pi, 2 * np.pi)
+                   for index, field in enumerate(fields)},
+        "step_thresholds": {"joint": [0.55, 1.5]},
+    }
+    return ActionQuality({
+        "action": {**policy, "semantics": base["normalization"]["semantics"]},
+        "state": {**policy, "semantics": base["state_normalization"]["semantics"]},
+    })
+
+
+def group_packs(pack_frames, target_frames):
+    group, frames = [], 0
+    for pack, size in pack_frames:
+        if group and frames + size > target_frames:
+            yield tuple(group)
+            group, frames = [], 0
+        group.append(pack)
+        frames += size
+    if group:
+        yield tuple(group)
+
+
+def read_holdouts(paths):
+    held = set()
+    for path in paths:
+        document = json.loads(path.read_text())
+        if isinstance(document, list):
+            identities = document
+        elif "holdout_uuids" in document:
+            identities = document["holdout_uuids"]
+        elif "episodes" in document:
+            identities = [row["uuid"] for row in document["episodes"]]
+        elif "sources" in document:
+            identities = [row["episode_id"] for entry in document["sources"].values()
+                          for row in entry.get("validation_episodes", ())]
+        elif "validation_episodes" in document:
+            identities = [row["episode_id"] for row in document["validation_episodes"]]
+        else:
+            raise ValueError(f"{path}: expected a UUID list or a historical validation JSON")
+        if not isinstance(identities, list) or any(not isinstance(identity, str) or not identity for identity in identities):
+            raise ValueError(f"{path}: holdout UUIDs must be nonempty strings")
+        held.update(identities)
+    return held
+
+
+def historical_packs(database, name):
+    inventory = {path: (split, records) for path, split, records in database.execute(
+        "SELECT path,split,records FROM packs ORDER BY path")}
+    if not inventory or any(not Path(path).is_absolute() or split not in ("train", "val")
+                            for path, (split, _) in inventory.items()):
+        raise ValueError(f"{name}: historical catalog requires absolute train/val pack paths")
+    packs = {path: [] for path in inventory}
+    excluded = defaultdict(set)
+    for pack, key in database.execute("SELECT pack,key FROM issues WHERE key IS NOT NULL"):
+        excluded[pack].add(key)
+    seen, splits = set(), Counter()
+    for row in database.execute(
+            "SELECT id,split,pack,key,uuid,task,length,status,header FROM episodes ORDER BY pack,key"):
+        pack, key = row["pack"], row["key"]
+        if row["status"] != "ready":
+            excluded[pack].add(key)
+            continue
+        reference = EpisodeRef(name, *tuple(row)[1:7])
+        if (pack not in packs or reference.split != inventory[pack][0] or reference.uuid in seen
+                or not reference.uuid or reference.length < 2):
+            raise ValueError(f"{name}: invalid or duplicate ready episode {reference.uuid!r}")
+        seen.add(reference.uuid)
+        splits[reference.split] += 1
+        excluded[pack].discard(key)
+        packs[pack].append((row["id"], reference, json.loads(row["header"])["metadata"]))
+    if not splits["train"] or (name == "abc130k" and splits != ABC_SPLITS):
+        raise ValueError(f"{name}: unexpected historical ready splits {dict(splits)}; expected {ABC_SPLITS if name == 'abc130k' else 'train'}")
+    return inventory, packs, excluded, seen, dict(splits)
+
+
+def native_values(adapter, reference, split, policy):
+    fields = tuple(policy["fields"])
+    try:
+        episode = adapter.read_episode(reference)
+        semantics = "hwm_joint_target:joint:" + target_joint_semantics(reference.source, episode.action_semantics)
+        if (episode.action_fields, semantics) != (fields, policy["semantics"]):
+            raise ValueError("native reader joint fields or semantics disagree with the source contract")
+        action = episode.action_targets
+        state = episode.observations[OBSERVED].astype(np.float32, copy=False)
+    except (KeyError, ValueError) as error:
+        empty = np.empty((0, len(fields)), dtype=np.float32)
+        return EpisodeValues(reference.uuid, split, reference.length, empty, empty), str(error)
+    return EpisodeValues(reference.uuid, split, reference.length, action, state), None
+
+
+def scan_pack(path, rows, excluded, expected_records, base, policy, holdout):
+    episodes, mappings, errors = [], [], {}
+    with closing(make_adapter("hwm_lmdb", base)) as adapter:
+        with adapter.store.transaction(Path(path) / "index") as transaction, transaction.cursor() as cursor:
+            found = {key.decode(errors="replace") for key, _ in cursor if key != b"__len__"}
+            ready = {reference.key for _, reference, _ in rows}
+            if found != ready | excluded or len(found) != expected_records:
+                raise ValueError(f"{path}: index keys differ from the historical ready and excluded catalog rows")
+            for _, reference, _ in rows:
+                record = unpack_numeric(transaction.get(reference.key.encode()))
+                if (record.get("error") or (record["uuid"], record["num_steps"]) !=
+                        (reference.uuid, reference.length)):
+                    raise ValueError(f"{path}: changed historical index record for {reference.key}")
+        for row_id, reference, historical in rows:
+            metadata = adapter.read_metadata(reference)["metadata"]
+            mapping = episode_camera_mapping(json.dumps(metadata["camera_mapping"]), base["cameras"], reference.uuid)
+            recorded = historical.get("camera_mapping")
+            if ((recorded is not None and recorded != mapping)
+                    or historical["num_steps_per_shard"] != metadata["num_steps_per_shard"]):
+                raise ValueError(f"{reference.uuid}: camera mapping or temporal sharding differs from the historical header")
+            if recorded is None:
+                mappings.append((json.dumps(mapping), row_id))
+            if policy is None:
+                continue
+            split = "holdout" if reference.split == "train" and reference.uuid in holdout else reference.split
+            values, error = native_values(adapter, reference, split, policy)
+            if error is not None:
+                errors[reference.uuid] = error
+            episodes.append(values)
+    return episodes, mappings, errors
+
+
+def accepted(quality, values):
+    masks = bad_frame_indices(quality.inspect(values))
+    return masks == {} or (masks is not None and usable_frame_mask(
+        values.length, masks, MAX_BAD_FRACTION, MINIMUM_CLEAN_STEPS))
+
+
+def select_holdout(name, version, quality, base, packs, held, scan):
+    references = {ref.uuid: ref for rows in packs.values() for _, ref, _ in rows}
+    official = {uuid for uuid, ref in references.items() if ref.split == "val"}
+    if official:
+        if conflicts := (held & references.keys()) - official:
+            raise ValueError(f"{name}: {len(conflicts)} holdout UUIDs conflict with the official train split")
+        return held | official, []
+    with closing(make_adapter("hwm_lmdb", base)) as adapter:
+        for uuid in sorted(held & references.keys()):
+            values, _ = native_values(adapter, references[uuid], "holdout", quality.policy["action"])
+            if accepted(quality, values):
+                return held, []
+
+    candidates = [values.identity for path in packs for values in scan(path, held)[0]
+                  if values.split == "train" and accepted(quality, values)]
+    if len(candidates) < 2:
+        raise ValueError(f"{name}: need two QA-accepted episodes to split train and holdout")
+    candidates.sort(key=lambda uuid: (hashlib.sha256(f"{name}/{version}/{uuid}".encode()).digest(), uuid))
+    added = candidates[:max(1, min(130, len(candidates) // 100))]
+    return held | set(added), added
+
+
+def write_camera_mappings(database, mappings):
+    database.executemany("UPDATE episodes SET header=json_set(header,'$.metadata.camera_mapping',json(?)) WHERE id=?",
+                         mappings)
+
+
+def write_staged_catalog(original, path, base, held, rejected, mappings):
+    with closing(sqlite3.connect(path)) as database, database:
+        original.backup(database)
+        database.execute("DELETE FROM episodes WHERE status != 'ready'")
+        database.executemany("DELETE FROM episodes WHERE uuid=?", ((uuid,) for uuid in rejected))
+        database.executemany("UPDATE episodes SET split='val' WHERE uuid=? AND split='train'", ((uuid,) for uuid in held))
+        write_camera_mappings(database, mappings)
+        database.execute("DELETE FROM packs WHERE path NOT IN (SELECT DISTINCT pack FROM episodes)")
+        database.execute("DELETE FROM issues")
+        report = catalog_report(database)
+        for split, total, frames, tasks in database.execute(
+                "SELECT split,COUNT(*),SUM(length),COUNT(DISTINCT task) FROM episodes GROUP BY split"):
+            report["splits"].setdefault(split, {}).update(eligible_episodes=total, timesteps=frames, task_names=tasks)
+        report.update(source=base["name"], primary_camera=base["primary_camera"], status="complete", storage="hwm_lmdb",
+                      validation="all_ready_episodes_native_action_and_state", all_action_shards_validated=True)
+        database.execute("UPDATE metadata SET value=? WHERE key='report'", (json.dumps(report),))
+    return report
+
+
+def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_000_000, holdout_files=(), workers=4,
+            catalog_only=False):
+    if source not in SOURCES or not version or Path(version).name != version or version in (".", ".."):
+        raise ValueError("select a supported source and a single version directory name")
+    if target_frames < 1 or workers < 1:
+        raise ValueError("target frames and workers must be positive")
+    if catalog_only and holdout_files:
+        raise ValueError("catalog-only backfill does not change splits or take holdout files")
+    catalog, staging = catalog.resolve(), staging.resolve()
+    if staging.is_relative_to("/horizon-bucket") or staging.exists():
+        raise ValueError("staging must be a new non-Bucket directory")
+    scratch = Path(os.environ.get("TMPDIR") or Path.home() / "uflow-scratch" / "dev-tmp")
+    scratch.mkdir(parents=True, exist_ok=True)
+    base = source_config(source)
+    quality = native_quality(base)
+    media = logical_media_roots({"media_roots": list(map(str, media_roots)), "media_roots_version": 1},
+                                publication_root=TRAJECTORY_PUBLICATION_ROOT)
+    with closing(connect_readonly(catalog)) as original:
+        completed_catalog_report(original, source, camera=base["primary_camera"])
+        inventory, packs, excluded, identities, splits = historical_packs(original, source)
+        component_targets = {}
+        for path in packs:
+            _, targets, _ = resolve_logical_media_pack(staging, Path(path), *media)
+            if targets:
+                component_targets[path] = targets
+        sizes = [(path, sum(ref.length for _, ref, _ in rows)) for path, rows in packs.items()]
+        groups = list(group_packs(sizes, target_frames))
+        if catalog_only:
+            mappings = []
+            for path, rows in packs.items():
+                _, patches, _ = scan_pack(path, rows, excluded.get(path, set()), inventory[path][1], base, None, ())
+                mappings.extend(patches)
+            staging.mkdir(parents=True, exist_ok=False)
+            with closing(sqlite3.connect(staging / "catalog.sqlite")) as output, output:
+                original.backup(output)
+                write_camera_mappings(output, mappings)
+            return {"source": source, "catalog": str(staging / "catalog.sqlite"), "splits": splits,
+                    "backfilled_episodes": len(mappings)}
+        width = len(quality.policy["action"]["fields"])
+        spool_bytes = sum(size for _, size in sizes) * width * np.dtype(np.float32).itemsize * 3
+        if shutil.disk_usage(scratch).free < spool_bytes + 512 * 1024**2:
+            raise OSError(f"{source}: exact joint p1/p99 needs {spool_bytes / 1024**3:.2f} GiB plus staging overhead")
+
+        def scan(path, held):
+            return scan_pack(path, packs[path], excluded.get(path, set()), inventory[path][1], base,
+                             quality.policy["action"], held)
+
+        held, added = select_holdout(source, version, quality, base, packs, read_holdouts(holdout_files), scan)
+        mappings, read_errors = [], {}
+
+        def shards(pool):
+            for group in groups:
+                yield read_group(pool, iter(group))
+
+        def read_group(pool, paths):
+            while batch := tuple(islice(paths, workers)):
+                for values, patches, errors in pool.map(lambda path: scan(path, held), batch):
+                    mappings.extend(patches)
+                    read_errors.update(errors)
+                    yield from values
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            qa, stats = quality.audit_and_fit_shards(shards(pool), source=source, version=version, scratch=scratch,
+                                                    max_bad_fraction=MAX_BAD_FRACTION,
+                                                    minimum_clean_steps=MINIMUM_CLEAN_STEPS)
+        rejected = set(qa["rejected_episodes"])
+        if not (held & identities) - rejected:
+            raise ValueError(f"{source}: no QA-accepted validation episodes; official splits were not changed")
+        for uuid, error in read_errors.items():
+            qa["findings"][uuid].append({"code": "native_read_error", "level": "fail", "detail": error})
+        qa.update(historical_catalog=str(catalog), historical_ready_splits=splits, physical_packs=len(packs),
+                  shard_count=len(groups), target_frames=target_frames, holdout_uuids=sorted(held),
+                  holdout_not_in_ready_catalog=sorted(held - identities), holdout_rejected_by_qa=sorted(held & rejected),
+                  added_release_holdout_uuids=sorted(added), accepted_holdout_episodes=len((held & identities) - rejected))
+        staging.mkdir(parents=True, exist_ok=False)
+        staged_catalog = staging / "catalog.sqlite"
+        report = write_staged_catalog(original, staged_catalog, base, held & identities, rejected, mappings)
+        with closing(connect_readonly(staged_catalog)) as filtered:
+            pack_paths = {path for path, in filtered.execute("SELECT path FROM packs")}
+    atomic_json(staging / "component_targets.json",
+                {path: targets for path, targets in component_targets.items() if path in pack_paths})
+    for file, value in (("catalog.json", report), (QA_REPORT, qa), (BAD_FRAMES, qa["bad_frames"]),
+                        (REJECTED_EPISODES, qa["rejected_episodes"]), (NORM_STATS, stats)):
+        atomic_json(staging / file, value)
+    base["catalog"] = str(staged_catalog)
+    for field in ("normalization", "state_normalization"):
+        base.pop(field)
+    with (staging / "source.yaml").open("x") as stream:
+        yaml.safe_dump(base, stream, sort_keys=False)
+    return {"source": source, "version": version, "staging": str(staging), "shards": len(groups),
+            "accepted_episodes": qa["accepted_episodes"], "validation_episodes": qa["accepted_holdout_episodes"],
+            "rejected_episodes": len(rejected), "clean_train_frames": stats["frame_count"]}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", choices=SOURCES, required=True)
+    parser.add_argument("--catalog", type=Path, required=True)
+    parser.add_argument("--staging", type=Path, required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--media-roots", type=Path, nargs="+", required=True,
+                        help="approved Bucket roots; persist observed cross-root targets for publication")
+    parser.add_argument("--target-frames", type=int, default=25_000_000,
+                        help="whole-pack frame target per QA shard; an oversized pack runs alone")
+    parser.add_argument("--workers", type=int, default=4, help="maximum concurrent pack readers")
+    parser.add_argument("--catalog-only", action="store_true",
+                        help="clone the historical Catalog and backfill metadata only; do not run QA or change splits")
+    parser.add_argument("--holdout-file", type=Path, action="append", default=[],
+                        help="historical validation JSON (repeatable); official Catalog splits take precedence")
+    args = parser.parse_args(argv)
+    print(json.dumps(prepare(args.source, args.catalog, args.staging, args.version, media_roots=args.media_roots,
+                             target_frames=args.target_frames, holdout_files=args.holdout_file, workers=args.workers,
+                             catalog_only=args.catalog_only)))
+
+
+if __name__ == "__main__":
+    main()

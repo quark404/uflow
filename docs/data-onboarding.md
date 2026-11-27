@@ -40,7 +40,7 @@ make test-data
 只读引用历史 JPEG/PNG 媒体，不重编码、不复制全量媒体；支持原生 joint 或带固定 URDF/TCP 的 `EEF8`。
 
 1. **QA 与暂存**：全量扫描历史 Catalog，按源冻结物理门限；排查后可通过 `ActionQuality.audit(..., max_bad_fraction=..., minimum_clean_steps=...)` 启用帧级跳窗，生成 `bad_frames.json`（schema 2，区分 `action_bad_frames` / `state_bad_frames` / `all_bad_frames`）。在合格 `train` 的共同干净帧上拟合 `p1/p99` 统计。
-2. **预检与发布**：先 `--dry-run` 预检，获授权后去掉 `--dry-run` 发布至 `trajectory_cleaned/<source>/<version>`（发 EEF8 加 `--representation eef8`，经 CPU FK 拟合，四元数不缩放）。
+2. **预检与发布**：先 `--dry-run` 预检，获授权后去掉 `--dry-run` 发布至 `trajectory_cleaned/<source>/<version>`（发 EEF8 加 `--representation eef8`，经 CPU FK 拟合，四元数不缩放）。媒体回读逐包报告耗时与累计帧键数；`--workers` 控制并发包数（默认 4，最多 16，`1` 为串行）。并发不跳过任何媒体校验。
 
 ```bash
 python -m scripts.data.trajectory.publish_filtered \

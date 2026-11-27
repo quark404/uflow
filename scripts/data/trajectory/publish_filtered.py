@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import closing
-from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -10,15 +9,14 @@ import sqlite3
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import Image
 import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, completed_catalog_report, connect_readonly, signature
 from juice.dataloader.trajectory.common.publication import (
-    BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, MEDIA_MOUNTS, NORM_STATS, QA_REPORT, RECEIPT,
+    BAD_FRAMES, DEFAULT_MEDIA_WORKERS, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, MEDIA_MOUNTS, NORM_STATS, QA_REPORT, RECEIPT,
     REJECTED_EPISODES, SPLIT_MANIFEST, TRAJECTORY_PUBLICATION_ROOT, VERSION_MARKER, atomic_json, bad_frame_union,
     check_logical_catalog, eef8_publication_contract, episode_camera_mapping, logical_media_roots,
-    validate_camera_frames,
+    validate_media_packs,
 )
 from juice.dataloader.trajectory.common.representation import project_joint_tcp, representation_normalization
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
@@ -95,7 +93,7 @@ def media_fields(media_root, media_roots):
 
 
 def prepare(staging, prepared, destination, source, media_root, image_format, version, *, refit_eef8=False,
-            media_roots=None, component_targets=None):
+            media_roots=None, component_targets=None, workers=DEFAULT_MEDIA_WORKERS):
     for name in (QA_REPORT, REJECTED_EPISODES):
         shutil.copyfile(staging / name, prepared / name)
     stats = json.loads((staging / NORM_STATS).read_text())
@@ -174,33 +172,16 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     atomic_json(prepared / NORM_STATS, stats)
     atomic_json(prepared / VERSION_MARKER, {**contract, "schema": 1, "source": source["name"]})
     atomic_json(prepared / RECEIPT, receipt)
-    with closing(CatalogEpisodes(published_source(source, prepared))) as dataset, \
-            closing(make_adapter(source["adapter"], dataset.config)) as adapter:
-        store = adapter.store
-        for reference, mapping in mapped_episodes:
-            if source["name"] == r8.NAME:
-                record = store.get(Path(reference.path) / "index", reference.key)
-                r8.verify_reference(record, reference)
-            if adapter.read_metadata(reference)["metadata"]["camera_mapping"] != mapping:
-                raise ValueError(f"{reference.uuid}: catalog camera mapping disagrees with the source metadata")
-            storage_mapping = ({camera: f"rgb_{physical}" for camera, physical in mapping.items()}
-                               if source["options"]["family"] == "behavior" else mapping)
-            validate_camera_frames(store, Path(reference.path), reference.uuid, reference.length, storage_mapping, cameras)
-        for pack in packs:
-            directory = Path(pack) / "image"
-            with store.transaction(directory) as transaction, transaction.cursor() as cursor:
-                cursor.first()
-                payload = store.get(directory, cursor.key().decode(), transaction=transaction)
-                with Image.open(BytesIO(payload)) as image:
-                    if image.format.lower() != image_format:
-                        raise ValueError(f"{directory}: first frame does not match declared {image_format}")
-                    image.verify()
+    with closing(CatalogEpisodes(published_source(source, prepared))) as dataset:
+        validate_media_packs(dataset.config, packs, mapped_episodes, cameras, image_format, workers=workers)
     (prepared / "source.yaml").write_text(yaml.safe_dump(published_source(source, destination), sort_keys=False))
     return receipt
 
 
 def publish(staging, destination, media_root, image_format, *, dry_run=False, representation=None,
-            media_roots=None, component_targets=None):
+            media_roots=None, component_targets=None, workers=DEFAULT_MEDIA_WORKERS):
+    if type(workers) is not int or workers < 1:
+        raise ValueError("media verification workers must be a positive integer")
     source = yaml.safe_load((staging / "source.yaml").read_text())
     source = {key: value for key, value in source.items() if key not in ("normalization", "state_normalization")}
     version = json.loads((staging / NORM_STATS).read_text())["version"]
@@ -219,7 +200,7 @@ def publish(staging, destination, media_root, image_format, *, dry_run=False, re
     with TemporaryDirectory(prefix="publish-filtered-", dir=staging.resolve().parent) as directory:
         prepared = Path(directory)
         receipt = prepare(staging, prepared, destination, source, media_root, image_format, version,
-                          refit_eef8=representation == "eef8", **extra)
+                          refit_eef8=representation == "eef8", workers=workers, **extra)
         if dry_run:
             return {**receipt, "status": "validated_not_published"}
         destination.mkdir(parents=True, exist_ok=False)
@@ -252,11 +233,14 @@ def main(argv=None):
     parser.add_argument("--component-targets", type=Path, help="JSON mapping Catalog pack paths to cross-root directory/data.mdb targets")
     parser.add_argument("--image-format", choices=("jpeg", "png"), required=True)
     parser.add_argument("--representation", choices=("eef8",), help="Publish EEF8 (refit train-only p1/p99 for joint FK)")
+    parser.add_argument("--workers", type=int, default=DEFAULT_MEDIA_WORKERS,
+                        help="concurrent media pack readers (default: %(default)s; capped at 16; 1 for serial)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     targets = json.loads(args.component_targets.read_text()) if args.component_targets else None
     receipt = publish(args.staging, args.destination, args.media_root, args.image_format, dry_run=args.dry_run,
-                      representation=args.representation, media_roots=args.media_roots, component_targets=targets)
+                      representation=args.representation, media_roots=args.media_roots, component_targets=targets,
+                      workers=args.workers)
     print(json.dumps({key: receipt[key] for key in ("status", "version", "destination", "splits")}))
 
 

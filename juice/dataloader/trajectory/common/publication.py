@@ -1,14 +1,22 @@
 """Versioned LMDB publication contract; historical sources need no receipt."""
 
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 import hashlib
+from io import BytesIO
+from itertools import islice
 import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Event
+from time import monotonic
+
+from PIL import Image
 
 from juice.dataloader.common.trajectory_cache_io import row_values
 from juice.dataloader.trajectory.common.normalization import normalization_parameters
+from juice.dataloader.trajectory.common.schema import make_adapter
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.dataloader.trajectory.robomind2 import source as r8
 from juice.utils.mosaic import camera_contract
@@ -31,6 +39,8 @@ MEDIA_MOUNTS = (Path("/horizon-bucket/robot_lab"), Path("/horizon-bucket/robot_l
 TRAJECTORY_PUBLICATION_ROOT = MEDIA_MOUNTS[0] / "users/yaoting.huang-labs/trajectory_cleaned"
 MEDIA_FIELDS = ("media_root", "media_roots", "media_roots_version")
 MEDIA_COMPONENTS = ("index", "meta", "image")
+DEFAULT_MEDIA_WORKERS = 4
+MAX_MEDIA_WORKERS = 16
 
 
 def bad_frame_indices(findings):
@@ -455,10 +465,10 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
 
 
 def validate_camera_frames(store, pack, identity, length, mapping, cameras):
-    with store.environment(pack / "image").begin() as images:
-        cursor = images.cursor()
+    with store.transaction(pack / "image") as images, images.cursor() as cursor:
         for camera in cameras:
             prefix = f"{identity}/{mapping[camera]}/".encode()
+            seen = bytearray(length)
             count = 0
             if cursor.set_range(prefix):
                 for key in cursor.iternext(keys=True, values=False):
@@ -466,8 +476,97 @@ def validate_camera_frames(store, pack, identity, length, mapping, cameras):
                         break
                     suffix = key[len(prefix):]
                     if (not suffix.isdigit() or (len(suffix) > 1 and suffix.startswith(b"0"))
-                            or int(suffix) >= length):
+                            or (step := int(suffix)) >= length):
                         raise ValueError(f"{identity}: invalid {camera} frame key {key!r}")
+                    seen[step] = 1
                     count += 1
             if count != length:
-                raise ValueError(f"{identity}: {camera} has {count} image frames; expected {length}")
+                missing = f"{prefix.decode()}{seen.index(0)}"
+                raise ValueError(f"{identity}: {camera} has {count} image frames; expected {length}; "
+                                 f"missing frame key {missing!r}")
+
+
+def _validate_media_pack(config, pack, episodes, cameras, image_format, stop):
+    pack = Path(pack)
+    started = monotonic()
+    frame_keys = 0
+    try:
+        with closing(make_adapter(config["adapter"], config)) as adapter:
+            store = adapter.store
+            for reference, mapping in episodes:
+                if stop.is_set():
+                    return
+                if config["name"] == r8.NAME:
+                    r8.verify_reference(store.get(pack / "index", reference.key), reference)
+                if adapter.read_metadata(reference)["metadata"]["camera_mapping"] != mapping:
+                    raise ValueError(f"{reference.uuid}: catalog camera mapping disagrees with the source metadata")
+                storage_mapping = ({camera: f"rgb_{physical}" for camera, physical in mapping.items()}
+                                   if config["options"]["family"] == "behavior" else mapping)
+                validate_camera_frames(store, pack, reference.uuid, reference.length, storage_mapping, cameras)
+                frame_keys += reference.length * len(cameras)
+            if stop.is_set():
+                return
+            directory = pack / "image"
+            with store.transaction(directory) as transaction, transaction.cursor() as cursor:
+                cursor.first()
+                payload = store.get(directory, cursor.key().decode(), transaction=transaction)
+                with Image.open(BytesIO(payload)) as image:
+                    if image.format.lower() != image_format:
+                        raise ValueError(f"{directory}: first frame does not match declared {image_format}")
+                    image.verify()
+    except Exception as error:
+        raise ValueError(f"media pack {pack}: {error}") from error
+    return len(episodes), frame_keys, monotonic() - started
+
+
+def validate_media_packs(config, packs, episodes, cameras, image_format, *, workers=DEFAULT_MEDIA_WORKERS):
+    """Verify every retained camera key and close each pack before reporting completion."""
+    if type(workers) is not int or workers < 1:
+        raise ValueError("media verification workers must be a positive integer")
+    by_pack = {pack: [] for pack in packs}
+    for reference, mapping in episodes:
+        by_pack[reference.path].append((reference, mapping))
+    total = len(by_pack)
+    workers = min(workers, MAX_MEDIA_WORKERS, total)
+    stop = Event()
+    started = monotonic()
+    completed = episodes_done = frames_done = 0
+
+    def check(pack, pack_episodes):
+        return _validate_media_pack(config, pack, pack_episodes, cameras, image_format, stop)
+
+    def progress(pack, result):
+        nonlocal completed, episodes_done, frames_done
+        episode_count, frames, elapsed = result
+        completed += 1
+        episodes_done += episode_count
+        frames_done += frames
+        print(f"media_verify [{completed}/{total}] pack={json.dumps(str(pack))} episodes={episode_count} "
+              f"frames={frames} elapsed={elapsed:.3f}s cum_frames={frames_done}", flush=True)
+
+    if workers <= 1:
+        for pack, pack_episodes in by_pack.items():
+            progress(pack, check(pack, pack_episodes))
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            remaining = iter(enumerate(by_pack.items()))
+            pending = {}
+
+            def submit(count):
+                for order, (pack, pack_episodes) in islice(remaining, count):
+                    pending[pool.submit(check, pack, pack_episodes)] = order, pack
+
+            try:
+                submit(workers)
+                while pending:
+                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in sorted(done, key=pending.__getitem__):
+                        _, pack = pending.pop(future)
+                        progress(pack, future.result())
+                    submit(len(done))
+            finally:
+                stop.set()
+                for future in pending:
+                    future.cancel()
+    print(f"media_verify complete packs={total} episodes={episodes_done} frames={frames_done} "
+          f"elapsed={monotonic() - started:.3f}s", flush=True)

@@ -3,10 +3,10 @@
 Last modified: 2026-11-27
 """
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout
 from fractions import Fraction
 import hashlib
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -14,6 +14,7 @@ import pickle
 import shutil
 import sqlite3
 import tempfile
+from threading import Barrier
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -29,7 +30,7 @@ from juice.dataloader.trajectory.catalog import CatalogEpisodes, initialize, sca
 from juice.dataloader.trajectory.common.conversion import source_contract
 from juice.dataloader.trajectory.common.hwm import joint_fields
 from juice.dataloader.trajectory.common.normalization import denormalize_action, normalize_action
-from juice.dataloader.trajectory.common.publication import RECEIPT, VERSION_MARKER
+from juice.dataloader.trajectory.common.publication import RECEIPT, VERSION_MARKER, validate_media_packs
 from juice.dataloader.trajectory.common.representation import state_semantics, target_joint_semantics
 from juice.dataloader.trajectory.common.schema import LanguageSegment
 from juice.dataloader.trajectory.loader import validate_training_sources
@@ -432,22 +433,26 @@ class LogicalPublicationTests(unittest.TestCase):
     def write(self, name, data):
         (self.published / name).write_text(json.dumps(data))
 
-    def publish_with_media_roots(self, *, component_targets=None, roots=None):
+    def publish_with_media_roots(self, *, component_targets=None, roots=None, **options):
         owned = self.published.parent / "owned"
         destination = owned / "agilex" / "fixture"
         with patch("scripts.data.trajectory.publish_filtered.BUCKET_ROOT", owned), \
                 patch("scripts.data.trajectory.publish_filtered.MEDIA_MOUNTS", self.mounts):
             return publish_filtered(self.published, destination, None, "jpeg",
                                     media_roots=self.mounts if roots is None else roots,
-                                    component_targets=component_targets)
+                                    component_targets=component_targets, **options)
 
-    def test_versioned_media_roots_allow_packs_from_two_mounts(self):
+    def move_holdout_to_second_pack(self):
         other_pack = self.mounts[1] / "second"
         shutil.copytree(self.pack, other_pack)
         with closing(sqlite3.connect(self.catalog)) as connection, connection:
             connection.execute("INSERT INTO packs SELECT ?,split,fingerprint,status,records,declared,error FROM packs",
                                (str(other_pack),))
             connection.execute("UPDATE episodes SET pack=? WHERE uuid='held'", (str(other_pack),))
+        return other_pack
+
+    def test_versioned_media_roots_allow_packs_from_two_mounts(self):
+        self.move_holdout_to_second_pack()
         with self.assertRaisesRegex(ValueError, "pack.*declared media roots"):
             self.publish_with_media_roots(roots=self.mounts[:1])
         receipt = self.publish_with_media_roots()
@@ -456,6 +461,49 @@ class LogicalPublicationTests(unittest.TestCase):
         self.assertNotIn("media_root", receipt)
         with closing(CatalogEpisodes(Path(receipt["destination"]) / "source.yaml", split="val")) as dataset:
             self.assertEqual(len(dataset), 1)
+
+    def test_parallel_media_verification_matches_serial_and_logs_progress(self):
+        self.move_holdout_to_second_pack()
+        receipts = []
+        for workers in (1, 2):
+            with self.subTest(workers=workers), redirect_stdout(StringIO()) as output:
+                receipts.append(self.publish_with_media_roots(workers=workers, dry_run=True))
+                log = output.getvalue()
+                self.assertRegex(log, r"\[1/2\].* episodes=1 frames=3 .* cum_frames=3")
+                self.assertRegex(log, r"\[2/2\].* episodes=1 frames=3 .* cum_frames=6")
+                self.assertIn("packs=2 episodes=2 frames=6", log)
+        self.assertEqual(receipts[0], receipts[1])
+
+    def test_parallel_media_verification_names_missing_key_and_rejects_publish(self):
+        other_pack = self.move_holdout_to_second_pack()
+        with lmdb.open(str(other_pack / "image")) as environment, environment.begin(write=True) as transaction:
+            self.assertTrue(transaction.delete(b"held/mid/1"))
+        errors = []
+        for workers in (1, 2):
+            with self.subTest(workers=workers), self.assertRaisesRegex(
+                    ValueError, r"other_media/second.*held: top has 2 image frames; expected 3.*held/mid/1") as error:
+                self.publish_with_media_roots(workers=workers)
+            errors.append(str(error.exception))
+            self.assertFalse((self.published.parent / "owned/agilex/fixture").exists())
+        self.assertEqual(errors[0], errors[1])
+
+    def test_media_verification_stops_scheduling_and_releases_inflight_worker_on_failure(self):
+        started = Barrier(2, timeout=5)
+        visited = []
+        released = []
+
+        def verify(config, pack, episodes, cameras, image_format, stop):
+            visited.append(pack)
+            started.wait()
+            if pack == "bad":
+                raise ValueError("bad: missing front/1")
+            released.append(stop.wait(5))
+
+        with patch("juice.dataloader.trajectory.common.publication._validate_media_pack", side_effect=verify):
+            with self.assertRaisesRegex(ValueError, "bad: missing front/1"):
+                validate_media_packs(self.source, ("bad", "inflight", "not_submitted"), (), ("top",), "jpeg", workers=2)
+        self.assertCountEqual(visited, ["bad", "inflight"])
+        self.assertEqual(released, [True])
 
     def test_publish_and_reload_with_apsw_dict_rows(self):
         @contextmanager

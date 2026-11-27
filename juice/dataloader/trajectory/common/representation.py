@@ -11,6 +11,7 @@ from juice.dataloader.trajectory.common.conversion import (
     validate_robocasa_osc, validate_source_conversion,
 )
 from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
+from juice.dataloader.trajectory.robomind2 import source as r8
 from juice.dataloader.trajectory.common.schema import register_adapter, validate_holdout_entries
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION
 
@@ -197,6 +198,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
             source["options"]["family"], source["name"], source["options"].get("setting_type"))
         views = {config["action"], config["state"]}
         self.agibot_eef8 = source["name"] == "agibot" and "eef8" in views and views <= {"joint", "eef8"}
+        self.unit_aperture = self.agibot_eef8 or source["name"] == r8.NAME
         if self.agibot_eef8 and config["frame"] != "base":
             raise ValueError("AgiBot EEF8 requires the pinned URDF base frame")
         super().configure(source)
@@ -233,7 +235,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
             width = 7 if config["action"] == "eef7" else 8
             episode.metadata.update(
                 gripper_indices=list(range(width - 1, arms * width, width)),
-                action_units=_tcp_units(arms, config["action"], unit_aperture=self.agibot_eef8))
+                action_units=_tcp_units(arms, config["action"], unit_aperture=self.unit_aperture))
         if self.agibot_eef8:
             episode.metadata["dropped_body_dims"] = list(AGIBOT_DROPPED_BODY_DIMS)
         target_semantics = target_joint_semantics(self.config["name"], semantics)
@@ -242,7 +244,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
             representations=dict(config), native_action_semantics=semantics,
             state_fields=list(fields if config["state"] == "joint" else tcp_fields(arms, config["state"])),
             state_units=(list(native_units) if config["state"] == "joint" else
-                         _tcp_units(arms, config["state"], unit_aperture=self.agibot_eef8)),
+                         _tcp_units(arms, config["state"], unit_aperture=self.unit_aperture)),
             state_semantics=state_semantics(self.config["name"]),
             coordinate_frame=config["frame"], raw_action_width=len(episode.action_fields),
             urdf_sha256=self.representation_fk.contract["kinematics"]["urdf_sha256"])
@@ -265,6 +267,8 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
         episode = self._convert_action(episode)
         observed = np.concatenate(
             [episode.observations[key].reshape(reference.length, -1) for key in self._observed_keys()], axis=1)
+        if reference.source == r8.NAME:
+            observed = r8.aperture(observed)
         episode.observations["robot/state"], episode.observations["robot/state_valid"] = self._represent_joints(
             observed, np.isfinite(observed), self.representation_config["state"])
         episode.validate()
@@ -283,7 +287,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
     def read_window(self, reference, action_steps, *, anchor=None):
         from juice.dataloader.trajectory.common.schema import EpisodeWindow
 
-        if self.family in ("agilex", "interna1", "robotwin", "table30v2"):
+        if self.family in ("agilex", "interna1", "robotwin", "table30v2") or reference.source == r8.NAME:
             return self._convert_action(super().read_window(reference, action_steps, anchor=anchor))
         return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
 
@@ -305,6 +309,8 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
                 raise ValueError("Observed state shard length disagrees with index")
             observations.append(values[anchor % stride:anchor % stride + 1].reshape(1, -1))
         observed = np.concatenate(observations, axis=1)
+        if reference.source == r8.NAME:
+            observed = r8.aperture(observed)
         values, valid = self._represent_joints(observed, np.isfinite(observed), self.representation_config["state"])
         return values[0], valid[0]
 

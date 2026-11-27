@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 from juice.dataloader.common.trajectory_cache_io import row_values
 from juice.dataloader.trajectory.common.normalization import normalization_parameters
 from juice.dataloader.trajectory.common.storage import HWMStore
+from juice.dataloader.trajectory.robomind2 import source as r8
 from juice.utils.mosaic import camera_contract
 
 
@@ -110,6 +111,12 @@ def eef8_publication_contract(source):
                       "native_gripper_scale_shift": [pinned["joint_min_max"][index] for index in (7, 15)]}
     elif any(not (finger or offset is not None) for finger, offset in zip(fingers, offsets)):
         raise ValueError(f"{name}: published EEF8 requires one TCP per arm")
+    if name == r8.NAME:
+        if (frame["frame"] != "base" or source["camera_layout"] != "single_top"
+                or source["adapter"] != "hwm_representation_lmdb" or list(map(len, links)) != [7, 7]
+                or coordinates["action"] != "eef8" or coordinates["state"] != "eef8"):
+            raise ValueError("Franka Set2 requires two pinned TCPs in the source base and single-top EEF8")
+        projection["r8"] = pinned["r8"]
     if "rotation_branch" in coordinates:
         raise ValueError(f"{name}: published EEF8 requires one TCP per arm and only its bound p1/p99 statistics")
     if hashlib.sha256(Path(recipe["urdf_path"]).read_bytes()).hexdigest() != recipe["urdf_sha256"]:
@@ -287,6 +294,13 @@ def read_publication(root, source, layout):
             or stats.get("frame_count") != train_frames
             or (logical and (stats.get("percentiles") != [1, 99] or not (root / REJECTED_EPISODES).is_file()))):
         raise ValueError(f"{root}: missing or mismatched publication QA/normalization metadata")
+    if source == r8.NAME:
+        from juice.dataloader.trajectory.common.conversion import source_contract
+
+        if (eef is None or eef.get("r8") != source_contract(source)["r8"] or frame_digest is None
+                or layout != "single_top" or receipt.get("camera_ids_by_view") != {"top": [r8.TOP_CAMERA]}
+                or type(stats.get("action_leading_skip")) is not int or stats["action_leading_skip"] != 1):
+            raise ValueError(f"{root}: invalid Franka Set2 EEF8 destination contract")
     if osc:
         from juice.dataloader.trajectory.common.conversion import ROBOCASA_OSC_SOURCES, robocasa_osc_coordinates
 
@@ -310,9 +324,10 @@ def read_publication(root, source, layout):
         if eef is not None and (scale.numel() not in (8, 16) or not (scale.reshape(-1, 8)[:, 3:7] == 1).all()
                                 or not (shift.reshape(-1, 8)[:, 3:7] == 0).all()):
             raise ValueError(f"{root}: EEF8 quaternion channels must have identity normalization")
-        if source == "agibot" and eef is not None and (
+        if source in ("agibot", r8.NAME) and eef is not None and (
                 scale.numel() != 16 or not (scale[[7, 15]] == 0.5).all() or not (shift[[7, 15]] == 0.5).all()):
-            raise ValueError(f"{root}: AgiBot EEF8 requires two arm slots with unit-aperture normalization")
+            label = "AgiBot" if source == "agibot" else "Franka Set2"
+            raise ValueError(f"{root}: {label} EEF8 requires two arm slots with unit-aperture normalization")
         if osc and (scale.numel() != 8 or scale[7] != 0.5 or shift[7] != 0.5):
             raise ValueError(f"{root}: RoboCasa OSC EEF8 requires one arm slot with unit-aperture normalization")
     if not osc:
@@ -349,6 +364,9 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     declared_paths = validate_logical_media_packs(root, receipt, catalog_packs)
     qa = json.loads((root / QA_REPORT).read_text())
     osc = "osc" in (receipt.get("eef8_contract") or {})
+    row_routes = receipt["source_name"] == r8.NAME
+    if row_routes and (type(stats.get("action_leading_skip")) is not int or stats["action_leading_skip"] != 1):
+        raise ValueError(f"{root}: Set2 statistics must exclude the initial unlabelled destination")
     target_tasks, target_excluded = robocasa_split_manifest(root, receipt, stats, qa) if osc else (set(), set())
     rejected = set(json.loads((root / REJECTED_EPISODES).read_text()))
     if (qa["version"] != receipt["version"] or rejected != set(qa["rejected_episodes"])
@@ -409,7 +427,8 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
                                or not usable_frame_mask(length, masks, fraction, minimum)):
             raise ValueError(f"{root}: invalid bad_frames for episode {uuid!r}")
         if split == "train":
-            clean_train_frames += length - len(bad_frame_union(masks))
+            steps = bad_frame_union(masks)
+            clean_train_frames += length - len(r8.excluded_destinations(steps) if row_routes else steps)
     if actual_ids is not None and {camera: sorted(ids) for camera, ids in actual_ids.items()} != camera_ids:
         raise ValueError(f"{root}: physical camera inventory differs from the catalog")
     holdout = set(qa["holdout_uuids"])

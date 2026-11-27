@@ -29,6 +29,7 @@ class EpisodeValues:
     state: np.ndarray
     action_first_step_placeholder: bool = False
     extra_findings: tuple[dict, ...] = ()
+    unlabelled_initial_observation: bool = False
 
 
 def robocasa_osc_findings(observations, length):
@@ -217,6 +218,8 @@ class ActionQuality:
             if kind == "action" and episode.action_first_step_placeholder:
                 present[0] = False
                 add("action_first_step_placeholder", frames=[0])
+            if kind == "action" and episode.unlabelled_initial_observation:
+                present[0] = False
             finite = np.isfinite(values).all(axis=1)
             if (present & ~finite).any():
                 add("nonfinite", frames=np.flatnonzero(present & ~finite).tolist())
@@ -283,7 +286,7 @@ class ActionQuality:
             identity = episode.identity
             if identity in identities or episode.split not in ("train", "val", "holdout", "test"):
                 raise ValueError(_EPISODE_ID_ERROR)
-            if manifest is None and episode.action_first_step_placeholder:
+            if manifest is None and (episode.action_first_step_placeholder or episode.unlabelled_initial_observation):
                 raise ValueError("aligned first-step action placeholders require frame-skip QA")
             identities.add(identity)
             input_frames += episode.length
@@ -340,7 +343,8 @@ class ActionQuality:
             report["channels"][kind] = {"fields": spec["fields"], **statistics, "tail_episodes": ranking[:self.top_k]}
         return report
 
-    def audit_and_fit_shards(self, shards, *, source, version, scratch, max_bad_fraction=0.05, minimum_clean_steps=17):
+    def audit_and_fit_shards(self, shards, *, source, version, scratch, max_bad_fraction=0.05, minimum_clean_steps=17,
+                             exclude_initial_destination=False):
         """Audit a one-pass shard iterable and fit exact global clean-train p1/p99.
 
         Use an existing scratch directory for temporary files. Keep QA findings,
@@ -361,6 +365,10 @@ class ActionQuality:
                 if episode.split != "train":
                     excluded[episode.identity] = episode.split
                 elif clean is not None:
+                    if episode.unlabelled_initial_observation != exclude_initial_destination:
+                        raise ValueError("clean-train fit disagrees with the initial destination policy")
+                    if exclude_initial_destination:
+                        clean[0] = False
                     train_ids.append(episode.identity)
                     frame_count += int(clean.sum())
                     for kind, spool in spools.items():
@@ -374,6 +382,8 @@ class ActionQuality:
             percentile = 1.0
             stats = _fit_summary(report, train_ids, excluded, version=version, percentile=percentile,
                                  action_trailing_skip=0, frame_count=frame_count)
+            if exclude_initial_destination:
+                stats["action_leading_skip"] = 1
             for kind, spec in self.policy.items():
                 stats[f"{kind}_stats"] = _fit_spooled_channels(
                     spools[kind], scratch=scratch, frame_count=frame_count, dtype=np.result_type(*dtypes[kind]),

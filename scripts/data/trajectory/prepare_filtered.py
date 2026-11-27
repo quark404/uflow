@@ -29,12 +29,14 @@ from juice.dataloader.trajectory.common.publication import (
 from juice.dataloader.trajectory.common.representation import osc_eef8_normalization, target_joint_semantics
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 from juice.dataloader.trajectory.common.storage import unpack_numeric
+from juice.dataloader.trajectory.robomind2 import source as r8
 from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import SINGLE_TOP
 from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues, robocasa_osc_findings
 
 
-SOURCES = ("abc130k", "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_pnp", *ROBOCASA_OSC_SOURCES)
+SOURCES = ("abc130k", "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_pnp",
+           *ROBOCASA_OSC_SOURCES, r8.NAME)
 ABC_SPLITS = {"train": 106165, "val": 1359}
 SOURCE_CONFIGS = Path(__file__).resolve().parents[3] / "data" / "trajectory" / "sources"
 OBSERVED = "observation/robot_state/joint_positions"
@@ -53,6 +55,8 @@ def source_config(name):
         base = yaml.safe_load((SOURCE_CONFIGS / "abc130k.yaml").read_text())
         base.update(adapter="hwm_lmdb", options=profile.options(
             {"dataset_type": contract["family"], "setting_type": contract["setting"]}, None))
+    elif name == r8.NAME:
+        base = yaml.safe_load((SOURCE_CONFIGS / f"{name}.yaml").read_text())
     else:
         _, (base,), _ = collection_sources(SOURCE_CONFIGS / "robotwin.yaml", [name])
     return profile.represent({**base, "camera_layout": SINGLE_TOP, "cameras": ["top"],
@@ -81,6 +85,12 @@ def native_quality(base):
                    for index, field in enumerate(fields)},
         "step_thresholds": {"joint": [0.55, 1.5]},
     }
+    if name == r8.NAME:
+        policy.pop("encoder_gripper")
+        policy["unit_gripper"] = [[index] for index in grippers]
+        policy["bounds"] = {field: (round(shift - scale, 4), round(shift + scale, 4))
+                            for index, (field, (scale, shift)) in enumerate(zip(fields, contract["joint_min_max"]))
+                            if index not in grippers}
     return ActionQuality({
         "action": {**policy, "semantics": base["normalization"]["semantics"]},
         "state": {**policy, "semantics": base["state_normalization"]["semantics"]},
@@ -123,31 +133,37 @@ def read_holdouts(paths):
 
 
 def historical_packs(database, name):
+    row_routes = name == r8.NAME
     inventory = {path: (split, records) for path, split, records in database.execute(
         "SELECT path,split,records FROM packs ORDER BY path")}
-    if not inventory or any(not Path(path).is_absolute() or split not in ("train", "val")
+    if not inventory or any(not Path(path).is_absolute() or split not in (("logical",) if row_routes else ("train", "val"))
                             for path, (split, _) in inventory.items()):
         raise ValueError(f"{name}: historical catalog requires absolute train/val pack paths")
     packs = {path: [] for path in inventory}
-    excluded = defaultdict(set)
-    for pack, key in database.execute("SELECT pack,key FROM issues WHERE key IS NOT NULL"):
-        excluded[pack].add(key)
+    excluded = defaultdict(dict)
+    for pack, key, reason in database.execute("SELECT pack,key,reason FROM issues WHERE key IS NOT NULL"):
+        if row_routes and (pack not in inventory or key in excluded[pack]):
+            raise ValueError(f"{name}: duplicate or unknown index exclusion {pack}/{key}")
+        excluded[pack][key] = reason
     seen, splits = set(), Counter()
     for row in database.execute(
             "SELECT id,split,pack,key,uuid,task,length,status,header FROM episodes ORDER BY pack,key"):
         pack, key = row["pack"], row["key"]
         if row["status"] != "ready":
-            excluded[pack].add(key)
+            if row_routes:
+                raise ValueError(f"{name}: unexpected nonready Set2 row {pack}/{key}")
+            excluded[pack][key] = None
             continue
         reference = EpisodeRef(name, *(row[column] for column in ("split", "pack", "key", "uuid", "task", "length")))
-        if (pack not in packs or reference.split != inventory[pack][0] or reference.uuid in seen
+        if (pack not in packs or reference.split not in (("train", "val") if row_routes else (inventory[pack][0],))
+                or (row_routes and key in excluded[pack]) or reference.uuid in seen
                 or not reference.uuid or reference.length < 2):
             raise ValueError(f"{name}: invalid or duplicate ready episode {reference.uuid!r}")
         seen.add(reference.uuid)
         splits[reference.split] += 1
-        excluded[pack].discard(key)
+        excluded[pack].pop(key, None)
         packs[pack].append((row["id"], reference, json.loads(row["header"])["metadata"]))
-    if not splits["train"] or (name == "abc130k" and splits != ABC_SPLITS):
+    if not splits["train"] or (name == "abc130k" and splits != ABC_SPLITS) or (row_routes and not splits["val"]):
         raise ValueError(f"{name}: unexpected historical ready splits {dict(splits)}; expected {ABC_SPLITS if name == 'abc130k' else 'train'}")
     return inventory, packs, excluded, seen, dict(splits)
 
@@ -169,6 +185,9 @@ def native_values(adapter, reference, split, policy):
             raise ValueError("native reader joint fields or semantics disagree with the source contract")
         action = episode.action_targets
         state = episode.observations[OBSERVED].astype(np.float32, copy=False)
+        if reference.source == r8.NAME:
+            return EpisodeValues(reference.uuid, split, reference.length, action, r8.aperture(state),
+                                 unlabelled_initial_observation=True), None
     except (KeyError, ValueError) as error:
         empty = np.empty((0, len(fields)), dtype=np.float32)
         return EpisodeValues(reference.uuid, split, reference.length, empty, empty), str(error)
@@ -178,11 +197,12 @@ def native_values(adapter, reference, split, policy):
 def scan_pack(path, rows, excluded, expected_records, base, policy, holdout, split_excluded=()):
     episodes, mappings, errors = [], [], {}
     osc = base["name"] in ROBOCASA_OSC_SOURCES
+    row_routes = base["name"] == r8.NAME
     with closing(make_adapter(base["adapter"] if osc else "hwm_lmdb", base)) as adapter:
         with adapter.store.transaction(Path(path) / "index") as transaction, transaction.cursor() as cursor:
             found = {key.decode(errors="replace") for key, _ in cursor if key != b"__len__"}
             ready = {reference.key for _, reference, _ in rows}
-            known = ready | excluded
+            known = ready | set(excluded)
             if len(found) != expected_records or not known <= found or (not osc and found != known):
                 raise ValueError(f"{path}: index keys differ from the historical ready and excluded catalog rows")
             if osc:
@@ -190,6 +210,11 @@ def scan_pack(path, rows, excluded, expected_records, base, policy, holdout, spl
                     record = unpack_numeric(transaction.get(key.encode()))
                     if record.get("error") or adapter.accepts(record):
                         raise ValueError(f"{path}: unaccounted RoboCasa index record {key!r}")
+            if row_routes:
+                for key, reason in excluded.items():
+                    profile, _ = r8.route_record(unpack_numeric(transaction.get(key.encode())))
+                    if profile == r8.PROFILE or reason != f"other_profile:{profile}":
+                        raise ValueError(f"{path}: Set2 index exclusion disagrees with the raw profile for {key}")
             for _, reference, _ in rows:
                 record = unpack_numeric(transaction.get(reference.key.encode()))
                 if (record.get("error") or (record["uuid"], record["num_steps"]) !=
@@ -197,16 +222,23 @@ def scan_pack(path, rows, excluded, expected_records, base, policy, holdout, spl
                     raise ValueError(f"{path}: changed historical index record for {reference.key}")
                 if osc and (not adapter.accepts(record) or record.get("task_name") != reference.task):
                     raise ValueError(f"{reference.uuid}: raw RoboCasa task or source membership differs from the catalog")
+                if row_routes:
+                    r8.verify_reference(record, reference)
         for row_id, reference, historical in rows:
             if reference.uuid in split_excluded:
                 continue
-            metadata = adapter.read_metadata(reference)["metadata"]
+            header = adapter.read_metadata(reference)
+            metadata = header["metadata"]
             mapping = episode_camera_mapping(json.dumps(metadata["camera_mapping"]), base["cameras"], reference.uuid)
             recorded = historical.get("camera_mapping")
-            if ((recorded is not None and recorded != mapping)
+            if row_routes:
+                if mapping != {"top": r8.TOP_CAMERA} or (historical and historical != metadata):
+                    raise ValueError(f"{reference.uuid}: Set2 camera mapping or header disagrees with the source")
+                mappings.append((json.dumps(header), row_id))
+            elif ((recorded is not None and recorded != mapping)
                     or historical["num_steps_per_shard"] != metadata["num_steps_per_shard"]):
                 raise ValueError(f"{reference.uuid}: camera mapping or temporal sharding differs from the historical header")
-            if recorded is None:
+            elif recorded is None:
                 mappings.append((json.dumps(mapping), row_id))
             if policy is None:
                 continue
@@ -284,13 +316,19 @@ def write_staged_catalog(original, path, base, held, rejected, mappings):
         database.execute("DELETE FROM episodes WHERE status != 'ready'")
         database.executemany("DELETE FROM episodes WHERE uuid=?", ((uuid,) for uuid in rejected))
         database.executemany("UPDATE episodes SET split='val' WHERE uuid=? AND split='train'", ((uuid,) for uuid in held))
-        write_camera_mappings(database, mappings)
+        if base["name"] == r8.NAME:
+            database.executemany("UPDATE episodes SET header=? WHERE id=?", mappings)
+        else:
+            write_camera_mappings(database, mappings)
         database.execute("DELETE FROM packs WHERE path NOT IN (SELECT DISTINCT pack FROM episodes)")
         database.execute("DELETE FROM issues")
         report = catalog_report(database)
         for split, total, frames, tasks in database.execute(
                 "SELECT split,COUNT(*),SUM(length),COUNT(DISTINCT task) FROM episodes GROUP BY split"):
             report["splits"].setdefault(split, {}).update(eligible_episodes=total, timesteps=frames, task_names=tasks)
+        if base["name"] == r8.NAME:
+            report["physical_packs"] = report["splits"].pop("logical")
+            report["native_manifest_sha256"] = source_contract(r8.NAME)["r8"]["manifest_sha256"]
         report.update(source=base["name"], primary_camera=base["primary_camera"], status="complete", storage="hwm_lmdb",
                       validation="all_ready_episodes_native_action_and_state", all_action_shards_validated=True)
         database.execute("UPDATE metadata SET value=? WHERE key='report'", (json.dumps(report),))
@@ -306,6 +344,9 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
     if catalog_only and holdout_files:
         raise ValueError("catalog-only backfill does not change splits or take holdout files")
     osc = source in ROBOCASA_OSC_SOURCES
+    row_routes = source == r8.NAME
+    if row_routes and (holdout_files or catalog_only):
+        raise ValueError("Set2 requires full QA with the official row-level split")
     if osc != (target_catalog is not None) or (osc and catalog_only):
         raise ValueError("RoboCasa OSC staging requires --target-catalog and a full QA pass")
     catalog, staging = catalog.resolve(), staging.resolve()
@@ -318,8 +359,13 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
     media = logical_media_roots({"media_roots": list(map(str, media_roots)), "media_roots_version": 1},
                                 publication_root=TRAJECTORY_PUBLICATION_ROOT)
     with closing(connect_readonly(catalog)) as original:
-        completed_catalog_report(original, source, camera=base["primary_camera"])
+        historical = completed_catalog_report(original, source, camera=base["primary_camera"])
+        if row_routes and historical.get("native_manifest_sha256") != source_contract(source)["r8"]["manifest_sha256"]:
+            raise ValueError("Set2 requires the Catalog from the pinned r8 manifest")
         inventory, packs, excluded, identities, splits = historical_packs(original, source)
+        if row_routes and splits != {split: historical["official_splits"][native]["records"]
+                                     for native, split in r8.SPLITS.items()}:
+            raise ValueError("Set2 Catalog episode counts differ from the frozen official splits")
         component_targets = {}
         for path in packs:
             _, targets, _ = resolve_logical_media_pack(staging, Path(path), *media)
@@ -330,7 +376,7 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
         if catalog_only:
             mappings = []
             for path, rows in packs.items():
-                _, patches, _ = scan_pack(path, rows, excluded.get(path, set()), inventory[path][1], base, None, ())
+                _, patches, _ = scan_pack(path, rows, excluded.get(path, {}), inventory[path][1], base, None, ())
                 mappings.extend(patches)
             staging.mkdir(parents=True, exist_ok=False)
             with closing(sqlite3.connect(staging / "catalog.sqlite")) as output, output:
@@ -346,7 +392,7 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
         split_excluded = {}
 
         def scan(path, held):
-            return scan_pack(path, packs[path], excluded.get(path, set()), inventory[path][1], base,
+            return scan_pack(path, packs[path], excluded.get(path, {}), inventory[path][1], base,
                              quality.policy["action"], held, split_excluded)
 
         held = read_holdouts(holdout_files)
@@ -373,7 +419,8 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
         with ThreadPoolExecutor(max_workers=workers) as pool:
             qa, stats = quality.audit_and_fit_shards(shards(pool), source=source, version=version, scratch=scratch,
                                                     max_bad_fraction=MAX_BAD_FRACTION,
-                                                    minimum_clean_steps=MINIMUM_CLEAN_STEPS)
+                                                    minimum_clean_steps=MINIMUM_CLEAN_STEPS,
+                                                    exclude_initial_destination=row_routes)
         rejected = set(qa["rejected_episodes"])
         if not (held & identities) - rejected:
             raise ValueError(f"{source}: no QA-accepted validation episodes; official splits were not changed")

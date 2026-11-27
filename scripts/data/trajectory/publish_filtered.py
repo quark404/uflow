@@ -22,6 +22,7 @@ from juice.dataloader.trajectory.common.publication import (
 )
 from juice.dataloader.trajectory.common.representation import project_joint_tcp, representation_normalization
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
+from juice.dataloader.trajectory.robomind2 import source as r8
 from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import camera_contract
 from scripts.data.trajectory.action_quality import clean_frame_mask, fit_channels
@@ -41,8 +42,14 @@ def published_source(source, root):
 def fit_eef8(connection, source, stats, masked, scratch):
     rows = list(connection.execute(
         "SELECT split,pack,key,uuid,task,length FROM episodes WHERE split='train' AND status='ready' ORDER BY pack,key"))
+    row_routes = source["name"] == r8.NAME
+
+    def excluded_destinations(uuid):
+        steps = bad_frame_union(masked.get(uuid, {}))
+        return r8.excluded_destinations(steps) if row_routes else steps
+
     if ({row["uuid"] for row in rows} != set(stats["fit_episode_ids"])
-            or sum(row["length"] - len(bad_frame_union(masked.get(row["uuid"], {})))
+            or sum(row["length"] - len(excluded_destinations(row["uuid"]))
                    for row in rows) != stats["frame_count"]
             or stats.get("percentiles") != [1, 99] or stats.get("action_trailing_skip", 0) != 0):
         raise ValueError("EEF8 fitting requires the exact clean train membership and frame counts with p1/p99 statistics")
@@ -60,7 +67,7 @@ def fit_eef8(connection, source, stats, masked, scratch):
         for row in rows:
             reference = EpisodeRef(source["name"], *tuple(row))
             episode = adapter.read_episode(reference)
-            clean = clean_frame_mask(reference.length, bad_frame_union(masked.get(reference.uuid, {})))
+            clean = clean_frame_mask(reference.length, excluded_destinations(reference.uuid))
             stop = position + int(clean.sum())
             for kind, sequence, valid in (
                     ("action", episode.action_targets, episode.action_valid),
@@ -74,7 +81,7 @@ def fit_eef8(connection, source, stats, masked, scratch):
         for kind, batch in values.items():
             spec = representation_normalization(source["name"], "eef8", semantics, observed=kind == "state")
             spec["quaternion"] = [list(range(arm * 8 + 3, arm * 8 + 7)) for arm in range(arms)]
-            if source["name"] == "agibot":
+            if source["name"] in ("agibot", r8.NAME):
                 spec["unit_gripper"] = [[7], [15]]
             stats[f"{kind}_stats"] = fit_channels(batch, spec, 1, stats["version"])
     return stats
@@ -99,6 +106,8 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     if manifest is not None:
         atomic_json(prepared / BAD_FRAMES, manifest)
     representation = source["representations"]["action"]
+    if source["name"] == r8.NAME and (representation != "eef8" or not refit_eef8 or manifest is None):
+        raise ValueError("Set2 requires an explicit EEF8 publication with a clean-train destination refit")
     projection = ({"representation": "eef8", "eef8_contract": eef8_publication_contract(source),
                    "holdout_uuids": sorted(qa["holdout_uuids"])}
                   if representation == "eef8" else {})
@@ -169,6 +178,9 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
             closing(make_adapter(source["adapter"], dataset.config)) as adapter:
         store = adapter.store
         for reference, mapping in mapped_episodes:
+            if source["name"] == r8.NAME:
+                record = store.get(Path(reference.path) / "index", reference.key)
+                r8.verify_reference(record, reference)
             if adapter.read_metadata(reference)["metadata"]["camera_mapping"] != mapping:
                 raise ValueError(f"{reference.uuid}: catalog camera mapping disagrees with the source metadata")
             storage_mapping = ({camera: f"rgb_{physical}" for camera, physical in mapping.items()}

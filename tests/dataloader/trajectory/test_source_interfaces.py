@@ -1,6 +1,6 @@
 """Trajectory source registration and representation contracts.
 
-Last modified: 2026-11-26
+Last modified: 2026-11-27
 """
 
 import importlib
@@ -32,7 +32,7 @@ class TrajectorySourceInterfaceTests(unittest.TestCase):
     def test_action_selection_excludes_humans_without_changing_historical_registry(self):
         from juice.dataloader.trajectory.sources import action_sources, get_source
 
-        self.assertEqual(len(action_sources()), 49)
+        self.assertEqual(len(action_sources()), 50)
         self.assertNotIn("egodex", action_sources())
         self.assertEqual(get_source("egodex").representations, ())
         self.assertEqual(get_source("droid").representations, ("joint", "eef7", "eef8"))
@@ -43,7 +43,7 @@ class TrajectorySourceInterfaceTests(unittest.TestCase):
         from juice.dataloader.trajectory.sources import SOURCES
 
         names = [name for name, source in SOURCES.items() if source.representations == ("joint", "eef7", "eef8")]
-        self.assertEqual(len(names), 39)
+        self.assertEqual(len(names), 40)
         for name in names:
             profile = SOURCES[name]
             native = {

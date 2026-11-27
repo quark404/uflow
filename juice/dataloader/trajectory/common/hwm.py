@@ -14,6 +14,7 @@ from juice.dataloader.trajectory.common.schema import Episode, EpisodeRef, Episo
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.dataloader.trajectory.piper.eef import EEF_FIELDS, HWM_TCP_FIELDS, eef_semantics, piper_cartesian_to_eef
 from juice.dataloader.trajectory.piper.fk import PiperFK, validate_conversion
+from juice.dataloader.trajectory.robomind2 import source as r8
 
 
 PRIMARY_CAMERAS = {
@@ -77,7 +78,9 @@ def joint_fields(width, family):
         fields += tuple(f"{side}_{field}" for side in ("left", "right")
                         for field in [*(f"joint_{number}" for number in range(1, 8)), "gripper"])
         return fields, (11, 19)
-    dual = family in ("robotwin", "abc130k", "agilex", "interna1", "table30v2") and width in (14, 16)
+    if family == r8.FAMILY and width != 16:
+        raise ValueError("Franka Set2 expects the native 16-dimensional dual-arm layout")
+    dual = family in ("robotwin", "abc130k", "agilex", "interna1", "table30v2", r8.FAMILY) and width in (14, 16)
     if not dual and width not in (7, 8):
         raise ValueError(f"unsupported native joint layout: {family}, width={width}")
     arm_width = width // 2 if dual else width
@@ -111,9 +114,13 @@ class HWMTrajectoryAdapter:
         self.source_fk = None
         self.config = source
         self.family = source.get("options", {}).get("family")
-        if self.family not in PRIMARY_CAMERAS:
-            raise ValueError(f"unsupported HWM family: {self.family}")
         self.options = source.get("options", {})
+        if self.family == r8.FAMILY or source.get("name") == r8.NAME:
+            if (self.family, source.get("name"), self.options.get("setting_type"),
+                    self.options.get("camera", r8.TOP_CAMERA)) != (r8.FAMILY, r8.NAME, r8.PROFILE, r8.TOP_CAMERA):
+                raise ValueError("RoboMind2 requires the explicit Franka Set2 profile and front camera")
+        elif self.family not in PRIMARY_CAMERAS:
+            raise ValueError(f"unsupported HWM family: {self.family}")
         self.action_conversion = source.get("action_conversion")
         if (self.action_conversion or {}).get("type") == "hwm_source_tcp_v1":
             from juice.dataloader.trajectory.common.conversion import validate_source_conversion
@@ -219,6 +226,8 @@ class HWMTrajectoryAdapter:
             candidates = sorted(set(cameras) - set(wrists))
             if preferred in wrists:
                 raise ValueError("the selected RH20T primary camera is a wrist camera")
+        elif self.family == r8.FAMILY:
+            candidates = [r8.TOP_CAMERA]
         else:
             candidates = [camera for camera in PRIMARY_CAMERAS[self.family] if camera in cameras]
         if self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1":
@@ -298,6 +307,9 @@ class HWMTrajectoryAdapter:
         header = self.read_metadata(reference)
         metadata = dict(header["metadata"])
         observations = {}
+        if reference.source == r8.NAME:
+            record = self.store.get(Path(reference.path) / "index", reference.key)
+            r8.verify_reference(record, reference)
 
         def read(suffix, optional=False):
             values = self.store.sequence(reference, suffix, metadata["num_steps_per_shard"], optional)
@@ -388,6 +400,10 @@ class HWMTrajectoryAdapter:
                 skip = read("observation/timestamp/skip_action").reshape(-1).astype(bool)
                 valid[skip] = False
                 metadata["skip_action_policy"] = "mask_at_original_destination_step_no_frame_compression"
+            if reference.source == r8.NAME:
+                actions, valid = r8.targets(actions, read("observation/robot_state/master_joint_positions"),
+                                            np.arange(reference.length) > 0)
+                semantics = r8.ACTION_SEMANTICS
         actions = np.asarray(actions, dtype=np.float32)
         valid &= np.isfinite(actions)
         if command:
@@ -418,7 +434,9 @@ class HWMTrajectoryAdapter:
                 units[3] = "native_torso_coordinate"
                 units[-3:] = ["native_mobile_position", "native_mobile_position", "radian"]
         for column in grippers:
-            units[column] = "native_gripper_coordinate"
+            units[column] = "unit_aperture" if reference.source == r8.NAME else "native_gripper_coordinate"
+        if reference.source == r8.NAME:
+            metadata["action_alignment"] = "same_destination_row_no_leading_label"
         metadata["action_units"] = units
         if self.action_conversion is not None:
             self._eef_metadata(metadata)
@@ -478,7 +496,8 @@ class HWMTrajectoryAdapter:
         ego = self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1"
         if ego:
             return self._read_ego_window(reference, action_steps, anchor)
-        if self.family not in ("agilex", "interna1", "robotwin", "table30v2"):
+        row_routes = reference.source == r8.NAME
+        if self.family not in ("agilex", "interna1", "robotwin", "table30v2") and not row_routes:
             return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
         steps = validate_action_steps(action_steps, reference.length)
         header = self.read_metadata(reference)
@@ -488,7 +507,11 @@ class HWMTrajectoryAdapter:
         present = steps >= 0
         shards = sorted(set((steps[present] // stride).tolist())) or [0]
         actions, cartesian, master_present = None, None, None
+        set2_valid = np.zeros((len(steps), 16), dtype=bool) if row_routes else None
         semantics = "absolute_observed_joint_target"
+        if row_routes:
+            r8.verify_reference(self.store.get(Path(reference.path) / "index", reference.key), reference)
+            semantics = r8.ACTION_SEMANTICS
         if reference.source in ("robotwin2_clean_2500", "robodojo_v21"):
             semantics = "lerobot_action_from_previous_observation"
         with self.store.transaction(Path(reference.path) / "meta") as transaction:
@@ -505,7 +528,17 @@ class HWMTrajectoryAdapter:
                 if observed.shape[1] != actions.shape[1]:
                     raise ValueError("joint layout changes between shards")
                 selection = present & (steps // stride == shard)
-                actions[selection] = observed[steps[selection] - start]
+                selected = steps[selection] - start
+                if row_routes:
+                    master = self.store.get(Path(reference.path) / "meta",
+                                            prefix + "observation/robot_state/master_joint_positions",
+                                            array=True, transaction=transaction)
+                    if master.shape != observed.shape:
+                        raise ValueError("Franka Set2 master and puppet joint layouts differ")
+                    actions[selection], set2_valid[selection] = r8.targets(observed[selected], master[selected],
+                                                                         steps[selection] > 0)
+                else:
+                    actions[selection] = observed[selected]
                 if self.family in ("agilex", "interna1"):
                     master = self.store.get(Path(reference.path) / "meta",
                                             prefix + "observation/robot_state/master_joint_positions",
@@ -532,7 +565,7 @@ class HWMTrajectoryAdapter:
                     if cartesian is None:
                         cartesian = np.zeros((len(steps), 2, 7), dtype=pose.dtype)
                     cartesian[selection] = pose[steps[selection] - start]
-        valid = np.isfinite(actions) & present[:, None]
+        valid = set2_valid if row_routes else np.isfinite(actions) & present[:, None]
         actions[~valid] = 0
         if self.action_conversion is not None:
             actions, valid = self._convert_eef(reference, cartesian, actions, valid, semantics)
@@ -546,6 +579,10 @@ class HWMTrajectoryAdapter:
                         media_validation="decode_on_access_not_all_frames_verified")
         metadata["action_units"] = ["native_gripper_coordinate" if column in grippers else "radian"
                                     for column in range(len(fields))]
+        if row_routes:
+            metadata["action_alignment"] = "same_destination_row_no_leading_label"
+            for column in grippers:
+                metadata["action_units"][column] = "unit_aperture"
         if self.action_conversion is not None:
             self._eef_metadata(metadata)
         return EpisodeWindow(reference, header["instruction"], header["cameras"], actions, valid, fields,

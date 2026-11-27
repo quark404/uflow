@@ -52,6 +52,8 @@ CUDA_VISIBLE_DEVICES='' python -m scripts.data.trajectory.check_sources \
 
 3. **入配方规则**：任务 YAML 的 `episode_config` 直接指向发布的 `source.yaml`（多源在 `source_bundles` 映射）。已绑定 `norm_stats.json` 的源禁止叠加 `xyz_stats`；禁止从已拟合的 `train` split 再抽 holdout；joint 与 EEF8 不可混用。
 
+**RoboMind2 r8 / Franka Set2**：先用 `python -m scripts.data.trajectory.robomind2_catalog --release-root "$R8_ROOT" --catalog "$CATALOG" --media-roots "$R8_ROOT" "$FRANKA_V2_MEDIA_ROOT"` 导入冻结的行级 profile/split。然后以 `--source robomind2_franka_set2` 运行 `prepare_filtered`，发布时传相同的 `--media-roots`、`--component-targets "$STAGING/component_targets.json"` 和 `--representation eef8`，最后运行 `check_sources`。单个物理包可以混 split 和 profile；不重划官方 split。`top` 取 `front`。动作读取目的行的 puppet 手臂与 master 夹爪，状态始终取 puppet；首行用于状态输入，不进入两组训练统计。
+
 ## 3. VQA：登记、冻结题单与评测
 
 1. **登记**：在 `data/vqa/datasets.json` 登记只读路径、格式与分区（训练 / `evaluation_only`）；单图、多图、视频分开。

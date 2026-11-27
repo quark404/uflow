@@ -11,6 +11,42 @@ import numpy as np
 from juice.dataloader.trajectory.piper.eef import rigid_transform
 
 
+ROBOCASA_OSC_SOURCES = ("robocasa_pretrain", "robocasa_pretrain_mg")
+ROBOCASA_OSC_V1 = "robocasa_panda_omron_base_osc_eef8_v1"
+ROBOCASA_BASE_LIMITS = (0.005, 0.5)
+ROBOCASA_GRIPPER_TOLERANCE = (0.005, 0.02)
+ROBOCASA_TOP_CAMERA = "robot0_agentview_left"
+
+
+def robocasa_osc_coordinates():
+    return {
+        "action": "eef8", "state": "eef8", "frame": "episode_initial_mobilebase0_center",
+        "common_from_base": np.eye(4).tolist(),
+        "calibration_provenance": "PandaOmron_MJCF_and_RoboSuite_1.5.2_OSC_POSE",
+        "osc": {
+            "version": ROBOCASA_OSC_V1, "controller_origin": "robot0_right_center",
+            "observed_origin": "mobilebase0_center", "tcp_point": "gripper0_right_grip_site",
+            "tcp_axes": "robot0_right_hand", "rotation_delta": "base_axis_angle_left_multiply",
+            "translation_scale_m": 0.05, "rotation_scale_rad": 0.5,
+            "control_mode": -1, "base_motion": "zero",
+            "base_drift_limit_m_deg": list(ROBOCASA_BASE_LIMITS),
+            "alignment": "raw_command_t_to_destination_t_plus_1_first_invalid",
+            "gripper": "command_(1-u)/2_observed_(left-right)/0.08_unclipped",
+            "observed_gripper_tolerance": list(ROBOCASA_GRIPPER_TOLERANCE),
+            "top_camera": ROBOCASA_TOP_CAMERA,
+        },
+    }
+
+
+def validate_robocasa_osc(source, coordinates, options):
+    if (source not in ROBOCASA_OSC_SOURCES or coordinates != robocasa_osc_coordinates()
+            or options["family"] != "robocasa" or options.get("setting_type") is not None
+            or options.get("camera", ROBOCASA_TOP_CAMERA) != ROBOCASA_TOP_CAMERA
+            or options.get("record_filters") != {
+                "if_mobile": False, "if_mimicgen": source == "robocasa_pretrain_mg"}):
+        raise ValueError("Explicit RoboCasa OSC EEF8 requires the pinned source, controller and frame")
+
+
 @lru_cache(maxsize=49)
 def _source_contract(name):
     if name == "robodojo_v21":
@@ -182,7 +218,8 @@ def convert_control(source, control, ee_state=None, *, controller_contract):
         position = control[rows, :3]
         rotation = Rotation.from_rotvec(control[rows, 3:6])
     elif contract["kind"] == "osc_local_delta":
-        if controller_contract != "verified_stationary_osc_local_005_05":
+        published_osc = source in ROBOCASA_OSC_SOURCES and controller_contract == ROBOCASA_OSC_V1
+        if not published_osc and controller_contract != "verified_stationary_osc_local_005_05":
             raise ValueError("RoboCasa requires verified stationary/base mode and local OSC scales")
         state = np.asarray(ee_state, dtype=np.float64)
         if state.shape != control.shape:
@@ -193,8 +230,9 @@ def convert_control(source, control, ee_state=None, *, controller_contract):
         if not rows.any():
             return ConvertedState(output, np.zeros_like(output, dtype=bool), (0,), {})
         position = state[rows, :3] + 0.05 * control[rows, :3]
-        rotation = (Rotation.from_quat(state[rows, 3:7][:, [1, 2, 3, 0]])
-                    * Rotation.from_rotvec(0.5 * control[rows, 3:6]))
+        observed_rotation = Rotation.from_quat(state[rows, 3:7][:, [1, 2, 3, 0]])
+        delta = Rotation.from_rotvec(0.5 * control[rows, 3:6])
+        rotation = delta * observed_rotation if published_osc else observed_rotation * delta
     else:
         raise ValueError("This source is not a single-arm control source")
     if rows.any():
@@ -209,6 +247,41 @@ def align_control_destination(converted):
     valid = np.zeros_like(converted.valid)
     values[1:], valid[1:] = converted.robot_state[:-1], converted.valid[:-1]
     return ConvertedState(values, valid, converted.tcp_slots, converted.auxiliary)
+
+
+def robocasa_base_pose(observations, length):
+    from scipy.spatial.transform import Rotation
+
+    xyz = np.asarray(observations["observation/base_position"], dtype=np.float64)
+    quat = np.asarray(observations["observation/base_rotation"], dtype=np.float64)
+    if (xyz.shape != (length, 3) or quat.shape != (length, 4) or not np.isfinite(xyz).all()
+            or not np.allclose(np.linalg.norm(quat, axis=1), 1, atol=1e-5)):
+        raise ValueError("RoboCasa requires finite observed base XYZ and unit qwxyz at every step")
+    return xyz, Rotation.from_quat(quat[:, [1, 2, 3, 0]])
+
+
+def project_robocasa_osc(episode):
+    from scipy.spatial.transform import Rotation
+
+    arrays = episode.observations
+    source, length = episode.ref.source, episode.ref.length
+    base_xyz, base_rotation = robocasa_base_pose(arrays, length)
+    from_world = base_rotation[0].inv()
+    offsets = from_world.apply(base_xyz - base_xyz[0])
+    rotation = from_world * base_rotation
+    grip = arrays["action/gripper"].reshape(length, 1)
+    targets = convert_control(source, np.concatenate((arrays["action/osc_action"], grip), axis=1),
+                              arrays["observation/ee_state"], controller_contract=ROBOCASA_OSC_V1)
+    state = convert_observations(source, arrays, np.eye(4), state_contract="verified_hwm_robocasa_qwxyz_width008")
+    for converted in (targets, state):
+        rows = converted.valid[:, 0].all(axis=1)
+        if rows.any():
+            tcp = converted.robot_state[rows, 0].astype(np.float64)
+            quat = (rotation[rows] * Rotation.from_quat(tcp[:, [5, 6, 7, 4]])).as_quat()[:, [3, 0, 1, 2]]
+            tcp[:, 1:4] = rotation[rows].apply(tcp[:, 1:4]) + offsets[rows]
+            tcp[:, 4:8] = np.where(quat[:, :1] < 0, -quat, quat)
+            converted.robot_state[rows, 0] = tcp
+    return align_control_destination(targets).representation("eef8"), state.representation("eef8")
 
 
 def convert_human_transforms(transforms, confidence, common_from_world):

@@ -17,21 +17,24 @@ import yaml
 
 from juice.dataloader.trajectory.catalog import catalog_report, completed_catalog_report, connect_readonly
 from juice.dataloader.trajectory.collection import collection_sources
-from juice.dataloader.trajectory.common.conversion import source_contract
+from juice.dataloader.trajectory.common.conversion import (
+    ROBOCASA_GRIPPER_TOLERANCE, ROBOCASA_OSC_SOURCES, robocasa_osc_coordinates, source_contract,
+)
 from juice.dataloader.trajectory.common.hwm import joint_fields
 from juice.dataloader.trajectory.common.publication import (
-    BAD_FRAMES, NORM_STATS, QA_REPORT, REJECTED_EPISODES, TRAJECTORY_PUBLICATION_ROOT, atomic_json,
-    bad_frame_indices, episode_camera_mapping, logical_media_roots, resolve_logical_media_pack, usable_frame_mask,
+    BAD_FRAMES, NORM_STATS, QA_REPORT, REJECTED_EPISODES, ROBOCASA_TARGET, ROBOCASA_TARGET_TASKS, SPLIT_MANIFEST,
+    TRAJECTORY_PUBLICATION_ROOT, atomic_json, bad_frame_indices, bad_frames_digest, eef8_publication_contract,
+    episode_camera_mapping, logical_media_roots, resolve_logical_media_pack, robocasa_task_key, usable_frame_mask,
 )
-from juice.dataloader.trajectory.common.representation import target_joint_semantics
+from juice.dataloader.trajectory.common.representation import osc_eef8_normalization, target_joint_semantics
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 from juice.dataloader.trajectory.common.storage import unpack_numeric
 from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import SINGLE_TOP
-from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
+from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues, robocasa_osc_findings
 
 
-SOURCES = ("abc130k", "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_pnp")
+SOURCES = ("abc130k", "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_pnp", *ROBOCASA_OSC_SOURCES)
 ABC_SPLITS = {"train": 106165, "val": 1359}
 SOURCE_CONFIGS = Path(__file__).resolve().parents[3] / "data" / "trajectory" / "sources"
 OBSERVED = "observation/robot_state/joint_positions"
@@ -42,6 +45,10 @@ MINIMUM_CLEAN_STEPS = 17
 def source_config(name):
     profile = get_source(name)
     contract = source_contract(name)
+    if name in ROBOCASA_OSC_SOURCES:
+        return {"version": 1, "name": name, "adapter": "hwm_representation_lmdb", "primary_camera": "top",
+                "camera_layout": SINGLE_TOP, "cameras": ["top"], "representations": robocasa_osc_coordinates(),
+                "options": profile.options({"dataset_type": "robocasa"}, None)}
     if name == "abc130k":
         base = yaml.safe_load((SOURCE_CONFIGS / "abc130k.yaml").read_text())
         base.update(adapter="hwm_lmdb", options=profile.options(
@@ -55,6 +62,14 @@ def source_config(name):
 
 def native_quality(base):
     name = base["name"]
+    if name in ROBOCASA_OSC_SOURCES:
+        spec = {"xyz": [[0, 1, 2]], "quaternion": [[3, 4, 5, 6]], "unit_gripper": [[7]],
+                "step_thresholds": {"xyz": [0.12, 0.30], "rotation": [1.0, 2.5]}}
+        return ActionQuality({
+            "action": {**osc_eef8_normalization(name), **spec},
+            "state": {**osc_eef8_normalization(name, observed=True), **spec,
+                      "unit_gripper_qa_tolerance": list(ROBOCASA_GRIPPER_TOLERANCE)},
+        })
     contract = source_contract(name)
     fields, grippers = joint_fields(len(contract["joint_min_max"]), contract["family"])
     grip_bounds = (-0.10, 1.10) if name == "abc130k" else (-0.20, 0.20)
@@ -124,7 +139,7 @@ def historical_packs(database, name):
         if row["status"] != "ready":
             excluded[pack].add(key)
             continue
-        reference = EpisodeRef(name, *tuple(row)[1:7])
+        reference = EpisodeRef(name, *(row[column] for column in ("split", "pack", "key", "uuid", "task", "length")))
         if (pack not in packs or reference.split != inventory[pack][0] or reference.uuid in seen
                 or not reference.uuid or reference.length < 2):
             raise ValueError(f"{name}: invalid or duplicate ready episode {reference.uuid!r}")
@@ -141,6 +156,14 @@ def native_values(adapter, reference, split, policy):
     fields = tuple(policy["fields"])
     try:
         episode = adapter.read_episode(reference)
+        if reference.source in ROBOCASA_OSC_SOURCES:
+            if (episode.action_fields, episode.action_semantics) != (fields, policy["semantics"]):
+                raise ValueError("RoboCasa reader disagrees with the OSC EEF8 schema")
+            observations = episode.observations
+            action = np.where(episode.action_valid, episode.action_targets, np.nan)
+            state = np.where(observations["robot/state_valid"], observations["robot/state"], np.nan)
+            return EpisodeValues(reference.uuid, split, reference.length, action, state, True,
+                                 robocasa_osc_findings(observations, reference.length)), None
         semantics = "hwm_joint_target:joint:" + target_joint_semantics(reference.source, episode.action_semantics)
         if (episode.action_fields, semantics) != (fields, policy["semantics"]):
             raise ValueError("native reader joint fields or semantics disagree with the source contract")
@@ -152,20 +175,31 @@ def native_values(adapter, reference, split, policy):
     return EpisodeValues(reference.uuid, split, reference.length, action, state), None
 
 
-def scan_pack(path, rows, excluded, expected_records, base, policy, holdout):
+def scan_pack(path, rows, excluded, expected_records, base, policy, holdout, split_excluded=()):
     episodes, mappings, errors = [], [], {}
-    with closing(make_adapter("hwm_lmdb", base)) as adapter:
+    osc = base["name"] in ROBOCASA_OSC_SOURCES
+    with closing(make_adapter(base["adapter"] if osc else "hwm_lmdb", base)) as adapter:
         with adapter.store.transaction(Path(path) / "index") as transaction, transaction.cursor() as cursor:
             found = {key.decode(errors="replace") for key, _ in cursor if key != b"__len__"}
             ready = {reference.key for _, reference, _ in rows}
-            if found != ready | excluded or len(found) != expected_records:
+            known = ready | excluded
+            if len(found) != expected_records or not known <= found or (not osc and found != known):
                 raise ValueError(f"{path}: index keys differ from the historical ready and excluded catalog rows")
+            if osc:
+                for key in found - known:
+                    record = unpack_numeric(transaction.get(key.encode()))
+                    if record.get("error") or adapter.accepts(record):
+                        raise ValueError(f"{path}: unaccounted RoboCasa index record {key!r}")
             for _, reference, _ in rows:
                 record = unpack_numeric(transaction.get(reference.key.encode()))
                 if (record.get("error") or (record["uuid"], record["num_steps"]) !=
                         (reference.uuid, reference.length)):
                     raise ValueError(f"{path}: changed historical index record for {reference.key}")
+                if osc and (not adapter.accepts(record) or record.get("task_name") != reference.task):
+                    raise ValueError(f"{reference.uuid}: raw RoboCasa task or source membership differs from the catalog")
         for row_id, reference, historical in rows:
+            if reference.uuid in split_excluded:
+                continue
             metadata = adapter.read_metadata(reference)["metadata"]
             mapping = episode_camera_mapping(json.dumps(metadata["camera_mapping"]), base["cameras"], reference.uuid)
             recorded = historical.get("camera_mapping")
@@ -212,6 +246,33 @@ def select_holdout(name, version, quality, base, packs, held, scan):
     return held | set(added), added
 
 
+def freeze_robocasa_split(name, version, target_catalog, packs, held):
+    with closing(connect_readonly(target_catalog.resolve(strict=True))) as target:
+        completed_catalog_report(target, ROBOCASA_TARGET, camera="top")
+        target_tasks = {robocasa_task_key(task) for task, in target.execute(
+            "SELECT DISTINCT task FROM episodes WHERE status='ready'")}
+    if len(target_tasks) != ROBOCASA_TARGET_TASKS:
+        raise ValueError("expected the complete RoboCasa target task inventory")
+    references = {ref.uuid: ref for rows in packs.values() for _, ref, _ in rows}
+    official = {uuid for uuid, ref in references.items() if ref.split == "val"}
+    if official and (held & references.keys()) - official:
+        raise ValueError("requested holdout conflicts with the official RoboCasa train split")
+    held = held | official
+    blocked = {uuid: task for uuid, ref in references.items() if ref.split == "train" and uuid not in held
+               and (task := robocasa_task_key(ref.task)) in target_tasks}
+    added = []
+    if not held & references.keys():
+        candidates = references.keys() - blocked.keys()
+        if len(candidates) < 2:
+            raise ValueError("RoboCasa task isolation leaves fewer than two episodes to split")
+        ordered = sorted(candidates, key=lambda uuid: (hashlib.sha256(f"{name}/{version}/{uuid}".encode()).digest(), uuid))
+        added = ordered[:max(1, min(130, len(ordered) // 100))]
+        held.update(added)
+    return {"schema": 1, "source": name, "version": version, "target_source": ROBOCASA_TARGET,
+            "target_task_keys": sorted(target_tasks), "excluded_target_episodes": blocked,
+            "holdout_uuids": sorted(held)}, held, added
+
+
 def write_camera_mappings(database, mappings):
     database.executemany("UPDATE episodes SET header=json_set(header,'$.metadata.camera_mapping',json(?)) WHERE id=?",
                          mappings)
@@ -237,13 +298,16 @@ def write_staged_catalog(original, path, base, held, rejected, mappings):
 
 
 def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_000_000, holdout_files=(), workers=4,
-            catalog_only=False):
+            catalog_only=False, target_catalog=None):
     if source not in SOURCES or not version or Path(version).name != version or version in (".", ".."):
         raise ValueError("select a supported source and a single version directory name")
     if target_frames < 1 or workers < 1:
         raise ValueError("target frames and workers must be positive")
     if catalog_only and holdout_files:
         raise ValueError("catalog-only backfill does not change splits or take holdout files")
+    osc = source in ROBOCASA_OSC_SOURCES
+    if osc != (target_catalog is not None) or (osc and catalog_only):
+        raise ValueError("RoboCasa OSC staging requires --target-catalog and a full QA pass")
     catalog, staging = catalog.resolve(), staging.resolve()
     if staging.is_relative_to("/horizon-bucket") or staging.exists():
         raise ValueError("staging must be a new non-Bucket directory")
@@ -277,13 +341,22 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
         width = len(quality.policy["action"]["fields"])
         spool_bytes = sum(size for _, size in sizes) * width * np.dtype(np.float32).itemsize * 3
         if shutil.disk_usage(scratch).free < spool_bytes + 512 * 1024**2:
-            raise OSError(f"{source}: exact joint p1/p99 needs {spool_bytes / 1024**3:.2f} GiB plus staging overhead")
+            raise OSError(f"{source}: exact p1/p99 needs {spool_bytes / 1024**3:.2f} GiB plus staging overhead")
+
+        split_excluded = {}
 
         def scan(path, held):
             return scan_pack(path, packs[path], excluded.get(path, set()), inventory[path][1], base,
-                             quality.policy["action"], held)
+                             quality.policy["action"], held, split_excluded)
 
-        held, added = select_holdout(source, version, quality, base, packs, read_holdouts(holdout_files), scan)
+        held = read_holdouts(holdout_files)
+        if osc:
+            split_manifest, held, added = freeze_robocasa_split(source, version, target_catalog, packs, held)
+            split_excluded = split_manifest["excluded_target_episodes"]
+            staging.mkdir(parents=True, exist_ok=False)
+            atomic_json(staging / SPLIT_MANIFEST, split_manifest)
+        else:
+            held, added = select_holdout(source, version, quality, base, packs, held, scan)
         mappings, read_errors = [], {}
 
         def shards(pool):
@@ -310,9 +383,23 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
                   shard_count=len(groups), target_frames=target_frames, holdout_uuids=sorted(held),
                   holdout_not_in_ready_catalog=sorted(held - identities), holdout_rejected_by_qa=sorted(held & rejected),
                   added_release_holdout_uuids=sorted(added), accepted_holdout_episodes=len((held & identities) - rejected))
-        staging.mkdir(parents=True, exist_ok=False)
+        if osc:
+            projection = {"representation": "eef8", "eef8_contract": eef8_publication_contract(base),
+                          "holdout_uuids": sorted(held), "split_manifest_sha256": bad_frames_digest(split_manifest)}
+            stats.update(projection)
+            qa.update(split_manifest_sha256=projection["split_manifest_sha256"],
+                      excluded_target_episodes=len(split_excluded),
+                      robocasa_failures_by_reason=dict(Counter(
+                          issue["code"] for findings in qa["findings"].values() for issue in findings
+                          if issue["level"] == "fail" and issue["code"].startswith("robocasa_"))),
+                      robocasa_drift_breakdown=dict(Counter(
+                          "+".join(issue["exceeded"]) for findings in qa["findings"].values() for issue in findings
+                          if issue["code"] == "robocasa_base_drift")))
+        else:
+            staging.mkdir(parents=True, exist_ok=False)
         staged_catalog = staging / "catalog.sqlite"
-        report = write_staged_catalog(original, staged_catalog, base, held & identities, rejected, mappings)
+        report = write_staged_catalog(original, staged_catalog, base, held & identities,
+                                      rejected | split_excluded.keys(), mappings)
         with closing(connect_readonly(staged_catalog)) as filtered:
             pack_paths = {path for path, in filtered.execute("SELECT path FROM packs")}
     atomic_json(staging / "component_targets.json",
@@ -322,7 +409,7 @@ def prepare(source, catalog, staging, version, *, media_roots, target_frames=25_
         atomic_json(staging / file, value)
     base["catalog"] = str(staged_catalog)
     for field in ("normalization", "state_normalization"):
-        base.pop(field)
+        base.pop(field, None)
     with (staging / "source.yaml").open("x") as stream:
         yaml.safe_dump(base, stream, sort_keys=False)
     return {"source": source, "version": version, "staging": str(staging), "shards": len(groups),
@@ -345,10 +432,11 @@ def main(argv=None):
                         help="clone the historical Catalog and backfill metadata only; do not run QA or change splits")
     parser.add_argument("--holdout-file", type=Path, action="append", default=[],
                         help="historical validation JSON (repeatable); official Catalog splits take precedence")
+    parser.add_argument("--target-catalog", type=Path, help="complete robocasa_target Catalog for task isolation")
     args = parser.parse_args(argv)
     print(json.dumps(prepare(args.source, args.catalog, args.staging, args.version, media_roots=args.media_roots,
                              target_frames=args.target_frames, holdout_files=args.holdout_file, workers=args.workers,
-                             catalog_only=args.catalog_only)))
+                             catalog_only=args.catalog_only, target_catalog=args.target_catalog)))
 
 
 if __name__ == "__main__":

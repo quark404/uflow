@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 
 from juice.dataloader.trajectory.common.conversion import (
-    HWMJointConverter, _source_contract, source_contract, tcp_fields, validate_source_conversion,
+    HWMJointConverter, ROBOCASA_OSC_V1, _source_contract, project_robocasa_osc, source_contract, tcp_fields,
+    validate_robocasa_osc, validate_source_conversion,
 )
 from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter
 from juice.dataloader.trajectory.common.schema import register_adapter, validate_holdout_entries
@@ -45,6 +46,12 @@ def state_semantics(source):
     if source == "robotwin2_clean_2500":
         return "source_observation_state_at_t_physical_provenance_unknown"
     return "actual_observed_state_at_t_not_master_or_command"
+
+
+def osc_eef8_normalization(source, *, observed=False):
+    return {"mode": "hwm_affine", "fields": list(tcp_fields(1, "eef8")),
+            "semantics": state_semantics(source) if observed else f"{ROBOCASA_OSC_V1}:command_at_destination",
+            "scale": [1.0] * 7 + [0.5], "shift": [0.0] * 7 + [0.5]}
 
 
 def validate_eef8_slot_source(source, contract, *, require_state):
@@ -169,6 +176,14 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
         source = deepcopy(source)
         self.representation_config = source.pop("representations", None)
         config = self.representation_config
+        if isinstance(config, dict) and "osc" in config:
+            validate_robocasa_osc(source["name"], config, source["options"])
+            if source.get("action_conversion") is not None:
+                raise ValueError("RoboCasa OSC EEF8 cannot be combined with a prior action conversion")
+            super().configure(source)
+            self.read_osc_observations = True
+            self.representation_fk = None
+            return
         required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
         if (not isinstance(config, dict) or not required <= set(config)
                 or set(config) - required - {"rotation_branch", "xyz_stats"}
@@ -185,6 +200,7 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
         if self.agibot_eef8 and config["frame"] != "base":
             raise ValueError("AgiBot EEF8 requires the pinned URDF base frame")
         super().configure(source)
+        self.read_osc_observations = False
         self.representation_fk = HWMJointConverter(
             source["name"], config["common_from_base"],
             verify_urdf=verify_urdf or (source.get("split_policy") == LOGICAL_EPISODE_SPLIT and config["action"] == "eef8"))
@@ -233,7 +249,20 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
         return episode
 
     def read_episode(self, reference):
-        episode = self._convert_action(super().read_episode(reference))
+        episode = super().read_episode(reference)
+        if self.read_osc_observations:
+            (episode.action_targets, episode.action_valid), (state, valid) = project_robocasa_osc(episode)
+            episode.observations.update({"robot/state": state, "robot/state_valid": valid})
+            episode.action_fields = tcp_fields(1, "eef8")
+            episode.action_semantics = osc_eef8_normalization(reference.source)["semantics"]
+            units = _tcp_units(1, "eef8", unit_aperture=True)
+            episode.metadata.update(representations=dict(self.representation_config), gripper_indices=[7],
+                                    coordinate_frame=self.representation_config["frame"], raw_action_width=8,
+                                    action_units=units, state_units=units, state_fields=list(episode.action_fields),
+                                    state_semantics=state_semantics(reference.source))
+            episode.validate()
+            return episode
+        episode = self._convert_action(episode)
         observed = np.concatenate(
             [episode.observations[key].reshape(reference.length, -1) for key in self._observed_keys()], axis=1)
         episode.observations["robot/state"], episode.observations["robot/state_valid"] = self._represent_joints(
@@ -261,6 +290,9 @@ class HWMRepresentationAdapter(HWMTrajectoryAdapter):
     def read_state(self, reference, anchor):
         if type(anchor) is not int or not 0 <= anchor < reference.length:
             raise ValueError("State must be read at a valid current-frame anchor")
+        if self.read_osc_observations:
+            arrays = self.read_episode(reference).observations
+            return arrays["robot/state"][anchor], arrays["robot/state_valid"][anchor]
         metadata = self.read_metadata(reference)["metadata"]
         shard_size = metadata["num_steps_per_shard"]
         stride = shard_size or reference.length

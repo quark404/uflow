@@ -8,6 +8,7 @@ from tempfile import TemporaryFile
 
 import numpy as np
 
+from juice.dataloader.trajectory.common.conversion import ROBOCASA_BASE_LIMITS, robocasa_base_pose
 from juice.dataloader.trajectory.common.publication import (
     bad_frame_indices, bad_frame_union, bad_frames_digest, usable_frame_mask,
 )
@@ -27,6 +28,34 @@ class EpisodeValues:
     action: np.ndarray
     state: np.ndarray
     action_first_step_placeholder: bool = False
+    extra_findings: tuple[dict, ...] = ()
+
+
+def robocasa_osc_findings(observations, length):
+    issues = []
+    base_motion = observations["action/base_motion"]
+    mode = observations["action/control_mode"]
+    for code, values, shape, expected in (
+            ("base_motion", base_motion, (length, 4), 0),
+            ("control_mode", mode, (length, 1), -1)):
+        if values.shape != shape or not (values == expected).all():
+            issues.append({"code": f"robocasa_{code}", "level": "fail", "array": "action",
+                           "expected": expected, "shape": list(values.shape)})
+    xyz, rotation = robocasa_base_pose(observations, length)
+    displacement = float(np.linalg.norm(xyz - xyz[0], axis=1).max())
+    angle = float(np.rad2deg((rotation[0].inv() * rotation).magnitude()).max())
+    max_displacement, max_angle = ROBOCASA_BASE_LIMITS
+    if displacement > max_displacement or angle > max_angle:
+        issues.append({"code": "robocasa_base_drift", "level": "fail", "array": "state",
+                       "displacement_m": displacement, "rotation_deg": angle,
+                       "exceeded": [axis for axis, exceeded in (
+                           ("translation", displacement > max_displacement), ("rotation", angle > max_angle))
+                                    if exceeded]})
+    delta = observations["action/osc_action"][:-1]
+    frames = (np.flatnonzero((np.abs(delta) > 1).any(axis=1)) + 1).tolist()
+    if frames:
+        issues.append({"code": "robocasa_osc_input_bound", "level": "fail", "array": "action", "frames": frames})
+    return tuple(issues)
 
 
 def describe_channels(values):
@@ -154,6 +183,10 @@ class ActionQuality:
                 raise ValueError(f"{kind}: explicit physical bounds required for joints and encoder grippers")
             if any(name in supplied and tuple(supplied[name]) != interval for name, interval in bounds.items()):
                 raise ValueError(f"{kind}: unit gripper bounds must be [0,1]")
+            if "unit_gripper_qa_tolerance" in spec:
+                warn, fail = spec["unit_gripper_qa_tolerance"]
+                if not spec.get("unit_gripper") or not 0 < warn < fail < 1:
+                    raise ValueError(f"{kind}: invalid unit gripper QA tolerance")
             bounds.update(supplied)
             for lower, upper in bounds.values():
                 if not np.isfinite([lower, upper]).all() or lower >= upper:
@@ -170,7 +203,7 @@ class ActionQuality:
                     raise ValueError(f"{kind}: invalid {key} warn/fail thresholds")
 
     def inspect(self, episode):
-        findings = []
+        findings = list(episode.extra_findings)
         for kind, spec in self.policy.items():
             values = getattr(episode, kind)
 
@@ -193,6 +226,17 @@ class ActionQuality:
             if dead.any():
                 add("all_zero_frame", frames=np.flatnonzero(dead).tolist())
             for column, lower, upper in self.bounds[kind]:
+                if ("unit_gripper_qa_tolerance" in spec and [column] in spec.get("unit_gripper", ())):
+                    minor_limit, fail_limit = spec["unit_gripper_qa_tolerance"]
+                    excess = np.maximum(lower - numeric[:, column], numeric[:, column] - upper)
+                    for code, level, mask in (
+                            ("gripper_minor_overshoot", "warn", (0 < excess) & (excess <= minor_limit)),
+                            ("gripper_overshoot_review", "warn", (minor_limit < excess) & (excess <= fail_limit)),
+                            ("physical_bound", "fail", excess > fail_limit)):
+                        if (selected := finite & mask).any():
+                            add(code, level, field=spec["fields"][column], maximum_excess=float(excess[selected].max()),
+                                bounds=[lower, upper], frames=np.flatnonzero(selected).tolist())
+                    continue
                 outside = finite & ((numeric[:, column] < lower) | (numeric[:, column] > upper))
                 if outside.any():
                     add("physical_bound", field=spec["fields"][column], bounds=[lower, upper],

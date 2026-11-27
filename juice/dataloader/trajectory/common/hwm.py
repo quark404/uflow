@@ -96,6 +96,7 @@ class HWMTrajectoryAdapter:
         self.eef_fk = None
         self.source_conversion = None
         self.source_fk = None
+        self.read_osc_observations = False
 
     def configure(self, source):
         from copy import deepcopy
@@ -332,9 +333,12 @@ class HWMTrajectoryAdapter:
                 actions = np.concatenate((control, grip), axis=1)
                 read("observation/ee_state")
                 read("observation/gripper_state", optional=True)
-                if self.source_conversion is not None:
+                if self.source_conversion is not None or self.read_osc_observations:
                     read("action/base_motion")
                     read("action/control_mode")
+                if self.read_osc_observations:
+                    read("observation/base_position")
+                    read("observation/base_rotation")
                 fields = ("osc_x", "osc_y", "osc_z", "osc_rx", "osc_ry", "osc_rz", "gripper")
                 semantics = "native_robocasa_osc_control_from_previous_observation"
             if actions.shape != (reference.length, 7):

@@ -16,7 +16,7 @@ import yaml
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, completed_catalog_report, connect_readonly, signature
 from juice.dataloader.trajectory.common.publication import (
     BAD_FRAMES, IMAGE_ENCODING, LOGICAL_EPISODE_SPLIT, MEDIA_MOUNTS, NORM_STATS, QA_REPORT, RECEIPT,
-    REJECTED_EPISODES, TRAJECTORY_PUBLICATION_ROOT, VERSION_MARKER, atomic_json, bad_frame_union,
+    REJECTED_EPISODES, SPLIT_MANIFEST, TRAJECTORY_PUBLICATION_ROOT, VERSION_MARKER, atomic_json, bad_frame_union,
     check_logical_catalog, eef8_publication_contract, episode_camera_mapping, logical_media_roots,
     validate_camera_frames,
 )
@@ -102,7 +102,14 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     projection = ({"representation": "eef8", "eef8_contract": eef8_publication_contract(source),
                    "holdout_uuids": sorted(qa["holdout_uuids"])}
                   if representation == "eef8" else {})
-    if refit_eef8:
+    osc = "osc" in projection.get("eef8_contract", {})
+    if osc:
+        projection["split_manifest_sha256"] = stats["split_manifest_sha256"]
+        if any(stats.get(key) != value for key, value in projection.items()) or manifest is None:
+            raise ValueError("RoboCasa OSC publication requires the projected clean-train fit from PREPARE")
+        projection["bad_frames_sha256"] = stats["bad_frames_sha256"]
+        shutil.copyfile(staging / SPLIT_MANIFEST, prepared / SPLIT_MANIFEST)
+    elif refit_eef8:
         stats.update(projection)
     contract = {"version": version, "camera_layout": source["camera_layout"], **media_fields(media_root, media_roots),
                 "split_policy": LOGICAL_EPISODE_SPLIT, "image_encoding": {**IMAGE_ENCODING, "format": image_format},
@@ -140,11 +147,12 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
                    "packs": pack_records, "splits": splits, "destination": str(destination)}
         if manifest is not None:
             receipt["clean_train_frames"] = stats["frame_count"]
-        if refit_eef8:
+        if osc or refit_eef8:
             masks = check_logical_catalog(prepared, receipt, stats, (("train", pack) for pack in packs),
-                                          ((split, pack, uuid, length, status, encoded)
-                                           for split, pack, _, uuid, _, length, status, encoded in episodes))
-            stats = fit_eef8(original, source, stats, {uuid: steps for (_, uuid), steps in masks.items()}, prepared)
+                                          ((split, pack, uuid, length, status, encoded, *((task,) if osc else ()))
+                                           for split, pack, _, uuid, task, length, status, encoded in episodes))
+            if not osc:
+                stats = fit_eef8(original, source, stats, {uuid: steps for (_, uuid), steps in masks.items()}, prepared)
         catalog_signature = signature(published_source(source, destination))
         report.update(lmdb_version=version, split_policy=LOGICAL_EPISODE_SPLIT, publication_root=str(destination),
                       signature=catalog_signature)
@@ -204,8 +212,8 @@ def publish(staging, destination, media_root, image_format, *, dry_run=False, re
             return {**receipt, "status": "validated_not_published"}
         destination.mkdir(parents=True, exist_ok=False)
         files = []
-        masks = (BAD_FRAMES,) if (prepared / BAD_FRAMES).is_file() else ()
-        for name in (VERSION_MARKER, *SIDECARS, *masks, "catalog.sqlite", "catalog.json", "source.yaml"):
+        extra_sidecars = (name for name in (BAD_FRAMES, SPLIT_MANIFEST) if (prepared / name).is_file())
+        for name in (VERSION_MARKER, *SIDECARS, *extra_sidecars, "catalog.sqlite", "catalog.json", "source.yaml"):
             target = destination / name
             checksum = copy_file(prepared / name, target)
             if digest(target) != checksum:
@@ -231,7 +239,7 @@ def main(argv=None):
     media.add_argument("--media-roots", type=Path, nargs="+")
     parser.add_argument("--component-targets", type=Path, help="JSON mapping Catalog pack paths to cross-root directory/data.mdb targets")
     parser.add_argument("--image-format", choices=("jpeg", "png"), required=True)
-    parser.add_argument("--representation", choices=("eef8",), help="Refit train-only EEF8 action/state p1/p99 using CPU FK")
+    parser.add_argument("--representation", choices=("eef8",), help="Publish EEF8 (refit train-only p1/p99 for joint FK)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     targets = json.loads(args.component_targets.read_text()) if args.component_targets else None

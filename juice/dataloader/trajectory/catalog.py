@@ -123,12 +123,16 @@ def load_source_config(path):
                     or (coordinates["action"] == "eef8" and eef8_publication_contract(config) != receipt["eef8_contract"])):
                 raise ValueError("source representation, FK or TCP disagrees with the publication")
             if coordinates["action"] == "eef8":
-                from juice.dataloader.trajectory.common.representation import representation_normalization
+                from juice.dataloader.trajectory.common.representation import (
+                    osc_eef8_normalization, representation_normalization,
+                )
                 from juice.dataloader.trajectory.sources import get_source
 
                 native_semantics = get_source(config["name"]).native_semantics
                 for kind in ("action", "state"):
-                    expected = representation_normalization(config["name"], "eef8", native_semantics, observed=kind == "state")
+                    expected = (osc_eef8_normalization(config["name"], observed=kind == "state")
+                                if "osc" in coordinates else representation_normalization(
+                                    config["name"], "eef8", native_semantics, observed=kind == "state"))
                     fitted = stats[f"{kind}_stats"]["normalization"]
                     if any(fitted[key] != expected[key] for key in ("mode", "fields", "semantics")):
                         raise ValueError(f"{kind}: published EEF8 normalization fields or semantics disagree")
@@ -515,7 +519,8 @@ class CatalogEpisodes(Sequence):
                 episodes = None
                 if self.config.get("split_policy") == LOGICAL_EPISODE_SPLIT:
                     query = ("SELECT split,pack,uuid,length,status,"
-                             "json_extract(header, '$.metadata.camera_mapping') AS camera_mapping FROM episodes")
+                             "json_extract(header, '$.metadata.camera_mapping') AS camera_mapping"
+                             + (",task" if "osc" in self.config["representations"] else "") + " FROM episodes")
                     episodes = (connection.execute(query + " WHERE source=?", (self.config["name"],))
                                 if self.merged_catalog is not None else connection.execute(query))
                 publication = verify_publication(self.config, list(paths), self.report, episodes=episodes,

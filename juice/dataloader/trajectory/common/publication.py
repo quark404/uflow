@@ -19,6 +19,9 @@ NORM_STATS = "norm_stats.json"
 RECEIPT = "PUBLISHED.json"
 REJECTED_EPISODES = "rejected_episodes.json"
 BAD_FRAMES = "bad_frames.json"
+SPLIT_MANIFEST = "split_manifest.json"
+ROBOCASA_TARGET = "robocasa_target"
+ROBOCASA_TARGET_TASKS = 40
 BAD_FRAME_FIELDS = ("action_bad_frames", "state_bad_frames", "all_bad_frames")
 IMAGE_ENCODING = {"format": "png", "resolution": "original", "storage": "per_camera_frame"}
 PHYSICAL_PACK_SPLIT = "physical_pack_split"
@@ -55,6 +58,13 @@ def bad_frames_digest(manifest):
     return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+def robocasa_task_key(task):
+    key = "".join(character for character in task.casefold() if character.isalnum()) if isinstance(task, str) else ""
+    if not key:
+        raise ValueError(f"invalid RoboCasa task name: {task!r}")
+    return key
+
+
 def usable_frame_mask(length, masks, fraction, minimum):
     steps = bad_frame_union(masks, ignore_initial_action=True)
     return (bool(masks) and len(steps) / length < fraction
@@ -67,13 +77,20 @@ def reject_published_xyz_stats(source_name, representations):
 
 
 def eef8_publication_contract(source):
-    from juice.dataloader.trajectory.common.conversion import source_contract, validate_source_conversion
+    from juice.dataloader.trajectory.common.conversion import (
+        source_contract, validate_robocasa_osc, validate_source_conversion,
+    )
     from juice.dataloader.trajectory.common.representation import AGIBOT_DROPPED_BODY_DIMS
 
     coordinates = source["representations"]
     options = source["options"]
     name = source["name"]
     reject_published_xyz_stats(name, coordinates)
+    if "osc" in coordinates:
+        validate_robocasa_osc(name, coordinates, options)
+        if source["camera_layout"] != "single_top" or source["adapter"] != "hwm_representation_lmdb":
+            raise ValueError(f"{name}: OSC EEF8 publication requires the single-top representation adapter")
+        return coordinates
     frame = {key: coordinates[key] for key in ("frame", "common_from_base", "calibration_provenance")}
     validate_source_conversion({**frame, "type": "hwm_source_tcp_v1"}, options["family"], name, options.get("setting_type"))
     pinned = source_contract(name)
@@ -221,7 +238,6 @@ def read_publication(root, source, layout):
     if not (root / RECEIPT).is_file():
         raise ValueError(f"{root}: missing {RECEIPT}; do not index or load an unpublished LMDB version")
     receipt = json.loads((root / RECEIPT).read_text())
-    receipt.pop("bad_frames_sha256", None)
     version = json.loads((root / VERSION_MARKER).read_text())
     version_id = version["version"]
     split_policy = receipt.get("split_policy", PHYSICAL_PACK_SPLIT)
@@ -250,6 +266,7 @@ def read_publication(root, source, layout):
     stats = json.loads((root / NORM_STATS).read_text())
     representation = receipt.get("representation", "joint")
     eef = receipt.get("eef8_contract")
+    osc = "osc" in (eef or {})
     frame_digest = stats.get("bad_frames_sha256")
     train_frames = receipt.get("clean_train_frames", training["frames"])
     if (representation not in ("joint", "eef8") or representation != version.get("representation", "joint")
@@ -270,6 +287,18 @@ def read_publication(root, source, layout):
             or stats.get("frame_count") != train_frames
             or (logical and (stats.get("percentiles") != [1, 99] or not (root / REJECTED_EPISODES).is_file()))):
         raise ValueError(f"{root}: missing or mismatched publication QA/normalization metadata")
+    if osc:
+        from juice.dataloader.trajectory.common.conversion import ROBOCASA_OSC_SOURCES, robocasa_osc_coordinates
+
+        if (source not in ROBOCASA_OSC_SOURCES or eef != robocasa_osc_coordinates() or layout != "single_top"
+                or receipt.get("camera_ids_by_view") != {"top": [eef["osc"]["top_camera"]]}
+                or frame_digest is None or receipt.get("bad_frames_sha256") != frame_digest
+                or version.get("bad_frames_sha256") != frame_digest
+                or version.get("split_manifest_sha256") != receipt.get("split_manifest_sha256")):
+            raise ValueError(f"{root}: invalid published RoboCasa OSC or mask contract")
+        robocasa_split_manifest(root, receipt, stats, json.loads((root / QA_REPORT).read_text()))
+    elif (root / SPLIT_MANIFEST).exists() or any("split_manifest_sha256" in item for item in (receipt, stats, version)):
+        raise ValueError(f"{root}: a RoboCasa split manifest requires the explicit OSC contract")
     for kind in ("action", "state"):
         fitted = stats[f"{kind}_stats"]
         resolved, scale, shift = normalization_parameters(fitted["normalization"])
@@ -284,6 +313,10 @@ def read_publication(root, source, layout):
         if source == "agibot" and eef is not None and (
                 scale.numel() != 16 or not (scale[[7, 15]] == 0.5).all() or not (shift[[7, 15]] == 0.5).all()):
             raise ValueError(f"{root}: AgiBot EEF8 requires two arm slots with unit-aperture normalization")
+        if osc and (scale.numel() != 8 or scale[7] != 0.5 or shift[7] != 0.5):
+            raise ValueError(f"{root}: RoboCasa OSC EEF8 requires one arm slot with unit-aperture normalization")
+    if not osc:
+        receipt.pop("bad_frames_sha256", None)
     return receipt, stats
 
 
@@ -295,9 +328,28 @@ def check_publication_packs(root, receipt, split_packs):
             raise ValueError(f"{root}: catalog pack selection differs from the published {split} split")
 
 
+def robocasa_split_manifest(root, receipt, stats, qa):
+    manifest = json.loads((root / SPLIT_MANIFEST).read_text())
+    digest = bad_frames_digest(manifest)
+    tasks, blocked = manifest.get("target_task_keys"), manifest.get("excluded_target_episodes")
+    holdout = manifest.get("holdout_uuids")
+    if (any(item.get("split_manifest_sha256") != digest for item in (receipt, stats, qa))
+            or manifest.get("schema") != 1 or manifest.get("source") != receipt["source_name"]
+            or manifest.get("version") != receipt["version"] or manifest.get("target_source") != ROBOCASA_TARGET
+            or not isinstance(tasks, list) or len(tasks) != ROBOCASA_TARGET_TASKS
+            or tasks != sorted({robocasa_task_key(task) for task in tasks})
+            or not isinstance(blocked, dict) or any(not uuid or task not in tasks for uuid, task in blocked.items())
+            or holdout != receipt["holdout_uuids"] or holdout != qa["holdout_uuids"]
+            or set(blocked) & set(holdout) or qa.get("excluded_target_episodes") != len(blocked)):
+        raise ValueError(f"{root}: invalid or mismatched RoboCasa split manifest")
+    return set(tasks), set(blocked)
+
+
 def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     declared_paths = validate_logical_media_packs(root, receipt, catalog_packs)
     qa = json.loads((root / QA_REPORT).read_text())
+    osc = "osc" in (receipt.get("eef8_contract") or {})
+    target_tasks, target_excluded = robocasa_split_manifest(root, receipt, stats, qa) if osc else (set(), set())
     rejected = set(json.loads((root / REJECTED_EPISODES).read_text()))
     if (qa["version"] != receipt["version"] or rejected != set(qa["rejected_episodes"])
             or rejected != set(stats["rejected_episodes"])):
@@ -329,9 +381,12 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     clean_train_frames = 0
     camera_ids = receipt.get("camera_ids_by_view")
     actual_ids = {camera: set() for camera in camera_ids} if camera_ids is not None else None
+    columns = ("split", "pack", "uuid", "length", "status", "camera_mapping")
     for row in episodes:
-        split, pack, uuid, length, status, encoded_mapping = row_values(
-            row, "split", "pack", "uuid", "length", "status", "camera_mapping")
+        values = row_values(row, *columns, *(("task",) if osc else ()))
+        split, pack, uuid, length, status, encoded_mapping = values[:-1] if osc else values
+        if osc and (uuid in target_excluded or (split == "train" and robocasa_task_key(values[-1]) in target_tasks)):
+            raise ValueError(f"{root}: RoboCasa target task escaped the frozen train split: {uuid!r}")
         if uuid in seen:
             raise ValueError(f"{root}: duplicate episode UUID {uuid!r} in logical catalog")
         if uuid in rejected:

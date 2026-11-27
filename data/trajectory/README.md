@@ -12,6 +12,7 @@
 - 每次发布按 `sources.<source_id>.<release>` 追加记录，以该版本的 `PUBLISHED.json` 和 `source.yaml` 为依据，不覆盖旧条目或复制媒体。
 - `episodes` 按完整轨迹计数；`bad_frames.unique_frames` 是 action、state 和整帧标记去重后的帧数，不能把分项相加。`train_windows` 是特定任务规则的训练窗口数，不是轨迹数或实际训练曝光量。
 - EEF8 每臂是 `[xyz,qwxyz,gripper]`。新版 `norm_stats.json` 对 train 的干净帧分别拟合 action / state 的 `p1/p99`，不叠加旧 `xyz_stats`。具体参数由发布源绑定。
+- EEF8 发布数据仍采用 `qw >= 0`。构造训练窗口时，Loader 在归一化前按臂从锚点的观测四元数出发，对有效动作四元数选择连续符号；不改写发布数据、统计或掩码。
 - `published`、`smoke_verified`、`enabled_in_recipe` 分别记录收据、冒烟和配方引用。发布或通过短训不会自动切换任何训练配方。
 
 ## 旧 18/19 源

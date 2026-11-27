@@ -62,6 +62,20 @@ def exclude_anchors(anchors, rejected):
             yield selected
 
 
+def align_eef8_window(actions, valid, anchor):
+    """Keep each arm on the quaternion branch of its observed anchor."""
+    aligned = actions.copy()
+    for offset in range(0, actions.shape[1], 8):
+        quat = slice(offset + 3, offset + 7)
+        previous = anchor[0][quat] if anchor is not None and anchor[1][quat].all() else None
+        for step in np.flatnonzero(valid[:, offset:offset + 8].all(axis=1)):
+            current = aligned[step, quat]
+            if previous is not None and np.dot(previous, current) < 0:
+                current *= -1
+            previous = current
+    return aligned
+
+
 @dataclass(frozen=True)
 class TaskRule:
     name: str
@@ -429,20 +443,27 @@ class TrajectoryTaskDataset(Dataset):
                     image.close()
         condition = {"vision": current_vision}
         source = self.sources[episode.ref.source]
-        if source.get("state_normalization") is not None:
+        representations = source.get("representations") or {}
+        eef8_actions = bool(reference.action_steps) and representations.get("action") == "eef8"
+        use_eef8_anchor = eef8_actions and representations.get("state") == "eef8"
+        condition_on_state = source.get("state_normalization") is not None
+        if condition_on_state or use_eef8_anchor:
             if hasattr(self.episodes, "read_state"):
                 state, state_mask = self.episodes.read_state(reference.episode, reference.anchor)
             else:
                 observed = self.episodes[reference.episode].observations
                 state = observed["robot/state"][reference.anchor]
                 state_mask = observed["robot/state_valid"][reference.anchor]
+        if condition_on_state:
             condition.update(state=torch.from_numpy(state), state_mask=torch.from_numpy(state_mask))
         if rule.name not in NO_INSTRUCTION_TASKS:
             condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
         if reference.action_steps:
             destination = condition if rule.name in WORLD_MODEL_TASKS else target
             actions = episode.action_targets
-            if (source.get("representations") or {}).get("rotation_branch") == "window_continuous_v1":
+            if eef8_actions:
+                actions = align_eef8_window(actions, episode.action_valid, (state, state_mask) if use_eef8_anchor else None)
+            elif representations.get("rotation_branch") == "window_continuous_v1":
                 from juice.dataloader.trajectory.common.rotvec import unwrap_eef7_window
 
                 actions = unwrap_eef7_window(actions, episode.action_valid)

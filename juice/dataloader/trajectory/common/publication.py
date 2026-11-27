@@ -121,11 +121,12 @@ def eef8_publication_contract(source):
                       "native_gripper_scale_shift": [pinned["joint_min_max"][index] for index in (7, 15)]}
     elif any(not (finger or offset is not None) for finger, offset in zip(fingers, offsets)):
         raise ValueError(f"{name}: published EEF8 requires one TCP per arm")
-    if name == r8.NAME:
+    if name in r8.SOURCES:
+        arm_joints = r8.SOURCES[name].arm_joints
         if (frame["frame"] != "base" or source["camera_layout"] != "single_top"
-                or source["adapter"] != "hwm_representation_lmdb" or list(map(len, links)) != [7, 7]
+                or source["adapter"] != "hwm_representation_lmdb" or list(map(len, links)) != [arm_joints, arm_joints]
                 or coordinates["action"] != "eef8" or coordinates["state"] != "eef8"):
-            raise ValueError("Franka Set2 requires two pinned TCPs in the source base and single-top EEF8")
+            raise ValueError(f"{name}: requires two pinned TCPs in the source base and single-top EEF8")
         projection["r8"] = pinned["r8"]
     if "rotation_branch" in coordinates:
         raise ValueError(f"{name}: published EEF8 requires one TCP per arm and only its bound p1/p99 statistics")
@@ -304,13 +305,13 @@ def read_publication(root, source, layout):
             or stats.get("frame_count") != train_frames
             or (logical and (stats.get("percentiles") != [1, 99] or not (root / REJECTED_EPISODES).is_file()))):
         raise ValueError(f"{root}: missing or mismatched publication QA/normalization metadata")
-    if source == r8.NAME:
+    if source in r8.SOURCES:
         from juice.dataloader.trajectory.common.conversion import source_contract
 
         if (eef is None or eef.get("r8") != source_contract(source)["r8"] or frame_digest is None
-                or layout != "single_top" or receipt.get("camera_ids_by_view") != {"top": [r8.TOP_CAMERA]}
+                or layout != "single_top" or receipt.get("camera_ids_by_view") != {"top": [r8.SOURCES[source].camera]}
                 or type(stats.get("action_leading_skip")) is not int or stats["action_leading_skip"] != 1):
-            raise ValueError(f"{root}: invalid Franka Set2 EEF8 destination contract")
+            raise ValueError(f"{root}: invalid {source} EEF8 destination contract")
     if osc:
         from juice.dataloader.trajectory.common.conversion import ROBOCASA_OSC_SOURCES, robocasa_osc_coordinates
 
@@ -334,10 +335,9 @@ def read_publication(root, source, layout):
         if eef is not None and (scale.numel() not in (8, 16) or not (scale.reshape(-1, 8)[:, 3:7] == 1).all()
                                 or not (shift.reshape(-1, 8)[:, 3:7] == 0).all()):
             raise ValueError(f"{root}: EEF8 quaternion channels must have identity normalization")
-        if source in ("agibot", r8.NAME) and eef is not None and (
+        if (source == "agibot" or source in r8.SOURCES) and eef is not None and (
                 scale.numel() != 16 or not (scale[[7, 15]] == 0.5).all() or not (shift[[7, 15]] == 0.5).all()):
-            label = "AgiBot" if source == "agibot" else "Franka Set2"
-            raise ValueError(f"{root}: {label} EEF8 requires two arm slots with unit-aperture normalization")
+            raise ValueError(f"{root}: {source} EEF8 requires two arm slots with unit-aperture normalization")
         if osc and (scale.numel() != 8 or scale[7] != 0.5 or shift[7] != 0.5):
             raise ValueError(f"{root}: RoboCasa OSC EEF8 requires one arm slot with unit-aperture normalization")
     if not osc:
@@ -374,9 +374,9 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     declared_paths = validate_logical_media_packs(root, receipt, catalog_packs)
     qa = json.loads((root / QA_REPORT).read_text())
     osc = "osc" in (receipt.get("eef8_contract") or {})
-    row_routes = receipt["source_name"] == r8.NAME
+    row_routes = receipt["source_name"] in r8.SOURCES
     if row_routes and (type(stats.get("action_leading_skip")) is not int or stats["action_leading_skip"] != 1):
-        raise ValueError(f"{root}: Set2 statistics must exclude the initial unlabelled destination")
+        raise ValueError(f"{root}: RoboMind2 r8 statistics must exclude the initial unlabelled destination")
     target_tasks, target_excluded = robocasa_split_manifest(root, receipt, stats, qa) if osc else (set(), set())
     rejected = set(json.loads((root / REJECTED_EPISODES).read_text()))
     if (qa["version"] != receipt["version"] or rejected != set(qa["rejected_episodes"])
@@ -496,7 +496,7 @@ def _validate_media_pack(config, pack, episodes, cameras, image_format, stop):
             for reference, mapping in episodes:
                 if stop.is_set():
                     return
-                if config["name"] == r8.NAME:
+                if config["name"] in r8.SOURCES:
                     r8.verify_reference(store.get(pack / "index", reference.key), reference)
                 if adapter.read_metadata(reference)["metadata"]["camera_mapping"] != mapping:
                     raise ValueError(f"{reference.uuid}: catalog camera mapping disagrees with the source metadata")

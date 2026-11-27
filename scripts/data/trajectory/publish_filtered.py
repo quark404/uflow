@@ -40,7 +40,7 @@ def published_source(source, root):
 def fit_eef8(connection, source, stats, masked, scratch):
     rows = list(connection.execute(
         "SELECT split,pack,key,uuid,task,length FROM episodes WHERE split='train' AND status='ready' ORDER BY pack,key"))
-    row_routes = source["name"] == r8.NAME
+    row_routes = source["name"] in r8.SOURCES
 
     def excluded_destinations(uuid):
         steps = bad_frame_union(masked.get(uuid, {}))
@@ -79,7 +79,7 @@ def fit_eef8(connection, source, stats, masked, scratch):
         for kind, batch in values.items():
             spec = representation_normalization(source["name"], "eef8", semantics, observed=kind == "state")
             spec["quaternion"] = [list(range(arm * 8 + 3, arm * 8 + 7)) for arm in range(arms)]
-            if source["name"] in ("agibot", r8.NAME):
+            if source["name"] == "agibot" or row_routes:
                 spec["unit_gripper"] = [[7], [15]]
             stats[f"{kind}_stats"] = fit_channels(batch, spec, 1, stats["version"])
     return stats
@@ -104,8 +104,8 @@ def prepare(staging, prepared, destination, source, media_root, image_format, ve
     if manifest is not None:
         atomic_json(prepared / BAD_FRAMES, manifest)
     representation = source["representations"]["action"]
-    if source["name"] == r8.NAME and (representation != "eef8" or not refit_eef8 or manifest is None):
-        raise ValueError("Set2 requires an explicit EEF8 publication with a clean-train destination refit")
+    if source["name"] in r8.SOURCES and (representation != "eef8" or not refit_eef8 or manifest is None):
+        raise ValueError("RoboMind2 r8 requires an explicit EEF8 publication with a clean-train destination refit")
     projection = ({"representation": "eef8", "eef8_contract": eef8_publication_contract(source),
                    "holdout_uuids": sorted(qa["holdout_uuids"])}
                   if representation == "eef8" else {})

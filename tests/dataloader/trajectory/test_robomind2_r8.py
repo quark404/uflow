@@ -19,6 +19,7 @@ from juice.dataloader.trajectory.catalog import CatalogEpisodes, connect_readonl
 from juice.dataloader.trajectory.common.conversion import _source_contract
 from juice.dataloader.trajectory.common.representation import HWMRepresentationAdapter
 from juice.dataloader.trajectory.common.schema import EpisodeRef
+from juice.dataloader.trajectory.robomind2 import source as r8
 from juice.dataloader.trajectory.robomind2.source import NAME
 from scripts.data.trajectory import prepare_filtered, publish_filtered, robomind2_catalog
 from tests.dataloader.trajectory.test_prepare_filtered import JOINTS, MASTER, write_store
@@ -37,7 +38,10 @@ class RoboMind2Tests(unittest.TestCase):
         self.enterContext(patch("juice.dataloader.trajectory.common.publication.MEDIA_MOUNTS", (self.media,)))
         self.enterContext(patch.object(publish_filtered, "MEDIA_MOUNTS", (self.media,)))
         self.enterContext(patch.object(publish_filtered, "BUCKET_ROOT", self.owned))
-        recipe = _source_contract(NAME)["kinematics"]
+        self.pin_fixture_urdf(NAME)
+
+    def pin_fixture_urdf(self, source):
+        recipe = _source_contract(source)["kinematics"]
         parts = ['<robot name="set2_fixture"><link name="base"/>']
         for joints, links, (tcp,) in zip(recipe["arm_joint_names"], recipe["arm_link_keys"], recipe["finger_keys"]):
             for joint, link, parent in zip(joints, links, ["base", *links]):
@@ -46,59 +50,69 @@ class RoboMind2Tests(unittest.TestCase):
                              '<axis xyz="0 0 1"/><limit lower="-4" upper="4" effort="1" velocity="1"/></joint>')
             parts.append(f'<link name="{tcp}"/><joint name="{tcp}_fixed" type="fixed">'
                          f'<parent link="{links[-1]}"/><child link="{tcp}"/><origin xyz="0.1 0 0"/></joint>')
-        urdf = self.root / "fixture.urdf"
+        urdf = self.root / f"{source}.urdf"
         urdf.write_text("".join([*parts, "</robot>"]))
         self.enterContext(patch.dict(recipe, urdf_path=str(urdf),
                                      urdf_sha256=hashlib.sha256(urdf.read_bytes()).hexdigest()))
 
-    def fixture(self, *, changed_split=False, unknown_profile=False):
+    def fixture(self, *, changed_split=False, unknown_profile=False, source=NAME, cross_group=False):
         length = 20
-        index, meta, images = {"__len__": 3}, {}, {}
+        profile = r8.SOURCES[source]
+        ur = profile.group_by_source_uuid
+        if ur:
+            self.pack = self.media / f"shards/ur/{profile.setting}/task/shard-000"
+            self.pin_fixture_urdf(source)
+        index, meta, images = {"__len__": 4 if ur else 3}, {}, {}
         jpeg = BytesIO()
         Image.new("RGB", (4, 4), (150, 100, 50)).save(jpeg, format="JPEG")
-        for key, (uuid, split, profile) in enumerate((
-                ("train", "training", "franka_set2"), ("val", "validation", "franka_set2"),
-                ("other", "training", "franka_set1" if not unknown_profile else "unknown"))):
-            if changed_split and uuid == "val":
+        rows = [("train", "training", profile.setting), ("val", "validation", profile.setting),
+                ("other", "training", ("ur03" if ur else "franka_set1") if not unknown_profile else "unknown")]
+        if ur:
+            rows.append(("train_segment", "training", profile.setting))
+        for key, (uuid, split, setting) in enumerate(rows):
+            if uuid == "val" and changed_split:
                 split = "training"
-            index[str(key)] = {"dataset_version": "r8", "robomind2_setting": profile,
+            index[str(key)] = {"dataset_version": "r8", "robomind2_setting": setting,
                                "robomind2_split": split, "uuid": uuid, "task_name": "task", "num_steps": length}
             if uuid == "other":
                 continue
-            observed = np.tile([0, 0, 0, -0.5, 0, 0.3, 0, 0.25] * 2, (length, 1)).astype(np.float32)
-            observed[:, 0] = np.linspace(0.1, 0.2, length) if uuid == "train" else 1.5
-            observed[:, 8] = -0.4
+            if ur:
+                index[str(key)]["source_uuid"] = "held" if uuid == "val" and not cross_group else "record"
+            rest = [0, 0, 0, -0.5, 0, 0.3, 0.25] if ur else [0, 0, 0, -0.5, 0, 0.3, 0, 0.25]
+            observed = np.tile(rest * 2, (length, 1)).astype(np.float32)
+            observed[:, 0] = np.linspace(0.1, 0.2, length) if uuid != "val" else 1.5
+            observed[:, len(rest)] = -0.4
             master = np.full_like(observed, 999)
-            master[:, [7, 15]] = [0.8, 0.4]
-            master[0, [7, 15]] = np.nan
+            grippers = r8.gripper_columns(source)
+            master[:, grippers] = [0.8, 0.4]
+            master[0, grippers] = np.nan
             meta[f"{uuid}/num_steps_per_shard"] = 10
             for shard, start in enumerate(range(0, length, 10)):
                 meta[f"{uuid}/{shard}/{JOINTS}"] = observed[start:start + 10]
                 meta[f"{uuid}/{shard}/{MASTER}"] = master[start:start + 10]
-            meta[f"{uuid}/camera_names"] = ["right", "front"]
+            meta[f"{uuid}/camera_names"] = ["right", profile.camera]
             meta[f"{uuid}/source_step_indices"] = np.arange(length) * 2
-            images.update({f"{uuid}/front/{step}": jpeg.getvalue() for step in range(length)})
+            images.update({f"{uuid}/{profile.camera}/{step}": jpeg.getvalue() for step in range(length)})
         write_store(self.pack / "index", index)
         write_store(self.pack / "meta", meta)
         write_store(self.pack / "image", images)
         manifest = {"schema": "robomind2/native-meta/1", "release": "robomind2_pretrain_r8", "state": "READY",
-                    "settings": {"franka_set2": {"shards": [str(self.pack.relative_to(self.media))],
-                                                "cameras": ["right", "front"],
-                                                "urdf": "assets/franka_set2/franka_set2_dualarm.urdf",
-                                                "counts": {split: {"records": 1, "sequences": 1, "anchors": length - 1}
-                                                           for split in ("training", "validation")}}}}
+                    "settings": {profile.setting: {
+                        "shards": [str(self.pack.relative_to(self.media))], "cameras": ["right", profile.camera],
+                        "urdf": f"assets/{profile.setting}/{profile.setting}_dualarm.urdf",
+                        "counts": {split: {"records": 1, "sequences": count, "anchors": count * (length - 1)}
+                                   for split, count in (("training", 2 if ur else 1), ("validation", 1))}}}}
         payload = json.dumps(manifest).encode()
         (self.media / "_DATASET.json").write_bytes(payload)
         sha = hashlib.sha256(payload).hexdigest()
-        self.enterContext(patch.object(robomind2_catalog, "MANIFEST_SHA256", sha))
-        self.enterContext(patch.dict(_source_contract(NAME)["r8"], manifest_sha256=sha))
+        self.enterContext(patch.dict(_source_contract(source)["r8"], manifest_sha256=sha))
         (self.media / "_RELEASE.json").write_text(json.dumps({
             "schema": "robomind2/release-receipt/1", "release": manifest["release"], "state": "READY",
             "passed": True, "manifest_sha256": sha,
         }))
 
-    def import_catalog(self):
-        return robomind2_catalog.import_catalog(self.media, self.catalog, media_roots=[self.media])
+    def import_catalog(self, source=NAME):
+        return robomind2_catalog.import_catalog(self.media, self.catalog, media_roots=[self.media], source=source)
 
     def test_import_routes_one_physical_pack_and_checks_every_profile(self):
         self.fixture()
@@ -122,6 +136,57 @@ class RoboMind2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "split counts"):
             self.import_catalog()
         self.assertFalse(self.catalog.exists())
+
+    def test_ur_layout_uses_master_gripper_at_each_destination(self):
+        source = "robomind2_ur01"
+        puppet = np.tile(np.arange(14, dtype=np.float32), (3, 1))
+        puppet[:, [6, 13]] = [0.2, 0.6]
+        master = np.full_like(puppet, 99)
+        master[:, [6, 13]] = [0.8, 0.1]
+        targets, valid = r8.targets(puppet, master, np.array([False, True, True]), source=source)
+        np.testing.assert_array_equal(targets[:, [0, 5, 7, 12]], puppet[:, [0, 5, 7, 12]])
+        np.testing.assert_allclose(targets[:, [6, 13]], [[0.2, 0.9]] * 3)
+        np.testing.assert_allclose(r8.aperture(puppet, source=source)[:, [6, 13]], [[0.8, 0.4]] * 3)
+        self.assertFalse(valid[0].any())
+        self.assertTrue(valid[1:].all())
+
+    def test_ur_rejects_split_leakage_across_segments(self):
+        source = "robomind2_ur01"
+        self.fixture(source=source, cross_group=True)
+        with self.assertRaisesRegex(ValueError, "source UUID .* crosses split"):
+            self.import_catalog(source)
+        self.assertFalse(self.catalog.exists())
+
+    def test_ur_counts_each_segment_without_crossing_boundaries(self):
+        source = "robomind2_ur01"
+        self.fixture(source=source)
+        report = self.import_catalog(source)
+        self.assertEqual(report["official_splits"]["training"], {"records": 1, "sequences": 2, "anchors": 38})
+        prepare_filtered.prepare(source, self.catalog, self.staging, "fixture", media_roots=[self.media], workers=2)
+        destination = self.owned / source / "fixture"
+        receipt = publish_filtered.publish(
+            self.staging, destination, None, "jpeg", representation="eef8", media_roots=[self.media],
+            component_targets={}, workers=2)
+        self.assertEqual(receipt["clean_train_frames"], 38)
+        self.assertEqual(receipt["camera_ids_by_view"], {"top": ["top"]})
+        self.assertEqual(receipt["eef8_contract"]["r8"]["group_by"], "source_uuid")
+        for backend in (None, dict_reader):
+            with (patch("juice.dataloader.trajectory.catalog.read_index_connection", backend) if backend else
+                  nullcontext()), closing(CatalogEpisodes(destination / "source.yaml")) as dataset:
+                references = [dataset.reference_data(index)[0] for index in range(len(dataset))]
+                self.assertEqual({ref.uuid for ref in references}, {"train", "train_segment"})
+                samples = []
+                for reference in references:
+                    episode = dataset.adapter.read_episode(reference)
+                    window = dataset.adapter.read_window(reference, [0, 1, 19, -1], anchor=0)
+                    self.assertEqual(episode.metadata["source_uuid"], "record")
+                    self.assertFalse(window.action_valid[[0, -1]].any())
+                    np.testing.assert_array_equal(window.action_targets[1:3], episode.action_targets[[1, 19]])
+                    self.assertEqual(window.action_targets.shape, (4, 16))
+                    samples.append(episode.action_targets[1:])
+                fitted = json.loads((destination / "norm_stats.json").read_text())["action_stats"]
+                np.testing.assert_allclose([fitted["p01"], fitted["p99"]],
+                                           np.percentile(np.concatenate(samples), [1, 99], axis=0), atol=1e-7)
 
     def test_prepare_publish_and_verify_both_row_backends(self):
         self.fixture()

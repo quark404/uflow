@@ -78,8 +78,8 @@ def joint_fields(width, family):
         fields += tuple(f"{side}_{field}" for side in ("left", "right")
                         for field in [*(f"joint_{number}" for number in range(1, 8)), "gripper"])
         return fields, (11, 19)
-    if family == r8.FAMILY and width != 16:
-        raise ValueError("Franka Set2 expects the native 16-dimensional dual-arm layout")
+    if family == r8.FAMILY and width not in (14, 16):
+        raise ValueError("RoboMind2 expects a native 14- or 16-dimensional dual-arm layout")
     dual = family in ("robotwin", "abc130k", "agilex", "interna1", "table30v2", r8.FAMILY) and width in (14, 16)
     if not dual and width not in (7, 8):
         raise ValueError(f"unsupported native joint layout: {family}, width={width}")
@@ -115,10 +115,12 @@ class HWMTrajectoryAdapter:
         self.config = source
         self.family = source.get("options", {}).get("family")
         self.options = source.get("options", {})
-        if self.family == r8.FAMILY or source.get("name") == r8.NAME:
-            if (self.family, source.get("name"), self.options.get("setting_type"),
-                    self.options.get("camera", r8.TOP_CAMERA)) != (r8.FAMILY, r8.NAME, r8.PROFILE, r8.TOP_CAMERA):
-                raise ValueError("RoboMind2 requires the explicit Franka Set2 profile and front camera")
+        self.r8_profile = r8.SOURCES.get(source.get("name"))
+        if self.family == r8.FAMILY or self.r8_profile is not None:
+            profile = self.r8_profile
+            if (profile is None or self.family != r8.FAMILY or self.options.get("setting_type") != profile.setting
+                    or self.options.get("camera", profile.camera) != profile.camera):
+                raise ValueError("RoboMind2 requires an explicit r8 profile and its pinned camera")
         elif self.family not in PRIMARY_CAMERAS:
             raise ValueError(f"unsupported HWM family: {self.family}")
         self.action_conversion = source.get("action_conversion")
@@ -174,6 +176,8 @@ class HWMTrajectoryAdapter:
                     record = unpack(payload)
                     if record.get("error") or not self.accepts(record) or (wanted and record.get("uuid") not in wanted):
                         continue
+                    if self.r8_profile is not None and r8.route_record(record) != (self.r8_profile.setting, source["split"]):
+                        continue
                     identity, length = record.get("uuid"), record.get("num_steps")
                     if not isinstance(identity, str) or not identity or type(length) is not int or length < 2:
                         continue
@@ -227,7 +231,7 @@ class HWMTrajectoryAdapter:
             if preferred in wrists:
                 raise ValueError("the selected RH20T primary camera is a wrist camera")
         elif self.family == r8.FAMILY:
-            candidates = [r8.TOP_CAMERA]
+            candidates = [self.r8_profile.camera]
         else:
             candidates = [camera for camera in PRIMARY_CAMERAS[self.family] if camera in cameras]
         if self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1":
@@ -291,6 +295,9 @@ class HWMTrajectoryAdapter:
         if metadata_length != reference.length:
             metadata.update(source_metadata_length=metadata_length, retained_index_length=reference.length,
                             length_policy="index_length_authoritative_all_loaded_sequences_must_agree")
+        if self.r8_profile is not None and self.r8_profile.group_by_source_uuid:
+            metadata["source_uuid"] = r8.verify_reference(
+                self.store.get(Path(reference.path) / "index", reference.key), reference)
         if self.family == "egodex":
             names = names if names is not None else info.get("transform_names")
             if not isinstance(names, (list, tuple)) or not names or len(set(names)) != len(names):
@@ -307,7 +314,7 @@ class HWMTrajectoryAdapter:
         header = self.read_metadata(reference)
         metadata = dict(header["metadata"])
         observations = {}
-        if reference.source == r8.NAME:
+        if reference.source in r8.SOURCES:
             record = self.store.get(Path(reference.path) / "index", reference.key)
             r8.verify_reference(record, reference)
 
@@ -400,9 +407,9 @@ class HWMTrajectoryAdapter:
                 skip = read("observation/timestamp/skip_action").reshape(-1).astype(bool)
                 valid[skip] = False
                 metadata["skip_action_policy"] = "mask_at_original_destination_step_no_frame_compression"
-            if reference.source == r8.NAME:
+            if reference.source in r8.SOURCES:
                 actions, valid = r8.targets(actions, read("observation/robot_state/master_joint_positions"),
-                                            np.arange(reference.length) > 0)
+                                            np.arange(reference.length) > 0, source=reference.source)
                 semantics = r8.ACTION_SEMANTICS
         actions = np.asarray(actions, dtype=np.float32)
         valid &= np.isfinite(actions)
@@ -434,8 +441,8 @@ class HWMTrajectoryAdapter:
                 units[3] = "native_torso_coordinate"
                 units[-3:] = ["native_mobile_position", "native_mobile_position", "radian"]
         for column in grippers:
-            units[column] = "unit_aperture" if reference.source == r8.NAME else "native_gripper_coordinate"
-        if reference.source == r8.NAME:
+            units[column] = "unit_aperture" if reference.source in r8.SOURCES else "native_gripper_coordinate"
+        if reference.source in r8.SOURCES:
             metadata["action_alignment"] = "same_destination_row_no_leading_label"
         metadata["action_units"] = units
         if self.action_conversion is not None:
@@ -496,7 +503,7 @@ class HWMTrajectoryAdapter:
         ego = self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1"
         if ego:
             return self._read_ego_window(reference, action_steps, anchor)
-        row_routes = reference.source == r8.NAME
+        row_routes = reference.source in r8.SOURCES
         if self.family not in ("agilex", "interna1", "robotwin", "table30v2") and not row_routes:
             return EpisodeWindow.from_episode(self.read_episode(reference), action_steps)
         steps = validate_action_steps(action_steps, reference.length)
@@ -507,7 +514,8 @@ class HWMTrajectoryAdapter:
         present = steps >= 0
         shards = sorted(set((steps[present] // stride).tolist())) or [0]
         actions, cartesian, master_present = None, None, None
-        set2_valid = np.zeros((len(steps), 16), dtype=bool) if row_routes else None
+        routed_valid = np.zeros((len(steps), r8.gripper_columns(reference.source)[-1] + 1),
+                                dtype=bool) if row_routes else None
         semantics = "absolute_observed_joint_target"
         if row_routes:
             r8.verify_reference(self.store.get(Path(reference.path) / "index", reference.key), reference)
@@ -534,9 +542,9 @@ class HWMTrajectoryAdapter:
                                             prefix + "observation/robot_state/master_joint_positions",
                                             array=True, transaction=transaction)
                     if master.shape != observed.shape:
-                        raise ValueError("Franka Set2 master and puppet joint layouts differ")
-                    actions[selection], set2_valid[selection] = r8.targets(observed[selected], master[selected],
-                                                                         steps[selection] > 0)
+                        raise ValueError(f"{reference.source}: master and puppet joint layouts differ")
+                    actions[selection], routed_valid[selection] = r8.targets(
+                        observed[selected], master[selected], steps[selection] > 0, source=reference.source)
                 else:
                     actions[selection] = observed[selected]
                 if self.family in ("agilex", "interna1"):
@@ -565,7 +573,7 @@ class HWMTrajectoryAdapter:
                     if cartesian is None:
                         cartesian = np.zeros((len(steps), 2, 7), dtype=pose.dtype)
                     cartesian[selection] = pose[steps[selection] - start]
-        valid = set2_valid if row_routes else np.isfinite(actions) & present[:, None]
+        valid = routed_valid if row_routes else np.isfinite(actions) & present[:, None]
         actions[~valid] = 0
         if self.action_conversion is not None:
             actions, valid = self._convert_eef(reference, cartesian, actions, valid, semantics)

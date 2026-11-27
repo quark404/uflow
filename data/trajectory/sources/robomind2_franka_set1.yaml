@@ -1,0 +1,16 @@
+version: 1
+name: robomind2_franka_set1
+adapter: hwm_lmdb
+primary_camera: top
+camera_layout: single_top
+cameras: [top]
+splits:
+  train: null
+  val: null
+options:
+  family: robomind2
+  setting_type: franka_set1
+  adapter_version: 1
+  record_filters:
+    dataset_version: r8
+    robomind2_setting: franka_set1

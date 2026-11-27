@@ -60,5 +60,44 @@
     "finger_keys": [["left_panda_link7_gripper_end"], ["right_panda_link7_gripper_end"]]
   },
   "joint_min_max": [[2.9671,0],[1.8326,0],[2.9671,0],[1.5708,-1.5708],[2.9671,0],[1.9548,1.8675],[2.9671,0],[0.5,0.5],[2.9671,0],[1.8326,0],[2.9671,0],[1.5708,-1.5708],[2.9671,0],[1.9548,1.8675],[2.9671,0],[0.5,0.5]]
+},
+"robomind2_franka_set1": {
+  "family": "robomind2", "setting": "franka_set1", "kind": "joint_fk",
+  "config": "RoboMind2 r8 _DATASET.json and installed Franka Set1 URDF limits; not fitted training statistics",
+  "r8": {"version": 1, "manifest_sha256": "9496757a66f126f3febb692c128cbe58a70c81877a1b7746f1410e8141d4f349", "profile": "franka_set1", "top_camera": "front", "split": "official_robomind2_setting_and_split", "action": "same_destination_row_puppet_arm_master_gripper", "state": "same_row_puppet", "gripper": "1_minus_native_unclipped", "action_leading_skip": 1},
+  "kinematics": {
+    "urdf_path": "/horizon-bucket/robot_lab2/datasets/all_data/robomind2_pretrain_r8/assets/franka_set1/franka_set1_dualarm.urdf",
+    "urdf_sha256": "d44214706fbfc4fbb1883a40db02aa7528bae4de0c4db62bcc3a7eab855a628f",
+    "arm_joint_names": [["left_panda_joint1", "left_panda_joint2", "left_panda_joint3", "left_panda_joint4", "left_panda_joint5", "left_panda_joint6", "left_panda_joint7"], ["right_panda_joint1", "right_panda_joint2", "right_panda_joint3", "right_panda_joint4", "right_panda_joint5", "right_panda_joint6", "right_panda_joint7"]],
+    "arm_link_keys": [["left_panda_link1", "left_panda_link2", "left_panda_link3", "left_panda_link4", "left_panda_link5", "left_panda_link6", "left_panda_link7"], ["right_panda_link1", "right_panda_link2", "right_panda_link3", "right_panda_link4", "right_panda_link5", "right_panda_link6", "right_panda_link7"]],
+    "finger_keys": [["left_panda_link7_gripper_end"], ["right_panda_link7_gripper_end"]]
+  },
+  "joint_min_max": [[2.9671,0],[1.8326,0],[2.9671,0],[1.5708,-1.5708],[2.9671,0],[1.9548,1.8675],[2.9671,0],[0.5,0.5],[2.9671,0],[1.8326,0],[2.9671,0],[1.5708,-1.5708],[2.9671,0],[1.9548,1.8675],[2.9671,0],[0.5,0.5]]
+},
+"robomind2_ur01": {
+  "family": "robomind2", "setting": "ur01", "kind": "joint_fk",
+  "config": "RoboMind2 r8 _DATASET.json and installed UR01 URDF limits; not fitted training statistics",
+  "r8": {"version": 1, "manifest_sha256": "9496757a66f126f3febb692c128cbe58a70c81877a1b7746f1410e8141d4f349", "profile": "ur01", "top_camera": "top", "split": "official_robomind2_setting_and_split", "group_by": "source_uuid", "action": "same_destination_row_puppet_arm_master_gripper", "state": "same_row_puppet", "gripper": "1_minus_native_unclipped", "action_leading_skip": 1},
+  "kinematics": {
+    "urdf_path": "/horizon-bucket/robot_lab2/datasets/all_data/robomind2_pretrain_r8/assets/ur01/ur01_dualarm.urdf",
+    "urdf_sha256": "cf857578598aafddc2a3cab2c560e88a56297a99aec1dd39e2f7e4b61cb4bf89",
+    "arm_joint_names": [["left_shoulder_pan_joint", "left_shoulder_lift_joint", "left_elbow_joint", "left_wrist_1_joint", "left_wrist_2_joint", "left_wrist_3_joint"], ["right_shoulder_pan_joint", "right_shoulder_lift_joint", "right_elbow_joint", "right_wrist_1_joint", "right_wrist_2_joint", "right_wrist_3_joint"]],
+    "arm_link_keys": [["left_shoulder_link", "left_upper_arm_link", "left_forearm_link", "left_wrist_1_link", "left_wrist_2_link", "left_wrist_3_link"], ["right_shoulder_link", "right_upper_arm_link", "right_forearm_link", "right_wrist_1_link", "right_wrist_2_link", "right_wrist_3_link"]],
+    "finger_keys": [["left_wrist_3_link_gripper_end_tcp"], ["right_wrist_3_link_gripper_end_tcp"]]
+  },
+  "joint_min_max": [[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[0.5,0.5],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[0.5,0.5]]
+},
+"robomind2_ur03": {
+  "family": "robomind2", "setting": "ur03", "kind": "joint_fk",
+  "config": "RoboMind2 r8 _DATASET.json and installed UR03 URDF limits; not fitted training statistics",
+  "r8": {"version": 1, "manifest_sha256": "9496757a66f126f3febb692c128cbe58a70c81877a1b7746f1410e8141d4f349", "profile": "ur03", "top_camera": "top", "split": "official_robomind2_setting_and_split", "group_by": "source_uuid", "action": "same_destination_row_puppet_arm_master_gripper", "state": "same_row_puppet", "gripper": "1_minus_native_unclipped", "action_leading_skip": 1},
+  "kinematics": {
+    "urdf_path": "/horizon-bucket/robot_lab2/datasets/all_data/robomind2_pretrain_r8/assets/ur03/ur03_dualarm.urdf",
+    "urdf_sha256": "a3a662fd9a249d13889444d34705a18c2e76a2c9b02f46c5c2253776d375c8d5",
+    "arm_joint_names": [["left_shoulder_pan_joint", "left_shoulder_lift_joint", "left_elbow_joint", "left_wrist_1_joint", "left_wrist_2_joint", "left_wrist_3_joint"], ["right_shoulder_pan_joint", "right_shoulder_lift_joint", "right_elbow_joint", "right_wrist_1_joint", "right_wrist_2_joint", "right_wrist_3_joint"]],
+    "arm_link_keys": [["left_shoulder_link", "left_upper_arm_link", "left_forearm_link", "left_wrist_1_link", "left_wrist_2_link", "left_wrist_3_link"], ["right_shoulder_link", "right_upper_arm_link", "right_forearm_link", "right_wrist_1_link", "right_wrist_2_link", "right_wrist_3_link"]],
+    "finger_keys": [["left_wrist_3_link_gripper_end_tcp"], ["right_wrist_3_link_gripper_end_tcp"]]
+  },
+  "joint_min_max": [[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[0.5,0.5],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[3.14159265359,0],[0.5,0.5]]
 }
 }}

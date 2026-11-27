@@ -1,0 +1,16 @@
+version: 1
+name: robomind2_ur03
+adapter: hwm_lmdb
+primary_camera: top
+camera_layout: single_top
+cameras: [top]
+splits:
+  train: null
+  val: null
+options:
+  family: robomind2
+  setting_type: ur03
+  adapter_version: 1
+  record_filters:
+    dataset_version: r8
+    robomind2_setting: ur03

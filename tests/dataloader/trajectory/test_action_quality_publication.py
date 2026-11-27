@@ -3,7 +3,7 @@
 Last modified: 2026-11-27
 """
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from fractions import Fraction
 import hashlib
 from io import BytesIO
@@ -456,6 +456,27 @@ class LogicalPublicationTests(unittest.TestCase):
         self.assertNotIn("media_root", receipt)
         with closing(CatalogEpisodes(Path(receipt["destination"]) / "source.yaml", split="val")) as dataset:
             self.assertEqual(len(dataset), 1)
+
+    def test_publish_and_reload_with_apsw_dict_rows(self):
+        @contextmanager
+        def read_dict_rows(path, *, named_rows=False):
+            with closing(sqlite3.connect(path)) as connection:
+                if named_rows:
+                    connection.row_factory = lambda cursor, values: dict(zip(
+                        (column[0] for column in cursor.description), values))
+                yield connection
+
+        with patch("juice.dataloader.trajectory.catalog.read_index_connection", read_dict_rows):
+            receipt = self.publish_with_media_roots()
+            root = Path(receipt["destination"])
+            for split, expected in (("train", "fitted"), ("val", "held")):
+                with closing(CatalogEpisodes(root / "source.yaml", split)) as dataset:
+                    self.assertEqual([(pack, uuid) for _, pack, _, uuid, _ in dataset.index_rows()],
+                                     [(str(self.pack), expected)])
+            with closing(sqlite3.connect(root / "catalog.sqlite")) as edited, edited:
+                edited.execute("UPDATE packs SET path=?", (str(self.pack.with_name("undeclared")),))
+            with self.assertRaisesRegex(ValueError, "logical catalog packs do not match"):
+                CatalogEpisodes(root / "source.yaml")
 
     def test_cross_root_component_requires_exact_pinned_targets(self):
         target = self.mounts[1] / "remote_image"

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from juice.dataloader.common.trajectory_cache_io import row_values
 from juice.dataloader.trajectory.common.normalization import normalization_parameters
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.utils.mosaic import camera_contract
@@ -188,7 +189,8 @@ def validate_logical_media_packs(root, receipt, catalog_packs):
     versioned = "media_roots" in receipt
     records = receipt["packs"]
     declared = [Path(row["path"]) for row in records]
-    if len(set(declared)) != len(declared) or set(map(str, declared)) != {path for _, path in catalog_packs}:
+    catalog_paths = {path for _, path in (row_values(row, "split", "path") for row in catalog_packs)}
+    if len(set(declared)) != len(declared) or set(map(str, declared)) != catalog_paths:
         raise ValueError(f"{root}: logical catalog packs do not match the read-only media inventory")
 
     resolved = set()
@@ -287,7 +289,7 @@ def read_publication(root, source, layout):
 
 def check_publication_packs(root, receipt, split_packs):
     allowed = {(row["split"], str(Path(root) / row["path"])) for row in receipt["packs"]}
-    selected = {(split, str(path)) for split, path in split_packs}
+    selected = {(split, str(path)) for split, path in (row_values(row, "split", "path") for row in split_packs)}
     for split in {split for split, _ in selected}:
         if {pair for pair in selected if pair[0] == split} != {pair for pair in allowed if pair[0] == split}:
             raise ValueError(f"{root}: catalog pack selection differs from the published {split} split")
@@ -327,7 +329,9 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
     clean_train_frames = 0
     camera_ids = receipt.get("camera_ids_by_view")
     actual_ids = {camera: set() for camera in camera_ids} if camera_ids is not None else None
-    for split, pack, uuid, length, status, encoded_mapping in episodes:
+    for row in episodes:
+        split, pack, uuid, length, status, encoded_mapping = row_values(
+            row, "split", "pack", "uuid", "length", "status", "camera_mapping")
         if uuid in seen:
             raise ValueError(f"{root}: duplicate episode UUID {uuid!r} in logical catalog")
         if uuid in rejected:

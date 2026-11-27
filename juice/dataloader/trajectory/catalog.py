@@ -20,7 +20,7 @@ import yaml
 
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import captured_data_call, data_phase, merge_data_timings
-from juice.dataloader.common.trajectory_cache_io import read_index_connection
+from juice.dataloader.common.trajectory_cache_io import read_index_connection, row_values
 from juice.dataloader.trajectory.common.publication import (
     LOGICAL_EPISODE_SPLIT, NORM_STATS, PHYSICAL_PACK_SPLIT, VERSION_MARKER, check_logical_catalog,
     check_publication_packs, eef8_publication_contract, read_publication, validate_camera_frames,
@@ -203,7 +203,7 @@ def verify_publication(config, paths, report=None, *, episodes=None, bad_frames=
     if root is None:
         if ((report is not None and report.get("lmdb_version"))
                 or any((path / VERSION_MARKER).is_file()
-                       for path in {Path(pack).parents[2] for _, pack in paths
+                       for path in {Path(pack).parents[2] for _, pack in (row_values(row, "split", "path") for row in paths)
                                     if Path(pack).parent.parent.name == "packs"
                                     and Path(pack).parent.name in ("train", "val", "test")})):
             raise ValueError("versioned LMDB requires publication_root and a complete PUBLISHED.json")
@@ -515,7 +515,7 @@ class CatalogEpisodes(Sequence):
                 episodes = None
                 if self.config.get("split_policy") == LOGICAL_EPISODE_SPLIT:
                     query = ("SELECT split,pack,uuid,length,status,"
-                             "json_extract(header, '$.metadata.camera_mapping') FROM episodes")
+                             "json_extract(header, '$.metadata.camera_mapping') AS camera_mapping FROM episodes")
                     episodes = (connection.execute(query + " WHERE source=?", (self.config["name"],))
                                 if self.merged_catalog is not None else connection.execute(query))
                 publication = verify_publication(self.config, list(paths), self.report, episodes=episodes,

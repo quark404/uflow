@@ -94,7 +94,8 @@ class PrepareFilteredTests(unittest.TestCase):
         with closing(connect_readonly(self.staging / "catalog.sqlite")) as database:
             packs = list(database.execute("SELECT split,path FROM packs"))
             rows = list(database.execute(
-                "SELECT split,pack,uuid,length,status,json_extract(header,'$.metadata.camera_mapping') FROM episodes"))
+                "SELECT split,pack,uuid,length,status,"
+                "json_extract(header,'$.metadata.camera_mapping') AS camera_mapping FROM episodes"))
             receipt = {
                 "version": "fixture", "source_name": source, "media_root": str(self.media),
                 "packs": [{"path": path} for _, path in packs],

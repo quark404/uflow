@@ -1,12 +1,20 @@
 """Cooperative, read-only loading of an existing trajectory index."""
 
 import json
+from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 import time
 
 import torch.distributed as dist
+
+
+def row_values(row, *columns):
+    """Project named SQLite rows into the same column order as positional rows."""
+    if isinstance(row, (Mapping, sqlite3.Row)):
+        return tuple(row[column] for column in columns)
+    return row
 
 
 @contextmanager

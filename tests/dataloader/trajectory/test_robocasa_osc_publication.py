@@ -1,6 +1,6 @@
 """Offline tests for the explicit RoboCasa OSC publication contract.
 
-Last modified: 2026-11-27
+Last modified: 2026-11-28
 """
 
 from contextlib import closing, contextmanager, nullcontext
@@ -16,10 +16,16 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 from scipy.spatial.transform import Rotation
+import torch
+import yaml
 
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, initialize
 from juice.dataloader.trajectory.common.conversion import convert_control, project_robocasa_osc
 from juice.dataloader.trajectory.common.publication import QA_REPORT, SPLIT_MANIFEST, eef8_publication_contract
+from juice.dataloader.trajectory.common.representation import osc_eef8_normalization
+from juice.dataloader.trajectory.loader import validate_training_sources
+from juice.dataloader.vla import prepare_record
+from juice.model.representations import IMAGE_SPACES
 from scripts.data.trajectory import check_sources, prepare_filtered, publish_filtered
 from scripts.data.trajectory.action_quality import EpisodeValues, robocasa_osc_findings
 from tests.dataloader.trajectory.test_prepare_filtered import LENGTH, write_store
@@ -144,6 +150,8 @@ class RoboCasaOSCContractTests(unittest.TestCase):
                     norm = stats["normalization"]
                     self.assertEqual((norm["scale"][3:], norm["shift"][3:]), ([1] * 4 + [0.5], [0] * 4 + [0.5]))
                 source_path = destination / "source.yaml"
+                tasks_path = root / "tasks.yaml"
+                tasks_path.write_text(json.dumps({"episode_config": str(source_path)}))
                 for reader in (None, dict_reader):
                     with nullcontext() if reader is None else patch(
                             "juice.dataloader.trajectory.catalog.read_index_connection", reader):
@@ -151,6 +159,22 @@ class RoboCasaOSCContractTests(unittest.TestCase):
                             self.assertEqual({row[3] for row in data.index_rows()}, {"train-a", "train-b"})
                         report = check_sources.audit(source_path, samples=1, image_size=32, source_config=True)
                         self.assertEqual(report["status"], "passed", report)
+                        loaded = validate_training_sources(tasks_path, "hwm_affine",
+                                                           action_padding_mask_mode="eef8_slot_mask", state_dim=16)
+                        self.assertEqual(loaded[SOURCE]["semantics"], norms["action_stats"]["normalization"]["semantics"])
+                        self.assertEqual(loaded[SOURCE]["state_normalization"], norms["state_stats"]["normalization"])
+                receipt_path = destination / "PUBLISHED.json"
+                receipt_path.unlink()
+                with self.assertRaisesRegex(ValueError, "missing PUBLISHED.json"):
+                    validate_training_sources(tasks_path)
+                receipt_path.write_text(json.dumps(receipt))
+                config = yaml.safe_load(source_path.read_text())
+                config["representations"]["osc"]["rotation_delta"] = "right_multiply"
+                forged_path = root / "forged.yaml"
+                forged_path.write_text(json.dumps(config))
+                tasks_path.write_text(json.dumps({"episode_config": str(forged_path)}))
+                with self.assertRaisesRegex(ValueError, "pinned source, controller and frame"):
+                    validate_training_sources(tasks_path)
                 with closing(sqlite3.connect(destination / "catalog.sqlite")) as database, database:
                     database.execute("UPDATE episodes SET task='eval_task_0' WHERE uuid='train-a'")
                 with self.assertRaisesRegex(ValueError, "target task escaped"):
@@ -161,6 +185,31 @@ class RoboCasaOSCContractTests(unittest.TestCase):
             source = prepare_filtered.source_config(SOURCE)
             with self.assertRaisesRegex(ValueError, "pinned source"):
                 eef8_publication_contract({**source, "name": "agibot"})
+
+    def test_training_rejects_unpublished_osc_overlay(self):
+        normalization = {**osc_eef8_normalization(SOURCE), "provenance": {"method": "test_only"}}
+        source = {**prepare_filtered.source_config(SOURCE), "normalization": normalization}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "tasks.yaml"
+            path.write_text(json.dumps({"sources": [source]}))
+            with self.assertRaisesRegex(ValueError, "OSC training requires a verified logical EEF8 publication"):
+                validate_training_sources(path)
+
+    def test_slot_mask_accepts_osc_only_from_robocasa_trajectory(self):
+        cfg = SimpleNamespace(action_mode="padded", action_normalization="hwm_affine",
+                              action_padding_mask_mode="eef8_slot_mask", action_dim=16,
+                              action_horizon=2, image_space="siglip2", text_canvas=8)
+        normalization = {**osc_eef8_normalization(SOURCE), "provenance": {"method": "test_only"}}
+        record = {"current_vision": torch.zeros(256, IMAGE_SPACES[cfg.image_space].latent_dim),
+                  "instruction": torch.zeros(8, 512), "instruction_mask": torch.ones(8, dtype=torch.bool),
+                  "action": torch.ones(2, 8), "action_normalization": normalization, "source": SOURCE}
+        for source in (SOURCE, "robocasa_pretrain_mg"):
+            batch = prepare_record(record, cfg, _trajectory_source=source)
+            self.assertTrue(batch["action_dim_mask"][:, :8].all())
+            self.assertFalse(batch["action_dim_mask"][:, 8:].any())
+        for source in (None, "robocasa_target", "agilex"):
+            with self.assertRaisesRegex(ValueError, "eef8_slot_mask requires an EEF8 action"):
+                prepare_record(record, cfg, _trajectory_source=source)
 
     def initialize(self, database, name):
         initialize(database, {"version": 1, "name": name, "adapter": "hwm_lmdb", "splits": {},

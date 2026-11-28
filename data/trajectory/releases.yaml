@@ -1392,3 +1392,55 @@ sources:
       published: true
       smoke_verified: false
       enabled_in_recipe: false
+  robocasa_pretrain:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robocasa_pretrain/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robocasa_pretrain/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 1
+      action_dim: 8
+      episodes:
+        retained: 12447
+        train: 12356
+        holdout: 91
+        rejected: 6347
+      bad_frames:
+        masked_episodes: 12447
+        unique_frames: 15131
+        action_bad_frames: 12447
+        state_bad_frames: 2684
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 6919336
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robocasa_pretrain_mg:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robocasa_pretrain_mg/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robocasa_pretrain_mg/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 1
+      action_dim: 8
+      episodes:
+        retained: 182495
+        train: 182414
+        holdout: 81
+        rejected: 131452
+      bad_frames:
+        masked_episodes: 182495
+        unique_frames: 191847
+        action_bad_frames: 182495
+        state_bad_frames: 9352
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 36320024
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false

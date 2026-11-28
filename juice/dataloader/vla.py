@@ -13,7 +13,7 @@ from juice.model.representations import IMAGE_SPACES
 from juice.dataloader.vqa.webdataset import read_manifest, balanced_slot_assignment
 
 
-def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
+def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None, _trajectory_source=None):
     zero_features = _zero_features or {}
     dims = {"V": (256, IMAGE_SPACES[cfg.image_space].latent_dim),
             "L": (cfg.text_canvas, 512), "A": (cfg.action_horizon, cfg.action_dim)}
@@ -115,7 +115,11 @@ def prepare_record(record, cfg, *, _known_finite=(), _zero_features=None):
         if scale.numel() != native_width:
             raise ValueError("normalization width does not match native action fields")
         if slot_mask and not resolved["semantics"].startswith("hwm_joint_target:eef8:"):
-            raise ValueError("eef8_slot_mask requires an EEF8 action normalization contract")
+            from juice.dataloader.trajectory.common.conversion import ROBOCASA_OSC_SOURCES, ROBOCASA_OSC_V1
+
+            if (_trajectory_source not in ROBOCASA_OSC_SOURCES or native_width != 8
+                    or resolved["semantics"] != f"{ROBOCASA_OSC_V1}:command_at_destination"):
+                raise ValueError("eef8_slot_mask requires an EEF8 action normalization contract")
     if normalization_mode == "bounded" and out["present"]["A"] and out["A"].abs().max() > 1.00001:
         raise ValueError("action must be normalized to [-1,1] using training-split bounds")
     return out

@@ -29,7 +29,9 @@ from juice.dataloader.common.profiling import attach_data_timings, data_phase, s
 from juice.dataloader.trajectory.tasks import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import normalize_action, normalization_parameters, validate_normalization_contract
-from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT, reject_published_xyz_stats
+from juice.dataloader.trajectory.common.publication import (
+    LOGICAL_EPISODE_SPLIT, eef8_publication_contract, reject_published_xyz_stats,
+)
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_REPRESENTATION
 from juice.model.action import EEF8_SLOT_MASK
 from juice.model.representations import IMAGE_SPACES, TextBatch
@@ -82,15 +84,22 @@ def validate_training_sources(config_path, expected_mode=None, *, camera_layouts
                 validate_normalization_contract(bounds, expected_mode)
             conversion = source.get("action_conversion")
             representation_adapter = source.get("adapter") in ("hwm_representation_lmdb", RAW_CLEAN_REPRESENTATION)
-            if representation_adapter and source.get("representations") is None:
+            representations = source.get("representations")
+            if representation_adapter and representations is None:
                 raise ValueError("Representation adapter requires explicit action/state coordinates")
-            if source.get("representations") is not None:
+            if isinstance(representations, dict) and "osc" in representations:
+                if (conversion is not None or source.get("split_policy") != LOGICAL_EPISODE_SPLIT
+                        or not source.get("publication_root")):
+                    raise ValueError("OSC training requires a verified logical EEF8 publication")
+                eef8_publication_contract(source)
+                resolved = {**resolved, "representations": representations,
+                            "state_normalization": source["state_normalization"]}
+            elif representations is not None:
                 from juice.dataloader.trajectory.common.conversion import validate_source_conversion
                 from juice.dataloader.trajectory.common.representation import (
                     representation_normalization,
                 )
 
-                representations = source["representations"]
                 required = {"action", "state", "frame", "common_from_base", "calibration_provenance"}
                 if (not representation_adapter or conversion is not None
                         or not isinstance(representations, dict) or not required <= set(representations)
@@ -743,7 +752,7 @@ def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None, *, defer_pixels
             future_rows.append(row)
             goal_rows.append(is_goal)
         prepared = prepare_record(record, cfg, _known_finite=(image_placeholder, text_placeholder),
-                                  _zero_features=zero_features)
+                                  _zero_features=zero_features, _trajectory_source=item["source"])
         if name in ("caption_joint", "caption_t2i"):
             prepared["current_vision_mask"].zero_()
         prepared["task_ids"] = torch.tensor(list(TASKS).index(name), dtype=torch.long)

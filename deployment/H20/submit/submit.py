@@ -193,10 +193,16 @@ def external_submission(args):
     gpus = args.gpus_per_node
     locked_profile = getattr(args, "locked_profile", None)
     if locked_profile:
+        from scripts.launch.train_recipe import load_worker_recipe
+
         profile = cluster_profile(locked_profile)
         if profile["backend"] != "h20" or profile["queue"] != queue:
             raise ValueError("locked profile must match the H20 target")
         nodes, gpus = profile["nodes"], profile["gpus_per_node"]
+        bound_path, bound_config, _, bound_recipe = load_worker_recipe(
+            Path(os.environ["JUICE_RECIPE_LOCK"]), locked_profile, os.environ["JUICE_RECIPE_DIGEST"])
+        if bound_path != config_path:
+            raise ValueError("config must be the frozen recipe entry point")
     world = nodes * gpus
     report_path = directory / "submission_spec.json"
     if args.reuse_prepared:
@@ -242,7 +248,14 @@ def external_submission(args):
             shutil.copytree(origin, destination, ignore=ignore)
         shutil.copy2(source_root / "pyproject.toml", source / "pyproject.toml")
 
-    config, recipe = inspect_recipe(source, config_path)
+    if locked_profile:
+        config, recipe = bound_config.to_dict(), {
+            "external_config": str(config_path), "remote_config": str(config_path),
+            "trajectory_sources": list(bound_recipe.sources), "trajectory_source_count": len(bound_recipe.sources),
+            "image_text_sources": len(bound_recipe.image_text["members"]),
+        }
+    else:
+        config, recipe = inspect_recipe(source, config_path)
     if args.steps is not None and args.steps != config["num_steps"]:
         raise ValueError("External recipe is authoritative: --steps must match its num_steps")
     if config["batch_size"] != world * config["micro_batch_size"] * config["grad_accum_steps"]:
@@ -318,6 +331,8 @@ def external_submission(args):
         "to_upload": upload,
     }
     if locked_profile:
+        spec["env"].update({key: os.environ[key] for key in
+                            ("JUICE_RECIPE_LOCK", "JUICE_RECIPE_PROFILE", "JUICE_RECIPE_DIGEST", "JUICE_FROZEN_COMMIT")})
         spec["cmd"].extend([
             'mountpoint -q /horizon-bucket/robot_lab && mountpoint -q /horizon-bucket/robot_lab2',
             f'run_dir={STORAGE["output_dir"]}/{run_name}',

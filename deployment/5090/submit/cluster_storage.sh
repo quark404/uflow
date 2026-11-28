@@ -5,11 +5,21 @@ if [[ ! "${JUICE_RUN_NAME:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
   echo 'A unique JUICE_RUN_NAME is required.' >&2
   exit 2
 fi
-if [[ ! -d /job_data ]] || ! mountpoint -q /horizon-bucket/robot_lab || ! mountpoint -q /horizon-bucket/robot_lab2; then
-  echo 'Training requires platform /job_data and both input bucket mounts.' >&2
+if [[ ! -d /job_data ]]; then
+  echo 'Training requires platform /job_data.' >&2
   exit 2
 fi
-output_root=/job_data/juice_train
+IFS=, read -ra input_buckets <<< "${JUICE_INPUT_BUCKETS:-robot_lab,robot_lab2}"
+for bucket in "${input_buckets[@]}"; do
+  [[ "$bucket" =~ ^[a-zA-Z0-9_]+$ ]] || exit 2
+  mountpoint -q "/horizon-bucket/$bucket" || exit 2
+done
+output_root="${JUICE_OUTPUT_ROOT:-/job_data/juice_train}"
+cache_root=$(readlink -m "${JUICE_NODE_CACHE_ROOT:-/tmp}")
+case "$cache_root" in
+  /tmp|/tmp/*) ;;
+  *) echo "Node cache root must stay on local storage: $cache_root" >&2; exit 2 ;;
+esac
 platform_root=$(readlink -f /job_data)
 for forbidden_root in /horizon-bucket /jfs-public; do
   forbidden_root=$(readlink -m "$forbidden_root")
@@ -43,8 +53,8 @@ else
   mkdir -p "$output_root/$JUICE_RUN_NAME"
 fi
 printf 'Job output: %s -> %s\n' "$output_root/$JUICE_RUN_NAME" "$resolved_output"
-export HOME="/tmp/juice-$JUICE_RUN_NAME"
-export TMPDIR="$(mktemp -d /tmp/juice-ipc.XXXXXXXX)"
+export HOME="$cache_root/juice-$JUICE_RUN_NAME"
+export TMPDIR="$(mktemp -d "$cache_root/juice-ipc.XXXXXXXX")"
 export HF_HOME="$HOME/huggingface"
 export XDG_CACHE_HOME="$HOME/cache"
 export TORCH_HOME="$HOME/torch"

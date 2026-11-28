@@ -1,0 +1,5 @@
+version: 1
+replace_prefix: robotwin2_0
+source: robotwin2_clean_2500
+inventory: robotwin2_clean_2500.json
+source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_clean_2500/v2_eef8_20261124/source.yaml

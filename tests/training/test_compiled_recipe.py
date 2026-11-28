@@ -1,24 +1,38 @@
-"""Published recipe pipeline checks. Last modified: 2026-11-28."""
+"""Published recipe pipeline checks. Last modified: 2026-11-29."""
 
+from contextlib import closing
 from dataclasses import replace
+from importlib import import_module
 import json
 import math
+import os
 from pathlib import Path
+import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import yaml
 
 from juice.dataloader.trajectory.task_cache import read_index, write_index
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.dataloader.vqa import catalog as vqa_catalog
 from juice.training.config import TrainConfig
+from scripts.data.trajectory import prepare_filtered, publish_filtered
+from scripts.data.trajectory.index_publication import build_source_index
 from scripts.launch import train_recipe
 from scripts.launch.cluster_profiles import cluster_profile, gpu5090_targets
-from scripts.train.compile_recipe import LOCK, compile_recipe, freeze_image_text_catalog, publish_recipe, require_source_receipt
+from scripts.train.compile_recipe import (
+    LOCK, compile_recipe, freeze_image_text_catalog, pretrain_sources, publish_recipe, require_source_receipt,
+)
 from scripts.train.index_artifacts import INDEX_RECEIPT, IndexSelection, check_record, deduplicate, file_record, write_json
+from tests.dataloader.trajectory import test_robocasa_osc_publication as osc_fixture
+from tests.helpers.lmdb_vqa import LMDBVQAFixture
+from tests.helpers.mixed_training import Tokenizer
 
 
 def selection(name, *uuids):
@@ -52,6 +66,42 @@ class CompiledRecipeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "train/val overlap"):
             deduplicate(self.inputs)
 
+    def test_pretrain_replaces_all_old_robotwin2_sources_with_published_clean2500(self):
+        names = ["robotwin2_0", "horizon_pnp", "robotwin2_0_piper"]
+        inventory = self.root / "inventory.json"
+        write_json(inventory, {"sources": {name: {} for name in names}})
+        collection = {"inventory": inventory.name, "source_bundles": {name: f"{name}.yaml" for name in names}}
+        clean = {"name": "robotwin2_clean_2500", "camera_layout": "t_mosaic_3view"}
+        with patch("scripts.train.compile_recipe.load_source_config", return_value=clean):
+            tasks, collection, sources, inventory, removed = pretrain_sources(
+                {}, collection, self.root / "episodes.yaml", [{"name": name} for name in names])
+        self.assertEqual(removed, {"robotwin2_0", "robotwin2_0_piper"})
+        self.assertEqual(tasks["episode_sources"], ["horizon_pnp", clean["name"]])
+        self.assertEqual(set(collection["source_bundles"]), {"horizon_pnp", clean["name"]})
+        self.assertEqual(sources[-1], clean)
+        self.assertIn(clean["name"], inventory["sources"])
+
+    def test_clean2500_native_quality_uses_independent_state_and_excludes_first_label(self):
+        name = "robotwin2_clean_2500"
+        config = prepare_filtered.source_config(name)
+        quality = prepare_filtered.native_quality(config)
+        action = np.ones((24, 14), dtype=np.float32) * 0.1
+        state = action * 2
+        valid = np.ones_like(action, dtype=bool)
+        valid[0] = False
+        episode = SimpleNamespace(action_fields=tuple(quality.policy["action"]["fields"]),
+                                  action_semantics=quality.policy["action"]["semantics"], action_targets=action,
+                                  action_valid=valid, observations={"robot/state": state,
+                                                                    "robot/state_valid": np.ones_like(valid)})
+        values, error = prepare_filtered.native_values(
+            SimpleNamespace(read_episode=lambda ref: episode), SimpleNamespace(source=name, uuid="fixture", length=24),
+            "train", quality.policy["action"])
+        self.assertIsNone(error)
+        self.assertTrue(values.action_first_step_placeholder)
+        self.assertTrue(np.isnan(values.action[0]).all())
+        np.testing.assert_array_equal(values.state, state)
+        self.assertEqual([issue["code"] for issue in quality.inspect(values)], ["action_first_step_placeholder"])
+
     def test_published_image_text_extension_resolves_in_the_code_snapshot(self):
         repository = self.root / "snapshot"
         registry = repository / "data/vqa/datasets.json"
@@ -75,11 +125,10 @@ class CompiledRecipeTest(unittest.TestCase):
                              {"data/vqa/datasets.json": file_record(registry)})
             self.assertEqual(json.loads(frozen.read_text())["extensions"]["registry"],
                              "repo://data/vqa/datasets.json")
-            for catalog_path in (legacy, frozen):
-                self.assertEqual(vqa_catalog.repo_registry_input(catalog_path, json.loads(catalog_path.read_text())),
-                                 registry)
-                self.assertEqual(vqa_catalog.load_catalog(catalog_path)["caption"]["caption_overflow"], "truncate")
-                resolve.assert_called_with(registry, "caption_set")
+            self.assertIsNone(vqa_catalog.repo_registry_input(legacy, document))
+            self.assertEqual(vqa_catalog.repo_registry_input(frozen, json.loads(frozen.read_text())), registry)
+            self.assertEqual(vqa_catalog.load_catalog(frozen)["caption"]["caption_overflow"], "truncate")
+            resolve.assert_called_with(registry, "caption_set")
 
     def test_source_receipt_rejects_stale_window_and_same_size_index_changes(self):
         publication = {"version": "locked", "inputs": {}}
@@ -106,10 +155,12 @@ class CompiledRecipeTest(unittest.TestCase):
             (self.root / filename).write_text("{}")
         cfg = TrainConfig(
             run_name="candidate", action_dim=16, trajectory_config="tasks.yaml", mixed_training=True,
+            mixed_streaming_image_text=True,
             action_mode="padded", train_datasets=["sample"], dataset_info_path=str(self.root / "vqa.json"),
             output_dir="/job_data/juice_train", tensorboard_dir="/job_tboard",
             batch_size=4096, micro_batch_size=8, grad_accum_steps=16, validation_every=1000,
-            vla_tasks={"action_policy": 1.0, "vqa_answer": 1.0},
+            vla_tasks={"action_policy": 1.0, "vqa_answer": 1.0, "caption_joint": 1.0,
+                       "caption_t2i": 1.0, "caption_i2t": 1.0},
         )
         tasks = {"version": 1, "cameras": ["top"], "tasks": [{"name": "action_policy", "horizon": 2}]}
         collection_config = {"inventory": "inventory.json",
@@ -122,12 +173,26 @@ class CompiledRecipeTest(unittest.TestCase):
         bucket = self.root / "bucket"
         destination = bucket / "v1"
         staged = self.root / "staging"
+        def fake_source(source):
+            return {"config": {**source, "catalog": str(self.root / f"{source['name']}.yaml"),
+                               "camera_layout": "single_top"},
+                    "report": {}, "packs": {}, "media": {"media_root": str(self.root)},
+                    "bad_frames_sha256": None}
+
         with (patch("scripts.train.compile_recipe.recipe_inputs",
                     return_value=(cfg, tasks, collection_config, collection,
                                   [{"name": name} for name in self.inputs])),
               patch("scripts.train.compile_recipe.window_contract", return_value={"tokenizer": {}}),
               patch("scripts.train.compile_recipe.publication_inputs",
-                    side_effect=lambda source: ({"version": "v1", "inputs": {}}, self.inputs[source["name"]])),
+                    side_effect=lambda source: ({"version": "v1", "inputs": {
+                        fake_source(source)["config"]["catalog"]: file_record(fake_source(source)["config"]["catalog"])
+                    }}, self.inputs[source["name"]])),
+              patch("scripts.train.compile_recipe.freeze_source", side_effect=fake_source),
+              patch("scripts.train.compile_recipe.freeze_image_text",
+                    return_value={"members": {"sample": []}, "buckets": [], "validation": [{}] * cfg.validation_vqa_samples}),
+              patch("scripts.train.compile_recipe.freeze_trajectory_windows",
+                    return_value=({name: {} for name in self.inputs},
+                                  {"first": [{}] * cfg.validation_trajectory_episodes}, {})),
               patch("scripts.train.compile_recipe.BUCKET", bucket)):
             lock_path = compile_recipe(recipe, staged, source_shards, val_shards, publish_to=destination,
                                        expected_train=3, adopt_legacy=True, workers=1)
@@ -147,7 +212,9 @@ class CompiledRecipeTest(unittest.TestCase):
         self.assertEqual(projected["blocks"], [(0, 0, range(1, 7))])
         record = file_record(task_path)
         profile = cluster_profile("lf5090-4x8")
-        with patch.object(train_recipe, "BUCKET", bucket):
+        profile["storage"]["buckets"] = self.root.name
+        with (patch.object(train_recipe, "BUCKET", bucket),
+              patch.object(train_recipe, "MEDIA_MOUNT", self.root.parent)):
             plan = train_recipe.plan_submission(destination / LOCK, profile, destination / "READY.json",
                                                 require_ready=False)
             self.assertEqual((plan["world_size"], plan["global_batch"], plan["ready"]), (32, 4096, False))
@@ -155,7 +222,8 @@ class CompiledRecipeTest(unittest.TestCase):
                 train_recipe.plan_submission(destination / LOCK, profile, destination / "READY.json",
                                              require_ready=True)
             task_path.unlink()
-            with patch.object(train_recipe, "submit") as submit:
+            with (patch.object(train_recipe, "submit") as submit,
+                  patch.object(train_recipe, "cluster_profile", return_value=profile)):
                 with self.assertRaisesRegex(ValueError, "missing or stale artifact"):
                     train_recipe.main(["submit", "--dry-run", "--recipe", str(destination / LOCK),
                                        "--profile", "lf5090-4x8"])
@@ -176,6 +244,122 @@ class CompiledRecipeTest(unittest.TestCase):
             cluster_profile("user-provided-queue")
         with self.assertRaisesRegex(ValueError, "validation"):
             replace(TrainConfig(run_name="cache"), trajectory_val_task_cache_dir="/val")
+
+    def test_locked_5090_spec_does_not_read_legacy_template_or_contact_aidi(self):
+        module = import_module("deployment.5090.submit.submit")
+        profile = cluster_profile("lf5090-4x8")
+        env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": profile["name"],
+               "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit"}
+        with (patch.dict(os.environ, env), patch.object(module, "manager") as manager,
+              patch.object(module, "verify_bucket_inputs") as legacy_audit):
+            spec = module.locked_submission_spec(profile)
+        self.assertEqual(spec["docker_image"], profile["image"])
+        self.assertEqual(spec["input_bucket"], profile["storage"]["buckets"])
+        self.assertEqual(spec["env"]["JUICE_RECIPE_DIGEST"], env["JUICE_RECIPE_DIGEST"])
+        self.assertNotIn("submit_48gpu_40k.json", " ".join(spec["to_upload"]))
+        manager.assert_not_called()
+        legacy_audit.assert_not_called()
+
+    def test_bucket_lock_preflight_and_worker_use_real_lmdb_without_full_audit(self):
+        root = self.root / "bucket" / "robot_lab"
+        root.mkdir(parents=True)
+        media, owned = root / "media", root / "publications"
+        name = osc_fixture.SOURCE
+        catalog, target = self.root / "raw.sqlite", self.root / "target.sqlite"
+        fixture = osc_fixture.RoboCasaOSCContractTests()
+        fixture.make_catalog(catalog, media)
+        with closing(sqlite3.connect(target)) as database, database:
+            fixture.initialize(database, "robocasa_target")
+            for number in range(40):
+                fixture.insert(database, media, str(number), str(number), f"EvalTask{number}", "train")
+        holdout = self.root / "holdout.json"
+        holdout.write_text('["validation"]')
+        staging, published = self.root / "qa", owned / name / "v1"
+        vqa = LMDBVQAFixture(root)
+        caption_root = root / "caption"
+        caption_root.mkdir()
+        caption = LMDBVQAFixture(caption_root)
+        caption.write_marker(sample_kind="caption")
+        vqa.catalog.write_text(json.dumps({"version": 1, "datasets": {
+            "qa": vqa.spec, "caption": {**caption.spec, "adapter": "lmdb_caption", "caption_overflow": "truncate"}
+        }}))
+        profile = cluster_profile("lf5090-4x8")
+        models = root / "models"
+        models.mkdir()
+        (models / "config.json").write_text("{}")
+        profile["storage"].update(t5=str(models), siglip2=str(models))
+        recipe, tasks, collection, inventory = [self.root / filename for filename in
+                                                ("train.yaml", "tasks.yaml", "episodes.yaml", "inventory.json")]
+        cfg = replace(vqa.cfg, run_name="locked-fixture", batch_size=128, grad_accum_steps=2, mixed_training=True,
+                      mixed_streaming_image_text=True, train_datasets=["qa", "caption"], train_dataset_samples=[0, 0],
+                      trajectory_config=str(tasks), action_mode="padded", action_dim=16, state_dim=16, action_horizon=2,
+                      action_normalization="hwm_affine", action_padding_mask_mode="eef8_slot_mask",
+                      validation_every=10, validation_trajectory_episodes=1, validation_vqa_samples=1,
+                      output_dir=profile["storage"]["output_dir"], tensorboard_dir=profile["storage"]["tensorboard_dir"],
+                      vla_tasks={"action_policy": 1.0, "vqa_answer": 1.0, "caption_joint": 1.0,
+                                 "caption_t2i": 1.0, "caption_i2t": 1.0})
+        recipe.write_text(yaml.safe_dump(cfg.to_dict()))
+        tasks.write_text(yaml.safe_dump({"version": 1, "episode_config": "episodes.yaml",
+                                         "cameras": ["top"], "image_size": cfg.image_size,
+                                         "tasks": [{"name": "action_policy", "horizon": 2}]}))
+        collection.write_text(yaml.safe_dump({"version": 1, "kind": "collection", "inventory": "inventory.json",
+                                             "source_bundles": {name: str(published / "source.yaml")}}))
+        inventory.write_text(json.dumps({"sources": {name: {"dataset_type": "robocasa"}}}))
+        snapshot = self.root / "snapshot"
+        subprocess.run(["git", "clone", "-q", "--shared", str(train_recipe.ROOT), str(snapshot)], check=True)
+        index_root = root / "indexes"
+        bundle = index_root / "locked-v1"
+        compiled = self.root / "compiled"
+        tokenizer = Tokenizer()
+        with (patch("juice.dataloader.trajectory.common.publication.MEDIA_MOUNTS", (media,)),
+              patch.object(publish_filtered, "MEDIA_MOUNTS", (media,)),
+              patch.object(publish_filtered, "BUCKET_ROOT", owned),
+              patch("scripts.train.compile_recipe.BUCKET", index_root),
+              patch("scripts.train.freeze_recipe.MEDIA_MOUNT", root.parent),
+              patch.object(train_recipe, "BUCKET", index_root),
+              patch.object(train_recipe, "MEDIA_MOUNT", root.parent),
+              patch.object(train_recipe, "ROOT", snapshot),
+              patch.dict(os.environ, {"JUICE_T5_DIR": str(models)}),
+              patch("scripts.data.trajectory.index_publication.load_tokenizer", return_value=tokenizer),
+              patch("scripts.train.freeze_recipe.load_tokenizer", return_value=tokenizer),
+              patch("scripts.train.recipe_preflight.load_tokenizer", return_value=tokenizer)):
+            prepare_filtered.prepare(name, catalog, staging, "v1", media_roots=(media,), workers=1,
+                                     target_frames=osc_fixture.LENGTH, holdout_files=(holdout,), target_catalog=target)
+            publish_filtered.publish(staging, published, None, "jpeg", media_roots=(media,))
+            shard = build_source_index(recipe, name, self.root / "shards", workers=1)
+            compile_recipe(recipe, compiled, source_indexes={name: shard.parent}, publish_to=bundle, workers=1)
+            publish_recipe(compiled, bundle)
+            lock, ready = bundle / LOCK, bundle / "READY.lf5090-4x8.json"
+            with (patch("juice.dataloader.trajectory.catalog.read_index_connection") as catalog_scan,
+                  patch("juice.dataloader.trajectory.catalog.verify_publication") as publication_scan,
+                  patch("juice.dataloader.trajectory.collection.CollectionEpisodes.__init__") as collection_scan,
+                  patch("juice.dataloader.vqa.streaming.collection_members") as shard_scan):
+                started = time.monotonic()
+                verdict = train_recipe.preflight(lock, profile, ready)
+                seconds = time.monotonic() - started
+                self.assertLess(seconds, 60)
+                print(f"locked-preflight seconds={seconds:.3f} full_catalog=0 full_pack=0 shard_inventory=0")
+                self.assertEqual(verdict["status"], "READY")
+                self.assertEqual({batch["domain"] for batch in verdict["batches"]}, {"trajectory", "vqa"})
+                self.assertTrue(all(batch["size"] == 2 for batch in verdict["batches"]))
+                self.assertEqual(verdict["image_text_adapters_sampled"], ["lmdb_caption", "lmdb_vqa"])
+                plan = train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+                self.assertEqual(plan["world_size"], 32)
+                with patch.object(train_recipe, "cluster_profile", return_value=profile):
+                    _, _, _, verified = train_recipe.load_worker_recipe(lock, "lf5090-4x8", plan["recipe_digest"])
+                    with self.assertRaisesRegex(ValueError, "differs from"):
+                        train_recipe.load_worker_recipe(lock, "lf5090-4x8", "incorrect")
+                with closing(verified.trajectory("train")) as dataset:
+                    self.assertEqual(dataset[0]["source"], name)
+                self.assertEqual([probe.call_count for probe in (catalog_scan, publication_scan, collection_scan, shard_scan)],
+                                 [0, 0, 0, 0])
+            train_index = bundle / "train" / name / "tasks.sqlite"
+            with train_index.open("r+b") as stream:
+                stream.write(b"changed")
+            with self.assertRaisesRegex(ValueError, "stale publication or changed artifact"):
+                train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                verified.trajectory("train")
 
 
 if __name__ == "__main__":

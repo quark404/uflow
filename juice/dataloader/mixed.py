@@ -210,8 +210,8 @@ class MixedIterator:
             iterators.clear()
 
 
-def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=None):
-    if not cfg.image_text_only_training:
+def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=None, *, verified=None, smoke=False):
+    if not cfg.image_text_only_training and verified is None:
         if preparation is None:
             validate_training_sources(cfg.trajectory_config, cfg.action_normalization)
         else:
@@ -222,7 +222,8 @@ def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=Non
         if cfg.mixed_streaming_image_text:
             from juice.dataloader.vqa.streaming import StreamingImageText
 
-            stream = StreamingImageText(cfg, rank, world, tokenizer, resume_key, preparation=preparation)
+            stream = StreamingImageText(cfg, rank, world, tokenizer, resume_key, preparation=preparation,
+                                        verified=verified)
         else:
             stream = VQAStream(cfg, rank, world, tokenizer, resume_key, preparation=preparation)
         from juice.training.objectives.pre_vl import ImageTextCollator
@@ -233,7 +234,8 @@ def make_mixed_loader(cfg, rank, world, tokenizer, resume_key=0, preparation=Non
                                     prefetch_factor=cfg.prefetch if cfg.num_workers else None)
     trajectory = None
     if not cfg.image_text_only_training:
-        trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
+        trajectory = make_trajectory_loader(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation,
+                                            **({"verified": verified, "smoke": smoke} if verified is not None else {}))
         loaders["trajectory"] = trajectory
     loader = MixedLoader(loaders, cfg.mixed_domain_cycle, resume_key * cfg.grad_accum_steps)
     loader.validation = None

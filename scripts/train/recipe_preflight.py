@@ -1,19 +1,16 @@
-"""Use the production mixed loader to exercise every input and validate real batches."""
+"""Exercise real training batches from the compiled sampler without an inventory scan."""
 
-from bisect import bisect_left
 from dataclasses import fields, is_dataclass, replace
-import json
-from pathlib import Path
+from itertools import islice
 import random
 
 import torch
 
 from juice.dataloader.common.lmdb_reader import ImageReader
-from juice.dataloader.common.preparation import DataPreparation
 from juice.dataloader.mixed import make_mixed_loader, validate_mixed_batch
-from juice.dataloader.trajectory.loader import validate_weighted_slots
 from juice.dataloader.vqa.streaming import image_text_task
 from juice.model.representations import load_tokenizer
+from juice.training.objectives.pre_vl import finish_trajectory_batch, prepare_batch
 
 
 def require_finite(value):
@@ -31,97 +28,81 @@ def require_finite(value):
             require_finite(getattr(value, field.name))
 
 
-def check_trajectory(loader, cfg, slots):
+def check_batch(batch, domain, cfg, tokenizer):
+    validate_mixed_batch(batch, allow_caption=True)
+    require_finite(batch)
+    prepared = (finish_trajectory_batch(batch["prepared"], cfg) if "prepared" in batch else
+                prepare_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens")))
+    require_finite(prepared)
+    if batch["domain"] != domain or len(batch["items"]) != cfg.micro_batch_size:
+        raise ValueError("unexpected mixed-loader batch")
+
+
+def image_text_probes(loader, cfg, tokenizer, observed):
     stream = loader.dataset
-    dataset = stream.dataset
-    validate_weighted_slots(dataset.ends, stream._window_rates, slots)
-    start, names, items = 0, set(), []
-    for episodes, stop in zip(dataset.episodes.datasets, dataset.episodes.ends, strict=True):
-        name = episodes.config["name"]
-        first = bisect_left(dataset.blocks, start, key=lambda block: block[0])
-        last = bisect_left(dataset.blocks, stop, lo=first, key=lambda block: block[0])
-        for position in range(first, last):
-            if dataset.rules[dataset.blocks[position][1]].name != "action_policy":
-                continue
-            item = dataset[dataset.ends[position - 1] if position else 0]
-            if item["source"] != name:
-                raise ValueError(f"{name}: misrouted sample from {item['source']}")
-            item["normalization"] = dataset.sources[name].get("normalization")
-            items.append(item)
-            names.add(name)
-            break
-        else:
-            raise ValueError(f"{name}: no eligible action policy window")
-        if len(items) == cfg.micro_batch_size:
-            require_finite(loader.collate_fn(items))
-            items.clear()
-        start = stop
-    if items:
-        require_finite(loader.collate_fn(items))
-    if names != cfg.trajectory_source_weights.keys():
-        raise ValueError("trajectory source coverage disagrees with locked recipe")
-    return len(names)
+    representatives = {}
+    for name in stream.sources:
+        representatives.setdefault(stream.catalog[name]["adapter"], name)
+    for adapter, name in representatives.items():
+        if adapter in observed:
+            continue
+        task = "caption_joint" if adapter == "lmdb_caption" else "vqa_answer"
+        with ImageReader() as reader:
+            records = stream.records(name, stream.sources[name], 0, 1, reader, random.Random(cfg.seed))
+            items = [image_text_task(record, cfg.image_size, reader, task)
+                     for record in islice(records, cfg.micro_batch_size)]
+            check_batch({"domain": "vqa", **loader.collate_fn(items)}, "vqa", cfg, tokenizer)
+            observed.add(adapter)
+    return sorted(observed)
 
 
-def check_image_text(loader, cfg, slots, buckets):
-    stream = loader.dataset
-    if set(stream.sources) != set(cfg.train_datasets):
-        raise ValueError("image-text source coverage disagrees with locked recipe")
-    rng, items = random.Random(cfg.seed), []
-    with ImageReader(max_open=8) as reader:
-        for name, members in stream.sources.items():
-            for directory, _, _, _ in members:
-                path = Path(directory).resolve(strict=True)
-                if not any(path.is_relative_to(f"/horizon-bucket/{bucket}") for bucket in buckets):
-                    raise ValueError(f"{name}: image-text shard is outside the profile mounts: {path}")
-            records = stream.records(name, members, 0, slots, reader, rng)
-            try:
-                record = next(records)
-                task = "caption_joint" if record.metadata.get("sample_kind") == "caption" else "vqa_answer"
-                item = image_text_task(record, cfg.image_size, reader, task)
-                if item["source"] != name:
-                    raise ValueError(f"{name}: misrouted sample from {item['source']}")
-                items.append(item)
-            finally:
-                records.close()
-            if len(items) == cfg.micro_batch_size:
-                require_finite(loader.collate_fn(items))
-                items.clear()
-    if items:
-        require_finite(loader.collate_fn(items))
-    return len(stream.sources)
+def trajectory_layout_probes(dataset, layouts, observed, cfg, tokenizer):
+    seen = {layouts[name] for name in observed}
+    for block, (episode, _, _) in enumerate(dataset.blocks):
+        source, _ = dataset.episodes.locate(episode)
+        layout = layouts[source.config["name"]]
+        if layout not in seen:
+            item = dataset[dataset.ends[block - 1] if block else 0]
+            require_finite(prepare_batch([item], cfg, tokenizer))
+            seen.add(layout)
+    return sorted(seen)
 
 
-def real_batches(cfg, world, buckets):
-    slots = world * max(cfg.num_workers, 1)
-    cfg = replace(cfg, num_workers=0)
+def real_batches(cfg, world, verified):
+    cfg = replace(cfg, num_workers=0, trajectory_io_threads=0, shuffle_buffer=1,
+                  source_camera_layouts=verified.camera_layouts)
     tokenizer = load_tokenizer(canvas=cfg.text_canvas)
-    loader = make_mixed_loader(cfg, 0, world, tokenizer,
-                               preparation=DataPreparation(io_threads=min(cfg.data_preparation_threads, 4)))
+    loader = make_mixed_loader(cfg, 0, 1, tokenizer, verified=verified, smoke=True)
     try:
-        trajectory = check_trajectory(loader.loaders["trajectory"], cfg, slots)
-        print(json.dumps({"event": "finite_source_samples", "domain": "trajectory", "sources": trajectory}), flush=True)
-        image_text = check_image_text(loader.loaders["vqa"], cfg, slots, buckets)
-        print(json.dumps({"event": "finite_source_samples", "domain": "image_text", "sources": image_text}), flush=True)
         validation = loader.validation.datasets["trajectory"]
-        for identity in validation.identities:
-            reference = validation.dataset.episodes.descriptor(identity["episode_number"])[0]
-            if reference.split != "val":
-                raise ValueError("validation window is not from published val")
         require_finite(validation[0])
-        verdict = {"trajectory_sources": trajectory, "image_text_sources": image_text,
-                   "published_validation_episodes": len(validation.identities), "batches": []}
+        require_finite(loader.validation.datasets["vqa"][0])
+        loader.validation.close()
+        verdict = {"trajectory_sources": len(verified.sources), "image_text_sources": len(verified.image_text["members"]),
+                   "published_validation_episodes": len(validation.identities), "batches": [],
+                   "planned_world": world}
         batches = iter(loader)
         try:
+            checked, observed, trajectories = set(), set(), set()
             for domain in cfg.mixed_domain_cycle:
                 batch = next(batches)
-                validate_mixed_batch(batch, allow_caption=True)
-                require_finite(batch)
-                if batch["domain"] != domain or len(batch["items"]) != cfg.micro_batch_size:
-                    raise ValueError("unexpected mixed-loader batch")
-                verdict["batches"].append({"domain": domain, "size": len(batch["items"])})
+                if domain not in checked:
+                    check_batch(batch, domain, cfg, tokenizer)
+                    verdict["batches"].append({"domain": domain, "size": len(batch["items"]),
+                                               "sources": sorted({item["source"] for item in batch["items"]})})
+                    if domain == "vqa":
+                        observed.update("lmdb_vqa" if item["task"] == "vqa_answer" else "lmdb_caption"
+                                        for item in batch["items"])
+                    else:
+                        trajectories.update(item["source"] for item in batch["items"])
+                    checked.add(domain)
+                if checked == set(cfg.mixed_domain_cycle):
+                    break
         finally:
             batches.close()
+        verdict["image_text_adapters_sampled"] = image_text_probes(loader.loaders["vqa"], cfg, tokenizer, observed)
+        verdict["trajectory_layouts_sampled"] = trajectory_layout_probes(
+            loader.loaders["trajectory"].dataset.dataset, verified.camera_layouts, trajectories, cfg, tokenizer)
         return verdict
     finally:
         loader.close()

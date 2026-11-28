@@ -36,7 +36,7 @@ from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues,
 
 
 SOURCES = ("abc130k", "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_pnp",
-           *ROBOCASA_OSC_SOURCES, *r8.SOURCES)
+           "robotwin2_clean_2500", *ROBOCASA_OSC_SOURCES, *r8.SOURCES)
 ABC_SPLITS = {"train": 106165, "val": 1359}
 SOURCE_CONFIGS = Path(__file__).resolve().parents[3] / "data" / "trajectory" / "sources"
 OBSERVED = "observation/robot_state/joint_positions"
@@ -58,7 +58,8 @@ def source_config(name):
     elif name in r8.SOURCES:
         base = yaml.safe_load((SOURCE_CONFIGS / f"{name}.yaml").read_text())
     else:
-        _, (base,), _ = collection_sources(SOURCE_CONFIGS / "robotwin.yaml", [name])
+        collection = "robotwin2_clean_2500.yaml" if name == "robotwin2_clean_2500" else "robotwin.yaml"
+        _, (base,), _ = collection_sources(SOURCE_CONFIGS / collection, [name])
     return profile.represent({**base, "camera_layout": SINGLE_TOP, "cameras": ["top"],
                               "normalization": profile.native_normalization()},
                              action="joint", state="joint", calibration_provenance="pinned_hwm_urdf_source_base_native")
@@ -76,7 +77,7 @@ def native_quality(base):
         })
     contract = source_contract(name)
     fields, grippers = joint_fields(len(contract["joint_min_max"]), contract["family"])
-    grip_bounds = (-0.10, 1.10) if name == "abc130k" else (-0.20, 0.20)
+    grip_bounds = (-0.10, 1.10) if name in ("abc130k", "robotwin2_clean_2500") else (-0.20, 0.20)
     policy = {
         "fields": list(fields),
         "joint": [list(range(start, stop)) for start, stop in zip((0, *(index + 1 for index in grippers)), grippers)],
@@ -187,6 +188,12 @@ def native_values(adapter, reference, split, policy):
             state = np.where(observations["robot/state_valid"], observations["robot/state"], np.nan)
             return EpisodeValues(reference.uuid, split, reference.length, action, state, True,
                                  robocasa_osc_findings(observations, reference.length)), None
+        if reference.source == "robotwin2_clean_2500":
+            if (episode.action_fields, episode.action_semantics) != (fields, policy["semantics"]):
+                raise ValueError("Clean2500 reader disagrees with the destination-aligned joint schema")
+            action = np.where(episode.action_valid, episode.action_targets, np.nan)
+            state = np.where(episode.observations["robot/state_valid"], episode.observations["robot/state"], np.nan)
+            return EpisodeValues(reference.uuid, split, reference.length, action, state, True), None
         semantics = "hwm_joint_target:joint:" + target_joint_semantics(reference.source, episode.action_semantics)
         if (episode.action_fields, semantics) != (fields, policy["semantics"]):
             raise ValueError("native reader joint fields or semantics disagree with the source contract")

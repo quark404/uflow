@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 from contextlib import contextmanager
+import hashlib
 from pathlib import Path
 import sqlite3
 import time
@@ -18,7 +19,7 @@ def row_values(row, *columns):
 
 
 @contextmanager
-def read_index_connection(path, *, named_rows=False):
+def read_index_connection(path, *, named_rows=False, expected=None):
     path = Path(path)
     if hasattr(sqlite3.Connection, "deserialize"):
         connection = sqlite3.connect(":memory:")
@@ -45,6 +46,9 @@ def read_index_connection(path, *, named_rows=False):
         if ((before.st_size, before.st_mtime_ns, before.st_ino)
                 != (after.st_size, after.st_mtime_ns, after.st_ino) or len(content) != before.st_size):
             raise ValueError(f"trajectory index changed while reading: {path}")
+        if expected is not None and (len(content) != expected["size"]
+                                     or hashlib.sha256(content).hexdigest() != expected["sha256"]):
+            raise ValueError(f"SHA-256 mismatch: {path}")
         read_seconds = time.monotonic() - started
         print(json.dumps({"event": "trajectory_cache_read", "stage": "read_complete",
                           "bytes": len(content), "read_seconds": read_seconds}), flush=True)

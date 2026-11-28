@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from scripts.launch.aidi_common import prepare_aidi_submit_env
-from scripts.launch.cluster_profiles import IMAGES, QUEUES, STORAGE, cluster_profile, gpu5090_targets
+from scripts.launch.cluster_profiles import IMAGES, QUEUES, cluster_profile, gpu5090_targets
 
 _sdk = importlib.import_module("deployment.5090.submit.sdk")
 ROOT = _sdk.ROOT
@@ -223,18 +223,46 @@ def training_command(overrides, world, *, full_nodes=None, node_rank=0, master_a
 
 
 def locked_training_config(config_path, profile_name, run_name):
-    from juice.training.config import TrainConfig
+    from scripts.launch.train_recipe import load_worker_recipe
 
     profile = cluster_profile(profile_name)
     if profile["backend"] != "5090":
         raise ValueError("the 5090 submitter requires a 5090 profile")
-    cfg = TrainConfig.from_yaml(bucket_input(config_path))
-    world = profile["nodes"] * profile["gpus_per_node"]
-    cfg.validate_batch_size(world)
-    if (cfg.run_name != run_name or cfg.output_dir != STORAGE["output_dir"]
-            or cfg.tensorboard_dir != STORAGE["tensorboard_dir"]):
+    bound_path, cfg, world, _ = load_worker_recipe(Path(os.environ["JUICE_RECIPE_LOCK"]), profile_name,
+                                                   os.environ["JUICE_RECIPE_DIGEST"])
+    if cfg.run_name != run_name or bucket_input(config_path) != bound_path:
         raise ValueError("locked recipe run name or output paths do not match the cluster profile")
     return cfg, world, profile
+
+
+def locked_submission_spec(profile):
+    runtime, storage = profile["runtime"], profile["storage"]
+    python = runtime["python"]
+    return {
+        "docker_image": profile["image"], "input_bucket": storage["buckets"], "output_bucket": None,
+        "project_id": runtime["project_id"], "cpu_per_worker": runtime["cpu_per_worker"],
+        "cpu_mem_ratio": runtime["cpu_mem_ratio"], "to_upload": runtime["upload"],
+        "env": {
+            **{name: os.environ[name] for name in
+               ("JUICE_RECIPE_LOCK", "JUICE_RECIPE_PROFILE", "JUICE_RECIPE_DIGEST", "JUICE_FROZEN_COMMIT")},
+            "JUICE_T5_DIR": storage["t5"], "JUICE_SIGLIP2_DIR": storage["siglip2"],
+            "JUICE_INPUT_BUCKETS": storage["buckets"], "JUICE_OUTPUT_ROOT": storage["output_dir"],
+            "JUICE_NODE_CACHE_ROOT": storage["node_cache_root"],
+            "JUICE_MIN_FREE_GPU_GIB": str(runtime["minimum_free_gpu_gib"]), "PYTHON_EXEC": python,
+            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "TOKENIZERS_PARALLELISM": "false",
+            "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "TMPDIR": storage["node_cache_root"],
+        },
+        "cmd": [
+            "set -e",
+            'file_limit=$(ulimit -Hn); if [ "$file_limit" = unlimited ] || [ "$file_limit" -gt 65536 ]; then file_limit=65536; fi; ulimit -Sn "$file_limit"',
+            'cd "${WORKING_PATH}"',
+            f"export PATH={shlex.quote(str(Path(python).parent))}:\"$PATH\"",
+            'export PYTHONPATH="${WORKING_PATH}:${PYTHONPATH:-}"',
+            "mkdir -p deployment && mv 5090 deployment/",
+            "source deployment/5090/submit/cluster_storage.sh",
+        ],
+    }
 
 
 def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
@@ -270,7 +298,13 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
     required_gib = max(200, 25 * len(cfg.ckpt_milestones))
     if full_nodes is not None and shutil.disk_usage(cfg.output_dir).free < required_gib * 2**30:
         raise RuntimeError(f"Retaining full checkpoints requires at least {required_gib} GiB free in job_data")
-    verify_bucket_inputs(cfg)
+    if not locked_profile:
+        verify_bucket_inputs(cfg)
+    else:
+        for path in (profile["storage"]["t5"], profile["storage"]["siglip2"], cfg.init_from, cfg.posttrain_from):
+            if path:
+                bucket_input(path)
+        importlib.import_module("pytorch_kinematics")
     run_dir = Path(cfg.output_dir) / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     monitor_name = f"gpu_node{node_rank}.csv" if full_nodes and full_nodes > 1 else "gpu.csv"
@@ -320,15 +354,19 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
             raise ValueError("tensorboard queue requires the two-GPU TensorBoard test and a supported queue")
         queue = tensorboard_queue
         cluster = CLUSTER if queue == QUEUE else "hcloud"
-    image = IMAGES["gpu5090"]
+    image = profile["image"] if locked_profile else IMAGES["gpu5090"]
     image_info = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))[0]
     repo_digests = {digest.rsplit("@", 1)[-1] for digest in image_info["RepoDigests"]}
-    langfang_image = (cluster == "acloud-langfang" and full_nodes == 4 and LANGFANG_IMAGE_DIGEST in repo_digests)
-    if locked_profile and IMAGES[profile["digest"]] not in repo_digests:
-        raise RuntimeError("local image does not match the locked profile digest")
-    if not langfang_image and TENSORBOARD_IMAGE_DIGEST not in repo_digests:
-        raise RuntimeError("local image does not match the verified cluster image digest")
-    if not langfang_image and apsw_wheel is None:
+    if locked_profile:
+        if image.rsplit("@", 1)[1] not in repo_digests:
+            raise RuntimeError("local image does not match the locked profile digest")
+        image_apsw = profile.get("image_apsw_version")
+    else:
+        langfang_image = (cluster == "acloud-langfang" and full_nodes == 4 and LANGFANG_IMAGE_DIGEST in repo_digests)
+        if not langfang_image and TENSORBOARD_IMAGE_DIGEST not in repo_digests:
+            raise RuntimeError("local image does not match the verified cluster image digest")
+        image_apsw = "3.46.1.0" if langfang_image else None
+    if image_apsw is None and apsw_wheel is None:
         raise ValueError(f"provide the previously verified offline wheel: {APSW_WHEEL}")
     prefix = "juice_v0_2gpu_validation_" if validation_2gpu else "juice_v0_4gpu_validation_"
     if full_nodes is not None:
@@ -355,12 +393,10 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
         raise RuntimeError(f"an active V0 job already matches {active_prefix}")
     directory.mkdir(parents=True, mode=0o700)
     source = directory / "source"
-    spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
+    spec = (locked_submission_spec(profile) if locked_profile else
+            json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text()))
     paths = list(spec["to_upload"])
-    if locked_profile:
-        spec["input_bucket"] = STORAGE["buckets"]
-        spec["env"].update(JUICE_T5_DIR=STORAGE["t5"], JUICE_SIGLIP2_DIR=STORAGE["siglip2"])
-    if bf16_comparison or tensorboard_2gpu or locked_profile:
+    if bf16_comparison or tensorboard_2gpu:
         paths.remove("evaluation")
     for relative in paths:
         original, target = ROOT / relative, source / relative
@@ -377,20 +413,20 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
         wheels.append(apsw_wheel)
     for wheel in wheels:
         shutil.copy2(wheel, runtime / wheel.name)
+    python = profile["runtime"]["python"] if locked_profile else "/opt/juice-5090/bin/python"
     if wheels:
         spec["cmd"].extend([
-            '/opt/juice-5090/bin/python -m pip install --no-index --no-deps --target "$HOME/runtime" '
+            f'{python} -m pip install --no-index --no-deps --target "$HOME/runtime" '
             'deployment/5090/runtime/*.whl',
             'export PYTHONPATH="$HOME/runtime:$PYTHONPATH"',
         ])
-    if fk_wheels is not None:
-        spec["cmd"].append("/opt/juice-5090/bin/python -c 'import pytorch_kinematics'")
-    if locked_profile:
-        spec["docker_image"] = profile["image"]
-    if langfang_image:
-        spec["docker_image"] = f"{image.split(':', 1)[0]}@{LANGFANG_IMAGE_DIGEST}"
+    if fk_wheels is not None or locked_profile:
+        spec["cmd"].append(f"{python} -c 'import pytorch_kinematics'")
+    if image_apsw:
+        if not locked_profile:
+            spec["docker_image"] = f"{image.split(':', 1)[0]}@{LANGFANG_IMAGE_DIGEST}"
         spec["cmd"].append(
-            """test "$(/opt/juice-5090/bin/python -c 'import apsw; print(apsw.apswversion())')" = "3.46.1.0" """.strip())
+            f"""test "$({python} -c 'import apsw; print(apsw.apswversion())')" = {shlex.quote(image_apsw)}""")
     executable = (f"-m deployment.5090.submit.submit run --config {shlex.quote(CONFIG)} --run-name {run_name}"
                   + (" --validation-2gpu" if validation_2gpu else ""))
     if ablation is not None:
@@ -415,8 +451,9 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
         executable += ' --node-rank "$MACHINE_RANK" --master-addr "$MAIN_PROCESS_IP"'
     spec.update(job_name=run_name, workspace_folder=str(directory / "upload"),
                 queue_name=queue, num_workers=full_nodes or 1,
-                gpu_per_worker=8 if full_nodes is not None else 2 if validation_2gpu or tensorboard_2gpu else 4,
-                wall_time=10080 if full_nodes is not None else 240,
+                gpu_per_worker=(profile["gpus_per_node"] if locked_profile else
+                                8 if full_nodes is not None else 2 if validation_2gpu or tensorboard_2gpu else 4),
+                wall_time=(profile["runtime"]["wall_time"] if locked_profile else 10080 if full_nodes is not None else 240),
                 max_retries=0, execute=False, job_password=secrets.token_urlsafe(24),
                 python_launcher="python3", python_executable=executable,
                 to_upload=[str(source / relative) for relative in paths])

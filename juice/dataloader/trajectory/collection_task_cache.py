@@ -26,13 +26,8 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
                                   camera_layout=SINGLE_TOP):
     if cfg.action_mode != "padded":
         raise ValueError("per-source collection task indexes require padded action mode")
-    combined = {"blocks": [], "ends": [], "episode_lengths": [], "language_identities": [],
-                "episode_contexts": [], "prepared_packs": defaultdict(set), "counts": Counter(),
-                "filtered_counts": Counter(), "source_counts": Counter()}
-    offset = 0
-    for source_episodes in episodes.datasets:
-        if not len(source_episodes):
-            continue
+
+    def load_part(source_episodes):
         name = source_episodes.config["name"]
         source = {name: sources[name]}
         started = time.monotonic()
@@ -61,7 +56,7 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
                         if layouts.setdefault(layout_name, layout) != layout:
                             raise ValueError("native action layouts/semantics differ across preparation ranks")
             preparation.checked(lambda: write_index(path, part) if preparation.rank == 0 else None)
-            cached = {field: getattr(part, field) for field in combined}
+            cached = vars(part)
             status = "written"
         else:
             status = "hit"
@@ -69,6 +64,19 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
             print(json.dumps({"event": "trajectory_source_task_cache", "source": name, "status": status,
                               "episodes": len(source_episodes), "path": str(path),
                               "seconds": time.monotonic() - started}), flush=True)
+        return cached
+
+    return combine_task_indexes(episodes, sources, rules, cameras, image_size,
+                                (load_part(part) for part in episodes.datasets if len(part)),
+                                camera_layout=camera_layout)
+
+
+def combine_task_indexes(episodes, sources, rules, cameras, image_size, indexes, *, camera_layout=SINGLE_TOP):
+    combined = {"blocks": [], "ends": [], "episode_lengths": [], "language_identities": [],
+                "episode_contexts": [], "prepared_packs": defaultdict(set), "counts": Counter(),
+                "filtered_counts": Counter(), "source_counts": Counter()}
+    offset = 0
+    for cached in indexes:
         combined["episode_lengths"].extend(cached["episode_lengths"])
         combined["language_identities"].extend(cached["language_identities"])
         combined["episode_contexts"].extend(cached["episode_contexts"])
@@ -79,7 +87,7 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
             combined[field].update(cached[field])
         for source_name, paths in cached["prepared_packs"].items():
             combined["prepared_packs"][source_name].update(paths)
-        offset += len(source_episodes)
+        offset += len(cached["episode_lengths"])
     if not combined["ends"]:
         raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
     result = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size, _prepared_index=combined,

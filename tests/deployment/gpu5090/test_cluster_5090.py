@@ -1,4 +1,4 @@
-"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-28."""
+"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-29."""
 
 from dataclasses import replace
 import contextlib
@@ -602,10 +602,12 @@ class Cluster5090Test(unittest.TestCase):
         subprocess.run(["bash", "-n", str(script)], check=True)
         text = script.read_text()
         self.assertIn("[[ ! -d /job_data ]]", text)
-        self.assertIn("mountpoint -q /horizon-bucket/robot_lab", text)
-        self.assertIn('export HOME="/tmp/juice-$JUICE_RUN_NAME"', text)
-        self.assertIn('export TMPDIR="$(mktemp -d /tmp/juice-ipc.XXXXXXXX)"', text)
-        self.assertIn("output_root=/job_data/juice_train", text)
+        self.assertIn("${JUICE_INPUT_BUCKETS:-robot_lab,robot_lab2}", text)
+        self.assertIn('mountpoint -q "/horizon-bucket/$bucket"', text)
+        self.assertIn("/tmp|/tmp/*)", text)
+        self.assertIn('export HOME="$cache_root/juice-$JUICE_RUN_NAME"', text)
+        self.assertIn('export TMPDIR="$(mktemp -d "$cache_root/juice-ipc.XXXXXXXX")"', text)
+        self.assertIn('output_root="${JUICE_OUTPUT_ROOT:-/job_data/juice_train}"', text)
         self.assertIn('mkdir -p "$output_root/$JUICE_RUN_NAME"', text)
         self.assertNotIn("storage_origin", text)
         self.assertIn("node_${MACHINE_RANK:-0}.console.log", text)
@@ -651,11 +653,9 @@ class Cluster5090Test(unittest.TestCase):
                     redirected = root if case in ("root_redirect", "bucket_root") else run_dir
                     redirected.parent.mkdir(parents=True, exist_ok=True)
                     redirected.symlink_to(target, target_is_directory=True)
-                mapped_script = script.replace("/job_data", str(platform))
+                mapped_script = script.replace("/tmp", str(base)).replace("/job_data", str(platform))
                 mapped_script = mapped_script.replace("/horizon-bucket", str(forbidden[0]))
                 mapped_script = mapped_script.replace("/jfs-public", str(forbidden[1]))
-                mapped_script = mapped_script.replace("/tmp/juice-", str(base / "cache-"))
-                mapped_script = mapped_script.replace("/tmp/juice-ipc.", str(base / "ipc."))
                 result = subprocess.run(["bash", "-c", "mountpoint() { return 0; }\n" + mapped_script
                                          + '\nprintf "storage-ready\\n"\n'], capture_output=True, text=True,
                                         env={**os.environ, "JUICE_RUN_NAME": "test_run", "MACHINE_RANK": "0"}, timeout=10)
@@ -675,7 +675,7 @@ class Cluster5090Test(unittest.TestCase):
                         with self.assertRaises(RuntimeError):
                             CLUSTER.storage_preflight(cfg)
                         self.assertFalse((run_dir / "node_0.console.log").exists())
-                        self.assertFalse((base / "cache-test_run").exists())
+                        self.assertFalse((base / "juice-test_run").exists())
 
     def test_inputs_cannot_escape_bucket(self):
         with self.assertRaisesRegex(ValueError, "must remain in bucket"):

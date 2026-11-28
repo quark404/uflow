@@ -239,6 +239,21 @@ class MergedCatalog:
 
 
 class CollectionEpisodes(Sequence):
+    @classmethod
+    def from_verified(cls, datasets):
+        collection = cls.__new__(cls)
+        collection.datasets = datasets
+        collection.merged_catalog = None
+        collection.ends = np.cumsum([len(dataset) for dataset in datasets]).tolist()
+        collection.sources = {name: source for dataset in datasets for name, source in dataset.sources.items()}
+        collection.cameras = tuple(dict.fromkeys(camera for dataset in datasets for camera in dataset.cameras))
+        collection.config_signature = json.dumps([(dataset.config["name"], dataset.config_signature)
+                                                  for dataset in datasets])
+        collection.bad_frames_sha256 = tuple((dataset.config["name"], dataset.bad_frames_sha256)
+                                             for dataset in datasets if dataset.bad_frames_sha256 is not None)
+        collection.skipped_splits, collection.duplicate_alias_rows = [], 0
+        return collection
+
     def __init__(self, config_path, split="train", max_episodes=None, cache_episodes=2, max_episodes_per_source=None,
                  selected_sources=None, *, use_merged_catalog=True):
         config, sources, inventory_hash = collection_sources(config_path, selected_sources)

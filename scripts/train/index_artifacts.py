@@ -5,13 +5,17 @@ from contextlib import closing
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import sqlite3
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from juice.dataloader.trajectory.catalog import connect_readonly
 from juice.dataloader.trajectory.common.publication import (
-    BAD_FRAMES, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, SPLIT_MANIFEST, VERSION_MARKER, read_publication,
+    BAD_FRAMES, LOGICAL_EPISODE_SPLIT, NORM_STATS, QA_REPORT, RECEIPT, REJECTED_EPISODES,
+    SPLIT_MANIFEST, VERSION_MARKER, read_publication,
 )
 from juice.dataloader.trajectory.task_cache import episode_identity_sha256, read_index, write_index
 
@@ -21,9 +25,18 @@ SPLITS = ("train", "val")
 
 
 def write_json(path, value):
-    with Path(path).open("x", encoding="utf-8") as stream:
-        json.dump(value, stream, indent=2, ensure_ascii=False, sort_keys=True)
-        stream.write("\n")
+    atomic_create(path, (json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode())
+
+
+def atomic_create(path, payload):
+    path = Path(path)
+    with TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as scratch:
+        staged = Path(scratch) / path.name
+        with staged.open("xb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(staged, path)
 
 
 def file_record(path):
@@ -39,6 +52,11 @@ def file_record(path):
     if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
         raise ValueError(f"artifact changed while hashing: {path}")
     return {"size": after.st_size, "sha256": hasher.hexdigest()}
+
+
+def version_stamp(path):
+    stat = Path(path).stat()
+    return [stat.st_size, stat.st_mtime_ns]
 
 
 def inside(root, relative):
@@ -81,7 +99,8 @@ def publication_inputs(source):
         raise ValueError(f"{name}: require a logical EEF8 publication without a legacy task index override")
     root = Path(source["publication_root"])
     receipt, stats = read_publication(root, name, source["camera_layout"])
-    paths = [root / field for field in (RECEIPT, VERSION_MARKER, "source.yaml", NORM_STATS, QA_REPORT)]
+    paths = [root / field for field in
+             (RECEIPT, VERSION_MARKER, "source.yaml", NORM_STATS, QA_REPORT, REJECTED_EPISODES)]
     if stats.get("bad_frames_sha256"):
         paths.append(root / BAD_FRAMES)
     if "osc" in receipt["eef8_contract"]:
@@ -99,7 +118,7 @@ def publication_inputs(source):
     return {"version": receipt["version"], "inputs": bound}, selections
 
 
-def deduplicate(selections):
+def deduplicate(selections, physical_pack=None):
     owners = {split: {} for split in SPLITS}
     selected, aliases = {}, []
     for name, splits in selections.items():
@@ -108,7 +127,7 @@ def deduplicate(selections):
             rows, seen = [], set()
             for row in episodes.rows:
                 _, pack, _, uuid, _ = row
-                identity = (pack, uuid)
+                identity = (physical_pack(name, pack) if physical_pack else pack, uuid)
                 if identity in seen:
                     raise ValueError(f"{name}: duplicate physical {split} episode: {identity}")
                 seen.add(identity)
@@ -147,9 +166,9 @@ def freeze_index(source_path, target, original, selected, rules):
         row = database.execute("SELECT value FROM metadata WHERE key='episode_identity_sha256'").fetchone()
     selected_digest = episode_identity_sha256(selected)
     if row is not None and row[0] == selected_digest:
-        verify_index(source_path, selected, rules)
+        cached, _ = verify_index(source_path, selected, rules)
         shutil.copyfile(source_path, target)
-        return selected_digest
+        return selected_digest, cached["blocks"]
     cached, _ = verify_index(source_path, original, rules)
     positions = {identity: position for position, identity in enumerate(selected.ids)}
     rebase = {old: positions[identity] for old, identity in enumerate(original.ids) if identity in positions}
@@ -170,7 +189,17 @@ def freeze_index(source_path, target, original, selected, rules):
         **{field: [cached[field][position] for position in old_positions] for field in fields},
     )
     write_index(target, projected)
-    return selected_digest
+    return selected_digest, blocks
+
+
+def bind_selection(path, selection):
+    with closing(sqlite3.connect(path)) as database, database:
+        database.execute("CREATE TABLE IF NOT EXISTS published_rows (position INTEGER PRIMARY KEY,"
+                         "episode_id INTEGER NOT NULL, pack TEXT NOT NULL, key TEXT NOT NULL,"
+                         "uuid TEXT NOT NULL, length INTEGER NOT NULL)")
+        database.execute("DELETE FROM published_rows")
+        database.executemany("INSERT INTO published_rows VALUES (?,?,?,?,?,?)",
+                             ((position, *row) for position, row in enumerate(selection.rows)))
 
 
 def split_record(index, selection, identity):

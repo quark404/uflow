@@ -54,6 +54,21 @@ CUDA_VISIBLE_DEVICES='' python -m scripts.data.trajectory.check_sources \
 
 **RoboMind2 r8 / Franka Set2**：先用 `python -m scripts.data.trajectory.robomind2_catalog --release-root "$R8_ROOT" --catalog "$CATALOG" --media-roots "$R8_ROOT" "$FRANKA_V2_MEDIA_ROOT"` 导入冻结的行级 profile/split。然后以 `--source robomind2_franka_set2` 运行 `prepare_filtered`，发布时传相同的 `--media-roots`、`--component-targets "$STAGING/component_targets.json"` 和 `--representation eef8`，最后运行 `check_sources`。单个物理包可以混 split 和 profile；不重划官方 split。`top` 取 `front`。动作读取目的行的 puppet 手臂与 master 夹爪，状态始终取 puppet；首行用于状态输入，不进入两组训练统计。
 
+**Clean2500 单视角 EEF8（仅获发布授权后执行）**：先将现有三视角正式 Catalog 的 `val` UUID 导出成 JSON 数组 `$VAL_UUIDS`。复用已有单视角媒体 `robotwin2_clean_2500/v1_20261117T201054` 和同版本历史 Catalog，不用重新转视频；下列 `VERSION` 和 `DEST` 必须是全新版本，不得覆盖三视角发布。验收时还须核对新 `val` 与 `$VAL_UUIDS`，任何 QA 淘汰均应可解释。
+
+```bash
+test ! -e "$DEST" && test ! -L "$DEST" || exit 1
+python -m scripts.data.trajectory.prepare_filtered --source robotwin2_clean_2500 \
+  --catalog "$SINGLE_TOP_CATALOG" --media-roots "$SINGLE_TOP_MEDIA" \
+  --holdout-file "$VAL_UUIDS" --staging "$STAGING" --version "$VERSION" --workers 8
+python -m scripts.data.trajectory.publish_filtered --staging "$STAGING" \
+  --destination "$DEST" --representation eef8 --media-roots "$SINGLE_TOP_MEDIA" --image-format png --workers 8
+CUDA_VISIBLE_DEVICES='' python -m scripts.data.trajectory.check_sources \
+  --source-config "$DEST/source.yaml" --samples-per-source 5
+```
+
+**锁版混训**：`data/trajectory/sources/pretrain_policy.yaml` 将 `robotwin2_0` 及其变体替换为正式三视角 `robotwin2_clean_2500`；该源保留自身相机布局，其他单视角源不变。先用 `scripts.data.trajectory.index_publication` 为 Clean2500 建立 train/val 两个分片，再将其加入 `scripts.train.compile_recipe --source-indexes` 的映射。旧 schema 1 锁需在新目录重编译；不要改写原版本。schema 2 将发布校验、去重、验证窗与图文成员解析前移到编译。`scripts.launch.train_recipe preflight` 核对冻结摘要与版本元数据，仅随机读取代表性真实 batch；它不是逐源或逐媒体键的复验，后者仍由发布门禁负责。训练时按需读取选中行和媒体，并在首次装入训练索引时核对完整 SHA-256。
+
 ## 3. VQA：登记、冻结题单与评测
 
 1. **登记**：在 `data/vqa/datasets.json` 登记只读路径、格式与分区（训练 / `evaluation_only`）；单图、多图、视频分开。

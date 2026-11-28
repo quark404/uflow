@@ -1,6 +1,7 @@
 """Persist trajectory task indexes with rules and ordered episode identities."""
 
 from collections import Counter, defaultdict
+from contextlib import nullcontext
 from dataclasses import asdict
 import hashlib
 import json
@@ -140,8 +141,8 @@ def inspect_index(path, episodes, rules=None):
     return _read_index(path, episodes, rules, True)
 
 
-def _read_index(path, episodes, rules, allow_empty):
-    with read_index_connection(path) as connection:
+def _read_index(path, episodes, rules, allow_empty, *, reader=None, ordered_digest=None):
+    with (read_index_connection(path) if reader is None else nullcontext(reader)) as connection:
         metadata = dict(connection.execute("SELECT key,value FROM metadata"))
         rule_status = "not_recorded"
         if "rules" in metadata:
@@ -156,7 +157,7 @@ def _read_index(path, episodes, rules, allow_empty):
             else:
                 rule_status = "verified"
         if ("episode_identity_sha256" in metadata
-                and metadata["episode_identity_sha256"] != episode_identity_sha256(episodes)):
+                and metadata["episode_identity_sha256"] != (ordered_digest or episode_identity_sha256(episodes))):
             raise ValueError("trajectory task cache episode identity or order differs; prepare a separate index")
         missing = sorted({"rules", "episode_identity_sha256"} - metadata.keys())
         if missing:
@@ -209,3 +210,23 @@ def _read_index(path, episodes, rules, allow_empty):
              "source_counts": Counter(counters["sources"])},
             {"identity": "verified" if "episode_identity_sha256" in metadata else "legacy_lengths_only",
              "rules": rule_status})
+
+
+def read_bound_index(path, record, rules):
+    from types import SimpleNamespace
+
+    with read_index_connection(path, expected=record["index"]) as connection:
+        rows = list(connection.execute(
+            "SELECT episode_id,pack,key,uuid,length FROM published_rows ORDER BY position"))
+        if len(rows) != record["episodes"]:
+            raise ValueError(f"{path}: frozen episode count mismatch")
+        class Selection(SimpleNamespace):
+            def __len__(self):
+                return len(self.lengths)
+
+        selection = Selection(lengths=[row[4] for row in rows])
+        index, status = _read_index(path, selection, rules, False, reader=connection,
+                                    ordered_digest=record["ordered_episode_sha256"])
+        if status != {"identity": "verified", "rules": "verified"}:
+            raise ValueError(f"{path}: frozen index must bind rules and ordered episodes")
+        return rows, index

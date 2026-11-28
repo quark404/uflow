@@ -1,5 +1,6 @@
 """Trusted platform settings shared by the canonical training submitters."""
 
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -23,7 +24,9 @@ def cluster_profile(name):
         raise ValueError(f"invalid cluster profile: {name}")
     image = IMAGES["h20"] if profile["backend"] == "h20" else (
         IMAGES["gpu5090"].split(":", 1)[0] + "@" + IMAGES[profile["digest"]])
-    return {**profile, **QUEUES[profile["target"]], "name": name, "image": image, "storage": STORAGE}
+    runtime = _DOCUMENT["runtime"].get(profile["backend"], {})
+    return {**profile, **QUEUES[profile["target"]], "name": name, "image": image, "storage": dict(STORAGE),
+            "runtime": deepcopy(runtime)}
 
 
 def gpu5090_targets():

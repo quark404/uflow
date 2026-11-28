@@ -22,12 +22,15 @@ class YamlConfig:
 
     @classmethod
     def from_yaml(cls, path: str | Path, **overrides):
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        return cls.from_document(yaml.safe_load(Path(path).read_text(encoding="utf-8")), path, **overrides)
+
+    @classmethod
+    def from_document(cls, raw, path, **overrides):
         if raw is None:
             raw = {}
         if not isinstance(raw, dict) or any(not isinstance(key, str) for key in raw):
             raise ValueError(f"{path}: expected a YAML mapping with string keys")
-        raw.update(overrides)
+        raw = {**raw, **overrides}
         unknown = sorted(set(raw) - {item.name for item in fields(cls)})
         if unknown:
             raise ValueError(f"{path}: unknown config keys {unknown}")

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from juice.dataloader.common.preparation import DataPreparation
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.model.representations import load_tokenizer
-from scripts.train.compile_recipe import publish_artifacts, recipe_inputs, window_contract, yaml_file
+from scripts.train.compile_recipe import pretrain_sources, publish_artifacts, recipe_inputs, source_file, window_contract, yaml_file
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, check_record, deduplicate, publication_inputs, split_record,
     verify_index, write_json,
@@ -19,7 +19,11 @@ from scripts.train.prepare_trajectory_cache import prepare_split
 
 
 def build_source_index(recipe, name, root, *, workers=4):
-    cfg, tasks, _, collection_path, sources = recipe_inputs(recipe)
+    cfg, tasks, collection, collection_path, sources = recipe_inputs(recipe)
+    if name not in {source["name"] for source in sources}:
+        tasks, collection, sources, inventory, _ = pretrain_sources(tasks, collection, collection_path, sources)
+    else:
+        inventory = json.loads(source_file(collection["inventory"], collection_path.parent).read_text())
     if name not in (by_name := {source["name"]: source for source in sources}):
         raise ValueError(f"{name}: source not enabled in recipe")
     publication, selections = publication_inputs(by_name[name])
@@ -31,8 +35,13 @@ def build_source_index(recipe, name, root, *, workers=4):
     tokenizer = load_tokenizer(canvas=cfg.text_canvas)
     records = {}
     with TemporaryDirectory(prefix="index-recipe-") as directory:
-        task_path = Path(directory) / "tasks.yaml"
-        yaml_file(task_path, {**tasks, "episode_config": str(collection_path),
+        scratch = Path(directory)
+        bundle = source_file(collection["source_bundles"][name], collection_path.parent)
+        write_json(scratch / "inventory.json", inventory)
+        yaml_file(scratch / "episodes.yaml", {**collection, "sources": [name], "inventory": "inventory.json",
+                                             "source_bundles": {name: str(bundle)}})
+        task_path = scratch / "tasks.yaml"
+        yaml_file(task_path, {**tasks, "episode_config": "episodes.yaml",
                               "episode_sources": [name]})
         for split in SPLITS:
             dest = target / split

@@ -238,11 +238,11 @@ def ensure_short_tmpdir_for_shm() -> None:
 
 
 def train(cfg: TrainConfig, resume: str | None = None, max_steps: int | None = None,
-          training_world_size: int | None = None) -> None:
+          training_world_size: int | None = None, *, verified=None) -> None:
     if cfg.trajectory_config and cfg.trajectory_worker_sharing_strategy == "file_system":
         ensure_short_tmpdir_for_shm()
     with contextlib.ExitStack() as resources:
-        _train(cfg, resume, max_steps, resources, training_world_size=training_world_size)
+        _train(cfg, resume, max_steps, resources, training_world_size=training_world_size, verified=verified)
 
 
 def _log_trajectory_nofile(soft, hard, target):
@@ -261,7 +261,7 @@ def _log_trajectory_nofile(soft, hard, target):
                       "dev_shm_available_bytes": shm_available}), flush=True)
 
 
-def _train(cfg, resume, max_steps, resources, training_world_size=None):
+def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verified=None):
     run_started = time.monotonic()
     if cfg.compile_model and cfg.mmrit_sdpa_backend == "cudnn" and torch.__version__.startswith("2.7."):
         raise RuntimeError("PyTorch 2.7 with compiled cuDNN attention fails on the local H20 stack; use the tested 2.8 runtime")
@@ -306,11 +306,11 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
         if int(os.environ.get("LOCAL_RANK", 0)) == 0:
             _log_trajectory_nofile(soft, hard, cfg.trajectory_nofile_soft_limit)
 
-        source_layouts = {}
-        normalization_contract = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
-                                                           camera_layouts=source_layouts,
-                                                           action_padding_mask_mode=cfg.action_padding_mask_mode,
-                                                           state_dim=cfg.state_dim)
+        source_layouts = {} if verified is None else verified.camera_layouts
+        normalization_contract = (validate_training_sources(
+            cfg.trajectory_config, cfg.action_normalization, camera_layouts=source_layouts,
+            action_padding_mask_mode=cfg.action_padding_mask_mode, state_dim=cfg.state_dim)
+            if verified is None else verified.normalization)
         if cfg.source_camera_layouts and cfg.source_camera_layouts != source_layouts:
             raise ValueError("training source_camera_layouts must match the selected source declarations")
         cfg.source_camera_layouts = source_layouts
@@ -332,7 +332,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
             preparation.agree(cfg.to_dict())
             tokenizer = preparation.checked(lambda: load_tokenizer(canvas=cfg.text_canvas))
             loader = make_mixed_loader(cfg, min(rank, world - 1), world, tokenizer,
-                                       resume_key=start_step, preparation=preparation)
+                                       resume_key=start_step, preparation=preparation,
+                                       **({"verified": verified} if verified is not None else {}))
             if payload is not None and loader.validation is not None:
                 def check_validation_split():
                     saved = payload.get("validation_split_sha256")
@@ -347,7 +348,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None):
                 return
         if rank == 0:
             print(json.dumps({"event": "data_filtered_before_cuda", "seconds": time.monotonic() - run_started,
-                              "policy": "cooperative_reload_and_filter_each_training_start_no_persisted_index",
+                              "policy": "verified_recipe" if verified is not None else "configured_data_preparation",
                               "preparation_ranks": preparation.worker_ranks, "training_ranks": world,
                               "preparation_io_threads": cfg.data_preparation_threads,
                               "preparation_readahead": cfg.data_preparation_readahead}), flush=True)

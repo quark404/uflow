@@ -589,9 +589,31 @@ class CatalogEpisodes(Sequence):
         if self.bad_frames_sha256 is not None:
             config_identity["bad_frames_sha256"] = self.bad_frames_sha256
         self.config_signature = json.dumps(config_identity, sort_keys=True)
+        self.verified_source = None
+        self._init_readers()
+
+    @classmethod
+    def from_verified(cls, source, split, rows):
+        dataset = cls.__new__(cls)
+        dataset.config = source.config
+        dataset.report = source.report
+        dataset.split, dataset.cache_episodes = split, 2
+        dataset.raw, dataset.merged_catalog = False, None
+        dataset.ids = np.asarray([row[0] for row in rows], dtype=np.int64)
+        dataset.lengths = np.asarray([row[4] for row in rows], dtype=np.int64)
+        dataset.cameras = tuple(dict.fromkeys((source.config["primary_camera"], *source.config["cameras"])))
+        dataset.sources = {source.name: {**source.config, "split": split}}
+        dataset.config_signature = source.indexes[split]["ordered_episode_sha256"]
+        dataset.bad_frames, dataset.bad_frames_sha256 = {}, source.bad_frames_sha256
+        dataset.verified_source, dataset.verified_rows = source, rows
+        dataset._init_readers()
+        return dataset
+
+    def _init_readers(self):
         self.connection, self.adapter = None, None
         self.cache = OrderedDict()
         self.references = OrderedDict()
+        self.checked_packs = set()
         self.contexts = None
         self.prepared_packs = set()
         self.image_executor = None
@@ -635,6 +657,8 @@ class CatalogEpisodes(Sequence):
             self.pid = os.getpid()
         if self.connection is None:
             if self.merged_catalog is None:
+                if self.verified_source is not None:
+                    self.verified_source.check_catalog()
                 self.connection = connect_readonly(self.config["catalog"], check_same_thread=not self.threaded_reader)
                 row = self.connection.execute("SELECT value FROM metadata WHERE key='report'").fetchone()
             else:
@@ -658,6 +682,14 @@ class CatalogEpisodes(Sequence):
             else:
                 row = self.connection.execute("SELECT * FROM episodes WHERE source=? AND id=?",
                                               (self.config["name"], identity)).fetchone()
+            if self.verified_source is not None:
+                if (row is None or row["split"] != self.split or row["status"] != "ready"
+                        or tuple(row[column] for column in ("id", "pack", "key", "uuid", "length"))
+                        != tuple(self.verified_rows[index])):
+                    raise ValueError(f"{self.config['name']}: catalog row {identity} changed after compilation")
+                if row["pack"] not in self.checked_packs:
+                    self.verified_source.check_pack(row["pack"])
+                    self.checked_packs.add(row["pack"])
             fields = (self.config["name"], row["split"], row["pack"], row["key"], row["uuid"], row["task"], row["length"])
             if self.raw:
                 from juice.dataloader.trajectory.common.robotwin_clean_raw import RawEpisodeRef
@@ -861,10 +893,11 @@ class CatalogEpisodes(Sequence):
         self.connection, self.adapter = None, None
         self.cache.clear()
         self.references.clear()
+        self.checked_packs = set()
 
     def __getstate__(self):
         return {**self.__dict__, "connection": None, "adapter": None, "cache": OrderedDict(),
-                "references": OrderedDict(), "image_executor": None}
+                "references": OrderedDict(), "image_executor": None, "checked_packs": set()}
 
     def thread_reader(self, merged_catalog=None):
         reader = copy(self)

@@ -433,7 +433,8 @@ def trajectory_text_filter(tokenizer, canvas):
 class TrajectoryStream(IterableDataset):
     _window_rates = None
 
-    def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None, *, build_task_cache=False):
+    def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None, *, build_task_cache=False,
+                 verified=None, smoke=False):
         if not 0 <= rank < world:
             raise ValueError("invalid trajectory distributed rank")
         source_weights = getattr(cfg, "trajectory_source_weights", {})
@@ -466,7 +467,8 @@ class TrajectoryStream(IterableDataset):
                 raise ValueError("automatic trajectory holdout would leak fitted EEF statistics; use a separately held-out validation set")
             return use_published_val
 
-        use_published_val = preparation.checked(validate_sources) if preparation is not None else validate_sources()
+        use_published_val = (True if verified is not None else
+                             preparation.checked(validate_sources) if preparation is not None else validate_sources())
         layouts = {}
 
         text_filter = trajectory_text_filter(tokenizer, cfg.text_canvas) if tokenizer is not None else None
@@ -545,7 +547,8 @@ class TrajectoryStream(IterableDataset):
             return dataset
 
         options = {"preparation": preparation} if preparation is not None else {}
-        self.dataset = build_task_dataset(cfg.trajectory_config, dataset_factory=factory, **options)
+        self.dataset = (verified.trajectory("train", preparation, smoke=smoke) if verified is not None
+                        else build_task_dataset(cfg.trajectory_config, dataset_factory=factory, **options))
         self.validation = None
         self.cfg, self.rank, self.world = cfg, rank, world
         self.seed = cfg.seed + resume_key * 7_368_787
@@ -564,7 +567,9 @@ class TrajectoryStream(IterableDataset):
                 if setter is None:
                     raise ValueError("trajectory image read experiments require catalog episodes")
                 setter(cfg.trajectory_image_read_mode)
-            if use_published_val:
+            if verified is not None:
+                self.validation = verified.trajectory("val", preparation, smoke=smoke)
+            elif use_published_val:
                 from juice.training.validation import published_trajectory_validation
 
                 def val_factory(episodes, sources, rules, cameras, image_size, **layout_options):
@@ -595,7 +600,8 @@ class TrajectoryStream(IterableDataset):
                     self.validation = split_trajectory_holdout(self.dataset, cfg)
 
                 preparation.checked(split) if preparation is not None else split()
-            validate_dataset(self.dataset, cfg, check_episodes=False)
+            if not smoke:
+                validate_dataset(self.dataset, cfg, check_episodes=False)
             if len(self.dataset) < world * max(cfg.num_workers, 1):
                 raise ValueError("fewer trajectory tasks than rank/worker slots")
 
@@ -743,8 +749,9 @@ class TokenizedTaskCollator:
         return result
 
 
-def make_trajectory_loader(cfg, rank, world, resume_key=0, tokenizer=None, preparation=None):
-    stream = TrajectoryStream(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation)
+def make_trajectory_loader(cfg, rank, world, resume_key=0, tokenizer=None, preparation=None, *, verified=None, smoke=False):
+    stream = TrajectoryStream(cfg, rank, world, resume_key, tokenizer=tokenizer, preparation=preparation,
+                              verified=verified, smoke=smoke)
     return DataLoader(stream, batch_size=cfg.micro_batch_size, num_workers=cfg.num_workers,
                       collate_fn=TokenizedTaskCollator(cfg, tokenizer) if cfg.mixed_worker_tokenize else collate_tasks,
                       drop_last=True,

@@ -4,6 +4,7 @@ from collections import Counter
 from bisect import bisect_right
 from itertools import accumulate
 import json
+from pathlib import Path
 import random
 
 from torch.utils.data import IterableDataset, get_worker_info
@@ -119,13 +120,16 @@ def select_holdout(name, members, count, tokenizer, cfg, dedup=None):
 
 
 class StreamingImageText(IterableDataset):
-    def __init__(self, cfg, rank, world, tokenizer, resume_key=0, preparation=None):
+    def __init__(self, cfg, rank, world, tokenizer, resume_key=0, preparation=None, *, verified=None):
         if not 0 <= rank < world or tokenizer is None:
             raise ValueError("streaming image-text requires a valid rank and tokenizer")
         if type(cfg.shuffle_buffer) is not int or cfg.shuffle_buffer < 1:
             raise ValueError("streaming shuffle_buffer must be a positive integer")
         self.cfg, self.rank, self.world, self.tokenizer = cfg, rank, world, tokenizer
         self.seed = cfg.seed + resume_key * 7_368_787
+        if verified is not None:
+            self._load_frozen(verified.image_text)
+            return
 
         def load():
             catalog = load_catalog(cfg.dataset_info_path)
@@ -198,6 +202,27 @@ class StreamingImageText(IterableDataset):
             print(json.dumps({"streaming_image_text_sources": summary, "source_weights": self.weights,
                               "sources_without_retained_pairs": [name for name in self.catalog if name not in self.sources],
                               "filtering": "per_sample", "member_validation": "on_first_use"}), flush=True)
+
+    def _load_frozen(self, plan):
+        from juice.dataloader.common.lmdb_reader import LMDBImage
+        from juice.dataloader.vqa.catalog import ImageCaption
+        from juice.training.validation import ImageTextValidationDataset
+
+        for path, expected in plan.get("dedup", {}).items():
+            path = Path(path)
+            stat = path.stat()
+            if path.is_symlink() or [stat.st_size, stat.st_mtime_ns] != expected:
+                raise ValueError(f"stale image-text dedup index: {path}")
+        self.catalog = plan["catalog"]
+        self.sources = {name: [(Path(path), spec, images, pairs) for path, spec, images, pairs in plan["members"][name]]
+                        for name in self.cfg.train_datasets}
+        self.weights = plan["weights"]
+        self.held_images = {(path, index) for path, index in plan["held_images"]}
+        self.held_content = set(plan["held_content"])
+        selected = [(ImageCaption(**record, image=LMDBImage(Path(path), tuple(keys))), directory, index, task)
+                    for record, path, keys, directory, index, task in plan["validation"]]
+        self.validation = ImageTextValidationDataset(selected, self.cfg.image_size)
+        self.validation.isolation = plan["isolation"]
 
     def records(self, name, members, slot, slots, reader, rng):
         from contextlib import ExitStack

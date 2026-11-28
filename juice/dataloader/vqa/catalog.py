@@ -39,10 +39,7 @@ def source_path(root: Path, value: str) -> Path:
 
 def extension_registry(catalog_path, reference):
     catalog_path = Path(catalog_path)
-    if reference == REPO_REGISTRY_REFERENCE or (
-            reference == f"../{REPO_DATASET_REGISTRY}"
-            and catalog_path.name == "vqa.json" and catalog_path.parent.name == "recipe"
-            and (catalog_path.parent.parent / "recipe.lock.yaml").is_file()):
+    if reference == REPO_REGISTRY_REFERENCE:
         return REPO_ROOT / REPO_DATASET_REGISTRY
     return catalog_path.parent / reference
 

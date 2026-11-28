@@ -79,7 +79,7 @@ def fit_eef8(connection, source, stats, masked, scratch):
         for kind, batch in values.items():
             spec = representation_normalization(source["name"], "eef8", semantics, observed=kind == "state")
             spec["quaternion"] = [list(range(arm * 8 + 3, arm * 8 + 7)) for arm in range(arms)]
-            if source["name"] == "agibot" or row_routes:
+            if source["name"] in ("agibot", "robotwin2_clean_2500") or row_routes:
                 spec["unit_gripper"] = [[7], [15]]
             stats[f"{kind}_stats"] = fit_channels(batch, spec, 1, stats["version"])
     return stats

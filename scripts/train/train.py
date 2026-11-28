@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 
 from juice.training.cli import parse_config_overrides
 from juice.training.config import TrainConfig
@@ -35,7 +36,22 @@ def main() -> None:
         ap.error("--training-world-size is for execution; use --world-size for --dry-run")
 
     overrides = parse_config_overrides(args.set)
-    cfg = TrainConfig.from_yaml(args.config, **overrides)
+    verified = None
+    lock = os.environ.get("JUICE_RECIPE_LOCK")
+    if lock:
+        from scripts.launch.train_recipe import load_worker_recipe
+
+        config, cfg, locked_world, verified = load_worker_recipe(
+            Path(lock), os.environ["JUICE_RECIPE_PROFILE"], os.environ["JUICE_RECIPE_DIGEST"])
+        if overrides or Path(args.config).resolve() != config:
+            ap.error("a locked recipe cannot be overridden or replaced by another configuration")
+        requested_world = args.world_size if args.dry_run else args.training_world_size
+        if requested_world is None:
+            requested_world = int(os.environ.get("WORLD_SIZE", "1"))
+        if requested_world != locked_world:
+            ap.error("training world size differs from the accepted recipe profile")
+    else:
+        cfg = TrainConfig.from_yaml(args.config, **overrides)
     if args.dry_run:
         world_size = args.world_size if args.world_size is not None else int(os.environ.get("WORLD_SIZE", "1"))
         print(json.dumps(training_summary(cfg, world_size), indent=2))
@@ -44,10 +60,9 @@ def main() -> None:
         cfg.validate_training_monitoring()
     except ValueError as error:
         ap.error(str(error))
-    if args.training_world_size is None:
-        train(cfg, resume=args.resume, max_steps=args.max_steps)
-    else:
-        train(cfg, resume=args.resume, max_steps=args.max_steps, training_world_size=args.training_world_size)
+    train(cfg, resume=args.resume, max_steps=args.max_steps,
+          **({"training_world_size": args.training_world_size} if args.training_world_size is not None else {}),
+          **({"verified": verified} if verified is not None else {}))
 
 
 if __name__ == "__main__":

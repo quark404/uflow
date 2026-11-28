@@ -13,10 +13,11 @@ import yaml
 
 from juice.dataloader.trajectory.task_cache import read_index, write_index
 from juice.dataloader.trajectory.tasks import TaskRule
+from juice.dataloader.vqa import catalog as vqa_catalog
 from juice.training.config import TrainConfig
 from scripts.launch import train_recipe
 from scripts.launch.cluster_profiles import cluster_profile, gpu5090_targets
-from scripts.train.compile_recipe import LOCK, compile_recipe, publish_recipe, require_source_receipt
+from scripts.train.compile_recipe import LOCK, compile_recipe, freeze_image_text_catalog, publish_recipe, require_source_receipt
 from scripts.train.index_artifacts import INDEX_RECEIPT, IndexSelection, check_record, deduplicate, file_record, write_json
 
 
@@ -50,6 +51,35 @@ class CompiledRecipeTest(unittest.TestCase):
         self.inputs["second"]["val"] = selection("second", "unique")
         with self.assertRaisesRegex(ValueError, "train/val overlap"):
             deduplicate(self.inputs)
+
+    def test_published_image_text_extension_resolves_in_the_code_snapshot(self):
+        repository = self.root / "snapshot"
+        registry = repository / "data/vqa/datasets.json"
+        registry.parent.mkdir(parents=True)
+        write_json(registry, {"version": 2, "datasets": {}})
+        document = {"version": 1, "datasets": {},
+                    "extensions": {"registry": "../data/vqa/datasets.json", "datasets": ["caption_set"]}}
+        source = repository / "recipe/vqa.json"
+        source.parent.mkdir()
+        write_json(source, document)
+        bucket = self.root / "bucket/v1"
+        legacy = bucket / "recipe/vqa.json"
+        legacy.parent.mkdir(parents=True)
+        (bucket / LOCK).touch()
+        write_json(legacy, document)
+        frozen = legacy.with_name("frozen.json")
+        spec = {"split": "train", "adapter": "lmdb_caption", "collection": "collection.json"}
+        with (patch.object(vqa_catalog, "REPO_ROOT", repository),
+              patch.object(vqa_catalog, "resolve_dataset_sources", return_value={"caption": spec}) as resolve):
+            self.assertEqual(freeze_image_text_catalog(source, frozen),
+                             {"data/vqa/datasets.json": file_record(registry)})
+            self.assertEqual(json.loads(frozen.read_text())["extensions"]["registry"],
+                             "repo://data/vqa/datasets.json")
+            for catalog_path in (legacy, frozen):
+                self.assertEqual(vqa_catalog.repo_registry_input(catalog_path, json.loads(catalog_path.read_text())),
+                                 registry)
+                self.assertEqual(vqa_catalog.load_catalog(catalog_path)["caption"]["caption_overflow"], "truncate")
+                resolve.assert_called_with(registry, "caption_set")
 
     def test_source_receipt_rejects_stale_window_and_same_size_index_changes(self):
         publication = {"version": "locked", "inputs": {}}

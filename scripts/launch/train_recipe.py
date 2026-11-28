@@ -11,6 +11,7 @@ import time
 
 import yaml
 
+from juice.dataloader.vqa.catalog import REPO_DATASET_REGISTRY, repo_registry_input
 from juice.training.config import TrainConfig
 from scripts.launch.cluster_profiles import cluster_profile
 from scripts.train.compile_recipe import BUCKET, LOCK
@@ -63,6 +64,13 @@ def read_recipe(path, profile, *, full):
         raise ValueError("training config must use the exact locked indexes, inputs and published validation")
     if not lock["receipts"] or set(cfg.trajectory_source_weights) != lock["receipts"].keys():
         raise ValueError("index receipts must match all configured trajectory sources")
+    image_text = Path(cfg.dataset_info_path)
+    registry = repo_registry_input(image_text, json.loads(image_text.read_text()))
+    repo_files = lock.get("repo_files", {})
+    if repo_files.keys() != ({REPO_DATASET_REGISTRY.as_posix()} if registry else set()):
+        raise ValueError("lock must bind exactly the repository image-text registry used by the catalog")
+    if registry:
+        check(registry, repo_files[REPO_DATASET_REGISTRY.as_posix()])
     if (cfg.output_dir != profile["storage"]["output_dir"]
             or cfg.tensorboard_dir != profile["storage"]["tensorboard_dir"]):
         raise ValueError("recipe output paths do not match cluster storage")
@@ -109,7 +117,7 @@ def preflight(path, profile, ready):
     if ready.is_symlink():
         raise ValueError(f"READY receipt cannot be a symlink: {ready}")
     status = subprocess.check_output(
-        ["git", "status", "--porcelain", "--untracked-files=all", "--", "juice", "scripts/train",
+        ["git", "status", "--porcelain", "--untracked-files=all", "--", "data/vqa/datasets.json", "juice", "scripts/train",
          "scripts/launch/aidi_common.py", "scripts/launch/cluster_profiles.py", "scripts/launch/cluster_profiles.yaml",
          "scripts/launch/train_recipe.py", "deployment/5090/submit", "deployment/H20/submit",
          "deployment/5090/configs/submit_48gpu_40k.json"], cwd=ROOT, text=True)

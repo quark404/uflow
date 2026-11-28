@@ -13,6 +13,7 @@ import yaml
 
 from juice.dataloader.trajectory.collection import collection_sources
 from juice.dataloader.trajectory.tasks import TaskRule
+from juice.dataloader.vqa.catalog import REPO_DATASET_REGISTRY, REPO_REGISTRY_REFERENCE, repo_registry_input
 from juice.training.config import TrainConfig
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, alias_counts, check_record, deduplicate, file_record, freeze_index, inside,
@@ -34,6 +35,17 @@ def source_file(value, base):
     if path.parts[:1] == ("run_recipe",):
         path = Path(*path.parts[1:])
     return (base / path).resolve(strict=True)
+
+
+def freeze_image_text_catalog(source, target):
+    document = json.loads(source.read_text())
+    registry = repo_registry_input(source, document)
+    if registry is None:
+        shutil.copyfile(source, target)
+        return {}
+    document["extensions"]["registry"] = REPO_REGISTRY_REFERENCE
+    write_json(target, document)
+    return {REPO_DATASET_REGISTRY.as_posix(): file_record(registry)}
 
 
 def recipe_inputs(path):
@@ -100,7 +112,7 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
         for source in sources
     }
     shutil.copyfile(source_file(collection["inventory"], collection_path.parent), inputs / "inventory.json")
-    shutil.copyfile(cfg.dataset_info_path, inputs / "vqa.json")
+    repo_files = freeze_image_text_catalog(Path(cfg.dataset_info_path), inputs / "vqa.json")
     yaml_file(inputs / "episodes.yaml", {**collection, "inventory": "inventory.json"})
     yaml_file(inputs / "tasks.yaml", {**tasks, "episode_config": "episodes.yaml"})
     weights = {name: math.sqrt(len(splits["train"])) for name, splits in selections.items()}
@@ -147,6 +159,8 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
         "files": {str(path.relative_to(output)): file_record(path) for path in [*inputs.iterdir(), ownership]},
         "receipts": receipts,
     }
+    if repo_files:
+        lock["repo_files"] = repo_files
     yaml_file(output / LOCK, lock)
     print(json.dumps({"event": "recipe_compiled", **summary}), flush=True)
     return output / LOCK

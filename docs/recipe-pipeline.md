@@ -20,7 +20,7 @@
      --publish-to "$INDEX_BUCKET/RECIPE-v1"
    ```
 
-   每个 split 内按 collection 配置顺序保留首个 `(pack, uuid)` 所有者。跨 train/val 重叠直接报错；不挪动验证样本，不重新拟合源统计。受影响分片只投影已有索引、重排位置，不重读轨迹媒体。`overlap_ownership.jsonl` 记录每条被移除的别名，训练权重按去重后的 episode 数开平方再归一化。`recipe.lock.yaml` 在 Bucket 回读成功后写入。历史无收据分片只有显式 `--adopt-legacy-cache` 才能迁移，仍须通过有序 episode、窗口规则及 SQLite 完整性校验。
+   每个 split 内按 collection 配置顺序保留首个 `(pack, uuid)` 所有者。跨 train/val 重叠直接报错；不挪动验证样本，不重新拟合源统计。受影响分片只投影已有索引、重排位置，不重读轨迹媒体。`overlap_ownership.jsonl` 记录每条被移除的别名，训练权重按去重后的 episode 数开平方再归一化。`recipe.lock.yaml` 在 Bucket 回读成功后写入。图文配方若引用仓库的 `data/vqa/datasets.json`，锁文件绑定其内容，运行时从同一代码快照读取而非从 Bucket 相对寻址。历史无收据分片只有显式 `--adopt-legacy-cache` 才能迁移，仍须通过有序 episode、窗口规则及 SQLite 完整性校验。
 
 3. 以提交时要使用的 Git 提交运行真实 CPU 预检：
 

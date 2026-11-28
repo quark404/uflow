@@ -14,6 +14,11 @@ from juice.dataloader.common.lmdb_reader import LMDBImage
 from juice.dataloader.vqa.datasets import BY_SOURCE, get_source
 
 
+REPO_DATASET_REGISTRY = Path("data/vqa/datasets.json")
+REPO_REGISTRY_REFERENCE = f"repo://{REPO_DATASET_REGISTRY.as_posix()}"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
 @dataclass(frozen=True)
 class ImageCaption:
     dataset: str
@@ -30,6 +35,24 @@ def source_path(root: Path, value: str) -> Path:
     if not path.is_relative_to(root):
         raise ValueError(f"source path escapes dataset root: {value}")
     return path
+
+
+def extension_registry(catalog_path, reference):
+    catalog_path = Path(catalog_path)
+    if reference == REPO_REGISTRY_REFERENCE or (
+            reference == f"../{REPO_DATASET_REGISTRY}"
+            and catalog_path.name == "vqa.json" and catalog_path.parent.name == "recipe"
+            and (catalog_path.parent.parent / "recipe.lock.yaml").is_file()):
+        return REPO_ROOT / REPO_DATASET_REGISTRY
+    return catalog_path.parent / reference
+
+
+def repo_registry_input(catalog_path, catalog):
+    extension = catalog.get("extensions")
+    registry = REPO_ROOT / REPO_DATASET_REGISTRY
+    if extension is not None and extension_registry(catalog_path, extension["registry"]).resolve() == registry:
+        return registry
+    return None
 
 
 def load_catalog(path: str | Path) -> dict:
@@ -50,8 +73,7 @@ def load_catalog(path: str | Path) -> dict:
         }
         extension = catalog.get("extensions")
         if extension is not None:
-            registry = path if isinstance(path, Path) else Path(path)
-            registry = registry.parent / extension["registry"]
+            registry = extension_registry(path, extension["registry"])
             for dataset in extension["datasets"]:
                 selected = resolve_dataset_sources(registry, dataset)
                 for name, spec in selected.items():

@@ -1184,3 +1184,211 @@ sources:
       published: true
       smoke_verified: false
       enabled_in_recipe: false
+  horizon_pnp:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_pnp/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_pnp/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 4315
+        train: 4303
+        holdout: 12
+        rejected: 0
+      bad_frames:
+        masked_episodes: 0
+        unique_frames: 0
+        action_bad_frames: 0
+        state_bad_frames: 0
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 785252
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  horizon_shanghai_piper_x:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_piper_x/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_piper_x/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 7841
+        train: 7829
+        holdout: 12
+        rejected: 6
+      bad_frames:
+        masked_episodes: 0
+        unique_frames: 0
+        action_bad_frames: 0
+        state_bad_frames: 0
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 3264181
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  interna1_agile_split_aloha:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/interna1_agile_split_aloha/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/interna1_agile_split_aloha/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 66070
+        train: 65816
+        holdout: 254
+        rejected: 26
+      bad_frames:
+        masked_episodes: 289
+        unique_frames: 2189
+        action_bad_frames: 2189
+        state_bad_frames: 2189
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 46339301
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  horizon_shanghai_highcam:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_highcam/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_highcam/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 27018
+        train: 26973
+        holdout: 45
+        rejected: 0
+      bad_frames:
+        masked_episodes: 2
+        unique_frames: 4
+        action_bad_frames: 4
+        state_bad_frames: 4
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 17263661
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robomind2_franka_set2:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_franka_set2/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_franka_set2/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 11301
+        train: 10183
+        holdout: 1118
+        rejected: 0
+      bad_frames:
+        masked_episodes: 0
+        unique_frames: 0
+        action_bad_frames: 0
+        state_bad_frames: 0
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 2770745
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robomind2_franka_set1:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_franka_set1/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_franka_set1/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 43497
+        train: 39207
+        holdout: 4290
+        rejected: 2
+      bad_frames:
+        masked_episodes: 1
+        unique_frames: 2
+        action_bad_frames: 2
+        state_bad_frames: 2
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 10536332
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robomind2_ur01:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_ur01/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_ur01/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 25898
+        train: 24597
+        holdout: 1301
+        rejected: 3018
+      bad_frames:
+        masked_episodes: 448
+        unique_frames: 3913
+        action_bad_frames: 3913
+        state_bad_frames: 3913
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 5239206
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  robomind2_ur03:
+    v2_eef8_20261127:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_ur03/v2_eef8_20261127/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robomind2_ur03/v2_eef8_20261127/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 20394
+        train: 19413
+        holdout: 981
+        rejected: 412
+      bad_frames:
+        masked_episodes: 9
+        unique_frames: 58
+        action_bad_frames: 58
+        state_bad_frames: 58
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 2693133
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false

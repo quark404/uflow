@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
+from dataclasses import replace
 from functools import lru_cache
 from itertools import count
 import json
@@ -413,6 +414,22 @@ class _TaskSlotSampler:
         return int(firsts[position]) + self.indices.step * self.rng.randrange(int(counts[position]))
 
 
+def trajectory_text_filter(tokenizer, canvas):
+    @lru_cache(maxsize=65536)
+    def check(text):
+        try:
+            require_english_text(text, "trajectory text")
+        except ValueError:
+            return "language"
+        tokens = tokenizer(text, add_special_tokens=True)["input_ids"]
+        unknown = getattr(tokenizer, "unk_token_id", None)
+        if unknown is not None and unknown in tokens:
+            return "unknown_token"
+        return "text_canvas" if len(tokens) > canvas else None
+
+    return check
+
+
 class TrajectoryStream(IterableDataset):
     _window_rates = None
 
@@ -435,6 +452,8 @@ class TrajectoryStream(IterableDataset):
             if source_weights and source_weights.keys() != {source["name"] for source in sources}:
                 raise ValueError("trajectory_source_weights must match every source")
             automatic_holdout = bool(cfg.validation_every and not use_published_val)
+            if getattr(cfg, "trajectory_val_task_cache_dir", None) and not use_published_val:
+                raise ValueError("a validation task cache requires a published val split")
             contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
                                                    automatic_holdout=automatic_holdout, sources=sources,
                                                    action_padding_mask_mode=getattr(cfg, "action_padding_mask_mode", "none"),
@@ -450,29 +469,19 @@ class TrajectoryStream(IterableDataset):
         use_published_val = preparation.checked(validate_sources) if preparation is not None else validate_sources()
         layouts = {}
 
-        @lru_cache(maxsize=65536)
-        def text_filter(text):
-            try:
-                require_english_text(text, "trajectory text")
-            except ValueError:
-                return "language"
-            tokens = tokenizer(text, add_special_tokens=True)["input_ids"]
-            unknown = getattr(tokenizer, "unk_token_id", None)
-            if unknown is not None and unknown in tokens:
-                return "unknown_token"
-            return "text_canvas" if len(tokens) > cfg.text_canvas else None
+        text_filter = trajectory_text_filter(tokenizer, cfg.text_canvas) if tokenizer is not None else None
 
-        def factory(episodes, sources, rules, cameras, image_size, **layout_options):
+        def factory(episodes, sources, rules, cameras, image_size, *, cache_config=cfg, **layout_options):
             cache_path = None
             cache_preparation = preparation
-            cache_root = getattr(cfg, "trajectory_task_cache_dir", None)
+            cache_root = getattr(cache_config, "trajectory_task_cache_dir", None)
             explicit_index = next((source["task_index"] for source in sources.values() if "task_index" in source), None)
             if hasattr(episodes, "datasets") and (cache_root is not None or explicit_index is not None):
                 from juice.dataloader.common.preparation import DataPreparation
                 from juice.dataloader.trajectory.collection_task_cache import prepare_collection_task_index
 
                 return prepare_collection_task_index(
-                    episodes, sources, rules, cameras, image_size, cfg, tokenizer, preparation or DataPreparation(),
+                    episodes, sources, rules, cameras, image_size, cache_config, tokenizer, preparation or DataPreparation(),
                     lambda episode: validate_episode(episode, cfg, sources, layouts),
                     text_filter if tokenizer is not None else None, build=build_task_cache, layouts=layouts,
                     **layout_options)
@@ -559,6 +568,10 @@ class TrajectoryStream(IterableDataset):
                 from juice.training.validation import published_trajectory_validation
 
                 def val_factory(episodes, sources, rules, cameras, image_size, **layout_options):
+                    if val_root := getattr(cfg, "trajectory_val_task_cache_dir", None):
+                        return factory(episodes, sources, rules, cameras, image_size,
+                                       cache_config=replace(cfg, trajectory_task_cache_dir=val_root),
+                                       **layout_options)
                     return TrajectoryTaskDataset(
                         episodes, sources, rules, cameras, image_size,
                         episode_validator=lambda episode: validate_episode(episode, cfg, sources, layouts),

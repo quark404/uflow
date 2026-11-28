@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 from scripts.launch.aidi_common import prepare_aidi_submit_env
+from scripts.launch.cluster_profiles import IMAGES, QUEUES, STORAGE, cluster_profile, gpu5090_targets
 
 _sdk = importlib.import_module("deployment.5090.submit.sdk")
 ROOT = _sdk.ROOT
@@ -24,9 +25,9 @@ protect_launcher = _sdk.protect_launcher
 write_json = _sdk.write_json
 
 
-QUEUE = "project-5090-robot-lab-debug-bcloud-bj"
-CLUSTER = "bcloud-bj-zone1"
-BF16_QUEUE = "project-5090-horizon-labs-aidc"
+QUEUE = QUEUES["debug5090"]["queue"]
+CLUSTER = QUEUES["debug5090"]["cluster"]
+BF16_QUEUE = QUEUES["aidc5090"]["queue"]
 CONFIG = "deployment/5090/configs/v0_local_4gpu_smoke.yaml"
 STEPS = 500
 ABLATIONS = {
@@ -47,17 +48,12 @@ OPTIMIZED = {
     "grad_accum_steps": 4,
 }
 FULL_QUEUES = {
-    4: ("project-5090-robot-lab-bcloud-bj", "bcloud-bj-zone1"),
-    1: ("project-5090-robot-lab-acloud-langfang", "acloud-langfang"),
+    profile["nodes"]: (profile["queue"], profile["cluster"])
+    for name in ("bj5090-4x8", "lf5090-1x8") if (profile := cluster_profile(name))
 }
-FULL_QUEUE_TARGETS = {
-    queue: ((nodes,), cluster) for nodes, (queue, cluster) in FULL_QUEUES.items()
-} | {
-    "project-5090-robot-lab-acloud-langfang": ((1, 4), "acloud-langfang"),
-    "project-5090-horizon-labs-aidc": ((1,), "hcloud"),
-}
+FULL_QUEUE_TARGETS = gpu5090_targets()
 APSW_WHEEL = "apsw-3.46.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
-LANGFANG_IMAGE_DIGEST = "sha256:e37ae8dbfecc906fc2dfc69ab4c4969f0ef1815e866fc9ebfeb976f914ec6457"
+LANGFANG_IMAGE_DIGEST = IMAGES["lf5090_digest"]
 
 
 def full_queue_target(full_nodes, full_queue):
@@ -206,12 +202,14 @@ def training_config(run_name, *, validation_2gpu=False, full_nodes=None, ablatio
     return cfg, world, overrides
 
 
-def training_command(overrides, world, *, full_nodes=None, node_rank=0, master_addr=None, master_port=1227):
+def training_command(overrides, world, *, full_nodes=None, node_rank=0, master_addr=None, master_port=1227,
+                     exact_config=None, preparation_ranks=None):
     nodes = full_nodes or 1
     if not 0 <= node_rank < nodes or not 1 <= master_port <= 65535:
         raise ValueError("invalid distributed node rank or port")
+    ranks = 32 if exact_config is None else preparation_ranks or world
     command = [sys.executable, "-m", "torch.distributed.run", f"--nnodes={nodes}",
-               f"--nproc_per_node={32 // nodes}", "--max-restarts=0"]
+               f"--nproc_per_node={ranks // nodes}", "--max-restarts=0"]
     if nodes == 1:
         command.append("--standalone")
     else:
@@ -219,22 +217,41 @@ def training_command(overrides, world, *, full_nodes=None, node_rank=0, master_a
             raise ValueError("multi-node training requires a reachable master address")
         command.extend([f"--node-rank={node_rank}", f"--master-addr={master_addr}",
                         f"--master-port={master_port}"])
-    return command + ["-m", "scripts.train.train", "--config", CONFIG,
-                      "--training-world-size", str(world), "--set",
-                      *(f"{key}={json.dumps(value)}" for key, value in overrides.items())]
+    command += ["-m", "scripts.train.train", "--config", exact_config or CONFIG, "--training-world-size", str(world)]
+    return command + (["--set", *(f"{key}={json.dumps(value)}" for key, value in overrides.items())]
+                      if overrides else [])
+
+
+def locked_training_config(config_path, profile_name, run_name):
+    from juice.training.config import TrainConfig
+
+    profile = cluster_profile(profile_name)
+    if profile["backend"] != "5090":
+        raise ValueError("the 5090 submitter requires a 5090 profile")
+    cfg = TrainConfig.from_yaml(bucket_input(config_path))
+    world = profile["nodes"] * profile["gpus_per_node"]
+    cfg.validate_batch_size(world)
+    if (cfg.run_name != run_name or cfg.output_dir != STORAGE["output_dir"]
+            or cfg.tensorboard_dir != STORAGE["tensorboard_dir"]):
+        raise ValueError("locked recipe run name or output paths do not match the cluster profile")
+    return cfg, world, profile
 
 
 def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
         optimized=False, node_rank=0, master_addr=None, master_port=1227,
         bf16_comparison=False, bf16_compress=None, global_batch_size=None, num_steps=None,
-        tensorboard_2gpu=False):
+        tensorboard_2gpu=False, locked_profile=None):
     os.umask(0o022)
     cluster = importlib.import_module("deployment.5090.submit.launcher")
 
-    cfg, world, overrides = training_config(
-        run_name, validation_2gpu=validation_2gpu, full_nodes=full_nodes, ablation=ablation,
-        optimized=optimized, bf16_compress=False if bf16_comparison else bf16_compress,
-        global_batch_size=global_batch_size, num_steps=num_steps, tensorboard_2gpu=tensorboard_2gpu)
+    if locked_profile:
+        cfg, world, profile = locked_training_config(CONFIG, locked_profile, run_name)
+        full_nodes, overrides = profile["nodes"], {}
+    else:
+        cfg, world, overrides = training_config(
+            run_name, validation_2gpu=validation_2gpu, full_nodes=full_nodes, ablation=ablation,
+            optimized=optimized, bf16_compress=False if bf16_comparison else bf16_compress,
+            global_batch_size=global_batch_size, num_steps=num_steps, tensorboard_2gpu=tensorboard_2gpu)
     if bf16_comparison:
         for label, enabled in (("fp32", False), ("bf16", True)):
             phase_name = f"{run_name}_{label}"
@@ -244,7 +261,9 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
         print(json.dumps({"event": "bf16_comparison_finished", "run_name": run_name}), flush=True)
         return
     command = training_command(overrides, world, full_nodes=full_nodes, node_rank=node_rank,
-                               master_addr=master_addr, master_port=master_port)
+                               master_addr=master_addr, master_port=master_port,
+                               exact_config=CONFIG if locked_profile else None,
+                               preparation_ranks=cfg.data_preparation_ranks if locked_profile else None)
     cluster.storage_preflight(cfg)
     if node_rank == 0:
         cluster.tensorboard_preflight(cfg)
@@ -270,7 +289,7 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
 def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False, full_nodes=None, ablation=None,
            optimized=False, full_queue=None, bf16_comparison=False,
            global_batch_size=None, num_steps=None, tensorboard_2gpu=False, tensorboard_queue=None,
-           run_name=None):
+           run_name=None, locked_profile=None):
     if run_name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", run_name):
         raise ValueError("invalid run name; use letters, digits, hyphens or underscores")
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
@@ -284,11 +303,16 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
     wheels = sorted(fk_wheels.glob("*.whl")) if fk_wheels is not None else []
     if fk_wheels is not None and not any(wheel.name.startswith("pytorch_kinematics-") for wheel in wheels):
         raise ValueError("--fk-wheels must contain the offline pytorch_kinematics wheel and its dependencies")
-    cfg, world, overrides = training_config(
-        "submission-check", validation_2gpu=validation_2gpu, full_nodes=full_nodes,
-        ablation=ablation, optimized=optimized, bf16_compress=False if bf16_comparison else None,
-        global_batch_size=global_batch_size, num_steps=num_steps, tensorboard_2gpu=tensorboard_2gpu)
-    queue, cluster = full_queue_target(full_nodes, full_queue)
+    if locked_profile:
+        cfg, world, profile = locked_training_config(CONFIG, locked_profile, run_name)
+        full_nodes, overrides = profile["nodes"], {}
+        queue, cluster = profile["queue"], profile["cluster"]
+    else:
+        cfg, world, overrides = training_config(
+            "submission-check", validation_2gpu=validation_2gpu, full_nodes=full_nodes,
+            ablation=ablation, optimized=optimized, bf16_compress=False if bf16_comparison else None,
+            global_batch_size=global_batch_size, num_steps=num_steps, tensorboard_2gpu=tensorboard_2gpu)
+        queue, cluster = full_queue_target(full_nodes, full_queue)
     if bf16_comparison or tensorboard_2gpu:
         queue, cluster = BF16_QUEUE, "hcloud"
     if tensorboard_queue is not None:
@@ -296,10 +320,12 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
             raise ValueError("tensorboard queue requires the two-GPU TensorBoard test and a supported queue")
         queue = tensorboard_queue
         cluster = CLUSTER if queue == QUEUE else "hcloud"
-    image = "docker.hobot.cc/imagesys/juice:m-n_1.1"
+    image = IMAGES["gpu5090"]
     image_info = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))[0]
     repo_digests = {digest.rsplit("@", 1)[-1] for digest in image_info["RepoDigests"]}
     langfang_image = (cluster == "acloud-langfang" and full_nodes == 4 and LANGFANG_IMAGE_DIGEST in repo_digests)
+    if locked_profile and IMAGES[profile["digest"]] not in repo_digests:
+        raise RuntimeError("local image does not match the locked profile digest")
     if not langfang_image and TENSORBOARD_IMAGE_DIGEST not in repo_digests:
         raise RuntimeError("local image does not match the verified cluster image digest")
     if not langfang_image and apsw_wheel is None:
@@ -331,7 +357,10 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
     source = directory / "source"
     spec = json.loads((ROOT / "deployment/5090/configs/submit_48gpu_40k.json").read_text())
     paths = list(spec["to_upload"])
-    if bf16_comparison or tensorboard_2gpu:
+    if locked_profile:
+        spec["input_bucket"] = STORAGE["buckets"]
+        spec["env"].update(JUICE_T5_DIR=STORAGE["t5"], JUICE_SIGLIP2_DIR=STORAGE["siglip2"])
+    if bf16_comparison or tensorboard_2gpu or locked_profile:
         paths.remove("evaluation")
     for relative in paths:
         original, target = ROOT / relative, source / relative
@@ -356,6 +385,8 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
         ])
     if fk_wheels is not None:
         spec["cmd"].append("/opt/juice-5090/bin/python -c 'import pytorch_kinematics'")
+    if locked_profile:
+        spec["docker_image"] = profile["image"]
     if langfang_image:
         spec["docker_image"] = f"{image.split(':', 1)[0]}@{LANGFANG_IMAGE_DIGEST}"
         spec["cmd"].append(
@@ -370,16 +401,18 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
         executable += " --bf16-comparison"
     if tensorboard_2gpu:
         executable += " --tensorboard-2gpu"
-    if full_nodes is not None:
+    if locked_profile:
+        executable += f" --locked-profile {shlex.quote(locked_profile)}"
+    elif full_nodes is not None:
         executable += f" --full-nodes {full_nodes}"
         if global_batch_size is not None:
             executable += f" --global-batch-size {global_batch_size}"
         if num_steps is not None:
             executable += f" --num-steps {num_steps}"
-        if full_nodes > 1:
-            spec["cmd"].extend(["unset NCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME NCCL_IB_DISABLE",
-                                "export MACHINE_RANK MAIN_PROCESS_IP"])
-            executable += ' --node-rank "$MACHINE_RANK" --master-addr "$MAIN_PROCESS_IP"'
+    if full_nodes is not None and full_nodes > 1:
+        spec["cmd"].extend(["unset NCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME NCCL_IB_DISABLE",
+                            "export MACHINE_RANK MAIN_PROCESS_IP"])
+        executable += ' --node-rank "$MACHINE_RANK" --master-addr "$MAIN_PROCESS_IP"'
     spec.update(job_name=run_name, workspace_folder=str(directory / "upload"),
                 queue_name=queue, num_workers=full_nodes or 1,
                 gpu_per_worker=8 if full_nodes is not None else 2 if validation_2gpu or tensorboard_2gpu else 4,
@@ -392,7 +425,8 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
                        TENSORBOARD_DIR="/job_tboard")
     if full_nodes is not None:
         spec["env"]["JUICE_NEW_RUN_MARKER"] = ".launch-" + secrets.token_hex(8)
-    if full_nodes is None or full_nodes == 1:
+    loopback = profile["nccl"] == "loopback" if locked_profile else full_nodes in (None, 1)
+    if loopback:
         spec["env"].update(NCCL_IB_DISABLE="1", NCCL_SOCKET_IFNAME="lo", GLOO_SOCKET_IFNAME="lo")
     write_json(directory / "training_config.json", cfg.to_dict())
     if bf16_comparison:
@@ -558,6 +592,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", choices=("run", "submit", "robotwin-prepare", "robotwin-submit"), default="submit")
     parser.add_argument("--config", default=CONFIG)
+    parser.add_argument("--locked-profile")
     parser.add_argument("--run-name")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--dry-run", action="store_true", help="inspect full-train queue, topology and config without submitting")
@@ -587,9 +622,14 @@ if __name__ == "__main__":
     parser.add_argument("--state-cache")
     parser.add_argument("--mode", choices=("none", "eef8"))
     args = parser.parse_args()
+    if args.locked_profile and (args.action not in ("submit", "run") or not args.run_name
+            or any((args.full_nodes, args.full_queue, args.optimized, args.validation_2gpu, args.ablation,
+                    args.bf16_comparison, args.tensorboard_2gpu, args.tensorboard_queue,
+                    args.global_batch_size, args.num_steps, args.dry_run))):
+        parser.error("--locked-profile requires the exact recipe without legacy overrides")
     if args.action in ("run", "submit"):
         try:
-            CONFIG = snapshot_config_path(args.config)
+            CONFIG = str(bucket_input(args.config)) if args.locked_profile else snapshot_config_path(args.config)
         except (ValueError, FileNotFoundError):
             parser.error("--config must be an existing path under deployment/5090")
     if args.action == "run" and args.full_queue is not None:
@@ -603,7 +643,7 @@ if __name__ == "__main__":
             ablation=args.ablation, optimized=args.optimized,
             node_rank=args.node_rank, master_addr=args.master_addr, bf16_comparison=args.bf16_comparison,
             global_batch_size=args.global_batch_size, num_steps=args.num_steps,
-            tensorboard_2gpu=args.tensorboard_2gpu)
+            tensorboard_2gpu=args.tensorboard_2gpu, locked_profile=args.locked_profile)
     elif args.action == "robotwin-prepare":
         if not all((args.directory, args.draft_root, args.runtime, args.state_cache)):
             parser.error("robotwin-prepare requires --directory, --draft-root, --runtime and --state-cache")
@@ -628,6 +668,6 @@ if __name__ == "__main__":
                bf16_comparison=args.bf16_comparison,
                global_batch_size=args.global_batch_size, num_steps=args.num_steps,
                tensorboard_2gpu=args.tensorboard_2gpu, tensorboard_queue=args.tensorboard_queue,
-               run_name=args.run_name)
+               run_name=args.run_name, locked_profile=args.locked_profile)
     else:
         parser.error("submit requires --directory")

@@ -75,6 +75,7 @@ class TrainConfig(YamlConfig):
     trajectory_persistent_workers: bool = True
     trajectory_nofile_soft_limit: int = 65536
     trajectory_task_cache_dir: str | None = None
+    trajectory_val_task_cache_dir: str | None = None
     trajectory_source_weights: dict[str, float] = field(default_factory=dict)
     trajectory_color_jitter: dict[str, float] | None = None
 
@@ -261,6 +262,11 @@ class TrainConfig(YamlConfig):
                     or not Path(self.trajectory_task_cache_dir).is_absolute()
                     or not self.trajectory_config):
                 raise ValueError("trajectory_task_cache_dir requires an absolute path and trajectory_config")
+        if self.trajectory_val_task_cache_dir is not None and (
+                not isinstance(self.trajectory_val_task_cache_dir, str)
+                or not Path(self.trajectory_val_task_cache_dir).is_absolute()
+                or not self.trajectory_config or not self.validation_every):
+            raise ValueError("trajectory_val_task_cache_dir requires an absolute path and published validation")
         for name in ("mixed_worker_tokenize", "mixed_worker_prepare", "mixed_non_blocking", "mixed_pin_memory",
                      "mixed_copy_stream", "mixed_merge_vision",
                      "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks", "mixed_compact_features",

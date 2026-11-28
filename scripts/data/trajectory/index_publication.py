@@ -1,0 +1,79 @@
+"""Build train/val task-index shards after a successful logical EEF8 publication."""
+
+import argparse
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from juice.dataloader.common.preparation import DataPreparation
+from juice.dataloader.trajectory.tasks import TaskRule
+from juice.model.representations import load_tokenizer
+from scripts.train.compile_recipe import publish_artifacts, recipe_inputs, window_contract, yaml_file
+from scripts.train.index_artifacts import (
+    INDEX_RECEIPT, SPLITS, check_record, deduplicate, publication_inputs, split_record,
+    verify_index, write_json,
+)
+from scripts.train.prepare_trajectory_cache import prepare_split
+
+
+def build_source_index(recipe, name, root, *, workers=4):
+    cfg, tasks, _, collection_path, sources = recipe_inputs(recipe)
+    if name not in (by_name := {source["name"]: source for source in sources}):
+        raise ValueError(f"{name}: source not enabled in recipe")
+    publication, selections = publication_inputs(by_name[name])
+    deduplicate({name: selections})
+    window = window_contract(cfg, tasks)
+    rules = [TaskRule(**rule) for rule in tasks["tasks"]]
+    target = root / name
+    target.mkdir(parents=True, exist_ok=False)
+    tokenizer = load_tokenizer(canvas=cfg.text_canvas)
+    records = {}
+    with TemporaryDirectory(prefix="index-recipe-") as directory:
+        task_path = Path(directory) / "tasks.yaml"
+        yaml_file(task_path, {**tasks, "episode_config": str(collection_path),
+                              "episode_sources": [name]})
+        for split in SPLITS:
+            dest = target / split
+            prepare_split(replace(cfg, trajectory_config=str(task_path), trajectory_task_cache_dir=str(dest)),
+                          tokenizer, DataPreparation(io_threads=workers), split, build=True)
+            index = dest / name / "tasks.sqlite"
+            final = dest / "tasks.sqlite"
+            index.rename(final)
+            index.parent.rmdir()
+            _, identity = verify_index(final, selections[split], rules)
+            records[split] = split_record(final, selections[split], identity)
+    for path, record in publication["inputs"].items():
+        check_record(path, record)
+    receipt = target / INDEX_RECEIPT
+    write_json(receipt, {"schema": 1, "source": name, "publication": publication, "window": window,
+                         "splits": records})
+    return receipt
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recipe", type=Path, required=True)
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--publish-to", type=Path, help="publish to an explicitly authorized new Bucket version")
+    parser.add_argument("--workers", type=int, default=4, choices=range(1, 17))
+    args = parser.parse_args(argv)
+    output = args.output.resolve()
+    if output.is_relative_to("/horizon-bucket"):
+        parser.error("--output must be local staging")
+    if args.publish_to and os.path.lexists(args.publish_to):
+        parser.error("Bucket version already exists; refusing to overwrite")
+    receipt = build_source_index(args.recipe.resolve(), args.source, output, workers=args.workers)
+    if args.publish_to:
+        record = json.loads(receipt.read_text())
+        publish_artifacts(receipt.parent, args.publish_to,
+                          {f"{split}/tasks.sqlite": record["splits"][split]["index"] for split in SPLITS},
+                          INDEX_RECEIPT)
+        receipt = args.publish_to / INDEX_RECEIPT
+    print(receipt)
+
+
+if __name__ == "__main__":
+    main()

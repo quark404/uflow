@@ -1,4 +1,4 @@
-"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-20."""
+"""Four-GPU cluster acceptance and the full-data training recipe. Last modified: 2026-11-28."""
 
 from dataclasses import replace
 import contextlib
@@ -655,12 +655,14 @@ class Cluster5090Test(unittest.TestCase):
                 mapped_script = mapped_script.replace("/horizon-bucket", str(forbidden[0]))
                 mapped_script = mapped_script.replace("/jfs-public", str(forbidden[1]))
                 mapped_script = mapped_script.replace("/tmp/juice-", str(base / "cache-"))
+                mapped_script = mapped_script.replace("/tmp/juice-ipc.", str(base / "ipc."))
                 result = subprocess.run(["bash", "-c", "mountpoint() { return 0; }\n" + mapped_script
                                          + '\nprintf "storage-ready\\n"\n'], capture_output=True, text=True,
                                         env={**os.environ, "JUICE_RUN_NAME": "test_run", "MACHINE_RANK": "0"}, timeout=10)
                 cfg = SimpleNamespace(output_dir=str(root), run_name="test_run")
                 env = {variable: str(base / "cache-test_run") for variable in CLUSTER.CACHE_VARIABLES}
                 with patch.object(CLUSTER, "OUTPUT_ROOT", root), \
+                        patch.object(CLUSTER, "NODE_CACHE_ROOT", base.resolve()), \
                         patch.object(CLUSTER, "FORBIDDEN_OUTPUT_ROOTS", forbidden), patch.dict(os.environ, env), \
                         patch.object(CLUSTER.shutil, "disk_usage", return_value=SimpleNamespace(free=200 * 2**30)):
                     if case in allowed:

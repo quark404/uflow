@@ -25,10 +25,12 @@ from juice.training.config import TrainConfig
 from juice.training.monitoring.tensorboard import create_tensorboard_writer, tensorboard_directory
 from juice.dataloader.trajectory.loader import load_training_sources
 from juice.training.engine import train
+from scripts.launch.cluster_profiles import STORAGE
 
 
-OUTPUT_ROOT = Path("/job_data/juice_train")
-TENSORBOARD_ROOT = Path("/job_tboard")
+OUTPUT_ROOT = Path(STORAGE["output_dir"])
+TENSORBOARD_ROOT = Path(STORAGE["tensorboard_dir"])
+NODE_CACHE_ROOT = Path(STORAGE["node_cache_root"])
 FORBIDDEN_OUTPUT_ROOTS = (Path("/horizon-bucket"), Path("/jfs-public"))
 SMALL_TRAJECTORY_CONFIGS = {
     "deployment/5090/configs/trajectory_tasks/abc130k_va_full.yaml": "deployment/5090/configs/trajectory_tasks/abc130k_va_cluster_small.yaml",
@@ -161,7 +163,7 @@ def storage_preflight(cfg):
         raise RuntimeError(f"The job_data output must not be redirected below the platform root: {root.resolve()}")
     for variable in CACHE_VARIABLES:
         value = os.environ.get(variable, "")
-        if not value or not Path(value).is_absolute() or not Path(value).resolve().is_relative_to("/tmp"):
+        if not value or not Path(value).is_absolute() or not Path(value).resolve().is_relative_to(NODE_CACHE_ROOT):
             raise RuntimeError(f"{variable} must point to node-local /tmp storage")
     run_dir = root / cfg.run_name
     if run_dir.resolve() != resolved_root / cfg.run_name:

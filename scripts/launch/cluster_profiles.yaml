@@ -1,0 +1,28 @@
+schema: 1
+storage:
+  output_dir: /job_data/juice_train
+  tensorboard_dir: /job_tboard
+  node_cache_root: /tmp
+  buckets: robot_lab,robot_lab2
+  t5: /horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small
+  siglip2: /horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224
+images:
+  gpu5090: docker.hobot.cc/imagesys/juice:m-n_1.1
+  gpu5090_digest: sha256:5e3d86a2cd1e2c8c86ead17d7771ab8499209c8f4afb57478dc4a475e6d52fc9
+  lf5090_digest: sha256:e37ae8dbfecc906fc2dfc69ab4c4969f0ef1815e866fc9ebfeb976f914ec6457
+  h20: docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1
+queues:
+  bj5090: {queue: project-5090-robot-lab-bcloud-bj, cluster: bcloud-bj-zone1}
+  debug5090: {queue: project-5090-robot-lab-debug-bcloud-bj, cluster: bcloud-bj-zone1}
+  lf5090: {queue: project-5090-robot-lab-acloud-langfang, cluster: acloud-langfang}
+  aidc5090: {queue: project-5090-horizon-labs-aidc, cluster: hcloud}
+  lfh20: {queue: project-h20-robot-lab-acloud-langfang, cluster: acloud-langfang}
+  bjh20: {queue: project-h20-robot-lab-tcloud-bj, cluster: tcloud}
+profiles:
+  lf5090-4x8: {backend: "5090", target: lf5090, nodes: 4, gpus_per_node: 8, nccl: fabric, digest: lf5090_digest}
+  lf5090-1x8: {backend: "5090", target: lf5090, nodes: 1, gpus_per_node: 8, nccl: loopback, digest: gpu5090_digest}
+  bj5090-4x8: {backend: "5090", target: bj5090, nodes: 4, gpus_per_node: 8, nccl: fabric, digest: gpu5090_digest}
+  aidc5090-1x8: {backend: "5090", target: aidc5090, nodes: 1, gpus_per_node: 8, nccl: loopback, digest: gpu5090_digest}
+  h20-2g: {backend: h20, target: bjh20, nodes: 1, gpus_per_node: 2, nccl: fabric}
+  lfh20-4x8: {backend: h20, target: lfh20, nodes: 4, gpus_per_node: 8, nccl: fabric}
+  bjh20-2x8: {backend: h20, target: bjh20, nodes: 2, gpus_per_node: 8, nccl: fabric}

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import yaml
 
 from scripts.launch.aidi_common import prepare_aidi_submit_env
+from scripts.launch.cluster_profiles import IMAGES, STORAGE, cluster_profile
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -24,10 +25,11 @@ RUNTIME_SITE = Path(
     "h20_1b_2gpu_67_20261110T115850/apsw"
 )
 TARGETS = {
-    "langfang": ("project-h20-robot-lab-acloud-langfang", "acloud-langfang", 4, 2),
-    "beijing": ("project-h20-robot-lab-tcloud-bj", "tcloud", 2, 4),
+    name: (profile["queue"], profile["cluster"], profile["nodes"], 8 // profile["nodes"])
+    for name, key in (("langfang", "lfh20-4x8"), ("beijing", "bjh20-2x8"))
+    if (profile := cluster_profile(key))
 }
-IMAGE = "docker.hobot.cc/imagesys/yaoting.huang-test:uflow-h20-20261030-1"
+IMAGE = IMAGES["h20"]
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.local.json", ".result", ".git")
 
 
@@ -83,6 +85,7 @@ def inspect_image_text_recipe(source, config):
 
 def inspect_bundle_recipe(collection_path, tasks, config):
     from juice.dataloader.trajectory.collection import collection_sources
+    from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT
     from juice.training.config import TrainConfig
     from juice.training.validation import trajectory_holdout_entries
     from juice.utils.mosaic import SINGLE_TOP
@@ -100,6 +103,18 @@ def inspect_bundle_recipe(collection_path, tasks, config):
     if collection.get("merged_catalog"):
         published_file(collection["merged_catalog"], "merged_catalog", "catalog")
     count = config.get("validation_trajectory_episodes", TrainConfig.validation_trajectory_episodes)
+    if val_root := config.get("trajectory_val_task_cache_dir"):
+        for name, item in by_name.items():
+            if item.get("split_policy") != LOGICAL_EPISODE_SPLIT or "val" not in item["splits"]:
+                raise ValueError(f"{name}: require a logical published val split")
+            published_file(Path(val_root) / name / "tasks.sqlite", f"{name}.val_index", "task index")
+            published_file(Path(index_root) / name / "tasks.sqlite", f"{name}.train_index", "task index")
+        return {
+            "trajectory_sources": list(by_name), "trajectory_source_count": len(sources),
+            "index_root": index_root, "validation_index_root": val_root, "validation_count": count,
+            "image_text_sources": len(config.get("train_datasets") or []),
+            "posttrain_from": inspect_checkpoint(config),
+        }
     holdout_config = SimpleNamespace(seed=config.get("seed", TrainConfig.seed),
                                      validation_seed=config.get("validation_seed"),
                                      validation_trajectory_episodes=count)
@@ -132,7 +147,8 @@ def inspect_recipe(source, external_config):
     if "source_bundles" in collection:
         return config, {
             "external_config": str(external_config), "remote_config": "run_recipe/train.yaml",
-            "validation_manifest": str(collection_path.relative_to(source)) + "#source_bundles",
+            "validation_manifest": str(collection_path.relative_to(source)
+                                       if collection_path.is_relative_to(source) else collection_path) + "#source_bundles",
             **inspect_bundle_recipe(collection_path, tasks, config),
         }
     names = collection["sources"]
@@ -175,6 +191,12 @@ def external_submission(args):
     if args.nodes is not None:
         nodes = args.nodes
     gpus = args.gpus_per_node
+    locked_profile = getattr(args, "locked_profile", None)
+    if locked_profile:
+        profile = cluster_profile(locked_profile)
+        if profile["backend"] != "h20" or profile["queue"] != queue:
+            raise ValueError("locked profile must match the H20 target")
+        nodes, gpus = profile["nodes"], profile["gpus_per_node"]
     world = nodes * gpus
     report_path = directory / "submission_spec.json"
     if args.reuse_prepared:
@@ -195,7 +217,7 @@ def external_submission(args):
         if settings.get("trajectory_config") == "":
             del settings["trajectory_config"]
             frozen_config.write_text(yaml.safe_dump(settings, sort_keys=False))
-        elif has_trajectory and (task_path := Path(settings["trajectory_config"])).is_absolute():
+        elif has_trajectory and not locked_profile and (task_path := Path(settings["trajectory_config"])).is_absolute():
             if not task_path.resolve().is_relative_to(config_path.parent):
                 raise ValueError("Absolute trajectory_config must be inside the external recipe directory")
             settings["trajectory_config"] = str(Path("run_recipe") / task_path.resolve().relative_to(config_path.parent))
@@ -264,14 +286,14 @@ def external_submission(args):
         raise ValueError("Cluster tensorboard_dir must be under /job_tboard")
     spec = {
         "job_name": run_name, "workspace_folder": str(directory / "upload"),
-        "docker_image": IMAGE, "input_bucket": "robot_lab,robot_lab2", "output_bucket": None,
+        "docker_image": IMAGE, "input_bucket": STORAGE["buckets"], "output_bucket": None,
         "num_workers": nodes, "gpu_per_worker": gpus, "cpu_per_worker": 24, "cpu_mem_ratio": 8 if gpus == 2 else 16,
         "wall_time": 10080, "max_retries": 0, "execute": False, "project_id": "horizon-labs",
         "queue_name": queue,
         "env": {
             "JUICE_CLUSTER_IO_CONFIRMED": "1", "TENSORBOARD_DIR": "/job_tboard",
-            "JUICE_T5_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small",
-            "JUICE_SIGLIP2_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224",
+            "JUICE_T5_DIR": STORAGE["t5"],
+            "JUICE_SIGLIP2_DIR": STORAGE["siglip2"],
             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONUNBUFFERED": "1", "TOKENIZERS_PARALLELISM": "false", "OMP_NUM_THREADS": "1",
             "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
@@ -295,6 +317,15 @@ def external_submission(args):
         "python_executable": executable,
         "to_upload": upload,
     }
+    if locked_profile:
+        spec["cmd"].extend([
+            'mountpoint -q /horizon-bucket/robot_lab && mountpoint -q /horizon-bucket/robot_lab2',
+            f'run_dir={STORAGE["output_dir"]}/{run_name}',
+            'test "$(readlink -m "$run_dir")" = "$(readlink -f /job_data)/juice_train/' + run_name + '"',
+            'if [ "${MACHINE_RANK:-0}" = 0 ]; then mkdir -p /job_data/juice_train; mkdir "$run_dir"; '
+            'touch "$run_dir/.launch-ready"; '
+            'else timeout 120 bash -c \'until [ -f "$1/.launch-ready" ]; do sleep 1; done\' _ "$run_dir"; fi',
+        ])
     report = {
         "recipe": recipe, "spec": spec, "training_config": config, "training_dry_run": train_check,
         "output": str(Path(config["output_dir"]) / run_name),
@@ -322,7 +353,7 @@ def external_submission(args):
         str(directory / "submit.local.json")
     )
     protect_launcher(directory / "upload/ssh_launcher.py")
-    state = git_state()
+    state = {"git_commit": os.environ["JUICE_FROZEN_COMMIT"]} if locked_profile else git_state()
     (directory / "submit_started.json").write_text(json.dumps({"run_name": run_name, "queue": queue, **state}) + "\n")
     job = plan.sdk_submit_config.command_impl()
     receipt = {"job_id": job.job_id, "job_name": job.job_name, "queue": queue, "cluster": cluster,
@@ -339,12 +370,15 @@ def main():
     parser.add_argument("--steps", type=int)
     parser.add_argument("--reuse-prepared", action="store_true")
     parser.add_argument("--config", type=Path, help="external training YAML")
+    parser.add_argument("--locked-profile")
     parser.add_argument("--nodes", type=int, help="node count for an external training YAML")
     parser.add_argument("--gpus-per-node", choices=(2, 8), type=int, default=8,
                         help="GPU count per external training node (default: 8)")
     parser.add_argument("--source-root", type=Path, default=ROOT, help="training source snapshot to package")
     parser.add_argument("--dry-run", action="store_true", help="prepare and inspect without contacting AIDI")
     args = parser.parse_args()
+    if args.locked_profile and (not args.config or args.nodes or args.steps or args.gpus_per_node != 8):
+        parser.error("--locked-profile requires an exact external config and no resource overrides")
     if args.steps is not None and args.steps <= 0:
         parser.error("steps must be positive")
     if args.nodes is not None and (args.nodes <= 0 or args.config is None):

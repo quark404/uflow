@@ -9,17 +9,18 @@ import shutil
 import subprocess
 
 from scripts.launch.aidi_common import prepare_aidi_submit_env
+from scripts.launch.cluster_profiles import IMAGES, QUEUES, STORAGE
 
 
 ROOT = Path(__file__).resolve().parents[3]
-OUTPUT_ROOT = Path("/job_data/juice_train")
-IMAGE_DIGEST = "sha256:5e3d86a2cd1e2c8c86ead17d7771ab8499209c8f4afb57478dc4a475e6d52fc9"
+OUTPUT_ROOT = Path(STORAGE["output_dir"])
+IMAGE_DIGEST = IMAGES["gpu5090_digest"]
 TENSORBOARD_IMAGE_DIGEST = IMAGE_DIGEST
-QUEUE = "project-5090-robot-lab-bcloud-bj"
-DEBUG_QUEUE = "project-5090-robot-lab-debug-bcloud-bj"
-LANGFANG_QUEUE = "project-5090-robot-lab-acloud-langfang"
-DEBUG_QUEUES = {DEBUG_QUEUE: "bcloud-bj-zone1", LANGFANG_QUEUE: "acloud-langfang"}
-FULL_QUEUES = {QUEUE: "bcloud-bj-zone1", LANGFANG_QUEUE: "acloud-langfang"}
+QUEUE = QUEUES["bj5090"]["queue"]
+DEBUG_QUEUE = QUEUES["debug5090"]["queue"]
+LANGFANG_QUEUE = QUEUES["lf5090"]["queue"]
+DEBUG_QUEUES = {QUEUES[name]["queue"]: QUEUES[name]["cluster"] for name in ("debug5090", "lf5090")}
+FULL_QUEUES = {QUEUES[name]["queue"]: QUEUES[name]["cluster"] for name in ("bj5090", "lf5090")}
 TENSORBOARD_QUEUES = DEBUG_QUEUES | FULL_QUEUES
 TENSORBOARD_WALL_TIMES = {queue: 240 if queue == DEBUG_QUEUE else 1440 for queue in TENSORBOARD_QUEUES}
 

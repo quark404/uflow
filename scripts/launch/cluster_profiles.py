@@ -1,0 +1,38 @@
+"""Trusted platform settings shared by the canonical training submitters."""
+
+from pathlib import Path
+
+import yaml
+
+
+_DOCUMENT = yaml.safe_load(Path(__file__).with_suffix(".yaml").read_text())
+if _DOCUMENT["schema"] != 1:
+    raise ValueError("unsupported cluster profile schema")
+
+STORAGE = _DOCUMENT["storage"]
+IMAGES = _DOCUMENT["images"]
+QUEUES = _DOCUMENT["queues"]
+
+
+def cluster_profile(name):
+    if name not in _DOCUMENT["profiles"]:
+        raise ValueError(f"unknown cluster profile: {name}")
+    profile = _DOCUMENT["profiles"][name]
+    if (profile["backend"] not in ("h20", "5090") or profile["nccl"] not in ("fabric", "loopback")
+            or any(type(profile[field]) is not int or profile[field] < 1 for field in ("nodes", "gpus_per_node"))):
+        raise ValueError(f"invalid cluster profile: {name}")
+    image = IMAGES["h20"] if profile["backend"] == "h20" else (
+        IMAGES["gpu5090"].split(":", 1)[0] + "@" + IMAGES[profile["digest"]])
+    return {**profile, **QUEUES[profile["target"]], "name": name, "image": image, "storage": STORAGE}
+
+
+def gpu5090_targets():
+    targets = {}
+    for name in _DOCUMENT["profiles"]:
+        profile = cluster_profile(name)
+        if profile["backend"] == "5090":
+            nodes, cluster = targets.setdefault(profile["queue"], ([], profile["cluster"]))
+            if cluster != profile["cluster"]:
+                raise ValueError("a queue cannot map to multiple clusters")
+            nodes.append(profile["nodes"])
+    return {queue: (tuple(sorted(nodes)), cluster) for queue, (nodes, cluster) in targets.items()}

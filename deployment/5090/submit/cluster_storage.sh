@@ -25,7 +25,23 @@ if [[ "$resolved_output" != "$platform_root/juice_train/$JUICE_RUN_NAME" ]]; the
   echo "The job_data output must not be redirected below the platform root: $resolved_output" >&2
   exit 2
 fi
-mkdir -p "$output_root/$JUICE_RUN_NAME"
+if [[ -n "${JUICE_NEW_RUN_MARKER:-}" ]]; then
+  run_root="$output_root/$JUICE_RUN_NAME"
+  marker="$run_root/$JUICE_NEW_RUN_MARKER"
+  if [[ "${MACHINE_RANK:-0}" == 0 ]]; then
+    mkdir -p "$output_root"
+    mkdir "$run_root"
+    touch "$marker"
+  else
+    for ((attempt=0; attempt<120; attempt++)); do
+      [[ ! -f "$marker" ]] || break
+      sleep 1
+    done
+    test -f "$marker"
+  fi
+else
+  mkdir -p "$output_root/$JUICE_RUN_NAME"
+fi
 printf 'Job output: %s -> %s\n' "$output_root/$JUICE_RUN_NAME" "$resolved_output"
 export HOME="/tmp/juice-$JUICE_RUN_NAME"
 export TMPDIR="$(mktemp -d /tmp/juice-ipc.XXXXXXXX)"

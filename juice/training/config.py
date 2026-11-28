@@ -75,6 +75,7 @@ class TrainConfig(YamlConfig):
     trajectory_persistent_workers: bool = True
     trajectory_nofile_soft_limit: int = 65536
     trajectory_task_cache_dir: str | None = None
+    trajectory_source_weights: dict[str, float] = field(default_factory=dict)
     trajectory_color_jitter: dict[str, float] | None = None
 
     # Objective (juice/training/objectives/loss.py)
@@ -362,6 +363,15 @@ class TrainConfig(YamlConfig):
         if T_MOSAIC in (self.camera_layout, *self.source_camera_layouts.values()) and (
                 not self.trajectory_config or self.image_space != "siglip2" or self.image_size != MOSAIC_SIZE):
             raise ValueError("t_mosaic_3view requires trajectory_config and 224px SigLIP2")
+        if (not isinstance(self.trajectory_source_weights, dict)
+                or (self.trajectory_source_weights and not self.trajectory_config)
+                or any(not isinstance(name, str) or not name
+                       or type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0
+                       for name, weight in self.trajectory_source_weights.items())
+                or (self.trajectory_source_weights
+                    and not any(self.trajectory_source_weights.values()))):
+            raise ValueError("trajectory_source_weights requires trajectory_config, finite nonnegative weights "
+                             "by source, and positive total weight")
         if self.trajectory_color_jitter is not None:
             defaults = {"prob": 0.8, "brightness": 0.3, "contrast": 0.3, "saturation": 0.3, "hue": 0.05}
             jitter = self.trajectory_color_jitter

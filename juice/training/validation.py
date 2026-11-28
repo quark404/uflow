@@ -118,6 +118,35 @@ def pinned_trajectory_indices(dataset, eligible, expected):
     return selected
 
 
+def published_trajectory_validation(dataset, cfg):
+    """Choose fixed validation windows from the independent publication split."""
+    rng = random.Random(validation_seed(cfg) + 1)
+    candidates = defaultdict(lambda: defaultdict(list))
+    for episode, rule, anchors in dataset.blocks:
+        if cfg.vla_tasks[dataset.rules[rule].name] > 0:
+            candidates[episode][rule].append(anchors)
+    count = cfg.validation_trajectory_episodes
+    if len(candidates) < count:
+        raise ValueError(f"published val needs {count} eligible episodes; got {len(candidates)}")
+    selected = sorted(rng.sample(sorted(candidates), count))
+    identities, blocks, counts = [], [], Counter()
+    for episode in selected:
+        ref = dataset.episodes.descriptor(episode)[0]
+        identities.append({"episode_number": episode, "source": ref.source,
+                           "episode_id": episode_public_id(ref, dataset.sources[ref.source])})
+        for rule, groups in sorted(candidates[episode].items()):
+            offset = rng.randrange(sum(len(anchors) for anchors in groups))
+            for anchors in groups:
+                if offset < len(anchors):
+                    anchor = int(anchors[offset])
+                    blocks.append((episode, rule, range(anchor, anchor + 1)))
+                    counts[dataset.rules[rule].name] += 1
+                    break
+                offset -= len(anchors)
+    dataset.blocks, dataset.ends, dataset.counts = blocks, list(range(1, len(blocks) + 1)), counts
+    return TrajectoryValidationDataset(dataset, identities, {})
+
+
 def trajectory_holdout_entries(sources, cfg):
     declared = {name: source["validation_episodes"] for name, source in sources.items()
                 if "validation_episodes" in source}

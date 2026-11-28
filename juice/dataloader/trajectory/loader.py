@@ -69,10 +69,11 @@ def load_training_sources(config_path):
 
 
 def validate_training_sources(config_path, expected_mode=None, *, camera_layouts=None, automatic_holdout=False,
-                              action_padding_mask_mode="none", state_dim=0):
+                              action_padding_mask_mode="none", state_dim=0, sources=None):
     """Verify normalization and logical publication indexes before opening encoders or CUDA."""
     contracts, manifest_sets = {}, []
-    sources = load_training_sources(config_path)
+    if sources is None:
+        sources = load_training_sources(config_path)
     if automatic_holdout and any(source.get("split_policy") == LOGICAL_EPISODE_SPLIT for source in sources):
         raise ValueError("automatic holdout overlaps the fitted train split; use the published val catalog separately")
     for source in sources:
@@ -271,23 +272,72 @@ def validate_dataset(dataset, cfg, *, check_episodes=True):
             raise ValueError("model action_horizon must match every action-bearing task horizon")
 
 
-def task_partitions(dataset, task_weights, indices):
+def source_weighted_window_rates(dataset, task_weights, source_weights):
+    """Allocate each source its requested mass, split over its eligible tasks."""
+    episodes = dataset.episodes
+    if source_weights.keys() != dataset.sources.keys():
+        raise ValueError("trajectory_source_weights must match every source")
+    names = [source.config["name"] for source in episodes.datasets] if hasattr(episodes, "datasets") else list(dataset.sources)
+    block_count = len(dataset.blocks)
+    episode_ids = np.fromiter((block[0] for block in dataset.blocks), dtype=np.intp, count=block_count)
+    if hasattr(episodes, "datasets"):
+        sources = np.searchsorted(episodes.ends, episode_ids, side="right")
+    else:
+        sources = np.asarray([names.index(episodes[index].ref.source) for index in episode_ids]
+                             if len(names) > 1 else np.zeros(block_count), dtype=np.intp)
+    rules = np.fromiter((block[1] for block in dataset.blocks), dtype=np.intp, count=block_count)
+    rule_count = len(dataset.rules)
+    groups = sources * rule_count + rules
+    sizes = np.diff(dataset.ends, prepend=0)
+    totals = np.bincount(groups, weights=sizes, minlength=len(names) * rule_count).reshape(len(names), rule_count)
+    weights = np.asarray([task_weights[rule.name] for rule in dataset.rules], dtype=np.float64)
+    available = (totals > 0) @ weights
+    source_mass = np.asarray([source_weights[name] for name in names], dtype=np.float64)
+    missing = [name for name, mass, requested in zip(names, available, source_mass) if mass == 0 and requested > 0]
+    if missing:
+        raise ValueError(f"weighted trajectory sources have no enabled task windows: {missing}")
+    source_mass /= source_mass.max()
+    per_source = np.divide(source_mass, available, out=np.zeros_like(source_mass), where=available > 0)
+    return per_source[sources] * weights[rules] / totals[sources, rules]
+
+
+def validate_weighted_slots(ends, rates, stride):
+    starts = np.asarray([0, *ends[:-1]], dtype=np.int64)
+    lengths = np.asarray(ends) - starts
+    active = rates > 0
+    if np.any(lengths[active] >= stride):
+        return
+    first = starts[active] % stride
+    stop = first + lengths[active]
+    covered = np.bincount(first, minlength=stride + 1) - np.bincount(
+        np.minimum(stop, stride), minlength=stride + 1)
+    wraps = stop[stop > stride] - stride
+    covered[0] += len(wraps)
+    covered -= np.bincount(wraps, minlength=stride + 1)
+    if (covered[:-1].cumsum() == 0).any():
+        raise ValueError("trajectory_source_weights leave rank/worker slots without positive windows; reduce workers")
+
+
+def task_partitions(dataset, task_weights, indices, window_rates=None):
     ends = np.asarray(dataset.ends, dtype=np.int64)
     starts = np.empty_like(ends)
     starts[0], starts[1:] = 0, ends[:-1]
     firsts = starts + (indices.start - starts) % indices.step
     counts = (ends - firsts + indices.step - 1) // indices.step
     present = counts > 0
-    rule_numbers = np.fromiter((block[1] for block in dataset.blocks), dtype=np.intp, count=len(ends))[present]
-    rule_weights = np.asarray([task_weights[rule.name] for rule in dataset.rules], dtype=np.float64)
-    rule_counts = np.asarray([dataset.counts.get(rule.name, 0) for rule in dataset.rules], dtype=np.float64)
     firsts, counts = firsts[present], counts[present]
-    weights = counts * rule_weights[rule_numbers] / rule_counts[rule_numbers]
+    if window_rates is None:
+        rule_numbers = np.fromiter((block[1] for block in dataset.blocks), dtype=np.intp, count=len(ends))[present]
+        rule_weights = np.asarray([task_weights[rule.name] for rule in dataset.rules], dtype=np.float64)
+        rule_counts = np.asarray([dataset.counts.get(rule.name, 0) for rule in dataset.rules], dtype=np.float64)
+        weights = counts * rule_weights[rule_numbers] / rule_counts[rule_numbers]
+    else:
+        weights = counts * window_rates[present]
     return firsts, counts, np.cumsum(weights)
 
 
 class _SharedTaskProposal:
-    def __init__(self, dataset, task_weights, stride):
+    def __init__(self, dataset, task_weights, stride, window_rates=None):
         if type(stride) is not int or stride < 1:
             raise ValueError("trajectory sampling stride must be positive")
         self.stride = stride
@@ -311,7 +361,9 @@ class _SharedTaskProposal:
                 or (weights[used] < 0).any() or not np.isfinite(weights[used]).all()):
             raise ValueError("invalid trajectory task counts or weights")
         self.max_counts = (lengths + stride - 1) // stride
-        self.cumulative = np.cumsum(self.max_counts * weights[numbers] / counts[numbers])
+        self.window_rates = window_rates
+        self.cumulative = np.cumsum(self.max_counts * weights[numbers] / counts[numbers] if window_rates is None
+                                    else self.max_counts * window_rates)
         if not np.isfinite(self.cumulative[-1]) or self.cumulative[-1] <= 0:
             raise ValueError("trajectory sampling proposal has no positive probability")
 
@@ -355,32 +407,47 @@ class _TaskSlotSampler:
             index = self.proposal.sample(self.indices.start, self.rng, self.max_attempts)
             if index is not None:
                 return index
-            self.fallback = task_partitions(self.dataset, self.task_weights, self.indices)
+            self.fallback = task_partitions(self.dataset, self.task_weights, self.indices, self.proposal.window_rates)
         firsts, counts, cumulative = self.fallback
         position = self.rng.choices(range(len(firsts)), cum_weights=cumulative, k=1)[0]
         return int(firsts[position]) + self.indices.step * self.rng.randrange(int(counts[position]))
 
 
 class TrajectoryStream(IterableDataset):
+    _window_rates = None
+
     def __init__(self, cfg, rank, world, resume_key, tokenizer=None, preparation=None, *, build_task_cache=False):
         if not 0 <= rank < world:
             raise ValueError("invalid trajectory distributed rank")
+        source_weights = getattr(cfg, "trajectory_source_weights", {})
+
         def validate_sources():
+            sources = load_training_sources(cfg.trajectory_config)
+            published = [source for source in sources if source.get("split_policy") == LOGICAL_EPISODE_SPLIT]
+            use_published_val = bool(cfg.validation_every and published)
+            if use_published_val and any(
+                source.get("split_policy") != LOGICAL_EPISODE_SPLIT
+                or "val" not in source["splits"]
+                or (source.get("representations") or {}).get("action") != "eef8"
+                for source in sources
+            ):
+                raise ValueError("published trajectory validation requires a logical EEF8 val split for every source")
+            if source_weights and source_weights.keys() != {source["name"] for source in sources}:
+                raise ValueError("trajectory_source_weights must match every source")
+            automatic_holdout = bool(cfg.validation_every and not use_published_val)
             contracts = validate_training_sources(cfg.trajectory_config, cfg.action_normalization,
-                                                   automatic_holdout=bool(cfg.validation_every),
+                                                   automatic_holdout=automatic_holdout, sources=sources,
                                                    action_padding_mask_mode=getattr(cfg, "action_padding_mask_mode", "none"),
                                                    state_dim=getattr(cfg, "state_dim", 0))
-            if cfg.validation_every and any(
+            if automatic_holdout and any(
                 isinstance(item.get("provenance"), dict)
                 and item["provenance"].get("method") == "eef_train_xyz_q01_q99_rotvec_pi_gripper_v1"
                 for item in contracts.values()
             ):
                 raise ValueError("automatic trajectory holdout would leak fitted EEF statistics; use a separately held-out validation set")
+            return use_published_val
 
-        if preparation is None:
-            validate_sources()
-        else:
-            preparation.checked(validate_sources)
+        use_published_val = preparation.checked(validate_sources) if preparation is not None else validate_sources()
         layouts = {}
 
         @lru_cache(maxsize=65536)
@@ -488,7 +555,27 @@ class TrajectoryStream(IterableDataset):
                 if setter is None:
                     raise ValueError("trajectory image read experiments require catalog episodes")
                 setter(cfg.trajectory_image_read_mode)
-            if cfg.validation_every:
+            if use_published_val:
+                from juice.training.validation import published_trajectory_validation
+
+                def val_factory(episodes, sources, rules, cameras, image_size, **layout_options):
+                    return TrajectoryTaskDataset(
+                        episodes, sources, rules, cameras, image_size,
+                        episode_validator=lambda episode: validate_episode(episode, cfg, sources, layouts),
+                        text_filter=text_filter if tokenizer is not None else None, preparation=preparation,
+                        **layout_options)
+
+                val = build_task_dataset(cfg.trajectory_config, allowed_split="val",
+                                         dataset_factory=val_factory, **options)
+                try:
+                    def select_val():
+                        return published_trajectory_validation(val, cfg)
+
+                    self.validation = preparation.checked(select_val) if preparation is not None else select_val()
+                except BaseException:
+                    val.close()
+                    raise
+            elif cfg.validation_every:
                 from juice.training.validation import split_trajectory_holdout
 
                 def split():
@@ -499,14 +586,20 @@ class TrajectoryStream(IterableDataset):
             if len(self.dataset) < world * max(cfg.num_workers, 1):
                 raise ValueError("fewer trajectory tasks than rank/worker slots")
 
+            if source_weights:
+                self._window_rates = source_weighted_window_rates(self.dataset, cfg.vla_tasks, source_weights)
+                validate_weighted_slots(self.dataset.ends, self._window_rates, world * max(cfg.num_workers, 1))
+
             def build_proposal():
                 if cfg.num_workers > 1 and multiprocessing.get_context().get_start_method() == "fork":
-                    return _SharedTaskProposal(self.dataset, cfg.vla_tasks, world * cfg.num_workers)
+                    return _SharedTaskProposal(self.dataset, cfg.vla_tasks, world * cfg.num_workers, self._window_rates)
                 return None
 
             self._sampling_proposal = preparation.checked(build_proposal) if preparation is not None else build_proposal()
         except BaseException:
             self.dataset.close()
+            if self.validation is not None:
+                self.validation.close()
             raise
         if rank == 0:
             print(json.dumps({"trajectory_tasks": self.dataset.summary()}, ensure_ascii=False), flush=True)
@@ -535,7 +628,7 @@ class TrajectoryStream(IterableDataset):
         sampler = (_TaskSlotSampler(proposal, self.dataset, self.cfg.vla_tasks, indices, rng)
                    if proposal is not None and proposal.matches(self.dataset, self.cfg.vla_tasks, indices.step) else None)
         if sampler is None:
-            firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices)
+            firsts, counts, cumulative = task_partitions(self.dataset, self.cfg.vla_tasks, indices, self._window_rates)
             partitions = range(len(firsts))
 
         def draw():

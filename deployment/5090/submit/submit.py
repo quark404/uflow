@@ -51,9 +51,22 @@ FULL_QUEUES = {
     1: ("project-5090-robot-lab-acloud-langfang", "acloud-langfang"),
 }
 FULL_QUEUE_TARGETS = {
-    queue: (nodes, cluster) for nodes, (queue, cluster) in FULL_QUEUES.items()
-} | {"project-5090-horizon-labs-aidc": (1, "hcloud")}
+    queue: ((nodes,), cluster) for nodes, (queue, cluster) in FULL_QUEUES.items()
+} | {
+    "project-5090-robot-lab-acloud-langfang": ((1, 4), "acloud-langfang"),
+    "project-5090-horizon-labs-aidc": ((1,), "hcloud"),
+}
 APSW_WHEEL = "apsw-3.46.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+LANGFANG_IMAGE_DIGEST = "sha256:e37ae8dbfecc906fc2dfc69ab4c4969f0ef1815e866fc9ebfeb976f914ec6457"
+
+
+def full_queue_target(full_nodes, full_queue):
+    if full_queue is None:
+        return FULL_QUEUES[full_nodes] if full_nodes is not None else (QUEUE, CLUSTER)
+    supported_nodes, cluster = FULL_QUEUE_TARGETS.get(full_queue, ((), None))
+    if full_nodes not in supported_nodes:
+        raise ValueError("full queue must match the requested full training node count")
+    return full_queue, cluster
 
 
 def snapshot_config_path(value):
@@ -76,7 +89,8 @@ def bucket_input(value, *, resolve=True):
 def verify_bucket_inputs(cfg):
     from juice.dataloader.vqa.catalog import load_catalog
     from juice.dataloader.common.shard_catalog import collection_members
-    from juice.dataloader.common.trajectory_cache_io import read_index_connection
+    from juice.dataloader.common.trajectory_cache_io import read_index_connection, row_values
+    from juice.dataloader.trajectory.common.publication import LOGICAL_EPISODE_SPLIT
     from juice.dataloader.trajectory.loader import load_training_sources
 
     catalog = load_catalog(cfg.dataset_info_path)
@@ -99,10 +113,21 @@ def verify_bucket_inputs(cfg):
     pack_count = 0
     for source in load_training_sources(cfg.trajectory_config):
         catalog_path = bucket_input(source["catalog"])
+        if source.get("split_policy") == LOGICAL_EPISODE_SPLIT:
+            bucket_input(source["publication_root"])
+            if "task_index" in source:
+                bucket_input(source["task_index"])
+            with read_index_connection(catalog_path) as connection:
+                for row in connection.execute("SELECT DISTINCT pack FROM episodes WHERE split='train' AND status='ready'"):
+                    path, = row_values(row, "pack")
+                    bucket_input(path, resolve=False)
+                    pack_count += 1
+            continue
         roots = {split: bucket_input(root) for split, root in source["splits"].items()}
         bucket_input(source["annotations"]["root"])
         with read_index_connection(catalog_path) as connection:
-            for path, in connection.execute("SELECT path FROM packs WHERE split='train'"):
+            for row in connection.execute("SELECT path FROM packs WHERE split='train'"):
+                path, = row_values(row, "path")
                 if not bucket_input(path, resolve=False).is_relative_to(roots["train"]):
                     raise ValueError(f"catalog pack escapes the train split: {path}")
                 pack_count += 1
@@ -242,7 +267,7 @@ def run(run_name, *, validation_2gpu=False, full_nodes=None, ablation=None,
 
 
 @prepare_aidi_submit_env()
-def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, ablation=None,
+def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False, full_nodes=None, ablation=None,
            optimized=False, full_queue=None, bf16_comparison=False,
            global_batch_size=None, num_steps=None, tensorboard_2gpu=False, tensorboard_queue=None,
            run_name=None):
@@ -254,17 +279,16 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
 
     if directory.exists():
         raise FileExistsError("use a new submission directory")
-    if apsw_wheel.name != APSW_WHEEL or not apsw_wheel.is_file():
+    if apsw_wheel is not None and (apsw_wheel.name != APSW_WHEEL or not apsw_wheel.is_file()):
         raise ValueError(f"provide the previously verified offline wheel: {APSW_WHEEL}")
+    wheels = sorted(fk_wheels.glob("*.whl")) if fk_wheels is not None else []
+    if fk_wheels is not None and not any(wheel.name.startswith("pytorch_kinematics-") for wheel in wheels):
+        raise ValueError("--fk-wheels must contain the offline pytorch_kinematics wheel and its dependencies")
     cfg, world, overrides = training_config(
         "submission-check", validation_2gpu=validation_2gpu, full_nodes=full_nodes,
         ablation=ablation, optimized=optimized, bf16_compress=False if bf16_comparison else None,
         global_batch_size=global_batch_size, num_steps=num_steps, tensorboard_2gpu=tensorboard_2gpu)
-    queue, cluster = FULL_QUEUES[full_nodes] if full_nodes is not None else (QUEUE, CLUSTER)
-    if full_queue is not None:
-        if full_queue not in FULL_QUEUE_TARGETS or FULL_QUEUE_TARGETS[full_queue][0] != full_nodes:
-            raise ValueError("full queue must match the requested full training node count")
-        queue, cluster = full_queue, FULL_QUEUE_TARGETS[full_queue][1]
+    queue, cluster = full_queue_target(full_nodes, full_queue)
     if bf16_comparison or tensorboard_2gpu:
         queue, cluster = BF16_QUEUE, "hcloud"
     if tensorboard_queue is not None:
@@ -274,8 +298,12 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
         cluster = CLUSTER if queue == QUEUE else "hcloud"
     image = "docker.hobot.cc/imagesys/juice:m-n_1.1"
     image_info = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))[0]
-    if not any(digest.endswith("@" + TENSORBOARD_IMAGE_DIGEST) for digest in image_info["RepoDigests"]):
+    repo_digests = {digest.rsplit("@", 1)[-1] for digest in image_info["RepoDigests"]}
+    langfang_image = (cluster == "acloud-langfang" and full_nodes == 4 and LANGFANG_IMAGE_DIGEST in repo_digests)
+    if not langfang_image and TENSORBOARD_IMAGE_DIGEST not in repo_digests:
         raise RuntimeError("local image does not match the verified cluster image digest")
+    if not langfang_image and apsw_wheel is None:
+        raise ValueError(f"provide the previously verified offline wheel: {APSW_WHEEL}")
     prefix = "juice_v0_2gpu_validation_" if validation_2gpu else "juice_v0_4gpu_validation_"
     if full_nodes is not None:
         budget = f"{cfg.num_steps // 1000}k" if cfg.num_steps % 1000 == 0 else str(cfg.num_steps)
@@ -316,12 +344,22 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
             shutil.copy2(original, target)
     runtime = source / "deployment/5090/runtime"
     runtime.mkdir()
-    shutil.copy2(apsw_wheel, runtime / APSW_WHEEL)
-    spec["cmd"].extend([
-        f'/opt/juice-5090/bin/python -m pip install --no-index --no-deps --target "$HOME/runtime" '
-        f'deployment/5090/runtime/{APSW_WHEEL}',
-        'export PYTHONPATH="$HOME/runtime:$PYTHONPATH"',
-    ])
+    if apsw_wheel is not None:
+        wheels.append(apsw_wheel)
+    for wheel in wheels:
+        shutil.copy2(wheel, runtime / wheel.name)
+    if wheels:
+        spec["cmd"].extend([
+            '/opt/juice-5090/bin/python -m pip install --no-index --no-deps --target "$HOME/runtime" '
+            'deployment/5090/runtime/*.whl',
+            'export PYTHONPATH="$HOME/runtime:$PYTHONPATH"',
+        ])
+    if fk_wheels is not None:
+        spec["cmd"].append("/opt/juice-5090/bin/python -c 'import pytorch_kinematics'")
+    if langfang_image:
+        spec["docker_image"] = f"{image.split(':', 1)[0]}@{LANGFANG_IMAGE_DIGEST}"
+        spec["cmd"].append(
+            """test "$(/opt/juice-5090/bin/python -c 'import apsw; print(apsw.apswversion())')" = "3.46.1.0" """.strip())
     executable = (f"-m deployment.5090.submit.submit run --config {shlex.quote(CONFIG)} --run-name {run_name}"
                   + (" --validation-2gpu" if validation_2gpu else ""))
     if ablation is not None:
@@ -352,6 +390,8 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
     spec["env"].update(JUICE_CLUSTER_IO_CONFIRMED="1", JUICE_RUN_NAME=run_name,
                        OPENBLAS_NUM_THREADS="1", USER="juice", LOGNAME="juice",
                        TENSORBOARD_DIR="/job_tboard")
+    if full_nodes is not None:
+        spec["env"]["JUICE_NEW_RUN_MARKER"] = ".launch-" + secrets.token_hex(8)
     if full_nodes is None or full_nodes == 1:
         spec["env"].update(NCCL_IB_DISABLE="1", NCCL_SOCKET_IFNAME="lo", GLOO_SOCKET_IFNAME="lo")
     write_json(directory / "training_config.json", cfg.to_dict())
@@ -381,7 +421,7 @@ def submit(directory, *, apsw_wheel, validation_2gpu=False, full_nodes=None, abl
                "optimized": optimized,
                "recipe_overrides": {key: getattr(cfg, key) for key in OPTIMIZED} if optimized else {},
                "num_workers": cfg.num_workers, "prefetch": cfg.prefetch,
-               "apsw_wheel": APSW_WHEEL,
+               "apsw_wheel": APSW_WHEEL if apsw_wheel is not None else None,
                "source": str(source), "tensorboard_directory": f"/job_tboard/{run_name}"}
     if bf16_comparison:
         receipt.update(total_training_steps=STEPS * 2, comparison_order=["fp32", "bf16"],
@@ -520,6 +560,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", default=CONFIG)
     parser.add_argument("--run-name")
     parser.add_argument("--directory", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="inspect full-train queue, topology and config without submitting")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--validation-2gpu", action="store_true")
     mode.add_argument("--tensorboard-2gpu", action="store_true",
@@ -540,6 +581,7 @@ if __name__ == "__main__":
     parser.add_argument("--node-rank", type=int, default=0)
     parser.add_argument("--master-addr")
     parser.add_argument("--apsw-wheel", type=Path)
+    parser.add_argument("--fk-wheels", type=Path, help="directory of offline FK dependency wheels")
     parser.add_argument("--draft-root", type=Path)
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--state-cache")
@@ -552,6 +594,8 @@ if __name__ == "__main__":
             parser.error("--config must be an existing path under deployment/5090")
     if args.action == "run" and args.full_queue is not None:
         parser.error("--full-queue is only for submission")
+    if args.dry_run and args.action != "submit":
+        parser.error("--dry-run is only for submission")
     if args.tensorboard_queue is not None and (args.action != "submit" or not args.tensorboard_2gpu):
         parser.error("--tensorboard-queue requires submit --tensorboard-2gpu")
     if args.action == "run":
@@ -568,8 +612,17 @@ if __name__ == "__main__":
         if not args.directory or not args.mode:
             parser.error("robotwin-submit requires --directory and --mode")
         submit_robotwin(args.directory.resolve(), args.mode)
-    elif args.directory and args.apsw_wheel:
+    elif args.dry_run:
+        if not args.full_nodes or not args.run_name:
+            parser.error("--dry-run requires --full-nodes and --run-name")
+        cfg, world, _ = training_config(args.run_name, full_nodes=args.full_nodes, optimized=args.optimized,
+                                        global_batch_size=args.global_batch_size, num_steps=args.num_steps)
+        queue, cluster = full_queue_target(args.full_nodes, args.full_queue)
+        print(json.dumps({"queue": queue, "cluster": cluster, "nodes": args.full_nodes,
+                          "gpus_per_node": world // args.full_nodes, "config": cfg.to_dict()}))
+    elif args.directory:
         submit(args.directory.resolve(), apsw_wheel=args.apsw_wheel,
+               fk_wheels=args.fk_wheels,
                validation_2gpu=args.validation_2gpu, full_nodes=args.full_nodes,
                ablation=args.ablation, optimized=args.optimized, full_queue=args.full_queue,
                bf16_comparison=args.bf16_comparison,
@@ -577,4 +630,4 @@ if __name__ == "__main__":
                tensorboard_2gpu=args.tensorboard_2gpu, tensorboard_queue=args.tensorboard_queue,
                run_name=args.run_name)
     else:
-        parser.error("submit requires --directory and --apsw-wheel")
+        parser.error("submit requires --directory")

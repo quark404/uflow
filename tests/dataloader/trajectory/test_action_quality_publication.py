@@ -1,6 +1,6 @@
 """Offline tests for trajectory QA, publication and independent camera storage.
 
-Last modified: 2026-11-27
+Last modified: 2026-11-28
 """
 
 from contextlib import closing, contextmanager, redirect_stdout
@@ -33,10 +33,11 @@ from juice.dataloader.trajectory.common.normalization import denormalize_action,
 from juice.dataloader.trajectory.common.publication import RECEIPT, VERSION_MARKER, validate_media_packs
 from juice.dataloader.trajectory.common.representation import state_semantics, target_joint_semantics
 from juice.dataloader.trajectory.common.schema import LanguageSegment
-from juice.dataloader.trajectory.loader import validate_training_sources
+from juice.dataloader.trajectory.loader import TrajectoryStream, validate_training_sources
 from juice.dataloader.trajectory.sources import get_source
 from juice.dataloader.trajectory.task_cache import read_index, write_index
 from juice.dataloader.trajectory.tasks import SUPPORTED_TASKS, TaskRule, TrajectoryTaskDataset
+from juice.training.config import TrainConfig
 from juice.utils.mosaic import MOSAIC_CAMERAS, T_MOSAIC
 from scripts.data.trajectory.action_quality import ActionQuality, EpisodeValues
 from scripts.data.trajectory.check_sources import audit
@@ -672,6 +673,22 @@ class LogicalPublicationTests(unittest.TestCase):
             self.assertEqual(loaded["representations"]["action"], "eef8")
             with self.assertRaisesRegex(ValueError, "automatic holdout overlaps"):
                 validate_training_sources(self.tasks, automatic_holdout=True)
+            self.tasks.write_text(yaml.safe_dump({"version": 1, "episode_config": str(published_path),
+                                                 "cameras": ["top"], "tasks": [
+                                                     {"name": "action_policy", "horizon": 2}]}))
+            cfg = TrainConfig(run_name="published-val", trajectory_config=str(self.tasks),
+                              mixed_training=True, trajectory_only_training=True, validation_every=1000,
+                              mixed_domain_cycle=["trajectory"], tensorboard=True,
+                              validation_trajectory_episodes=1, action_dim=16, state_dim=16, action_horizon=2,
+                              action_mode="padded", action_normalization="hwm_affine", num_workers=0)
+            stream = TrajectoryStream(cfg, 0, 1, 0)
+            self.addCleanup(stream.dataset.close)
+            self.addCleanup(stream.validation.close)
+            self.assertEqual(stream.dataset.episodes.split, "train")
+            self.assertEqual(stream.dataset.episodes.descriptor(0)[0].uuid, "fitted")
+            self.assertEqual(stream.validation.dataset.episodes.split, "val")
+            self.assertEqual(stream.validation.identities[0]["episode_id"], "held")
+            self.assertEqual(stream.validation[0]["source"], "agilex")
             stats = json.loads((destination / "norm_stats.json").read_text())
             clean = [0, 2, 3, 4]
             for kind, values in (("action", action), ("state", state)):

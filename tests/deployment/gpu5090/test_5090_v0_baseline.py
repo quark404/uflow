@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-26."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-28."""
 
 import json
 import os
@@ -441,8 +441,9 @@ class V0BaselineTests(unittest.TestCase):
         module = load_5090("submit/submit")
         fake_plan = Mock()
         fake_plan.sdk_submit_config.to_str.return_value = "{}"
-        image = [{"RepoDigests": ["image@" + module.TENSORBOARD_IMAGE_DIGEST]}]
         cases = [{"full_nodes": nodes} for nodes in (1, 4)]
+        cases += [{"full_nodes": 4, "full_queue": "project-5090-robot-lab-acloud-langfang",
+                   "num_steps": 100000, "global_batch_size": 4096}]
         cases += [{"ablation": name} for name in module.ABLATIONS]
         cases += [{"optimized": True}, *({"optimized": True, "full_nodes": nodes} for nodes in (1, 4))]
         cases += [{"optimized": True, "full_nodes": 1, "full_queue": "project-5090-horizon-labs-aidc"}]
@@ -467,6 +468,16 @@ class V0BaselineTests(unittest.TestCase):
                 root = Path(temporary)
                 wheel = root / module.APSW_WHEEL
                 wheel.write_bytes(b"test-wheel")
+                langfang_4x8 = (mode.get("full_nodes") == 4
+                               and mode.get("full_queue") == "project-5090-robot-lab-acloud-langfang")
+                digest = module.LANGFANG_IMAGE_DIGEST if langfang_4x8 else module.TENSORBOARD_IMAGE_DIGEST
+                image = [{"RepoDigests": ["image@" + digest]}]
+                fk_wheels = None
+                if langfang_4x8:
+                    wheel = None
+                    fk_wheels = root / "wheels"
+                    fk_wheels.mkdir()
+                    (fk_wheels / "pytorch_kinematics-0.7.6-py3-none-any.whl").touch()
                 directory = root / "submission"
                 def prepare_submission(*args):
                     upload = directory / "upload"
@@ -486,7 +497,7 @@ class V0BaselineTests(unittest.TestCase):
                     manager.return_value.list_jobs.return_value = [
                         SimpleNamespace(job_name="juice_v0_ablation_unrelated_20261106")]
                     sdk.return_value.command_impl.return_value = SimpleNamespace(job_id="fake", job_name="fake")
-                    module.submit(directory, apsw_wheel=wheel, **mode)
+                    module.submit(directory, apsw_wheel=wheel, fk_wheels=fk_wheels, **mode)
                 for copied in copytree.call_args_list:
                     self.assertEqual(copied.kwargs["ignore"]("", [".result", "policy.py"]), {".result"})
                 self.assertFalse((directory / "upload/robo_orchard_to_upload.tar").exists())
@@ -563,8 +574,7 @@ class V0BaselineTests(unittest.TestCase):
                 queue, cluster = module.FULL_QUEUES[nodes]
                 if mode.get("full_queue"):
                     queue = mode["full_queue"]
-                    self.assertEqual(module.FULL_QUEUE_TARGETS[queue], (nodes, "hcloud"))
-                    cluster = "hcloud"
+                    cluster = ("acloud-langfang" if queue.endswith("acloud-langfang") else "hcloud")
                 manager.return_value.list_jobs.assert_called_once_with(
                     cluster=cluster, queue=queue, history=False, limit=200)
                 receipt = json.loads((directory / "accepted_job.json").read_text())
@@ -580,10 +590,15 @@ class V0BaselineTests(unittest.TestCase):
                 self.assertIn(f"--full-nodes {nodes}", params["python_executable"])
                 if mode.get("global_batch_size") is not None:
                     self.assertIn("--global-batch-size 4096", params["python_executable"])
-                    self.assertIn("--num-steps 60000", params["python_executable"])
-                    self.assertIn("_60k_batch4096_", params["job_name"])
+                    self.assertIn(f"--num-steps {steps}", params["python_executable"])
+                    self.assertIn(f"_{steps // 1000}k_batch4096_", params["job_name"])
                     frozen = json.loads((directory / "training_config.json").read_text())
-                    self.assertEqual((frozen["batch_size"], frozen["num_steps"]), (4096, 60000))
+                    self.assertEqual((frozen["batch_size"], frozen["num_steps"]), (4096, steps))
+                if langfang_4x8:
+                    self.assertTrue(params["docker_image"].endswith("@" + digest))
+                    self.assertIn("/opt/juice-5090/bin/python -c 'import pytorch_kinematics'", params["cmd"])
+                    self.assertTrue(params["env"]["JUICE_NEW_RUN_MARKER"].startswith(".launch-"))
+                    self.assertIsNone(receipt["apsw_wheel"])
                 if nodes == 4:
                     self.assertNotIn("NCCL_SOCKET_IFNAME", params["env"])
                     self.assertNotIn("GLOO_SOCKET_IFNAME", params["env"])

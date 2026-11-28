@@ -1,8 +1,11 @@
+"""Trajectory window and sampling regressions. Last modified: 2026-11-28."""
+
 from pathlib import Path
 from itertools import accumulate
 import pickle
 import random
 import tempfile
+from dataclasses import replace
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -16,6 +19,7 @@ from juice.dataloader.trajectory.tasks import SUPPORTED_TASKS, TaskRule, Traject
 from juice.dataloader.trajectory.common.schema import EpisodeWindow, LanguageSegment
 from juice.dataloader.trajectory import loader as trajectory_data
 from juice.dataloader.trajectory.loader import task_partitions
+from juice.training.config import TrainConfig
 from tests.helpers.trajectories import source_config, write_pack
 
 
@@ -141,6 +145,50 @@ class TrajectoryWindowTests(unittest.TestCase):
 
 
 class TaskPartitionTests(unittest.TestCase):
+    def test_source_weight_config_rejects_negative_nonfinite_or_zero_total(self):
+        cfg = TrainConfig(run_name="weights", trajectory_config="tasks.yaml",
+                          mixed_training=True, trajectory_only_training=True,
+                          mixed_domain_cycle=["trajectory"], tensorboard=True,
+                          action_dim=16, action_mode="padded", validation_every=1000)
+        self.assertEqual(cfg.trajectory_source_weights, {})
+        self.assertEqual(replace(cfg, trajectory_source_weights={"first": 0., "second": 1.})
+                         .trajectory_source_weights, {"first": 0., "second": 1.})
+        for invalid in (-1., float("nan"), float("inf"), True):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "finite nonnegative"):
+                replace(cfg, trajectory_source_weights={"first": invalid, "second": 1.})
+        with self.assertRaisesRegex(ValueError, "positive total"):
+            replace(cfg, trajectory_source_weights={"first": 0., "second": 0.})
+
+    def test_source_weighted_windows_preserve_source_mass_and_worker_probabilities(self):
+        episodes = SimpleNamespace(ends=[2, 3], datasets=[
+            SimpleNamespace(config={"name": name}) for name in ("large", "small")])
+        dataset = SimpleNamespace(
+            episodes=episodes, sources={"large": {}, "small": {}},
+            blocks=[(0, 0, range(100)), (1, 1, range(12)), (2, 0, range(4))],
+            ends=[100, 112, 116], rules=[TaskRule("action_policy"), TaskRule("goal_prediction")],
+            counts={"action_policy": 104, "goal_prediction": 12})
+        weights = {"action_policy": 3., "goal_prediction": 1.}
+        rates = trajectory_data.source_weighted_window_rates(dataset, weights, {"large": 2., "small": 1.})
+        _, _, cumulative = task_partitions(dataset, weights, range(116), rates)
+        np.testing.assert_allclose(np.diff(np.r_[0., cumulative]), [.75, .25, .5])
+        proposal = trajectory_data._SharedTaskProposal(dataset, weights, 3, rates)
+        np.testing.assert_allclose(np.diff(np.r_[0., proposal.cumulative]) / proposal.max_counts, rates)
+        for slot in range(3):
+            indices = range(slot, 116, 3)
+            _, sizes, cumulative = task_partitions(dataset, weights, indices, rates)
+            np.testing.assert_allclose(np.diff(np.r_[0., cumulative]) / sizes, rates)
+        with self.assertRaisesRegex(ValueError, "match every source"):
+            trajectory_data.source_weighted_window_rates(dataset, weights, {"large": 2.})
+        with self.assertRaisesRegex(ValueError, "no enabled task windows.*small"):
+            trajectory_data.source_weighted_window_rates(
+                dataset, {"action_policy": 0., "goal_prediction": 1.}, {"large": 2., "small": 1.})
+        rates = trajectory_data.source_weighted_window_rates(
+            dataset, {"action_policy": 0., "goal_prediction": 1.}, {"large": 2., "small": 0.})
+        np.testing.assert_allclose(rates, [0., 1 / 12, 0.])
+        trajectory_data.validate_weighted_slots(dataset.ends, rates, 12)
+        with self.assertRaisesRegex(ValueError, "slots without positive windows"):
+            trajectory_data.validate_weighted_slots(dataset.ends, rates, 13)
+
     def test_task_ratio_is_not_changed_by_candidate_counts(self):
         dataset = SimpleNamespace(
             blocks=[(0, 0, range(2)), (1, 1, range(20)), (2, 0, range(4))],

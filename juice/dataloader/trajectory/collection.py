@@ -63,10 +63,13 @@ def collection_sources(config_path, selected_sources=None):
             raise ValueError(f"unknown or unsafe source name: {name}")
         entry = inventory["sources"][name]
         family = entry["dataset_type"]
-        if family not in PRIMARY_CAMERAS:
-            raise ValueError(f"unimplemented source family: {family}")
         override = config.get("overrides", {}).get(name, {})
         bundle = bundles.get(name, {})
+        profile = SOURCES.get(name)
+        if family not in PRIMARY_CAMERAS and not (
+                bundle.get("split_policy") == LOGICAL_EPISODE_SPLIT
+                and profile is not None and profile.family == family):
+            raise ValueError(f"unimplemented source family: {family}")
         if bundle.get("split_policy") == LOGICAL_EPISODE_SPLIT:
             representations = config.get("representations")
             if bundle.get("norm_stats"):
@@ -91,7 +94,6 @@ def collection_sources(config_path, selected_sources=None):
             split = "test" if "test" in parts else "val" if "val" in parts else "train"
             selection = splits.setdefault(split, {"patterns": [], "exclude_patterns": entry.get("exclude_patterns", [])})
             selection["patterns"].append(pattern)
-        profile = SOURCES.get(name)
         options = (profile.options(entry, inventory.get("data_base")) if profile is not None else
                    native_options(entry, inventory.get("data_base")))
         if set(override) - {"camera", "catalog", "normalization", "annotations", "index_length_policy",

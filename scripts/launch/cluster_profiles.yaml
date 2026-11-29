@@ -42,8 +42,8 @@ profiles:
     gpus_per_node: 8
     nccl: fabric
     hardware:
-      micro_batch_size: 32
-      grad_accum_steps: 4
+      micro_batch_size: 64
+      grad_accum_steps: 2
       trajectory_checkpoint_every: 0
       ddp_bf16_compress: true
       mmrit_sdpa_backend: cudnn

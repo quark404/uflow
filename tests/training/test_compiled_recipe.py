@@ -324,8 +324,12 @@ class CompiledRecipeTest(unittest.TestCase):
         self.assertEqual((h20_full["nodes"], h20_full["gpus_per_node"], h20_full["nccl"]), (4, 8, "fabric"))
         self.assertEqual(h20_full["queue"], "project-h20-robot-lab-acloud-langfang")
         self.assertEqual(h20_full["hardware"]["trajectory_checkpoint_every"], 0)
-        self.assertEqual((h20_full["hardware"]["micro_batch_size"], h20_full["hardware"]["grad_accum_steps"]),
-                         (32, 4))
+        for profile in (h20_full, cluster_profile("lfh20-4x8")):
+            with self.subTest(profile=profile["name"]):
+                hardware = profile["hardware"]
+                self.assertEqual((hardware["micro_batch_size"], hardware["grad_accum_steps"]), (64, 2))
+                self.assertEqual(profile["nodes"] * profile["gpus_per_node"] * hardware["micro_batch_size"]
+                                 * hardware["grad_accum_steps"], 4096)
         self.assertEqual(gpu5090_targets()[full["queue"]], ((1, 4), full["cluster"]))
         with self.assertRaisesRegex(ValueError, "unknown cluster profile"):
             cluster_profile("user-provided-queue")

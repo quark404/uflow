@@ -65,9 +65,10 @@ class ExternalSubmitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source, config, _ = fixture_source(root)
-            frozen = yaml.safe_load(config.read_text())
+            frozen = yaml.safe_load(config.read_text()) | {"micro_batch_size": 8, "grad_accum_steps": 16}
+            config.write_text(yaml.safe_dump(frozen))
             effective = SimpleNamespace(to_dict=lambda: frozen | {
-                "micro_batch_size": 32, "grad_accum_steps": 4, "cameras": ("top",),
+                "micro_batch_size": 64, "grad_accum_steps": 2, "cameras": ("top",),
             })
             verified = SimpleNamespace(sources={"fixture": None}, image_text={"members": {}})
             wheels = root / "wheels"
@@ -104,8 +105,8 @@ class ExternalSubmitTests(unittest.TestCase):
             report = json.loads((directory / "submission_spec.json").read_text())
             spec = report["spec"]
             self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (4, 8))
-            self.assertEqual(report["training_config"]["micro_batch_size"], 32)
-            self.assertEqual(report["training_config"]["grad_accum_steps"], 4)
+            self.assertEqual(report["training_config"]["micro_batch_size"], 64)
+            self.assertEqual(report["training_config"]["grad_accum_steps"], 2)
             self.assertEqual(report["training_config"]["cameras"], ["top"])
             self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], "h20-4x8")
             self.assertIn(str(directory / "source/fk_wheels"), spec["to_upload"])

@@ -1,10 +1,10 @@
 # 训练 / 评测速查
 
-从仓库根目录执行。无参数或 `--dry-run` 只预检；`--submit` 才会启动或入队，且仍先预检。所有训练和评测都可改 `RUN_NAME`；每次正式运行请用新名字。
+从仓库根目录执行，每次正式运行使用新的实验名。锁版训练使用 `train_recipe submit`；下表的 Shell 包装脚本使用各自的 `--dry-run` / `--submit`。
 
 | 脚本 | 用途 |
 | --- | --- |
-| `train_cluster.sh` | H20 / 5090 集群训练；默认纯全局随机、每卡 8w/p8/t8。 |
+| `train_cluster.sh` | 兼容直接传入训练 YAML 的 H20 / 5090 旧入口；锁版集群训练见下方。 |
 | `train_local.sh` | 本地 `torchrun`；仅在确认所选 GPU 空闲后开跑。 |
 | `eval_robotwin.sh` | RoboTwin 2.0 全量 10k；固定单节点，可选 `QUEUE` 和 `GPUS_PER_NODE`。 |
 | `eval_vqa.sh` | 从 Bucket 权重与题单冻结 VQA 评测；可选 `QUEUE`、`NODES` 和 `GPUS_PER_NODE`。 |
@@ -13,13 +13,18 @@
 | `publish_ckpt.sh` | 预检或复制指定 checkpoint 到个人 Bucket 的新版本目录。 |
 
 ## 1. 集群训练
+
+按[配方流水线](../../docs/recipe-pipeline.md)编译并发布 `recipe.lock.yaml`，在干净的 Git 工作区选择 Profile 后直接提交：
+
 ```bash
-# 廊坊 1×2 H20：Clean2500 单视角 mix-state，关闭 BF16 梯度通信压缩。
-RUN_NAME=clean2500-mixstate-30k-h20 PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" PLATFORM=h20 QUEUE=project-h20-robot-lab-acloud-langfang NODES=1 GPUS_PER_NODE=2 DDP_BF16_COMPRESS=false CONFIG="$HOME/uflow-operations/clean2500-mixstate-lr-ablation-30k-lf-20261125/peak5e-5/recipe/train.yaml" scripts/launch/train_cluster.sh --submit
-# 廊坊 4×8 H20：复用已提交的 60k cosine 图文 + 轨迹混训配方。
-RUN_NAME=c19-mixed-60k-h20 PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" PLATFORM=h20 QUEUE=project-h20-robot-lab-acloud-langfang NODES=4 GPUS_PER_NODE=8 DDP_BF16_COMPRESS=true CONFIG="$HOME/uflow-operations/uf_1125_c19_noobj_lf_60k_cosine/submission/source/run_recipe/train.yaml" scripts/launch/train_cluster.sh --submit
-RUN_NAME=mixed-10k-5090 PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" PLATFORM=5090 QUEUE=project-5090-horizon-labs-aidc scripts/launch/train_cluster.sh --dry-run
+python -B -m scripts.launch.train_recipe submit \
+  --recipe "$RECIPE_LOCK" --profile h20-4x8
 ```
+
+- `h20-4x8` 为廊坊 32 卡，固定 `32 × 64 × 2 = 4096`、`trajectory_checkpoint_every=0`。双卡 `h20-2g` 使用配方中的 `2 × 64 × 2 = 256`，并在配方中关闭轨迹激活重计算。详见 [H20 基线](../../deployment/H20/README.md)。
+- 廊坊 32 卡 5090 使用 `lf5090-4x8`，锁内训练配置须符合 [5090 Batch 与显存基线](../../deployment/5090/README.md)。
+- 提交只做锁文件、Profile、全局 Batch 与 Git 的轻量校验，再从当前 `HEAD` 打包，经 `aidi_common.py` 提交；不读取真实 batch。加 `--dry-run` 仅打印计划，不提交。
+
 ## 2. 本地双卡 200 步短测
 ```bash
 RUN_NAME=clean2500-local-200step PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" GPUS=4,5 CONFIG="$HOME/uflow-operations/clean2500-uf1118-60k-single-top-all2500-30k-local-20261125-r1/recipe/train.yaml" MAX_STEPS=200 EXTRA_OVERRIDES=$'data_preparation_ranks=2\nwarmup_steps=20\nsave_checkpoints=false' scripts/launch/train_local.sh --submit
@@ -38,7 +43,6 @@ RUN_NAME=uf1118-60k-vqa-4bench PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/pytho
 ```
 
 - RoboTwin 的 `SOURCE_REF=HEAD` 只打包已提交源码；不设置则要求打包范围干净。H20/VQA 仍需各自打包范围干净；VQA 的 `--preview-worktree` 仅用于预检。回执在 `~/uflow-operations/`。
-- 5090 正式提交另需 `APSW_WHEEL` 和验证过的镜像；若 5090 提交器有本地改动，会单独冻结并保存 `submitter.patch`。
 - RoboTwin 的 prepared cache 含历史 fallback seed，不等同于原始 HWM 固定种子。
 - `EXTRA_OVERRIDES` / `EXTRA_ARGS` 环境覆盖时每行一个参数。预检不代表集群配额、镜像或实际运行已验证。
 

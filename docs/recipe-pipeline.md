@@ -1,6 +1,6 @@
 # EEF8 配方发布与提卡
 
-数据发布、配方编译和提交是三条独立边界。只有显式执行 `submit` 才会申请 GPU；`index_publication`、`compile_recipe`、`preflight` 和 `submit --dry-run` 都不会提交作业。
+数据发布、配方编译与训练提交彼此解耦。只有显式提交才会申请 GPU。
 
 1. 在 `PUBLISH → CHECK_SOURCES` 通过后，立即为新源构建一次任务索引。以训练配方定义窗口和分词契约：
 
@@ -22,20 +22,8 @@
 
    每个 split 内按 collection 配置顺序保留首个 `(pack, uuid)` 所有者。跨 train/val 重叠直接报错；不挪动验证样本，不重新拟合源统计。受影响分片只投影已有索引、重排位置，不重读轨迹媒体。`overlap_ownership.jsonl` 记录每条被移除的别名，训练权重按去重后的 episode 数开平方再归一化。`recipe.lock.yaml` 在 Bucket 回读成功后写入。图文配方若引用仓库的 `data/vqa/datasets.json`，锁文件绑定其内容，运行时从同一代码快照读取而非从 Bucket 相对寻址。历史无收据分片只有显式 `--adopt-legacy-cache` 才能迁移，仍须通过有序 episode、窗口规则及 SQLite 完整性校验。
 
-3. 以提交时要使用的 Git 提交运行真实 CPU 预检：
+## 3. 从锁文件直接提交（`train_recipe submit`）
 
-   ```sh
-   python -m scripts.launch.train_recipe preflight \
-     --recipe "$INDEX_BUCKET/RECIPE-v1/recipe.lock.yaml" --profile lf5090-4x8
-   ```
+编译并发布 `recipe.lock.yaml` 后，在干净的 Git 工作区按[统一提交命令](../scripts/launch/README.md#1-集群训练)直接提交。提交入口只做锁文件、Profile、全局 Batch 与 Git 的轻量校验，然后基于当前 `HEAD` 打快照，经 `aidi_common.py` 提交；不取真实训练 batch、不扫描 Catalog 或 LMDB、不补建索引。`submit --dry-run` 可选，仅检查并打印计划，不提交作业。
 
-   预检校验完整 SHA-256，走生产 DataLoader 对逐源样本、已发布 val 和真实混合 batch 检查有限值。`READY.<profile>.json` 绑定锁、Profile、代码提交和文件状态。Profile 不接受配方覆盖集群、拓扑或挂载；新代码、窗口或数据版本应重新验收。CPU 预检不代表 GPU 吞吐、显存或资源可用性已验证。
-
-4. 有卡后，提交只读 `READY` 并校验小文件哈希和大文件状态，不重扫 Catalog、不补建索引。代码从绑定的 Git 提交打快照，走标准 AIDI guard：
-
-   ```sh
-   python -m scripts.launch.train_recipe submit \
-     --recipe "$INDEX_BUCKET/RECIPE-v1/recipe.lock.yaml" --profile lf5090-4x8
-   ```
-
-   加 `--dry-run` 只检查和打印计划；若缺少分片仍会拒绝。5090 的平台镜像与离线 wheel 要求不变；镜像未内置 FK 时传 `--fk-wheels`。启动环境仍按原门禁检查 Bucket、独立输出目录和模型依赖。预编译和 CPU 预检可以提前完成；提交耗时和排队耗时应分开计量。
+队列、拓扑和挂载由 Profile 定义。启动环境仍按原门禁检查 Bucket、独立输出目录和模型依赖；镜像未内置 FK 时传 `--fk-wheels`。

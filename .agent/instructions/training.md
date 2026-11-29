@@ -18,12 +18,13 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 ## 2. Configuration Defaults & Parameterized Launches
 
 - Base configs live in `deployment/H20/configs/` or `deployment/5090/configs/` and act as **read-only baselines during submission**.
-- **No per-experiment submit scripts in Git:** Do not duplicate `submit.py` folders or edit tracked baseline configs in-place just to launch an ablation or post-training sweep. Render per-run merged configs/overrides under `~/uflow-operations/<run_id>/` and pass them to the canonical submitter (`deployment/H20/submit/submit.py` or platform equivalent).
+- **No per-experiment submit scripts in Git:** Do not duplicate `submit.py` folders or edit tracked baseline configs in-place just to launch an ablation or post-training sweep. Render per-run merged configs/overrides under `~/uflow-operations/<run_id>/`. For locked recipes, follow the [canonical submit command](../../scripts/launch/README.md#1-集群训练).
 - **Global batch = GPUs × micro × accumulation.** Recompute and record it whenever `micro` or `accumulation` changes.
 
 | Preset | micro | accumulation | Extra |
 | :--- | ---: | ---: | :--- |
-| H20 test | 64 | 2 | — |
+| H20 4×8 | 64 | 2 | `global_batch=4096`, `trajectory_checkpoint_every=0` |
+| H20 1×2 | 64 | 2 | `global_batch=256`, `trajectory_checkpoint_every=0` |
 | 5090 test | 8 | 16 | `mmrit_sdpa_backend=cudnn`, `trajectory_checkpoint_every=2` |
 
 - For 2–32 GPUs, use the same [trajectory DataLoader defaults](../../docs/train.md) per rank: `8w/p8/t8`, persistent workers and `file_system` sharing. Check CPU, `/dev/shm` and FD capacity before launch.
@@ -53,5 +54,6 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 ```bash
 conda activate uflow-h20
 python -m scripts.train.train \
-  --config deployment/H20/configs/local_1b_bucket.yaml --dry-run --world-size 2
+  --config deployment/H20/configs/local_1b_bucket.yaml --dry-run --world-size 2 \
+  --set batch_size=256 micro_batch_size=64 grad_accum_steps=2 trajectory_checkpoint_every=0
 ```

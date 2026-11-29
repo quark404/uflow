@@ -39,7 +39,7 @@ ABC 全量训练配置目前仍被历史多机入口和 RoboTwin 配方构造器
 
 ## 本地训练与配方
 
-H20 测试使用 `micro=64 / accum=2`，确保固定验证和 TensorBoard 开启。
+H20 基线使用 `micro_batch_size=64`、`grad_accum_steps=2` 并关闭轨迹激活重计算（`trajectory_checkpoint_every=0`）。本地双卡对应全局 Batch `256`；确保固定验证和 TensorBoard 开启。
 环境使用 PyTorch `2.8.0+cu128`；安装说明见 [环境准备](../../docs/install.md)。
 RoboTwin 支持 `pretrain`、`posttrain`、`posttrain_clean` 及 `joint` / `eef7` / `eef8`，
 state 可选择同表示或关闭。全量运行须提供 bucket 中的对应任务索引；
@@ -59,24 +59,14 @@ python -m deployment.H20.submit.launcher --stage posttrain --action eef8 \
 
 ## 集群与评测
 
-`submit/submit.py` 支持独立配方及原训练源码的副本；传入 `--config` 时只使用指定配方，
-不回退到历史 ABC 配置。`--source-root` 指向要打包的源码树，配方所在目录中的
-相关文件会复制到快照的 `run_recipe/`。旧调用仍保留历史行为，不能视为当前多源配方。
-外部配方可用 `--nodes` 指定节点数（每节点 8 卡）；不指定时廊坊为 4 节点、北京为 2 节点。
-节点数必须与外部配方的 batch、micro batch 和梯度累积配置一致。
+锁文件编译发布后，使用 [`train_recipe submit`](../../scripts/launch/README.md#1-集群训练) 直接提交。
 
-```bash
-python -m deployment.H20.submit.submit langfang \
-  --directory ~/uflow-operations/<新预检目录> \
-  --source-root ~/uflow-operations/<原训练源码>/source \
-  --config ~/uflow-operations/<原训练源码>/source/run_recipe/train.yaml --dry-run
-```
+| 规格 | Profile | `micro_batch_size` | `grad_accum_steps` | Global Batch |
+| --- | --- | ---: | ---: | ---: |
+| 廊坊 4×8 H20 | `h20-4x8`（别名 `lfh20-4x8`） | 64 | 2 | 4096 |
+| 北京 1×2 H20 | `h20-2g` | 64 | 2 | 256 |
 
-预检复制快照，使用快照的训练入口执行配置预检，并打印及保存 `submission_spec.json`：
-其中包含远端命令、实际配方、数据源、索引、固定验证及资源信息。预检不调用 AIDI SDK，
-只核对本地上传目录布局；不代表 SDK 打包、镜像启动或实际训练已经验证。获得明确提交
-授权后，使用相同参数将 `--dry-run` 替换为 `--reuse-prepared`；已提交快照不可修改。
-实际启动前仍须核对数据、batch、固定验证、TensorBoard、镜像和队列。
+32 卡基线由 [Profile](../../scripts/launch/cluster_profiles.yaml) 设置；双卡需在配方中显式设置两个 Batch 参数与 `trajectory_checkpoint_every=0`。
 TensorBoard 写 `/job_tboard/<run_name>/`，
 `/job_data` 的持久化以平台实际设置为准。
 

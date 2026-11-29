@@ -50,32 +50,10 @@ RoboTwin 单作业多卡评测入口和验收状态见 [仿真手册](../../eval
 
 ---
 
-## 3. 集群提交与配置预检
+## 3. 从锁文件直接提交
 
-### A. 配置预检（本地 CPU 执行，不读数据、不占 GPU）
-```bash
-python -m scripts.train.train \
-  --config deployment/5090/configs/v0_local_4gpu_smoke.yaml \
-  --dry-run --world-size 32 \
-  --set micro_batch_size=8 grad_accum_steps=16 batch_size=4096 num_steps=60000
-```
+编译并发布 `recipe.lock.yaml` 后，使用 [`train_recipe submit --profile lf5090-4x8`](../../scripts/launch/README.md#1-集群训练) 直接提交廊坊 32 卡作业。节点数、队列和挂载由 [Profile](../../scripts/launch/cluster_profiles.yaml) 定义；`--dry-run` 可选，仅打印提交计划。严禁修改运行中的快照。
 
-### B. AIDI 集群提交
-在仓库根目录且**同一 Shell 清除代理环境变量**后执行：
-
-```bash
-unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
-
-python -m deployment.5090.submit.submit \
-  --config deployment/5090/configs/v0_local_4gpu_smoke.yaml \
-  --full-nodes 4 --global-batch-size 4096 --num-steps 60000 \
-  --apsw-wheel <已验证_apsw_wheel_路径> \
-  --directory <新的独立提交目录>
-```
-
-- **节点与队列：** `--full-nodes 4` 默认对应 `bcloud-bj` 32 卡，也可显式加 `--full-queue project-5090-robot-lab-acloud-langfang` 使用廊坊 32 卡；`--full-nodes 1` 默认对应廊坊 8 卡（AIDC 队列需显式指定）。省略 `--full-nodes` 时默认启动 4 卡 500 步调试任务。全量任务可用 `--dry-run --run-name <新实验名>` 只检查拓扑和配置。
-- **预算与冻结纪律：** 自动重试默认关闭；40k / 60k 任务输出盘预算分别需预留至少 `200 GiB` / `300 GiB`。提交目录自动保存冻结源码、`accepted_job.json` 与实际配置，严禁修改运行中的快照。
-- **配置路径：** `--config` 必须位于 `deployment/5090/`，以便提交快照和容器使用相同相对路径。
 - **廊坊 4×8 运行时：** 当前固定镜像内置 APSW 3.46.1.0，无需重复提供 `--apsw-wheel`。EEF8 配方通过 `--fk-wheels` 携带已验证的离线 FK wheel 目录，启动时先检查导入。
 
 ---

@@ -33,9 +33,9 @@ Confirm and record: queue, image, GPU topology, model/checkpoint, data sources, 
 
 ## 4. Submit Idempotently
 
-- **Mandatory dry-run:** Run `--dry-run` first to verify queue duration, GPU count, checkpoint/input paths, and isolated output directory.
-- Before invoking AIDI, run `unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY` in the submitting shell or remove these variables from the submitter process environment.
-- **Canonical entry points only:** Use `deployment/H20/submit/submit.py`, `python -m evaluation.simulation submit`, or the platform's canonical CLI wrapper. Only fall back to custom SDK scripts (`JobSubmitParamForAIDI`, `AIDIJobSubmitter`, `protect_launcher` from `deployment/5090/submit/sdk.py`) when explicitly approved, and write them under `~/uflow-operations/<run_id>/` — never into Git.
+- **Locked training:** Once `recipe.lock.yaml` is compiled and published, run `python -B -m scripts.launch.train_recipe submit --recipe "$RECIPE_LOCK" --profile "$PROFILE"` from a clean checkout. It checks the lock, Profile, global batch and Git state, then packages `HEAD` without reading a training batch. `--dry-run` is optional and only prints the plan.
+- **Other workflows:** Run the entry point's `--dry-run` first to verify queue duration, GPU count, checkpoint/input paths, and isolated output directory.
+- **Canonical entry points only:** Use `train_recipe` for locked training and the appropriate platform wrapper for legacy training or evaluation. Custom SDK scripts still require explicit approval and must stay outside Git. All SDK submissions must pass through `scripts/launch/aidi_common.py`, which clears proxy variables.
 - Write a submission-start marker **before** calling the SDK; save a sanitized receipt (`job_id`, `git rev-parse HEAD`, `git status --short`, rendered settings, zero credentials) after acceptance.
 - Ambiguous response → query AIDI by run name / `job_id` and inspect the receipt. **Never** blindly resubmit.
 

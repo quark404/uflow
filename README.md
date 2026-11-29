@@ -55,10 +55,11 @@ uflow/
 ```bash
 conda activate uflow-h20
 python -m scripts.train.train \
-  --config deployment/H20/configs/local_1b_bucket.yaml --dry-run --world-size 2
+  --config deployment/H20/configs/local_1b_bucket.yaml --dry-run --world-size 2 \
+  --set batch_size=256 micro_batch_size=64 grad_accum_steps=2 trajectory_checkpoint_every=0
 ```
 
-- **Global Batch：** `GPUs × micro × accumulation`，修改 `micro` 时必须重新计算（H20 测试 `64×2`，5090 测试 `8×16`）。
+- **Global Batch：** `GPUs × micro × accumulation`。按 [H20 基线](deployment/H20/README.md)，`micro=64 / accum=2` 且关闭轨迹激活重计算；5090 基线独立维护。
 - **可观测性：** 每次训练（含 smoke test）必须开启 TensorBoard 与固定留出验证（默认每 1,000 步）。留出集在启动时固定（轨迹按 episode、图文按图像隔离），不参与训练。*验证 loss 不等于 VQA 正确率或机器人任务成功率。*
 - **本机 H20：** 需按 [环境说明](docs/install.md#开发环境) 配置动态库搜索路径。
 

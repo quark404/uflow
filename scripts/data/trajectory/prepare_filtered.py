@@ -209,12 +209,17 @@ def native_values(adapter, reference, split, policy):
     return EpisodeValues(reference.uuid, split, reference.length, action, state), None
 
 
+def make_scan_adapter(base):
+    adapter = base["adapter"] if base["name"] in (*ROBOCASA_OSC_SOURCES, "robotwin2_clean_2500") else "hwm_lmdb"
+    return make_adapter(adapter, base)
+
+
 def scan_pack(path, rows, excluded, expected_records, base, policy, holdout, split_excluded=()):
     episodes, mappings, errors = [], [], {}
     osc = base["name"] in ROBOCASA_OSC_SOURCES
     native_profile = r8.SOURCES.get(base["name"])
     row_routes = native_profile is not None
-    with closing(make_adapter(base["adapter"] if osc else "hwm_lmdb", base)) as adapter:
+    with closing(make_scan_adapter(base)) as adapter:
         with adapter.store.transaction(Path(path) / "index") as transaction, transaction.cursor() as cursor:
             found = {key.decode(errors="replace") for key, _ in cursor if key != b"__len__"}
             ready = {reference.key for _, reference, _ in rows}
@@ -282,7 +287,7 @@ def select_holdout(name, version, quality, base, packs, held, scan):
         if conflicts := (held & references.keys()) - official:
             raise ValueError(f"{name}: {len(conflicts)} holdout UUIDs conflict with the official train split")
         return held | official, []
-    with closing(make_adapter("hwm_lmdb", base)) as adapter:
+    with closing(make_scan_adapter(base)) as adapter:
         for uuid in sorted(held & references.keys()):
             values, _ = native_values(adapter, references[uuid], "holdout", quality.policy["action"])
             if accepted(quality, values):

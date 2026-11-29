@@ -17,6 +17,7 @@ from juice.dataloader.trajectory.collection import collection_sources
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.dataloader.vqa.catalog import REPO_DATASET_REGISTRY, REPO_REGISTRY_REFERENCE, repo_registry_input
 from juice.training.config import TrainConfig
+from juice.utils.mosaic import SINGLE_CAMERA, SINGLE_TOP, camera_contract
 from scripts.train.freeze_recipe import freeze_image_text, freeze_source, freeze_trajectory_windows, pick_windows
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, alias_counts, atomic_create, bind_selection, check_record, deduplicate, file_record, freeze_index, inside,
@@ -71,7 +72,7 @@ def recipe_inputs(path):
 
 def pretrain_sources(tasks, collection, collection_path, sources, policy_path=PRETRAIN_POLICY):
     policy = yaml.safe_load(policy_path.read_text())
-    prefix, clean = policy["replace_prefix"], policy["source"]
+    prefix, clean = policy["replace_prefix"], policy.get("source")
     removed = {source["name"] for source in sources
                if source["name"] == prefix or source["name"].startswith(f"{prefix}_")}
     inventory = json.loads(source_file(collection["inventory"], collection_path.parent).read_text())
@@ -79,7 +80,7 @@ def pretrain_sources(tasks, collection, collection_path, sources, policy_path=PR
         return tasks, collection, sources, inventory, removed
     sources = [source for source in sources if source["name"] not in removed]
     bundles = {name: path for name, path in collection["source_bundles"].items() if name not in removed}
-    if clean not in {source["name"] for source in sources}:
+    if clean is not None and clean not in {source["name"] for source in sources}:
         bundle = Path(policy["source_yaml"])
         clean_source = load_source_config(bundle)
         if clean_source["name"] != clean:
@@ -91,6 +92,17 @@ def pretrain_sources(tasks, collection, collection_path, sources, policy_path=PR
     names = [source["name"] for source in sources]
     return ({**tasks, "episode_sources": names}, {**collection, "sources": names, "source_bundles": bundles},
             sources, inventory, removed)
+
+
+def validate_camera_layout(cfg, tasks, sources):
+    layout, _ = camera_contract(tasks.get("camera_layout", SINGLE_TOP), tasks["cameras"])
+    if cfg.camera_layout != layout:
+        raise ValueError(f"training and trajectory camera layouts must agree: {cfg.camera_layout} != {layout}")
+    if layout == SINGLE_TOP:
+        for source in sources:
+            if (source.get("camera_layout") != SINGLE_TOP or source.get("primary_camera") != SINGLE_CAMERA[0]
+                    or tuple(source.get("cameras", ())) != SINGLE_CAMERA):
+                raise ValueError(f"{source['name']}: single_top recipe requires a single top-camera publication")
 
 
 def window_contract(cfg, tasks):
@@ -128,6 +140,7 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
     if not cfg.mixed_streaming_image_text or not cfg.validation_trajectory_episodes:
         raise ValueError("compiled mixed recipes require streaming image-text and published trajectory validation")
     tasks, collection, sources, inventory, removed = pretrain_sources(tasks, collection, collection_path, sources)
+    validate_camera_layout(cfg, tasks, sources)
     if source_indexes is not None:
         source_indexes = {name: path for name, path in source_indexes.items() if name not in removed}
     if source_indexes is not None and set(source_indexes) != {source["name"] for source in sources}:

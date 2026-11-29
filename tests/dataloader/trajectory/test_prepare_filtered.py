@@ -1,6 +1,6 @@
 """Offline Catalog staging and publication-contract tests.
 
-Last modified: 2026-11-27
+Last modified: 2026-11-29
 """
 
 from contextlib import closing, redirect_stdout
@@ -60,7 +60,14 @@ class PrepareFilteredTests(unittest.TestCase):
                         master[-1, 6] = np.nan
                     if mode != "no_master":
                         meta[f"{identity}/{MASTER}"] = master
-                    meta[f"{identity}/{JOINTS}"] = state
+                    if name == "robotwin2_clean_2500":
+                        target = state.copy()
+                        target[:, [6, 13]] = gripper
+                        target[0] = np.nan
+                        meta[f"{identity}/{JOINTS}"] = target
+                        meta[f"{identity}/observation/robot_state/observed_joint_positions"] = state
+                    else:
+                        meta[f"{identity}/{JOINTS}"] = state
                     meta[f"{identity}/meta_data"] = {"num_steps": LENGTH, "instruction": "move"}
                     meta[f"{identity}/camera_names"] = [camera, "wrist"]
                     image[f"{identity}/{camera}/0"] = b"unopened during staging"
@@ -136,6 +143,25 @@ class PrepareFilteredTests(unittest.TestCase):
                 self.assertEqual(json.loads(header), old_rows[uuid])
         self.assertFalse((self.staging / "packs").exists())
         self.check_logical("abc130k", stats)
+
+    def test_clean2500_uses_destination_aligned_reader_for_qa_and_holdout(self):
+        source = "robotwin2_clean_2500"
+        self.make_catalog(source, [
+            ("pack", "train", [("train-episode", 0.4, "clean"), ("held-episode", 0.6, "clean")]),
+        ], camera="head_camera", gripper=0.8)
+        holdout = self.root / "holdout.json"
+        holdout.write_text(json.dumps(["held-episode"]))
+        qa, stats = self.stage(source, "--holdout-file", str(holdout))
+        self.assertEqual(qa["rejected_episodes"], [])
+        self.assertEqual(qa["added_release_holdout_uuids"], [])
+        self.assertEqual(qa["accepted_holdout_episodes"], 1)
+        self.assertEqual(qa["bad_frames"]["episodes"], {
+            identity: {"action_bad_frames": [0]} for identity in ("train-episode", "held-episode")
+        })
+        self.assertEqual(stats["fit_episode_ids"], ["train-episode"])
+        self.assertEqual(stats["frame_count"], LENGTH - 1)
+        np.testing.assert_allclose(stats["action_stats"]["mean"], [0.4] * 6 + [0.8] + [0.4] * 6 + [0.8])
+        np.testing.assert_allclose(stats["state_stats"]["mean"], [0.4] * 14)
 
     def test_catalog_only_backfills_even_episodes_with_unusable_action_without_running_qa(self):
         self.make_catalog("abc130k", [

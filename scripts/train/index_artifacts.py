@@ -1,7 +1,7 @@
 """Verify, project and bind immutable published trajectory task indexes."""
 
 from collections import Counter, defaultdict
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 import hashlib
 import json
@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from types import SimpleNamespace
 
 from juice.dataloader.trajectory.catalog import connect_readonly
@@ -22,6 +22,7 @@ from juice.dataloader.trajectory.task_cache import episode_identity_sha256, read
 
 INDEX_RECEIPT = "index_receipt.json"
 SPLITS = ("train", "val")
+BUCKET_MOUNT = Path("/horizon-bucket")
 
 
 def write_json(path, value):
@@ -29,8 +30,15 @@ def write_json(path, value):
 
 
 def atomic_create(path, payload):
+    """Commit a complete file without replacing an existing target."""
     path = Path(path)
-    with TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as scratch:
+    if os.path.lexists(path):
+        raise FileExistsError(path)
+    with ExitStack() as stack:
+        if path.parent.resolve().is_relative_to(BUCKET_MOUNT):
+            scratch = mkdtemp(dir=path.parent, prefix=f".{path.name}-")
+        else:
+            scratch = stack.enter_context(TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-"))
         staged = Path(scratch) / path.name
         with staged.open("xb") as stream:
             stream.write(payload)

@@ -28,8 +28,11 @@ from scripts.launch import train_recipe
 from scripts.launch.cluster_profiles import cluster_profile, gpu5090_targets
 from scripts.train.compile_recipe import (
     LOCK, compile_recipe, freeze_image_text_catalog, pretrain_sources, publish_recipe, require_source_receipt,
+    validate_camera_layout,
 )
-from scripts.train.index_artifacts import INDEX_RECEIPT, IndexSelection, check_record, deduplicate, file_record, write_json
+from scripts.train.index_artifacts import (
+    INDEX_RECEIPT, IndexSelection, atomic_create, check_record, deduplicate, file_record, write_json,
+)
 from tests.dataloader.trajectory import test_robocasa_osc_publication as osc_fixture
 from tests.helpers.lmdb_vqa import LMDBVQAFixture
 from tests.helpers.mixed_training import Tokenizer
@@ -71,15 +74,51 @@ class CompiledRecipeTest(unittest.TestCase):
         inventory = self.root / "inventory.json"
         write_json(inventory, {"sources": {name: {} for name in names}})
         collection = {"inventory": inventory.name, "source_bundles": {name: f"{name}.yaml" for name in names}}
-        clean = {"name": "robotwin2_clean_2500", "camera_layout": "t_mosaic_3view"}
+        clean = {"name": "robotwin2_clean_2500", "camera_layout": "single_top"}
+        policy = self.root / "policy.yaml"
+        write_json(policy, {"replace_prefix": "robotwin2_0", "source": clean["name"],
+                            "source_yaml": "clean.yaml", "inventory": "clean-inventory.json"})
+        write_json(self.root / "clean-inventory.json", {"sources": {clean["name"]: {}}})
         with patch("scripts.train.compile_recipe.load_source_config", return_value=clean):
             tasks, collection, sources, inventory, removed = pretrain_sources(
-                {}, collection, self.root / "episodes.yaml", [{"name": name} for name in names])
+                {}, collection, self.root / "episodes.yaml", [{"name": name} for name in names], policy)
         self.assertEqual(removed, {"robotwin2_0", "robotwin2_0_piper"})
         self.assertEqual(tasks["episode_sources"], ["horizon_pnp", clean["name"]])
         self.assertEqual(set(collection["source_bundles"]), {"horizon_pnp", clean["name"]})
         self.assertEqual(sources[-1], clean)
         self.assertIn(clean["name"], inventory["sources"])
+
+    def test_pretrain_excludes_old_robotwin2_without_published_replacement(self):
+        policy = self.root / "policy.yaml"
+        write_json(policy, {"replace_prefix": "robotwin2_0"})
+        write_json(self.root / "inventory.json", {"sources": {}})
+        names = ["robotwin2_0", "horizon_pnp"]
+        collection = {"inventory": "inventory.json", "source_bundles": {name: "" for name in names}}
+        tasks, _, _, _, removed = pretrain_sources(
+            {}, collection, self.root / "episodes.yaml", [{"name": name} for name in names], policy)
+        self.assertEqual(tasks["episode_sources"], ["horizon_pnp"])
+        self.assertEqual(removed, {"robotwin2_0"})
+
+    def test_single_top_recipe_rejects_mosaic_or_non_top_sources(self):
+        cfg = SimpleNamespace(camera_layout="single_top")
+        tasks = {"cameras": ["top"]}
+        top = {"name": "first", "camera_layout": "single_top", "primary_camera": "top", "cameras": ["top"]}
+        validate_camera_layout(cfg, tasks, [top])
+        for changes in ({"camera_layout": "t_mosaic_3view"}, {"primary_camera": "front"},
+                        {"cameras": ["top", "left_wrist"]}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "first: single_top recipe"):
+                validate_camera_layout(cfg, tasks, [{**top, **changes}])
+
+    def test_bucket_atomic_create_preserves_staging_and_rejects_existing_file(self):
+        marker = self.root / "READY.json"
+        with (patch("scripts.train.index_artifacts.BUCKET_MOUNT", self.root),
+              patch("scripts.train.index_artifacts.TemporaryDirectory", side_effect=PermissionError)):
+            atomic_create(marker, b"complete")
+            staged, = self.root.glob(".READY.json-*/READY.json")
+            self.assertTrue(marker.samefile(staged))
+            with self.assertRaises(FileExistsError):
+                atomic_create(marker, b"replacement")
+        self.assertEqual(marker.read_bytes(), b"complete")
 
     def test_clean2500_native_quality_uses_independent_state_and_excludes_first_label(self):
         name = "robotwin2_clean_2500"
@@ -181,7 +220,8 @@ class CompiledRecipeTest(unittest.TestCase):
 
         with (patch("scripts.train.compile_recipe.recipe_inputs",
                     return_value=(cfg, tasks, collection_config, collection,
-                                  [{"name": name} for name in self.inputs])),
+                                  [{"name": name, "camera_layout": "single_top", "primary_camera": "top",
+                                    "cameras": ["top"]} for name in self.inputs])),
               patch("scripts.train.compile_recipe.window_contract", return_value={"tokenizer": {}}),
               patch("scripts.train.compile_recipe.publication_inputs",
                     side_effect=lambda source: ({"version": "v1", "inputs": {

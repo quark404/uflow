@@ -67,7 +67,7 @@ CUDA_VISIBLE_DEVICES='' python -m scripts.data.trajectory.check_sources \
   --source-config "$DEST/source.yaml" --samples-per-source 5
 ```
 
-**锁版混训**：`data/trajectory/sources/pretrain_policy.yaml` 将 `robotwin2_0` 及其变体替换为正式三视角 `robotwin2_clean_2500`；该源保留自身相机布局，其他单视角源不变。先用 `scripts.data.trajectory.index_publication` 为 Clean2500 建立 train/val 两个分片，再将其加入 `scripts.train.compile_recipe --source-indexes` 的映射。旧 schema 1 锁需在新目录重编译；不要改写原版本。schema 2 将发布校验、去重、验证窗与图文成员解析前移到编译。`scripts.launch.train_recipe preflight` 核对冻结摘要与版本元数据，仅随机读取代表性真实 batch；它不是逐源或逐媒体键的复验，后者仍由发布门禁负责。训练时按需读取选中行和媒体，并在首次装入训练索引时核对完整 SHA-256。
+**锁版混训**：`data/trajectory/sources/pretrain_policy.yaml` 排除 `robotwin2_0` 及其变体；仅在配置了已验收的替代发布时补入该源。`single_top` 配方不接受三视角发布，也不在编译时裁剪相机。在编译前用 `scripts.data.trajectory.index_publication` 为替代源建立 train/val 两个分片，再加入 `scripts.train.compile_recipe --source-indexes` 的映射。旧 schema 1 锁需在新目录重编译；不要改写原版本。schema 2 将发布校验、去重、验证窗与图文成员解析前移到编译。`scripts.launch.train_recipe preflight` 核对冻结摘要与版本元数据，仅随机读取代表性真实 batch；它不是逐源或逐媒体键的复验，后者仍由发布门禁负责。训练时按需读取选中行和媒体，并在首次装入训练索引时核对完整 SHA-256。追加式 Bucket 允许硬链接但禁止删除，锁、收据和 READY 的原子写入会保留隐藏的暂存硬链接（不复制文件内容）。
 
 ## 3. VQA：登记、冻结题单与评测
 

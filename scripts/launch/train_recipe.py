@@ -17,7 +17,7 @@ import yaml
 from juice.dataloader.verified_recipe import VerifiedRecipe, VerifiedSource
 from juice.dataloader.vqa.catalog import REPO_SCHEME, resolve_repo_reference
 from juice.training.config import TrainConfig
-from scripts.launch.cluster_profiles import bucket_root, cluster_profile
+from scripts.launch.cluster_profiles import bucket_root, cluster_profile, hardware_overrides
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bound, load_bytes,
@@ -102,6 +102,8 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
             or cfg.tensorboard_dir != profile["storage"]["tensorboard_dir"]):
         raise ValueError("recipe output paths do not match cluster storage")
     world = profile["nodes"] * profile["gpus_per_node"]
+    if overrides := hardware_overrides(profile):
+        cfg = replace(cfg, **overrides)
     cfg.validate_batch_size(world)
     if (profile["nodes"] > 1 and cfg.data_preparation_ranks not in (None, world)
             or cfg.data_preparation_ranks and cfg.data_preparation_ranks < world):
@@ -301,6 +303,7 @@ def plan_submission(path, profile, ready, *, require_ready):
     return {"config": str(config_path), "profile": profile, "git_commit": identity["git_commit"],
             "recipe_lock": str(path), "recipe_digest": identity["lock"]["sha256"],
             "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size, "steps": cfg.num_steps,
+            "micro_batch_size": cfg.micro_batch_size, "grad_accum_steps": cfg.grad_accum_steps,
             "output": str(Path(cfg.output_dir) / cfg.run_name), "ready": ready.is_file()}
 
 
@@ -332,6 +335,8 @@ def readiness_matches(receipt, identity):
 
 def submit(plan, *, fk_wheels=None, apsw_wheel=None):
     profile = plan["profile"]
+    if profile["backend"] == "h20" and apsw_wheel is not None:
+        raise ValueError("H20 uses its packaged APSW runtime; --apsw-wheel is only for 5090")
     directory = OPERATIONS / f"recipe-{plan['run_name']}"
     if os.path.lexists(plan["output"]):
         raise FileExistsError(f"output directory exists: {plan['output']}")
@@ -348,13 +353,13 @@ def submit(plan, *, fk_wheels=None, apsw_wheel=None):
     if profile["backend"] == "5090":
         command = ["-m", "deployment.5090.submit.submit", "submit", *config,
                    "--run-name", plan["run_name"], "--directory", str(target)]
-        if fk_wheels:
-            command.extend(["--fk-wheels", str(fk_wheels.resolve(strict=True))])
         if apsw_wheel:
             command.extend(["--apsw-wheel", str(apsw_wheel.resolve(strict=True))])
     else:
         command = ["-m", "deployment.H20.submit.submit", *config,
                    "langfang" if profile["target"] == "lfh20" else "beijing", "--directory", str(target)]
+    if fk_wheels:
+        command.extend(["--fk-wheels", str(fk_wheels.resolve(strict=True))])
     guarded = [sys.executable, "-B", "-m", "scripts.launch.aidi_common", "--", sys.executable, "-B"]
     environment = {**os.environ, "PYTHONPATH": str(snapshot), "JUICE_FROZEN_COMMIT": plan["git_commit"],
                    "JUICE_RECIPE_LOCK": plan["recipe_lock"], "JUICE_RECIPE_PROFILE": profile["name"],
@@ -371,6 +376,8 @@ def main(argv=None):
     parser.add_argument("action", choices=("preflight", "submit"))
     parser.add_argument("--recipe", type=Path, required=True)
     parser.add_argument("--profile", required=True)
+    parser.add_argument("--versioned-ready", action="store_true",
+                        help="use a commit-specific READY receipt without replacing an earlier one")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--fk-wheels", type=Path)
     parser.add_argument("--apsw-wheel", type=Path)
@@ -379,7 +386,8 @@ def main(argv=None):
         parser.error("dry-run and runtime wheels are submit options")
     started = time.monotonic()
     path, profile = args.recipe.resolve(strict=True), cluster_profile(args.profile)
-    ready = path.with_name(f"READY.{args.profile}.json")
+    suffix = f".{git_head()}" if args.versioned_ready else ""
+    ready = path.with_name(f"READY.{profile['name']}{suffix}.json")
     if args.action == "preflight":
         print(json.dumps({**preflight(path, profile, ready), "seconds": time.monotonic() - started}), flush=True)
     else:

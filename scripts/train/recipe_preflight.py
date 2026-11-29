@@ -51,7 +51,9 @@ def image_text_probes(loader, cfg, tokenizer, observed):
             records = stream.records(name, stream.sources[name], 0, 1, reader, random.Random(cfg.seed))
             items = [image_text_task(record, cfg.image_size, reader, task)
                      for record in islice(records, cfg.micro_batch_size)]
-            check_batch({"domain": "vqa", **loader.collate_fn(items)}, "vqa", cfg, tokenizer)
+            payload = loader.collate_fn(items)
+            batch = {"domain": "vqa", **payload} if isinstance(payload, dict) else {"domain": "vqa", "items": payload}
+            check_batch(batch, "vqa", cfg, tokenizer)
             observed.add(adapter)
     return sorted(observed)
 

@@ -308,14 +308,30 @@ class CompiledRecipeTest(unittest.TestCase):
         full = cluster_profile("lf5090-4x8")
         single = cluster_profile("lf5090-1x8")
         h20 = cluster_profile("h20-2g")
+        h20_full = cluster_profile("h20-4x8")
         self.assertEqual((full["nodes"], full["gpus_per_node"], full["nccl"]), (4, 8, "fabric"))
         self.assertEqual((single["nodes"], single["gpus_per_node"], single["nccl"]), (1, 8, "loopback"))
         self.assertEqual((h20["nodes"], h20["gpus_per_node"], h20["backend"]), (1, 2, "h20"))
+        self.assertEqual((h20_full["nodes"], h20_full["gpus_per_node"], h20_full["nccl"]), (4, 8, "fabric"))
+        self.assertEqual(h20_full["queue"], "project-h20-robot-lab-acloud-langfang")
+        self.assertEqual((h20_full["hardware"]["micro_batch_size"], h20_full["hardware"]["grad_accum_steps"]),
+                         (32, 4))
         self.assertEqual(gpu5090_targets()[full["queue"]], ((1, 4), full["cluster"]))
         with self.assertRaisesRegex(ValueError, "unknown cluster profile"):
             cluster_profile("user-provided-queue")
         with self.assertRaisesRegex(ValueError, "validation"):
             replace(TrainConfig(run_name="cache"), trajectory_val_task_cache_dir="/val")
+
+    def test_versioned_ready_cli_preserves_existing_receipt(self):
+        lock = self.root / LOCK
+        lock.touch()
+        original = lock.with_name("READY.lf5090-4x8.json")
+        original.write_text("existing receipt")
+        with (patch.object(train_recipe, "git_head", return_value="new-commit"),
+              patch.object(train_recipe, "preflight", return_value={}) as preflight):
+            train_recipe.main(["preflight", "--recipe", str(lock), "--profile", "lf5090-4x8", "--versioned-ready"])
+        self.assertEqual(preflight.call_args.args[2], lock.with_name("READY.lf5090-4x8.new-commit.json"))
+        self.assertEqual(original.read_text(), "existing receipt")
 
     def test_locked_5090_spec_does_not_read_legacy_template_or_contact_aidi(self):
         module = import_module("deployment.5090.submit.submit")
@@ -429,6 +445,26 @@ class CompiledRecipeTest(unittest.TestCase):
                 self.assertEqual({batch["domain"] for batch in verdict["batches"]}, {"trajectory", "vqa"})
                 self.assertTrue(all(batch["size"] == 2 for batch in verdict["batches"]))
                 self.assertEqual(verdict["image_text_adapters_sampled"], ["lmdb_caption", "lmdb_vqa"])
+                h20 = cluster_profile("h20-4x8")
+                h20["storage"].update(profile["storage"])
+                h20["hardware"].update(micro_batch_size=1, grad_accum_steps=4)
+                h20_ready = lock.with_name("READY.h20-4x8.json")
+                h20_verdict = train_recipe.preflight(lock, h20, h20_ready)
+                self.assertTrue(all(batch["size"] == 1 for batch in h20_verdict["batches"]))
+                h20_plan = train_recipe.plan_submission(lock, h20, h20_ready, require_ready=True)
+                with patch.object(train_recipe, "cluster_profile", return_value=h20):
+                    _, worker_cfg, world, h20_recipe = train_recipe.load_worker_recipe(
+                        lock, "h20-4x8", h20_plan["recipe_digest"])
+                self.assertEqual((world, worker_cfg.micro_batch_size, worker_cfg.grad_accum_steps), (32, 1, 4))
+                for field in ("num_steps", "batch_size", "learning_rate", "lr_schedule", "train_datasets"):
+                    self.assertEqual(getattr(worker_cfg, field), getattr(cfg, field))
+                self.assertEqual(set(h20_recipe.sources), {name})
+                for bad, message in (({"micro_batch_size": 2}, "batch_size"),
+                                     ({"batch_size": 256}, "only typed hardware fields"),
+                                     ({"learning_rate": 0.1}, "only typed hardware fields"),
+                                     ({"num_steps": 1}, "only typed hardware fields")):
+                    with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):
+                        train_recipe.read_recipe(lock, {**h20, "hardware": h20["hardware"] | bad}, worker=True)
                 with patch.object(train_recipe, "ROOT", other_snapshot):
                     plan = train_recipe.plan_submission(lock, profile, ready, require_ready=True)
                 record = json.loads(ready.read_text())

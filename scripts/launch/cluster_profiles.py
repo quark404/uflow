@@ -13,6 +13,23 @@ if _DOCUMENT["schema"] != 1:
 STORAGE = _DOCUMENT["storage"]
 IMAGES = _DOCUMENT["images"]
 QUEUES = _DOCUMENT["queues"]
+HARDWARE_FIELDS = {
+    "micro_batch_size": int,
+    "grad_accum_steps": int,
+    "trajectory_checkpoint_every": int,
+    "ddp_bf16_compress": bool,
+    "mmrit_sdpa_backend": str,
+}
+
+
+def hardware_overrides(profile):
+    overrides = profile.get("hardware", {})
+    if not isinstance(overrides, dict) or any(
+        name not in HARDWARE_FIELDS or type(value) is not HARDWARE_FIELDS[name]
+        for name, value in overrides.items()
+    ):
+        raise ValueError(f"{profile['name']}: only typed hardware fields may override a locked recipe")
+    return overrides
 
 
 def bucket_root(path, storage):
@@ -33,10 +50,12 @@ def cluster_profile(name):
     if (profile["backend"] not in ("h20", "5090") or profile["nccl"] not in ("fabric", "loopback")
             or any(type(profile[field]) is not int or profile[field] < 1 for field in ("nodes", "gpus_per_node"))):
         raise ValueError(f"invalid cluster profile: {name}")
+    profile = deepcopy({**profile, "name": name})
+    hardware_overrides(profile)
     image = IMAGES["h20"] if profile["backend"] == "h20" else (
         IMAGES["gpu5090"].split(":", 1)[0] + "@" + IMAGES[profile["digest"]])
     runtime = _DOCUMENT["runtime"].get(profile["backend"], {})
-    return {**profile, **QUEUES[profile["target"]], "name": name, "image": image, "storage": dict(STORAGE),
+    return {**profile, **QUEUES[profile["target"]], "image": image, "storage": dict(STORAGE),
             "runtime": deepcopy(runtime)}
 
 

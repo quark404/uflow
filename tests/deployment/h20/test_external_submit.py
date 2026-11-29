@@ -1,4 +1,4 @@
-"""Offline tests for external H20 submission. Last modified: 2026-11-27."""
+"""Offline tests for external H20 submission. Last modified: 2026-11-29."""
 
 import builtins
 import contextlib
@@ -61,6 +61,40 @@ def fixture_source(root):
 
 
 class ExternalSubmitTests(unittest.TestCase):
+    def test_locked_h20_dry_run_packages_fk_and_preserves_profile_microbatch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, config, _ = fixture_source(root)
+            frozen = yaml.safe_load(config.read_text())
+            effective = SimpleNamespace(to_dict=lambda: frozen | {"micro_batch_size": 32, "grad_accum_steps": 4})
+            verified = SimpleNamespace(sources={"fixture": None}, image_text={"members": {}})
+            wheels = root / "wheels"
+            wheels.mkdir()
+            wheel = wheels / "pytorch_kinematics-0.7.6-py3-none-any.whl"
+            wheel.write_bytes(b"wheel fixture")
+            directory = root / "h20"
+            env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": "h20-4x8",
+                   "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit"}
+            args = ["submit", "langfang", "--directory", str(directory), "--source-root", str(source),
+                    "--config", str(config), "--locked-profile", "h20-4x8", "--fk-wheels", str(wheels), "--dry-run"]
+            with (patch.dict(os.environ, env), patch.object(sys, "argv", args),
+                  patch("scripts.launch.train_recipe.load_worker_recipe",
+                        return_value=(config, effective, 32, verified)) as load,
+                  patch.object(submit, "inspect_recipe") as legacy, contextlib.redirect_stdout(io.StringIO())):
+                submit.main()
+            legacy.assert_not_called()
+            load.assert_called_once_with(Path(env["JUICE_RECIPE_LOCK"]), "h20-4x8", env["JUICE_RECIPE_DIGEST"])
+            report = json.loads((directory / "submission_spec.json").read_text())
+            spec = report["spec"]
+            self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (4, 8))
+            self.assertEqual(report["training_config"]["micro_batch_size"], 32)
+            self.assertEqual(report["training_config"]["grad_accum_steps"], 4)
+            self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], "h20-4x8")
+            self.assertIn(str(directory / "source/fk_wheels"), spec["to_upload"])
+            self.assertIn("--no-index", " ".join(spec["cmd"]))
+            self.assertEqual((directory / "source/fk_wheels" / wheel.name).read_bytes(), wheel.read_bytes())
+            self.assertFalse((directory / "submit_started.json").exists())
+
     def test_two_gpu_bundle_dry_run_preserves_cpu_preparation_and_freezes_tasks(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

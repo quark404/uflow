@@ -35,5 +35,17 @@ profiles:
   bj5090-4x8: {backend: "5090", target: bj5090, nodes: 4, gpus_per_node: 8, nccl: fabric, digest: gpu5090_digest}
   aidc5090-1x8: {backend: "5090", target: aidc5090, nodes: 1, gpus_per_node: 8, nccl: loopback, digest: gpu5090_digest}
   h20-2g: {backend: h20, target: bjh20, nodes: 1, gpus_per_node: 2, nccl: fabric}
-  lfh20-4x8: {backend: h20, target: lfh20, nodes: 4, gpus_per_node: 8, nccl: fabric}
+  h20-4x8: &h20_4x8
+    backend: h20
+    target: lfh20
+    nodes: 4
+    gpus_per_node: 8
+    nccl: fabric
+    hardware:
+      micro_batch_size: 32
+      grad_accum_steps: 4
+      trajectory_checkpoint_every: 2
+      ddp_bf16_compress: true
+      mmrit_sdpa_backend: cudnn
+  lfh20-4x8: *h20_4x8
   bjh20-2x8: {backend: h20, target: bjh20, nodes: 2, gpus_per_node: 8, nccl: fabric}

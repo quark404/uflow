@@ -247,6 +247,14 @@ def external_submission(args):
                 )
             shutil.copytree(origin, destination, ignore=ignore)
         shutil.copy2(source_root / "pyproject.toml", source / "pyproject.toml")
+        if args.fk_wheels:
+            wheels = sorted(args.fk_wheels.glob("*.whl"))
+            if not any(wheel.is_file() and wheel.name.startswith("pytorch_kinematics-") for wheel in wheels):
+                raise ValueError("--fk-wheels must contain the offline pytorch_kinematics wheel and its dependencies")
+            wheel_dir = source / "fk_wheels"
+            wheel_dir.mkdir()
+            for wheel in wheels:
+                shutil.copy2(wheel, wheel_dir / wheel.name)
 
     if locked_profile:
         config, recipe = bound_config.to_dict(), {
@@ -286,6 +294,8 @@ def external_submission(args):
     upload_names = ["juice", "scripts", "deployment/H20", "data", "runtime_site"]
     if (source / "eef_site").is_dir():
         upload_names.append("eef_site")
+    if (source / "fk_wheels").is_dir():
+        upload_names.append("fk_wheels")
     upload_names.extend(("run_recipe", "pyproject.toml"))
     upload = [str(source / item) for item in upload_names]
     if len({Path(item).name for item in upload}) != len(upload) or not all(Path(item).exists() for item in upload):
@@ -331,9 +341,16 @@ def external_submission(args):
         "to_upload": upload,
     }
     if locked_profile:
+        spec["docker_image"] = profile["image"]
         spec["env"].update({key: os.environ[key] for key in
                             ("JUICE_RECIPE_LOCK", "JUICE_RECIPE_PROFILE", "JUICE_RECIPE_DIGEST", "JUICE_FROZEN_COMMIT")})
+        if "fk_wheels" in upload_names:
+            spec["cmd"].extend([
+                'python3 -m pip install --no-index --no-deps --target "$HOME/fk-runtime" fk_wheels/*.whl',
+                'export PYTHONPATH="$HOME/fk-runtime:$PYTHONPATH"',
+            ])
         spec["cmd"].extend([
+            "python3 -c 'import pytorch_kinematics'",
             'mountpoint -q /horizon-bucket/robot_lab && mountpoint -q /horizon-bucket/robot_lab2',
             f'run_dir={STORAGE["output_dir"]}/{run_name}',
             'test "$(readlink -m "$run_dir")" = "$(readlink -f /job_data)/juice_train/' + run_name + '"',
@@ -386,6 +403,7 @@ def main():
     parser.add_argument("--reuse-prepared", action="store_true")
     parser.add_argument("--config", type=Path, help="external training YAML")
     parser.add_argument("--locked-profile")
+    parser.add_argument("--fk-wheels", type=Path, help="directory of offline FK wheels for a locked recipe")
     parser.add_argument("--nodes", type=int, help="node count for an external training YAML")
     parser.add_argument("--gpus-per-node", choices=(2, 8), type=int, default=8,
                         help="GPU count per external training node (default: 8)")
@@ -394,6 +412,8 @@ def main():
     args = parser.parse_args()
     if args.locked_profile and (not args.config or args.nodes or args.steps or args.gpus_per_node != 8):
         parser.error("--locked-profile requires an exact external config and no resource overrides")
+    if args.fk_wheels and not args.locked_profile:
+        parser.error("--fk-wheels requires --locked-profile")
     if args.steps is not None and args.steps <= 0:
         parser.error("steps must be positive")
     if args.nodes is not None and (args.nodes <= 0 or args.config is None):

@@ -286,20 +286,29 @@ class CompiledRecipeTest(unittest.TestCase):
         record = file_record(task_path)
         profile = cluster_profile("lf5090-4x8")
         profile["storage"].update(buckets=self.root.name, bucket_mount=str(self.root.parent), recipe_root=str(bucket))
-        with patch.object(train_recipe, "cluster_profile", return_value=profile):
-            plan = train_recipe.plan_submission(destination / LOCK, profile, destination / "READY.json",
-                                                require_ready=False)
-            self.assertEqual((plan["world_size"], plan["global_batch"], plan["ready"]), (32, 4096, False))
-            with self.assertRaisesRegex(ValueError, "no READY"):
-                train_recipe.plan_submission(destination / LOCK, profile, destination / "READY.json",
-                                             require_ready=True)
-            task_path.unlink()
-            with (patch.object(train_recipe, "submit") as submit,
-                  patch.object(train_recipe, "cluster_profile", return_value=profile)):
-                with self.assertRaisesRegex(ValueError, "missing or stale artifact"):
-                    train_recipe.main(["submit", "--dry-run", "--recipe", str(destination / LOCK),
-                                       "--profile", "lf5090-4x8"])
-                submit.assert_not_called()
+        task_path.unlink()
+        with self.assertRaisesRegex(ValueError, "missing or stale artifact"):
+            train_recipe.readiness(destination / LOCK, profile)
+        with (patch.object(train_recipe, "cluster_profile", return_value=profile),
+              patch.object(train_recipe, "git_head", return_value="clean-commit"),
+              patch.object(train_recipe.subprocess, "check_output", return_value="") as status,
+              patch.object(train_recipe, "submit") as submit,
+              patch.object(train_recipe, "preflight") as preflight,
+              patch.object(train_recipe, "read_recipe") as audit):
+            command = ["submit", "--recipe", str(destination / LOCK), "--profile", "lf5090-4x8"]
+            train_recipe.main(command)
+            plan = submit.call_args.args[0]
+            self.assertEqual((plan["world_size"], plan["global_batch"], plan["git_commit"]),
+                             (32, 4096, "clean-commit"))
+            (destination / "READY.lf5090-4x8.json").write_text("not a receipt")
+            train_recipe.main(command)
+            self.assertEqual(submit.call_count, 2)
+            status.return_value = " M docs/unrelated.md\n"
+            with self.assertRaisesRegex(ValueError, "clean Git worktree"):
+                train_recipe.main(command)
+            self.assertEqual(submit.call_count, 2)
+            preflight.assert_not_called()
+            audit.assert_not_called()
         task_path.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "missing or stale artifact"):
             check_record(task_path, record)
@@ -452,7 +461,7 @@ class CompiledRecipeTest(unittest.TestCase):
                 h20_ready = lock.with_name("READY.h20-4x8.json")
                 h20_verdict = train_recipe.preflight(lock, h20, h20_ready)
                 self.assertTrue(all(batch["size"] == 1 for batch in h20_verdict["batches"]))
-                h20_plan = train_recipe.plan_submission(lock, h20, h20_ready, require_ready=True)
+                h20_plan = train_recipe.plan_submission(lock, h20)
                 with patch.object(train_recipe, "cluster_profile", return_value=h20):
                     _, worker_cfg, world, h20_recipe = train_recipe.load_worker_recipe(
                         lock, "h20-4x8", h20_plan["recipe_digest"])
@@ -467,22 +476,22 @@ class CompiledRecipeTest(unittest.TestCase):
                     with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):
                         train_recipe.read_recipe(lock, {**h20, "hardware": h20["hardware"] | bad}, worker=True)
                 with patch.object(train_recipe, "ROOT", other_snapshot):
-                    plan = train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+                    plan = train_recipe.plan_submission(lock, profile)
+                    _, _, _, identity, _ = train_recipe.readiness(lock, profile)
                 record = json.loads(ready.read_text())
+                self.assertTrue(train_recipe.readiness_matches(record, identity))
                 registry_ref = "repo://data/vqa/processing.json"
                 registry_digest = record["files"].pop(registry_ref)
                 record["files"][str(snapshot / registry_ref.removeprefix("repo://"))] = [registry_digest["size"], 10]
                 record["profile"]["storage"].pop("bucket_mount")
                 record["profile"]["storage"].pop("recipe_root")
-                legacy_ready = ready.with_name("legacy-ready.json")
-                write_json(legacy_ready, record)
+                self.assertTrue(train_recipe.readiness_matches(record, identity))
                 with patch.object(train_recipe, "ROOT", other_snapshot):
-                    train_recipe.plan_submission(lock, profile, legacy_ready, require_ready=True)
                     copied_registry = other_snapshot / "data/vqa/processing.json"
                     payload = copied_registry.read_bytes()
                     copied_registry.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
                     with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                        train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+                        train_recipe.readiness(lock, profile)
                 self.assertEqual(plan["world_size"], 32)
                 with patch.object(train_recipe, "cluster_profile", return_value=profile):
                     _, _, _, verified = train_recipe.load_worker_recipe(lock, "lf5090-4x8", plan["recipe_digest"])
@@ -529,7 +538,7 @@ class CompiledRecipeTest(unittest.TestCase):
             with train_index.open("r+b") as stream:
                 stream.write(b"changed")
             with self.assertRaisesRegex(ValueError, "stale publication or changed artifact"):
-                train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+                train_recipe.readiness(lock, profile)
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
                 verified.trajectory("train")
 

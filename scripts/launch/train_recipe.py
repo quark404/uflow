@@ -33,21 +33,54 @@ def git_head():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
-def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
-    if lock is None:
-        lock = yaml.safe_load(load_bytes(path))
+def read_locked_config(path, profile, lock, observed=None):
     root = path.parent
-    if path.name != LOCK or lock["schema"] != LOCK_SCHEMA or lock["root"] != str(root):
+    if (path.name != LOCK or not isinstance(lock, dict) or lock.get("schema") != LOCK_SCHEMA
+            or lock.get("root") != str(root)
+            or any(not isinstance(lock.get(key), dict) for key in ("files", "receipts", "index_stamps"))):
         raise ValueError("the recipe must be recompiled as a v2 lock in its finalized immutable version directory")
     storage = profile["storage"]
     if root.parent != Path(storage["recipe_root"]):
-        raise ValueError(f"a ready training recipe must be under {storage['recipe_root']}")
+        raise ValueError(f"a locked training recipe must be under {storage['recipe_root']}")
     bucket_root(root, storage)
     expected_config = "recipe/train.yaml"
+    if lock.get("config") != expected_config or expected_config not in lock["files"]:
+        raise ValueError("missing frozen training configuration")
+    config_path = inside(root, expected_config)
+    cfg = TrainConfig.from_document(
+        yaml.safe_load(load_bound(config_path, lock["files"][expected_config], observed)), config_path)
+    if (cfg.trajectory_task_cache_dir != str(root / "train")
+            or cfg.trajectory_val_task_cache_dir != str(root / "val")
+            or cfg.trajectory_config != str(root / "recipe/tasks.yaml")
+            or cfg.dataset_info_path != str(root / "recipe/vqa.json")
+            or not cfg.validation_every
+            or not cfg.mixed_streaming_image_text
+            or not cfg.validation_trajectory_episodes
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", cfg.run_name)):
+        raise ValueError("training config must use the exact locked indexes, inputs and published validation")
+    if not lock["receipts"] or set(cfg.trajectory_source_weights) != lock["receipts"].keys():
+        raise ValueError("index receipts must match all configured trajectory sources")
+    if cfg.output_dir != storage["output_dir"] or cfg.tensorboard_dir != storage["tensorboard_dir"]:
+        raise ValueError("recipe output paths do not match cluster storage")
+    world = profile["nodes"] * profile["gpus_per_node"]
+    if overrides := hardware_overrides(profile):
+        cfg = replace(cfg, **overrides)
+    cfg.validate_batch_size(world)
+    if (profile["nodes"] > 1 and cfg.data_preparation_ranks not in (None, world)
+            or cfg.data_preparation_ranks and cfg.data_preparation_ranks < world):
+        raise ValueError("recipe preparation ranks do not match cluster topology")
+    return config_path, cfg, world
+
+
+def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
+    if lock is None:
+        lock = yaml.safe_load(load_bytes(path))
+    observed = {} if observed is None else observed
+    config_path, cfg, world = read_locked_config(path, profile, lock, observed)
+    root = path.parent
+    storage = profile["storage"]
     expected_runtime = "recipe/runtime.json"
     expected_image_text = "recipe/vqa.json"
-    if lock["config"] != expected_config or expected_config not in lock["files"]:
-        raise ValueError("missing frozen training configuration")
     requirements = {}
 
     def require(file, record, *, large=False):
@@ -57,27 +90,12 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
 
     for relative, record in lock["files"].items():
         file = inside(root, relative)
-        if relative in (expected_config, expected_runtime, expected_image_text):
+        if relative in (lock["config"], expected_runtime, expected_image_text):
             continue
         require(file, record, large=relative == "overlap_ownership.jsonl")
-    config_path = inside(root, lock["config"])
     runtime_path = inside(root, expected_runtime)
     image_text_path = inside(root, expected_image_text)
-    observed = {} if observed is None else observed
     runtime = json.loads(load_bound(runtime_path, lock["files"][expected_runtime], observed))
-    cfg = TrainConfig.from_document(
-        yaml.safe_load(load_bound(config_path, lock["files"][expected_config], observed)), config_path)
-    if (cfg.trajectory_task_cache_dir != str(root / "train")
-            or cfg.trajectory_val_task_cache_dir != str(root / "val")
-            or cfg.trajectory_config != str(root / "recipe/tasks.yaml")
-            or cfg.dataset_info_path != str(image_text_path)
-            or not cfg.validation_every
-            or not cfg.mixed_streaming_image_text
-            or not cfg.validation_trajectory_episodes
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", cfg.run_name)):
-        raise ValueError("training config must use the exact locked indexes, inputs and published validation")
-    if not lock["receipts"] or set(cfg.trajectory_source_weights) != lock["receipts"].keys():
-        raise ValueError("index receipts must match all configured trajectory sources")
     image_text = json.loads(load_bound(image_text_path, lock["files"][expected_image_text], observed))
     extension = image_text.get("extensions")
     if "registry_files" in lock and "repo_files" in lock:
@@ -98,16 +116,6 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
                 raise ValueError(f"noncanonical Bucket registry: {registry}")
             load_bound(registry, record, observed)
             stable_registry[reference] = observed[reference]
-    if (cfg.output_dir != profile["storage"]["output_dir"]
-            or cfg.tensorboard_dir != profile["storage"]["tensorboard_dir"]):
-        raise ValueError("recipe output paths do not match cluster storage")
-    world = profile["nodes"] * profile["gpus_per_node"]
-    if overrides := hardware_overrides(profile):
-        cfg = replace(cfg, **overrides)
-    cfg.validate_batch_size(world)
-    if (profile["nodes"] > 1 and cfg.data_preparation_ranks not in (None, world)
-            or cfg.data_preparation_ranks and cfg.data_preparation_ranks < world):
-        raise ValueError("recipe preparation ranks do not match cluster topology")
     buckets = set(storage["buckets"].split(","))
 
     def mounted(path):
@@ -291,20 +299,18 @@ def preflight(path, profile, ready):
         signal.signal(signal.SIGALRM, previous)
 
 
-def plan_submission(path, profile, ready, *, require_ready):
-    config_path, cfg, world, identity, _ = readiness(path, profile)
-    if ready.is_symlink() or not ready.is_file():
-        if require_ready:
-            raise ValueError(f"no READY receipt; run preflight first: {ready}")
-    else:
-        receipt = json.loads(ready.read_text())
-        if receipt["status"] != "READY" or not readiness_matches(receipt, identity):
-            raise ValueError("READY receipt is stale; preflight the same immutable recipe and code")
-    return {"config": str(config_path), "profile": profile, "git_commit": identity["git_commit"],
-            "recipe_lock": str(path), "recipe_digest": identity["lock"]["sha256"],
+def plan_submission(path, profile):
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True)
+    if status:
+        raise ValueError("submit requires a clean Git worktree; use a clean checkout of the intended commit")
+    payload = load_bytes(path)
+    config_path, cfg, world = read_locked_config(path, profile, yaml.safe_load(payload))
+    return {"config": str(config_path), "profile": profile, "git_commit": git_head(),
+            "recipe_lock": str(path), "recipe_digest": content_record(payload)["sha256"],
             "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size, "steps": cfg.num_steps,
             "micro_batch_size": cfg.micro_batch_size, "grad_accum_steps": cfg.grad_accum_steps,
-            "output": str(Path(cfg.output_dir) / cfg.run_name), "ready": ready.is_file()}
+            "output": str(Path(cfg.output_dir) / cfg.run_name)}
 
 
 def readiness_matches(receipt, identity):
@@ -372,7 +378,7 @@ def submit(plan, *, fk_wheels=None, apsw_wheel=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Preflight is optional and is never run by submit.")
     parser.add_argument("action", choices=("preflight", "submit"))
     parser.add_argument("--recipe", type=Path, required=True)
     parser.add_argument("--profile", required=True)
@@ -384,14 +390,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.action == "preflight" and (args.dry_run or args.fk_wheels or args.apsw_wheel):
         parser.error("dry-run and runtime wheels are submit options")
+    if args.action == "submit" and args.versioned_ready:
+        parser.error("--versioned-ready is a preflight option")
     started = time.monotonic()
     path, profile = args.recipe.resolve(strict=True), cluster_profile(args.profile)
-    suffix = f".{git_head()}" if args.versioned_ready else ""
-    ready = path.with_name(f"READY.{profile['name']}{suffix}.json")
     if args.action == "preflight":
+        suffix = f".{git_head()}" if args.versioned_ready else ""
+        ready = path.with_name(f"READY.{profile['name']}{suffix}.json")
         print(json.dumps({**preflight(path, profile, ready), "seconds": time.monotonic() - started}), flush=True)
     else:
-        plan = plan_submission(path, profile, ready, require_ready=not args.dry_run)
+        plan = plan_submission(path, profile)
         if args.dry_run:
             print(json.dumps({**plan, "seconds": time.monotonic() - started}), flush=True)
         else:

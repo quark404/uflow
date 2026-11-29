@@ -1496,3 +1496,29 @@ sources:
       published: true
       smoke_verified: false
       enabled_in_recipe: false
+  abc130k:
+    v2_eef8_20261129_master_gripper:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/abc130k/v2_eef8_20261129_master_gripper/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/abc130k/v2_eef8_20261129_master_gripper/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 107524
+        train: 106165
+        holdout: 1359
+        rejected: 0
+      bad_frames:
+        masked_episodes: 1
+        unique_frames: 2
+        action_bad_frames: 2
+        state_bad_frames: 2
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 298290043
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false

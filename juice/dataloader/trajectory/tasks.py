@@ -128,7 +128,8 @@ class TaskRef:
 
 class TrajectoryTaskDataset(Dataset):
     def __init__(self, episodes, sources, rules, cameras, image_size=224, *, episode_validator=None, text_filter=None,
-                 preparation=None, _allow_empty=False, _prepared_index=None, camera_layout=SINGLE_TOP):
+                 preparation=None, _allow_empty=False, _prepared_index=None, camera_layout=SINGLE_TOP,
+                 camera_lookup=None, camera_prompt=None):
         if type(image_size) is not int or image_size < 1:
             raise ValueError("image_size must be positive")
         if not rules or len({rule.name for rule in rules}) != len(rules):
@@ -137,6 +138,7 @@ class TrajectoryTaskDataset(Dataset):
         self.image_size = image_size
         self.cameras = tuple(cameras)
         self.camera_layout = camera_layout
+        self.camera_lookup, self.camera_prompt = camera_lookup, camera_prompt
         self.source_camera_layouts = {name: source["camera_layout"] for name, source in sources.items()
                                       if "camera_layout" in source}
         if camera_layout != SINGLE_TOP:
@@ -458,6 +460,13 @@ class TrajectoryTaskDataset(Dataset):
             condition.update(state=torch.from_numpy(state), state_mask=torch.from_numpy(state_mask))
         if rule.name not in NO_INSTRUCTION_TASKS:
             condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
+            if self.camera_lookup is not None:
+                _, cameras = self.camera_selection(episode.ref.source)
+                camera = self.camera_lookup(episode.ref, cameras[0], reference.anchor)
+                if camera is not None:
+                    condition["camera"] = camera
+                    if self.camera_prompt is not None:
+                        condition["camera_prompt"] = self.camera_prompt(camera)
         if reference.action_steps:
             destination = condition if rule.name in WORLD_MODEL_TASKS else target
             actions = episode.action_targets

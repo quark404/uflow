@@ -1,15 +1,19 @@
 """Build train/val task-index shards after a successful logical EEF8 publication."""
 
 import argparse
+from contextlib import closing
 from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 
 from juice.dataloader.common.preparation import DataPreparation
+from juice.dataloader.trajectory.task_cache import bind_index_rows, episode_identity_sha256
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.model.representations import load_tokenizer
+from scripts.launch.cluster_profiles import STORAGE
 from scripts.train.compile_recipe import pretrain_sources, publish_artifacts, recipe_inputs, source_file, window_contract, yaml_file
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, check_record, deduplicate, publication_inputs, split_record,
@@ -19,14 +23,17 @@ from scripts.train.prepare_trajectory_cache import prepare_split
 
 
 def build_source_index(recipe, name, root, *, workers=4):
-    cfg, tasks, collection, collection_path, sources = recipe_inputs(recipe)
+    publications = {}
+    cfg, tasks, collection, collection_path, sources = recipe_inputs(recipe, publications=publications)
     if name not in {source["name"] for source in sources}:
-        tasks, collection, sources, inventory, _ = pretrain_sources(tasks, collection, collection_path, sources)
+        tasks, collection, sources, inventory, _ = pretrain_sources(
+            tasks, collection, collection_path, sources, publications=publications)
     else:
         inventory = json.loads(source_file(collection["inventory"], collection_path.parent).read_text())
     if name not in (by_name := {source["name"]: source for source in sources}):
         raise ValueError(f"{name}: source not enabled in recipe")
-    publication, selections = publication_inputs(by_name[name])
+    source = by_name[name]
+    publication, selections, _ = publication_inputs(source, publications.get(source["publication_root"]))
     deduplicate({name: selections})
     window = window_contract(cfg, tasks)
     rules = [TaskRule(**rule) for rule in tasks["tasks"]]
@@ -51,7 +58,10 @@ def build_source_index(recipe, name, root, *, workers=4):
             final = dest / "tasks.sqlite"
             index.rename(final)
             index.parent.rmdir()
-            _, identity = verify_index(final, selections[split], rules)
+            identity = episode_identity_sha256(selections[split])
+            with closing(sqlite3.connect(final)) as database, database:
+                verify_index(final, database, selections[split], rules, identity)
+                bind_index_rows(database, selections[split].rows)
             records[split] = split_record(final, selections[split], identity)
     for path, record in publication["inputs"].items():
         check_record(path, record)
@@ -70,7 +80,7 @@ def main(argv=None):
     parser.add_argument("--workers", type=int, default=4, choices=range(1, 17))
     args = parser.parse_args(argv)
     output = args.output.resolve()
-    if output.is_relative_to("/horizon-bucket"):
+    if output.is_relative_to(Path(STORAGE["bucket_mount"])):
         parser.error("--output must be local staging")
     if args.publish_to and os.path.lexists(args.publish_to):
         parser.error("Bucket version already exists; refusing to overwrite")

@@ -92,9 +92,17 @@ def episode_identity_sha256(episodes):
     return digest.hexdigest()
 
 
-def write_index(path, dataset):
+def bind_index_rows(connection, rows):
+    connection.execute("CREATE TABLE published_rows (position INTEGER PRIMARY KEY,"
+                       "episode_id INTEGER NOT NULL, pack TEXT NOT NULL, key TEXT NOT NULL,"
+                       "uuid TEXT NOT NULL, length INTEGER NOT NULL)")
+    connection.executemany("INSERT INTO published_rows VALUES (?,?,?,?,?,?)",
+                           ((position, *row) for position, row in enumerate(rows)))
+
+
+def write_index(path, dataset, *, published_rows=None, ordered_digest=None):
     path = writable_output(path)
-    identity_sha256 = episode_identity_sha256(dataset.episodes)
+    identity_sha256 = ordered_digest or episode_identity_sha256(dataset.episodes)
     descriptor, temporary = tempfile.mkstemp(prefix=".trajectory-index-", suffix=".tmp", dir=path.parent)
     os.close(descriptor)
     try:
@@ -124,6 +132,8 @@ def write_index(path, dataset):
                 ("counters", _json(counters)), ("rules", _json([asdict(rule) for rule in dataset.rules])),
                 ("episode_identity_sha256", identity_sha256),
             ])
+            if published_rows is not None:
+                bind_index_rows(connection, published_rows)
         with open(temporary, "rb") as stream:
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -137,8 +147,8 @@ def read_index(path, episodes, rules, *, allow_empty=False):
     return cached
 
 
-def inspect_index(path, episodes, rules=None):
-    return _read_index(path, episodes, rules, True)
+def inspect_index(path, episodes, rules=None, *, reader=None, ordered_digest=None, allow_empty=True):
+    return _read_index(path, episodes, rules, allow_empty, reader=reader, ordered_digest=ordered_digest)
 
 
 def _read_index(path, episodes, rules, allow_empty, *, reader=None, ordered_digest=None):

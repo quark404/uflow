@@ -1,7 +1,7 @@
 """Frozen loader inputs for a verified compiled recipe."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from juice.dataloader.common.trajectory_cache_io import read_once
@@ -54,12 +54,13 @@ class VerifiedRecipe:
     image_text: dict
     smoke: dict
     validation: dict
+    index_paths: dict = field(default_factory=dict)
 
     @property
     def camera_layouts(self):
         return {name: source.config["camera_layout"] for name, source in self.sources.items()}
 
-    def trajectory(self, split, preparation=None, *, smoke=False):
+    def trajectory(self, split, preparation=None, *, smoke=False, camera_lookup=None, camera_prompt=None):
         from juice.training.validation import TrajectoryValidationDataset
 
         rules = [TaskRule(**rule) for rule in self.tasks["tasks"]]
@@ -85,7 +86,8 @@ class VerifiedRecipe:
                                       for position, row in enumerate(rows))
             else:
                 def load():
-                    return read_bound_index(self.root / split / name / "tasks.sqlite", source.indexes[split], rules)
+                    relative = f"{split}/{name}/tasks.sqlite"
+                    return read_bound_index(self.index_paths.get(relative, self.root / relative), source.indexes[split], rules)
 
                 rows, index = read_once(preparation, load) if preparation is not None else load()
             parts.append(CatalogEpisodes.from_verified(source, split, rows))
@@ -94,7 +96,8 @@ class VerifiedRecipe:
         episodes = CollectionEpisodes.from_verified(parts)
         dataset = combine_task_indexes(episodes, episodes.sources, rules, self.tasks["cameras"],
                                        self.tasks.get("image_size", 224), indexes,
-                                       camera_layout=self.tasks.get("camera_layout", "single_top"))
+                                       camera_layout=self.tasks.get("camera_layout", "single_top"),
+                                       camera_lookup=camera_lookup, camera_prompt=camera_prompt)
         episodes.set_contexts(dataset.episode_contexts)
         episodes.set_prepared_packs(dataset.prepared_packs)
         dataset.config_signature = str(self.root) + ":" + episodes.config_signature

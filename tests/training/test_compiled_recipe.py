@@ -18,7 +18,8 @@ from unittest.mock import patch
 import numpy as np
 import yaml
 
-from juice.dataloader.trajectory.task_cache import read_index, write_index
+from juice.dataloader.trajectory.loader import prepare_task_tokens
+from juice.dataloader.trajectory.task_cache import bind_index_rows, read_index, write_index
 from juice.dataloader.trajectory.tasks import TaskRule
 from juice.dataloader.vqa import catalog as vqa_catalog
 from juice.training.config import TrainConfig
@@ -27,11 +28,11 @@ from scripts.data.trajectory.index_publication import build_source_index
 from scripts.launch import train_recipe
 from scripts.launch.cluster_profiles import cluster_profile, gpu5090_targets
 from scripts.train.compile_recipe import (
-    LOCK, compile_recipe, freeze_image_text_catalog, pretrain_sources, publish_recipe, require_source_receipt,
-    validate_camera_layout,
+    LOCK, compile_recipe, freeze_image_text_catalog, pretrain_sources, publish_artifacts, publish_recipe,
+    refresh_image_text, require_source_receipt, validate_camera_layout,
 )
 from scripts.train.index_artifacts import (
-    INDEX_RECEIPT, IndexSelection, atomic_create, check_record, deduplicate, file_record, write_json,
+    INDEX_RECEIPT, IndexSelection, atomic_create, check_record, deduplicate, file_record, freeze_index, write_json,
 )
 from tests.dataloader.trajectory import test_robocasa_osc_publication as osc_fixture
 from tests.helpers.lmdb_vqa import LMDBVQAFixture
@@ -143,11 +144,11 @@ class CompiledRecipeTest(unittest.TestCase):
 
     def test_published_image_text_extension_resolves_in_the_code_snapshot(self):
         repository = self.root / "snapshot"
-        registry = repository / "data/vqa/datasets.json"
+        registry = repository / "data/custom/registry.json"
         registry.parent.mkdir(parents=True)
         write_json(registry, {"version": 2, "datasets": {}})
         document = {"version": 1, "datasets": {},
-                    "extensions": {"registry": "../data/vqa/datasets.json", "datasets": ["caption_set"]}}
+                    "extensions": {"registry": "../data/custom/registry.json", "datasets": ["caption_set"]}}
         source = repository / "recipe/vqa.json"
         source.parent.mkdir()
         write_json(source, document)
@@ -161,13 +162,27 @@ class CompiledRecipeTest(unittest.TestCase):
         with (patch.object(vqa_catalog, "REPO_ROOT", repository),
               patch.object(vqa_catalog, "resolve_dataset_sources", return_value={"caption": spec}) as resolve):
             self.assertEqual(freeze_image_text_catalog(source, frozen),
-                             {"data/vqa/datasets.json": file_record(registry)})
+                             {"repo://data/custom/registry.json": file_record(registry)})
             self.assertEqual(json.loads(frozen.read_text())["extensions"]["registry"],
-                             "repo://data/vqa/datasets.json")
-            self.assertIsNone(vqa_catalog.repo_registry_input(legacy, document))
-            self.assertEqual(vqa_catalog.repo_registry_input(frozen, json.loads(frozen.read_text())), registry)
+                             "repo://data/custom/registry.json")
             self.assertEqual(vqa_catalog.load_catalog(frozen)["caption"]["caption_overflow"], "truncate")
             resolve.assert_called_with(registry, "caption_set")
+
+    def test_registry_rejects_escape_and_binds_an_immutable_bucket_manifest(self):
+        repository = self.root / "snapshot"
+        repository.mkdir()
+        bucket = self.root / "mount/robot_lab"
+        bucket.mkdir(parents=True)
+        registry = bucket / "registry.json"
+        registry.write_text("{}")
+        (repository / "escape.json").symlink_to(registry)
+        for reference in ("repo://../registry.json", "repo:///registry.json", "repo://escape.json"):
+            with self.subTest(reference=reference), self.assertRaises(ValueError):
+                vqa_catalog.resolve_repo_reference(reference, repository)
+        config, frozen = self.root / "catalog.json", self.root / "frozen.json"
+        write_json(config, {"extensions": {"registry": str(registry), "datasets": []}})
+        with patch.dict("scripts.train.compile_recipe.STORAGE", {"bucket_mount": str(bucket.parent)}):
+            self.assertEqual(freeze_image_text_catalog(config, frozen), {str(registry): file_record(registry)})
 
     def test_source_receipt_rejects_stale_window_and_same_size_index_changes(self):
         publication = {"version": "locked", "inputs": {}}
@@ -179,13 +194,31 @@ class CompiledRecipeTest(unittest.TestCase):
             records[split] = {"index": file_record(path)}
         write_json(self.root / INDEX_RECEIPT, {"schema": 1, "source": "first", "publication": publication,
                                               "window": window, "splits": records})
-        require_source_receipt(self.root, publication, window, "first")
+        bound = require_source_receipt(self.root, publication, window, "first")
         with self.assertRaisesRegex(ValueError, "receipt is stale"):
             require_source_receipt(self.root, publication, {"task_rules": ["changed"]}, "first")
         with (self.root / "train/tasks.sqlite").open("r+b") as stream:
             stream.write(b"broken")
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-            require_source_receipt(self.root, publication, window, "first")
+            episodes = self.inputs["first"]["train"]
+            freeze_index(self.root / "train/tasks.sqlite", self.root / "destination/tasks.sqlite",
+                         episodes, episodes, self.rules, expected=bound["train"]["index"])
+
+    def test_unchanged_bound_index_is_read_once_and_referenced_in_place(self):
+        episodes = self.inputs["first"]["train"]
+        path, target = self.root / "original/tasks.sqlite", self.root / "new/tasks.sqlite"
+        save_index(path, episodes, self.rules)
+        with closing(sqlite3.connect(path)) as database, database:
+            bind_index_rows(database, episodes.rows)
+        payload = path.read_bytes()
+        with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+            _, blocks, reused = freeze_index(path, target, episodes, episodes, self.rules,
+                                             expected=file_record(path), reuse=True)
+            read.assert_called_once_with(path)
+        self.assertEqual(len(blocks), len(episodes))
+        self.assertEqual(reused, path)
+        self.assertFalse(target.exists())
+        self.assertEqual(path.read_bytes(), payload)
 
     def test_compiler_projects_source_index_and_reweights_before_publication(self):
         recipe = self.root / "recipe.yaml"
@@ -212,7 +245,7 @@ class CompiledRecipeTest(unittest.TestCase):
         bucket = self.root / "bucket"
         destination = bucket / "v1"
         staged = self.root / "staging"
-        def fake_source(source):
+        def fake_source(source, *_):
             return {"config": {**source, "catalog": str(self.root / f"{source['name']}.yaml"),
                                "camera_layout": "single_top"},
                     "report": {}, "packs": {}, "media": {"media_root": str(self.root)},
@@ -224,9 +257,9 @@ class CompiledRecipeTest(unittest.TestCase):
                                     "cameras": ["top"]} for name in self.inputs])),
               patch("scripts.train.compile_recipe.window_contract", return_value={"tokenizer": {}}),
               patch("scripts.train.compile_recipe.publication_inputs",
-                    side_effect=lambda source: ({"version": "v1", "inputs": {
+                    side_effect=lambda source, publication: ({"version": "v1", "inputs": {
                         fake_source(source)["config"]["catalog"]: file_record(fake_source(source)["config"]["catalog"])
-                    }}, self.inputs[source["name"]])),
+                    }}, self.inputs[source["name"]], ({}, {}))),
               patch("scripts.train.compile_recipe.freeze_source", side_effect=fake_source),
               patch("scripts.train.compile_recipe.freeze_image_text",
                     return_value={"members": {"sample": []}, "buckets": [], "validation": [{}] * cfg.validation_vqa_samples}),
@@ -252,9 +285,8 @@ class CompiledRecipeTest(unittest.TestCase):
         self.assertEqual(projected["blocks"], [(0, 0, range(1, 7))])
         record = file_record(task_path)
         profile = cluster_profile("lf5090-4x8")
-        profile["storage"]["buckets"] = self.root.name
-        with (patch.object(train_recipe, "BUCKET", bucket),
-              patch.object(train_recipe, "MEDIA_MOUNT", self.root.parent)):
+        profile["storage"].update(buckets=self.root.name, bucket_mount=str(self.root.parent), recipe_root=str(bucket))
+        with patch.object(train_recipe, "cluster_profile", return_value=profile):
             plan = train_recipe.plan_submission(destination / LOCK, profile, destination / "READY.json",
                                                 require_ready=False)
             self.assertEqual((plan["world_size"], plan["global_batch"], plan["ready"]), (32, 4096, False))
@@ -322,12 +354,13 @@ class CompiledRecipeTest(unittest.TestCase):
         caption.write_marker(sample_kind="caption")
         vqa.catalog.write_text(json.dumps({"version": 1, "datasets": {
             "qa": vqa.spec, "caption": {**caption.spec, "adapter": "lmdb_caption", "caption_overflow": "truncate"}
-        }}))
+        }, "extensions": {"registry": "repo://data/vqa/processing.json", "datasets": []}}))
         profile = cluster_profile("lf5090-4x8")
         models = root / "models"
         models.mkdir()
         (models / "config.json").write_text("{}")
-        profile["storage"].update(t5=str(models), siglip2=str(models))
+        profile["storage"].update(t5=str(models), siglip2=str(models),
+                                  bucket_mount=str(root.parent), recipe_root=str(root / "indexes"))
         recipe, tasks, collection, inventory = [self.root / filename for filename in
                                                 ("train.yaml", "tasks.yaml", "episodes.yaml", "inventory.json")]
         cfg = replace(vqa.cfg, run_name="locked-fixture", batch_size=128, grad_accum_steps=2, mixed_training=True,
@@ -347,6 +380,8 @@ class CompiledRecipeTest(unittest.TestCase):
         inventory.write_text(json.dumps({"sources": {name: {"dataset_type": "robocasa"}}}))
         snapshot = self.root / "snapshot"
         subprocess.run(["git", "clone", "-q", "--shared", str(train_recipe.ROOT), str(snapshot)], check=True)
+        other_snapshot = self.root / "second-snapshot"
+        subprocess.run(["git", "clone", "-q", "--shared", str(train_recipe.ROOT), str(other_snapshot)], check=True)
         index_root = root / "indexes"
         bundle = index_root / "locked-v1"
         compiled = self.root / "compiled"
@@ -355,9 +390,7 @@ class CompiledRecipeTest(unittest.TestCase):
               patch.object(publish_filtered, "MEDIA_MOUNTS", (media,)),
               patch.object(publish_filtered, "BUCKET_ROOT", owned),
               patch("scripts.train.compile_recipe.BUCKET", index_root),
-              patch("scripts.train.freeze_recipe.MEDIA_MOUNT", root.parent),
-              patch.object(train_recipe, "BUCKET", index_root),
-              patch.object(train_recipe, "MEDIA_MOUNT", root.parent),
+              patch.dict("scripts.train.freeze_recipe.STORAGE", profile["storage"]),
               patch.object(train_recipe, "ROOT", snapshot),
               patch.dict(os.environ, {"JUICE_T5_DIR": str(models)}),
               patch("scripts.data.trajectory.index_publication.load_tokenizer", return_value=tokenizer),
@@ -367,15 +400,28 @@ class CompiledRecipeTest(unittest.TestCase):
                                      target_frames=osc_fixture.LENGTH, holdout_files=(holdout,), target_catalog=target)
             publish_filtered.publish(staging, published, None, "jpeg", media_roots=(media,))
             shard = build_source_index(recipe, name, self.root / "shards", workers=1)
-            compile_recipe(recipe, compiled, source_indexes={name: shard.parent}, publish_to=bundle, workers=1)
+            source_version = index_root / "source-v1"
+            source_receipt = json.loads(shard.read_text())
+            publish_artifacts(shard.parent, source_version, {
+                f"{split}/tasks.sqlite": record["index"] for split, record in source_receipt["splits"].items()
+            }, INDEX_RECEIPT)
+            with (patch("juice.dataloader.trajectory.catalog.read_index_connection") as full_catalog,
+                  patch("scripts.train.index_artifacts.verify_publication",
+                        wraps=import_module("scripts.train.index_artifacts").verify_publication) as audit):
+                compile_recipe(recipe, compiled, source_indexes={name: source_version}, publish_to=bundle, workers=1)
+                full_catalog.assert_not_called()
+                audit.assert_called_once()
             publish_recipe(compiled, bundle)
             lock, ready = bundle / LOCK, bundle / "READY.lf5090-4x8.json"
+            self.assertFalse((bundle / "train").exists())
             with (patch("juice.dataloader.trajectory.catalog.read_index_connection") as catalog_scan,
                   patch("juice.dataloader.trajectory.catalog.verify_publication") as publication_scan,
                   patch("juice.dataloader.trajectory.collection.CollectionEpisodes.__init__") as collection_scan,
                   patch("juice.dataloader.vqa.streaming.collection_members") as shard_scan):
                 started = time.monotonic()
-                verdict = train_recipe.preflight(lock, profile, ready)
+                with patch.object(train_recipe, "load_bytes", wraps=train_recipe.load_bytes) as load:
+                    verdict = train_recipe.preflight(lock, profile, ready)
+                    self.assertEqual(sum(call.args[0] == lock for call in load.call_args_list), 1)
                 seconds = time.monotonic() - started
                 self.assertLess(seconds, 60)
                 print(f"locked-preflight seconds={seconds:.3f} full_catalog=0 full_pack=0 shard_inventory=0")
@@ -383,7 +429,23 @@ class CompiledRecipeTest(unittest.TestCase):
                 self.assertEqual({batch["domain"] for batch in verdict["batches"]}, {"trajectory", "vqa"})
                 self.assertTrue(all(batch["size"] == 2 for batch in verdict["batches"]))
                 self.assertEqual(verdict["image_text_adapters_sampled"], ["lmdb_caption", "lmdb_vqa"])
-                plan = train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+                with patch.object(train_recipe, "ROOT", other_snapshot):
+                    plan = train_recipe.plan_submission(lock, profile, ready, require_ready=True)
+                record = json.loads(ready.read_text())
+                registry_ref = "repo://data/vqa/processing.json"
+                registry_digest = record["files"].pop(registry_ref)
+                record["files"][str(snapshot / registry_ref.removeprefix("repo://"))] = [registry_digest["size"], 10]
+                record["profile"]["storage"].pop("bucket_mount")
+                record["profile"]["storage"].pop("recipe_root")
+                legacy_ready = ready.with_name("legacy-ready.json")
+                write_json(legacy_ready, record)
+                with patch.object(train_recipe, "ROOT", other_snapshot):
+                    train_recipe.plan_submission(lock, profile, legacy_ready, require_ready=True)
+                    copied_registry = other_snapshot / "data/vqa/processing.json"
+                    payload = copied_registry.read_bytes()
+                    copied_registry.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+                    with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                        train_recipe.plan_submission(lock, profile, ready, require_ready=True)
                 self.assertEqual(plan["world_size"], 32)
                 with patch.object(train_recipe, "cluster_profile", return_value=profile):
                     _, _, _, verified = train_recipe.load_worker_recipe(lock, "lf5090-4x8", plan["recipe_digest"])
@@ -391,9 +453,33 @@ class CompiledRecipeTest(unittest.TestCase):
                         train_recipe.load_worker_recipe(lock, "lf5090-4x8", "incorrect")
                 with closing(verified.trajectory("train")) as dataset:
                     self.assertEqual(dataset[0]["source"], name)
+                    self.assertNotIn("camera", dataset[0]["condition"])
+                with closing(verified.trajectory("train", camera_lookup=lambda ref, camera, anchor: {"view": camera},
+                                                 camera_prompt=lambda camera: f"Camera view: {camera['view']}")) as dataset:
+                    item = dataset[0]
+                    self.assertEqual(item["condition"]["camera"], {"view": "top"})
+                    prompts = []
+
+                    def tokenize(texts, **options):
+                        prompts.extend(texts)
+                        return tokenizer(texts, **options)
+
+                    prepare_task_tokens([item], cfg, tokenize)
+                    self.assertTrue(prompts[0].endswith("\nCamera view: top"))
                 self.assertEqual([probe.call_count for probe in (catalog_scan, publication_scan, collection_scan, shard_scan)],
                                  [0, 0, 0, 0])
-            train_index = bundle / "train" / name / "tasks.sqlite"
+            refreshed = self.root / "refreshed"
+            new_version = index_root / "locked-v2"
+            recipe.write_text(yaml.safe_dump(replace(cfg, run_name="refreshed", vqa_source_weights=[1, 3]).to_dict()))
+            with patch("scripts.train.compile_recipe.freeze_index") as recompile:
+                refresh_image_text(recipe, lock, refreshed, new_version)
+                publish_recipe(refreshed, new_version)
+                recompile.assert_not_called()
+            _, refreshed_cfg, _, _, refreshed_runtime = train_recipe.read_recipe(new_version / LOCK, profile)
+            self.assertEqual(refreshed_cfg.vqa_source_weights, [1, 3])
+            self.assertEqual(refreshed_runtime.index_paths, verified.index_paths)
+            self.assertEqual(refreshed_runtime.validation, verified.validation)
+            train_index = source_version / "train/tasks.sqlite"
             with train_index.open("r+b") as stream:
                 stream.write(b"changed")
             with self.assertRaisesRegex(ValueError, "stale publication or changed artifact"):

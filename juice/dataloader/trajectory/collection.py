@@ -23,7 +23,7 @@ from juice.dataloader.trajectory.sources import SOURCES, get_source
 from juice.dataloader.trajectory.sources.base import native_options
 
 
-def collection_sources(config_path, selected_sources=None):
+def collection_sources(config_path, selected_sources=None, *, publications=None):
     path = Path(config_path).resolve()
     config = yaml.safe_load(path.read_text())
     fields = {"version", "kind", "inventory", "catalog_root", "sources", "normalization",
@@ -35,7 +35,8 @@ def collection_sources(config_path, selected_sources=None):
         inventory_path = path.parent / inventory_path
     payload = inventory_path.read_bytes()
     inventory = json.loads(payload)
-    bundles = load_source_bundles(config["source_bundles"], path.parent) if "source_bundles" in config else {}
+    bundles = (load_source_bundles(config["source_bundles"], path.parent, publications=publications)
+               if "source_bundles" in config else {})
     names = config.get("sources", list(bundles or inventory["sources"]))
     if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names) or len(set(names)) != len(names):
         raise ValueError("collection sources must be a distinct nonempty list")

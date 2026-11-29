@@ -4,6 +4,8 @@ storage:
   tensorboard_dir: /job_tboard
   node_cache_root: /tmp
   buckets: robot_lab,robot_lab2
+  bucket_mount: /horizon-bucket
+  recipe_root: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory-task-indexes
   t5: /horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small
   siglip2: /horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224
 images:

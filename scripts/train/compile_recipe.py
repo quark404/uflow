@@ -15,17 +15,18 @@ import yaml
 from juice.dataloader.trajectory.catalog import load_source_config
 from juice.dataloader.trajectory.collection import collection_sources
 from juice.dataloader.trajectory.tasks import TaskRule
-from juice.dataloader.vqa.catalog import REPO_DATASET_REGISTRY, REPO_REGISTRY_REFERENCE, repo_registry_input
+from juice.dataloader.vqa import catalog as vqa_catalog
 from juice.training.config import TrainConfig
 from juice.utils.mosaic import SINGLE_CAMERA, SINGLE_TOP, camera_contract
+from scripts.launch.cluster_profiles import STORAGE, bucket_root
 from scripts.train.freeze_recipe import freeze_image_text, freeze_source, freeze_trajectory_windows, pick_windows
 from scripts.train.index_artifacts import (
-    INDEX_RECEIPT, SPLITS, alias_counts, atomic_create, bind_selection, check_record, deduplicate, file_record, freeze_index, inside,
-    publication_inputs, split_record, version_stamp, write_json,
+    INDEX_RECEIPT, SPLITS, alias_counts, atomic_create, check_record, deduplicate, file_record, freeze_index,
+    index_reference, inside, load_bound, load_bytes, publication_inputs, version_stamp, write_json,
 )
 
 
-BUCKET = Path("/horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory-task-indexes")
+BUCKET = Path(STORAGE["recipe_root"])
 LOCK = "recipe.lock.yaml"
 LOCK_SCHEMA = 2
 PRETRAIN_POLICY = Path(__file__).resolve().parents[2] / "data/trajectory/sources/pretrain_policy.yaml"
@@ -43,26 +44,44 @@ def source_file(value, base):
 
 
 def freeze_image_text_catalog(source, target):
-    document = json.loads(source.read_text())
-    registry = repo_registry_input(source, document)
-    if registry is None:
-        if "extensions" in document:
-            raise ValueError(f"{source}: extensions must reference the versioned repo dataset registry")
-        atomic_create(target, source.read_bytes())
+    payload = source.read_bytes()
+    document = json.loads(payload)
+    extension = document.get("extensions")
+    if extension is None:
+        atomic_create(target, payload)
         return {}
-    document["extensions"]["registry"] = REPO_REGISTRY_REFERENCE
+    reference = extension["registry"]
+    root = vqa_catalog.REPO_ROOT.resolve()
+    path = vqa_catalog.extension_registry(source, reference)
+    registry = path.resolve(strict=True)
+    if registry.is_relative_to(root):
+        reference = vqa_catalog.REPO_SCHEME + registry.relative_to(root).as_posix()
+    else:
+        bucket_root(path, STORAGE)
+        if path != registry:
+            raise ValueError(f"{source}: Bucket registry must be a canonical immutable file: {path}")
+        reference = str(registry)
+    extension["registry"] = reference
     write_json(target, document)
-    return {REPO_DATASET_REGISTRY.as_posix(): file_record(registry)}
+    return {reference: file_record(registry)}
 
 
-def recipe_inputs(path):
+def freeze_image_text_inputs(cfg, target):
+    registries = freeze_image_text_catalog(Path(cfg.dataset_info_path), target)
+    image_text = freeze_image_text(replace(cfg, dataset_info_path=str(target)))
+    if cfg.image_text_dedup_index:
+        image_text["dedup"] = {cfg.image_text_dedup_index: version_stamp(cfg.image_text_dedup_index)}
+    return registries, image_text
+
+
+def recipe_inputs(path, *, publications=None):
     cfg = TrainConfig.from_yaml(path)
     tasks_path = source_file(cfg.trajectory_config, path.parent)
     tasks = yaml.safe_load(tasks_path.read_text())
     if not cfg.validation_every or {"max_episodes", "max_episodes_per_source"} & tasks.keys():
         raise ValueError("compiled publications require full train and published val splits")
     collection_path = source_file(tasks["episode_config"], tasks_path.parent)
-    collection, sources, _ = collection_sources(collection_path, tasks.get("episode_sources"))
+    collection, sources, _ = collection_sources(collection_path, tasks.get("episode_sources"), publications=publications)
     if collection.get("merged_catalog") or not isinstance(collection.get("source_bundles"), dict):
         raise ValueError("expected an unmerged collection of explicit source bundles")
     cfg = replace(cfg, trajectory_config=str(tasks_path),
@@ -70,7 +89,7 @@ def recipe_inputs(path):
     return cfg, tasks, collection, collection_path, sources
 
 
-def pretrain_sources(tasks, collection, collection_path, sources, policy_path=PRETRAIN_POLICY):
+def pretrain_sources(tasks, collection, collection_path, sources, policy_path=PRETRAIN_POLICY, *, publications=None):
     policy = yaml.safe_load(policy_path.read_text())
     prefix, clean = policy["replace_prefix"], policy.get("source")
     removed = {source["name"] for source in sources
@@ -82,7 +101,7 @@ def pretrain_sources(tasks, collection, collection_path, sources, policy_path=PR
     bundles = {name: path for name, path in collection["source_bundles"].items() if name not in removed}
     if clean is not None and clean not in {source["name"] for source in sources}:
         bundle = Path(policy["source_yaml"])
-        clean_source = load_source_config(bundle)
+        clean_source = load_source_config(bundle, publications=publications)
         if clean_source["name"] != clean:
             raise ValueError("the pretrained RoboTwin2 replacement does not match its published source")
         sources.append(clean_source)
@@ -128,18 +147,20 @@ def require_source_receipt(root, publication, window, source):
             or receipt["publication"]["version"] != publication["version"]
             or any(publication["inputs"].get(path) != record for path, record in receipt["publication"]["inputs"].items())
             or not {path for path in publication["inputs"] if Path(path).name != "rejected_episodes.json"}
-            <= receipt["publication"]["inputs"].keys() or receipt["window"] != window):
+            <= receipt["publication"]["inputs"].keys() or receipt["window"] != window
+            or receipt["splits"].keys() != set(SPLITS)):
         raise ValueError(f"{root}: source task-index receipt is stale")
-    for split in SPLITS:
-        check_record(root / split / "tasks.sqlite", receipt["splits"][split]["index"])
+    return receipt["splits"]
 
 
 def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_indexes=None, publish_to=None,
                    expected_train=None, adopt_legacy=False, workers=4):
-    cfg, tasks, collection, collection_path, sources = recipe_inputs(recipe)
+    publications = {}
+    cfg, tasks, collection, collection_path, sources = recipe_inputs(recipe, publications=publications)
     if not cfg.mixed_streaming_image_text or not cfg.validation_trajectory_episodes:
         raise ValueError("compiled mixed recipes require streaming image-text and published trajectory validation")
-    tasks, collection, sources, inventory, removed = pretrain_sources(tasks, collection, collection_path, sources)
+    tasks, collection, sources, inventory, removed = pretrain_sources(
+        tasks, collection, collection_path, sources, publications=publications)
     validate_camera_layout(cfg, tasks, sources)
     if source_indexes is not None:
         source_indexes = {name: path for name, path in source_indexes.items() if name not in removed}
@@ -148,9 +169,11 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
     window = window_contract(cfg, tasks)
     rules = [TaskRule(**rule) for rule in tasks["tasks"]]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        artifacts = list(pool.map(publication_inputs, sources))
-        verified_sources = dict(zip((source["name"] for source in sources), pool.map(freeze_source, sources), strict=True))
-    originals = {source["name"]: splits for source, (_, splits) in zip(sources, artifacts, strict=True)}
+        artifacts = list(pool.map(
+            lambda source: publication_inputs(source, publications.get(source.get("publication_root"))), sources))
+    verified_sources = {source["name"]: freeze_source(source, *snapshot)
+                        for source, (_, _, snapshot) in zip(sources, artifacts, strict=True)}
+    originals = {source["name"]: splits for source, (_, splits, _) in zip(sources, artifacts, strict=True)}
     physical_packs = {}
 
     def physical_pack(name, pack):
@@ -175,8 +198,7 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
         for source in sources
     }
     write_json(inputs / "inventory.json", inventory)
-    repo_files = freeze_image_text_catalog(Path(cfg.dataset_info_path), inputs / "vqa.json")
-    image_text = freeze_image_text(replace(cfg, dataset_info_path=str(inputs / "vqa.json")))
+    registry_files, image_text = freeze_image_text_inputs(cfg, inputs / "vqa.json")
     yaml_file(inputs / "episodes.yaml", {**collection, "inventory": "inventory.json"})
     yaml_file(inputs / "tasks.yaml", {**tasks, "episode_config": "episodes.yaml"})
     weights = {name: math.sqrt(len(splits["train"])) for name, splits in selections.items()}
@@ -189,40 +211,43 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
     yaml_file(inputs / "train.yaml", cfg.to_dict())
 
     def freeze(item):
-        source, (publication, original) = item
+        source, (publication, original, _) = item
         name = source["name"]
+        bound = {}
         if not adopt_legacy:
             source_root = Path(source_indexes[name]).resolve(strict=True)
-            require_source_receipt(source_root, publication, window, name)
-        records, candidates = {}, {}
+            bound = require_source_receipt(source_root, publication, window, name)
+        records, candidates, paths = {}, {}, {}
         for split, root in (("train", train_root), ("val", val_root)):
             path = root / name / "tasks.sqlite" if adopt_legacy else source_root / split / "tasks.sqlite"
             target = output / split / name / "tasks.sqlite"
             selection = selections[name][split]
-            identity, blocks = freeze_index(path, target, original[split], selection, rules)
-            bind_selection(target, selection)
-            records[split] = split_record(target, selection, identity)
+            expected = bound[split]["index"] if bound else None
+            records[split], blocks, resolved = freeze_index(
+                path, target, original[split], selection, rules, expected=expected,
+                reuse=bool(publish_to and expected and source_root.parent == BUCKET))
+            paths[f"{split}/{name}/tasks.sqlite"] = resolved
             candidates[split] = pick_windows(split, selection, blocks, rules, cfg)
         receipt_path = output / "receipts" / name / INDEX_RECEIPT
         receipt_path.parent.mkdir(parents=True, exist_ok=False)
-        write_json(receipt_path, {"schema": 1, "source": name, "publication": publication, "window": window,
-                                  "adopted_legacy_cache": adopt_legacy, "splits": records})
+        write_json(receipt_path, {"schema": 2, "source": name, "splits": records})
         print(json.dumps({"event": "recipe_index_frozen", "source": name,
                           "train": records["train"]["episodes"], "val": records["val"]["episodes"]}), flush=True)
-        return name, file_record(receipt_path), candidates
+        return name, file_record(receipt_path), candidates, paths
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         frozen = list(pool.map(freeze, zip(sources, artifacts, strict=True)))
-    receipts = {name: record for name, record, _ in frozen}
+    receipts = {name: record for name, record, _, _ in frozen}
     contracts, validation, smoke = freeze_trajectory_windows(
-        verified_sources, {name: selected for name, _, selected in frozen}, rules, cfg)
-    if cfg.image_text_dedup_index:
-        image_text["dedup"] = {cfg.image_text_dedup_index: version_stamp(cfg.image_text_dedup_index)}
-    publication_stamps = {path: version_stamp(path) for publication, _ in artifacts for path in publication["inputs"]}
+        verified_sources, {name: selected for name, _, selected, _ in frozen}, cfg)
+    source_publications = {source["name"]: artifact[0] for source, artifact in zip(sources, artifacts, strict=True)}
+    publication_stamps = {path: version_stamp(path) for publication in source_publications.values()
+                          for path in publication["inputs"]}
     write_json(inputs / "runtime.json", {"tasks": tasks, "sources": verified_sources, "source_order": list(verified_sources),
                                          "normalization": contracts, "image_text": image_text,
                                          "validation": validation, "smoke": smoke,
-                                         "publication_stamps": publication_stamps})
+                                         "publication_stamps": publication_stamps,
+                                         "publications": source_publications, "window": window})
     ownership = output / "overlap_ownership.jsonl"
     with ownership.open("x", encoding="utf-8") as stream:
         for row in aliases:
@@ -230,27 +255,79 @@ def compile_recipe(recipe, output, train_root=None, val_root=None, *, source_ind
     summary = {"trajectory_sources": len(sources), "image_text_sources": len(cfg.train_datasets),
                "train_episodes": train_total, "val_episodes": sum(len(splits["val"]) for splits in selections.values()),
                "duplicates": alias_counts(aliases)}
+    indexes = {relative: path for _, _, _, paths in frozen for relative, path in paths.items()}
     lock = {
         "schema": LOCK_SCHEMA, "root": str(final), "config": "recipe/train.yaml", "summary": summary,
         "files": {str(path.relative_to(output)): file_record(path) for path in [*inputs.iterdir(), ownership]},
         "receipts": receipts,
-        "index_stamps": {f"{split}/{name}/tasks.sqlite": version_stamp(output / split / name / "tasks.sqlite")
-                         for name in receipts for split in SPLITS},
+        "index_stamps": {relative: version_stamp(path) for relative, path in indexes.items()},
     }
-    if repo_files:
-        lock["repo_files"] = repo_files
+    if references := {relative: str(path) for relative, path in indexes.items() if path != output / relative}:
+        lock["index_paths"] = references
+    if registry_files:
+        lock["registry_files"] = registry_files
     yaml_file(output / LOCK, lock)
     print(json.dumps({"event": "recipe_compiled", **summary}), flush=True)
+    return output / LOCK
+
+
+def refresh_image_text(recipe, locked, output, destination):
+    """Freeze a new image-text selection without reading or copying trajectory SQLite shards."""
+    root = locked.parent
+    lock = yaml.safe_load(load_bytes(locked))
+    if (locked.name != LOCK or root.parent != BUCKET or lock["root"] != str(root)
+            or lock["schema"] != LOCK_SCHEMA or destination.parent != BUCKET):
+        raise ValueError("image-text refresh requires an existing published recipe and a new Bucket version")
+    if os.path.lexists(destination):
+        raise FileExistsError(destination)
+    source_cfg = TrainConfig.from_yaml(recipe)
+    config = lock["config"]
+    cfg = TrainConfig.from_document(yaml.safe_load(load_bound(inside(root, config), lock["files"][config])),
+                                    root / config)
+    if source_cfg.text_canvas != cfg.text_canvas:
+        raise ValueError("image-text refresh cannot change the shared text_canvas")
+    fields = ("run_name", "train_datasets", "train_dataset_samples", "vqa_source_weights", "validation_vqa_samples",
+              "image_text_dedup_index")
+    cfg = replace(cfg, **{key: getattr(source_cfg, key) for key in fields},
+                  dataset_info_path=str(source_file(source_cfg.dataset_info_path, recipe.parent)),
+                  trajectory_config=str(destination / "recipe/tasks.yaml"),
+                  trajectory_task_cache_dir=str(destination / "train"),
+                  trajectory_val_task_cache_dir=str(destination / "val"))
+    runtime_path, catalog = "recipe/runtime.json", "recipe/vqa.json"
+    runtime = json.loads(load_bound(inside(root, runtime_path), lock["files"][runtime_path]))
+    output.mkdir(parents=True, exist_ok=False)
+    (output / "recipe").mkdir()
+    registries, runtime["image_text"] = freeze_image_text_inputs(cfg, output / catalog)
+    yaml_file(output / config, replace(cfg, dataset_info_path=str(destination / catalog)).to_dict())
+    write_json(output / runtime_path, runtime)
+    files = lock["files"]
+    for relative in files:
+        target = inside(output, relative)
+        if relative in (config, runtime_path, catalog):
+            files[relative] = file_record(target)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(inside(root, relative), target)
+    for name in lock["receipts"]:
+        relative = f"receipts/{name}/{INDEX_RECEIPT}"
+        target = inside(output, relative)
+        target.parent.mkdir(parents=True, exist_ok=False)
+        shutil.copyfile(inside(root, relative), target)
+    previous_paths = lock.get("index_paths", {})
+    lock["index_paths"] = {relative: previous_paths.get(relative, str(root / relative))
+                           for relative in lock["index_stamps"]}
+    lock.pop("repo_files", None)
+    lock["registry_files"] = registries
+    lock["root"] = str(destination)
+    lock["summary"]["image_text_sources"] = len(cfg.train_datasets)
+    yaml_file(output / LOCK, lock)
     return output / LOCK
 
 
 def publish_artifacts(output, destination, files, marker):
     if destination.parent != BUCKET or BUCKET.resolve() != BUCKET:
         raise ValueError(f"publish only to a new version under {BUCKET}")
-    marker_record = file_record(output / marker)
-    marker_data = (output / marker).read_bytes()
-    if marker_record != {"size": len(marker_data), "sha256": hashlib.sha256(marker_data).hexdigest()}:
-        raise ValueError(f"completion marker changed: {output / marker}")
+    marker_data = load_bytes(output / marker)
     if marker in files:
         raise ValueError(f"completion marker cannot be copied as an ordinary artifact: {marker}")
     for relative in files:
@@ -271,9 +348,10 @@ def publish_artifacts(output, destination, files, marker):
                               "bytes": expected["size"]}), flush=True)
     if marker == LOCK:
         lock = yaml.safe_load(marker_data)
-        if lock["index_stamps"].keys() != index_stamps.keys():
+        references = lock.get("index_paths", {})
+        if lock["index_stamps"].keys() != index_stamps.keys() | references.keys():
             raise ValueError("published indexes differ from the frozen recipe")
-        yaml_file(destination / marker, {**lock, "index_stamps": index_stamps})
+        yaml_file(destination / marker, {**lock, "index_stamps": {**lock["index_stamps"], **index_stamps}})
     else:
         atomic_create(destination / marker, marker_data)
 
@@ -283,12 +361,21 @@ def publish_recipe(output, destination):
     if lock["root"] != str(destination):
         raise ValueError("compiled recipe does not target this immutable version")
     files = dict(lock["files"])
+    references = lock.get("index_paths", {})
     for name, record in lock["receipts"].items():
         receipt = Path("receipts") / name / INDEX_RECEIPT
         files[str(receipt)] = record
-        data = json.loads(inside(output, receipt).read_text())
+        data = json.loads(load_bound(inside(output, receipt), record))
         for split in SPLITS:
-            files[f"{split}/{name}/tasks.sqlite"] = data["splits"][split]["index"]
+            relative = f"{split}/{name}/tasks.sqlite"
+            expected = data["splits"][split]["index"]
+            if relative in references:
+                path = index_reference(BUCKET, references[relative])
+                check_record(path, expected, full=False)
+                if version_stamp(path) != lock["index_stamps"][relative]:
+                    raise ValueError(f"stale referenced index: {path}")
+            else:
+                files[relative] = expected
     publish_artifacts(output, destination, files, LOCK)
 
 
@@ -300,16 +387,25 @@ def main(argv=None):
     parser.add_argument("--train-indexes", type=Path, help="legacy train cache root")
     parser.add_argument("--val-indexes", type=Path, help="legacy val cache root")
     parser.add_argument("--publish-to", type=Path)
+    parser.add_argument("--refresh-image-text-from", type=Path, help="reuse a published lock's trajectory data")
     parser.add_argument("--expected-train", type=int)
     parser.add_argument("--adopt-legacy-cache", action="store_true",
                         help="migrate known existing caches with matching ordered episodes and task rules")
     parser.add_argument("--workers", type=int, default=4, choices=range(1, 17))
     args = parser.parse_args(argv)
     output = args.output.absolute()
-    if output.resolve().is_relative_to("/horizon-bucket"):
+    if output.resolve().is_relative_to(Path(STORAGE["bucket_mount"])):
         parser.error("--output must be local staging")
     if args.publish_to and os.path.lexists(args.publish_to):
         parser.error("Bucket version already exists; refusing to overwrite")
+    if args.refresh_image_text_from:
+        if not args.publish_to or any((args.source_indexes, args.train_indexes, args.val_indexes,
+                                      args.adopt_legacy_cache, args.expected_train is not None)):
+            parser.error("image-text refresh requires --publish-to and does not take trajectory index options")
+        refresh_image_text(args.recipe.resolve(), args.refresh_image_text_from.resolve(strict=True),
+                           output, args.publish_to)
+        publish_recipe(output, args.publish_to)
+        return
     if args.adopt_legacy_cache:
         if not (args.train_indexes and args.val_indexes) or args.source_indexes:
             parser.error("legacy migration requires train and val cache roots, without a source-index map")

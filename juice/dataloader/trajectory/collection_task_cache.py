@@ -71,7 +71,8 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
                                 camera_layout=camera_layout)
 
 
-def combine_task_indexes(episodes, sources, rules, cameras, image_size, indexes, *, camera_layout=SINGLE_TOP):
+def combine_task_indexes(episodes, sources, rules, cameras, image_size, indexes, *, camera_layout=SINGLE_TOP,
+                         camera_lookup=None, camera_prompt=None):
     combined = {"blocks": [], "ends": [], "episode_lengths": [], "language_identities": [],
                 "episode_contexts": [], "prepared_packs": defaultdict(set), "counts": Counter(),
                 "filtered_counts": Counter(), "source_counts": Counter()}
@@ -91,6 +92,6 @@ def combine_task_indexes(episodes, sources, rules, cameras, image_size, indexes,
     if not combined["ends"]:
         raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
     result = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size, _prepared_index=combined,
-                                   camera_layout=camera_layout)
+                                   camera_layout=camera_layout, camera_lookup=camera_lookup, camera_prompt=camera_prompt)
     result._index_generation = "loaded_per_source_task_indexes"
     return result

@@ -1,32 +1,22 @@
 """Compile the loader's resolved views and held-out samples offline."""
 
-from contextlib import closing
 from dataclasses import asdict
-import json
-from pathlib import Path
 import random
 
-from juice.dataloader.trajectory.catalog import CatalogEpisodes
-from juice.dataloader.trajectory.common.publication import MEDIA_FIELDS, RECEIPT
+from juice.dataloader.trajectory.common.publication import MEDIA_FIELDS
 from juice.dataloader.trajectory.loader import validate_training_sources
 from juice.dataloader.vqa.streaming import StreamingImageText
 from juice.model.representations import load_tokenizer
 from juice.training.validation import validation_seed
+from scripts.launch.cluster_profiles import STORAGE, bucket_root
 
 
-MEDIA_MOUNT = Path("/horizon-bucket")
+def freeze_source(source, report, receipt):
+    return {"config": source, "report": report, "media": {key: receipt[key] for key in MEDIA_FIELDS if key in receipt},
+            "packs": {row["path"]: row for row in receipt["packs"]}, "bad_frames_sha256": receipt.get("bad_frames_sha256")}
 
 
-def freeze_source(source):
-    with closing(CatalogEpisodes(source)) as checked:
-        receipt = json.loads((Path(source["publication_root"]) / RECEIPT).read_text())
-        return {"config": checked.config, "report": checked.report,
-                "media": {key: receipt[key] for key in MEDIA_FIELDS if key in receipt},
-                "packs": {row["path"]: row for row in receipt["packs"]},
-                "bad_frames_sha256": checked.bad_frames_sha256}
-
-
-def freeze_trajectory_windows(sources, candidates, rules, cfg):
+def freeze_trajectory_windows(sources, candidates, cfg):
     rng = random.Random(validation_seed(cfg) + 1)
     names = list(candidates)
     chosen = sorted(rng.sample(
@@ -75,12 +65,10 @@ def freeze_image_text(cfg):
         members[name] = []
         for directory, spec, images, pairs in group:
             resolved = directory.resolve(strict=True)
-            if not directory.is_relative_to(MEDIA_MOUNT):
-                raise ValueError(f"{name}: image-text shard is not on the Bucket: {directory}")
-            bucket = directory.relative_to(MEDIA_MOUNT).parts[0]
-            if not resolved.is_relative_to(MEDIA_MOUNT / bucket):
+            root = bucket_root(directory, STORAGE)
+            if not resolved.is_relative_to(root):
                 raise ValueError(f"{name}: image-text shard escapes its Bucket: {directory}")
-            buckets.add(bucket)
+            buckets.add(root.name)
             members[name].append((str(directory), spec, images, pairs))
     selection = []
     for record, (directory, index, task) in zip(stream.validation.records, stream.validation.selected, strict=True):

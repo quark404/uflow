@@ -14,9 +14,8 @@ from juice.dataloader.common.lmdb_reader import LMDBImage
 from juice.dataloader.vqa.datasets import BY_SOURCE, get_source
 
 
-REPO_DATASET_REGISTRY = Path("data/vqa/datasets.json")
-REPO_REGISTRY_REFERENCE = f"repo://{REPO_DATASET_REGISTRY.as_posix()}"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_SCHEME = "repo://"
 
 
 @dataclass(frozen=True)
@@ -37,19 +36,22 @@ def source_path(root: Path, value: str) -> Path:
     return path
 
 
+def resolve_repo_reference(reference, root):
+    root = Path(root).resolve(strict=True)
+    relative = Path(reference.removeprefix(REPO_SCHEME))
+    if (not reference.startswith(REPO_SCHEME) or not relative.parts or relative.is_absolute()
+            or ".." in relative.parts or reference != REPO_SCHEME + relative.as_posix()):
+        raise ValueError(f"invalid repository reference: {reference}")
+    path = (root / relative).resolve(strict=True)
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"repository reference escapes its root or is not a file: {reference}")
+    return path
+
+
 def extension_registry(catalog_path, reference):
-    catalog_path = Path(catalog_path)
-    if reference == REPO_REGISTRY_REFERENCE:
-        return REPO_ROOT / REPO_DATASET_REGISTRY
-    return catalog_path.parent / reference
-
-
-def repo_registry_input(catalog_path, catalog):
-    extension = catalog.get("extensions")
-    registry = REPO_ROOT / REPO_DATASET_REGISTRY
-    if extension is not None and extension_registry(catalog_path, extension["registry"]).resolve() == registry:
-        return registry
-    return None
+    if reference.startswith(REPO_SCHEME):
+        return resolve_repo_reference(reference, REPO_ROOT)
+    return Path(catalog_path).parent / reference
 
 
 def load_catalog(path: str | Path) -> dict:

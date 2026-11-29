@@ -15,6 +15,17 @@ IMAGES = _DOCUMENT["images"]
 QUEUES = _DOCUMENT["queues"]
 
 
+def bucket_root(path, storage):
+    path = Path(path)
+    mount = Path(storage["bucket_mount"])
+    if path.is_absolute() and ".." not in path.parts:
+        for bucket in storage["buckets"].split(","):
+            root = mount / bucket
+            if path.is_relative_to(root) and path != root:
+                return root
+    raise ValueError(f"path is not on a configured Bucket mount: {path}")
+
+
 def cluster_profile(name):
     if name not in _DOCUMENT["profiles"]:
         raise ValueError(f"unknown cluster profile: {name}")

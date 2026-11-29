@@ -778,8 +778,16 @@ def tile_views(views):
 
 @torch.no_grad()
 def prepare_task_tokens(items, cfg, tokenizer):
-    texts = ["" if item["task"] in NO_INSTRUCTION_TASKS or item["task"].startswith("caption_") else
-             require_english_text(item["condition"]["instruction"], "trajectory instruction") for item in items]
+    texts = []
+    for item in items:
+        if item["task"] in NO_INSTRUCTION_TASKS or item["task"].startswith("caption_"):
+            texts.append("")
+            continue
+        condition = item["condition"]
+        instruction = require_english_text(condition["instruction"], "trajectory instruction")
+        if camera := condition.get("camera_prompt"):
+            instruction = f"{instruction}\n{camera}"
+        texts.append(instruction)
     tokenized = tokenizer(texts, max_length=cfg.text_canvas, padding="max_length",
                                        truncation=False, return_tensors="pt")
     if tokenized["input_ids"].shape != (len(items), cfg.text_canvas):

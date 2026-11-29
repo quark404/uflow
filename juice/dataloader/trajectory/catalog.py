@@ -32,7 +32,7 @@ from juice.dataloader.trajectory.common.schema import EpisodeRef, EpisodeWindow,
 from juice.dataloader.trajectory.source_bundle import RAW_CLEAN_ADAPTER, RAW_CLEAN_REPRESENTATION
 
 
-def load_source_config(path):
+def load_source_config(path, *, publications=None):
     from juice.dataloader.trajectory.source_bundle import validate_source_cameras, validate_source_layout
 
     config = dict(path) if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
@@ -112,6 +112,8 @@ def load_source_config(path):
                 or config["adapter"] not in ("hwm_lmdb", "hwm_representation_lmdb")):
             raise ValueError("versioned LMDB requires an absolute publication_root and declared layout")
         receipt, stats = read_publication(root, config["name"], config["camera_layout"])
+        if publications is not None:
+            publications[str(root)] = receipt, stats
         if receipt.get("split_policy", PHYSICAL_PACK_SPLIT) != split_policy:
             raise ValueError("source split policy does not match the publication")
         if split_policy == LOGICAL_EPISODE_SPLIT:
@@ -202,7 +204,7 @@ def discover_packs(config):
     return paths
 
 
-def verify_publication(config, paths, report=None, *, episodes=None, bad_frames=None):
+def verify_publication(config, paths, report=None, *, episodes=None, bad_frames=None, publication=None):
     root = config.get("publication_root")
     if root is None:
         if ((report is not None and report.get("lmdb_version"))
@@ -212,7 +214,8 @@ def verify_publication(config, paths, report=None, *, episodes=None, bad_frames=
                                     and Path(pack).parent.name in ("train", "val", "test")})):
             raise ValueError("versioned LMDB requires publication_root and a complete PUBLISHED.json")
         return None
-    receipt, stats = read_publication(root, config["name"], config["camera_layout"])
+    receipt, stats = publication if publication is not None else read_publication(
+        root, config["name"], config["camera_layout"])
     split_policy = receipt.get("split_policy", PHYSICAL_PACK_SPLIT)
     if report is not None and receipt["version"] != report.get("lmdb_version"):
         raise ValueError("catalog does not match the published LMDB version; rebuild the index")

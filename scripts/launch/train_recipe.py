@@ -3,7 +3,6 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,41 +15,34 @@ import time
 import yaml
 
 from juice.dataloader.verified_recipe import VerifiedRecipe, VerifiedSource
-from juice.dataloader.vqa.catalog import REPO_DATASET_REGISTRY, REPO_REGISTRY_REFERENCE
+from juice.dataloader.vqa.catalog import REPO_SCHEME, resolve_repo_reference
 from juice.training.config import TrainConfig
-from scripts.launch.cluster_profiles import cluster_profile
-from scripts.train.compile_recipe import BUCKET, LOCK, LOCK_SCHEMA
-from scripts.train.index_artifacts import INDEX_RECEIPT, SPLITS, check_record, file_record, inside, version_stamp, write_json
+from scripts.launch.cluster_profiles import bucket_root, cluster_profile
+from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
+from scripts.train.index_artifacts import (
+    INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bound, load_bytes,
+    version_stamp, write_json,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
 OPERATIONS = Path.home() / "uflow-operations"
-MEDIA_MOUNT = Path("/horizon-bucket")
 
 
 def git_head():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
-def load_bound(path, expected):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"missing or non-regular artifact: {path}")
-    before = version_stamp(path)
-    payload = path.read_bytes()
-    if (expected != {"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
-            or before != version_stamp(path)):
-        raise ValueError(f"SHA-256 mismatch or changed artifact: {path}")
-    return payload
-
-
-def read_recipe(path, profile, *, worker=False, lock=None):
+def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
     if lock is None:
-        lock = yaml.safe_load(path.read_bytes())
+        lock = yaml.safe_load(load_bytes(path))
     root = path.parent
     if path.name != LOCK or lock["schema"] != LOCK_SCHEMA or lock["root"] != str(root):
         raise ValueError("the recipe must be recompiled as a v2 lock in its finalized immutable version directory")
-    if root.parent != BUCKET:
-        raise ValueError(f"a ready training recipe must be under {BUCKET}")
+    storage = profile["storage"]
+    if root.parent != Path(storage["recipe_root"]):
+        raise ValueError(f"a ready training recipe must be under {storage['recipe_root']}")
+    bucket_root(root, storage)
     expected_config = "recipe/train.yaml"
     expected_runtime = "recipe/runtime.json"
     expected_image_text = "recipe/vqa.json"
@@ -71,8 +63,10 @@ def read_recipe(path, profile, *, worker=False, lock=None):
     config_path = inside(root, lock["config"])
     runtime_path = inside(root, expected_runtime)
     image_text_path = inside(root, expected_image_text)
-    runtime = json.loads(load_bound(runtime_path, lock["files"][expected_runtime]))
-    cfg = TrainConfig.from_document(yaml.safe_load(load_bound(config_path, lock["files"][expected_config])), config_path)
+    observed = {} if observed is None else observed
+    runtime = json.loads(load_bound(runtime_path, lock["files"][expected_runtime], observed))
+    cfg = TrainConfig.from_document(
+        yaml.safe_load(load_bound(config_path, lock["files"][expected_config], observed)), config_path)
     if (cfg.trajectory_task_cache_dir != str(root / "train")
             or cfg.trajectory_val_task_cache_dir != str(root / "val")
             or cfg.trajectory_config != str(root / "recipe/tasks.yaml")
@@ -84,15 +78,26 @@ def read_recipe(path, profile, *, worker=False, lock=None):
         raise ValueError("training config must use the exact locked indexes, inputs and published validation")
     if not lock["receipts"] or set(cfg.trajectory_source_weights) != lock["receipts"].keys():
         raise ValueError("index receipts must match all configured trajectory sources")
-    image_text = json.loads(load_bound(image_text_path, lock["files"][expected_image_text]))
+    image_text = json.loads(load_bound(image_text_path, lock["files"][expected_image_text], observed))
     extension = image_text.get("extensions")
-    if extension is not None and extension["registry"] != REPO_REGISTRY_REFERENCE:
-        raise ValueError("locked image-text registry must use the explicit repo:// reference")
-    repo_files = lock.get("repo_files", {})
-    if repo_files.keys() != ({REPO_DATASET_REGISTRY.as_posix()} if extension else set()):
-        raise ValueError("lock must bind exactly the repository image-text registry used by the catalog")
-    if extension:
-        require(ROOT / REPO_DATASET_REGISTRY, repo_files[REPO_DATASET_REGISTRY.as_posix()])
+    if "registry_files" in lock and "repo_files" in lock:
+        raise ValueError("conflicting image-text registry bindings")
+    registries = lock.get("registry_files", {REPO_SCHEME + key: value for key, value in lock.get("repo_files", {}).items()})
+    if registries.keys() != ({extension["registry"]} if extension is not None else set()):
+        raise ValueError("lock must bind exactly the image-text registry used by the catalog")
+    stable_registry = {}
+    for reference, record in registries.items():
+        if reference.startswith(REPO_SCHEME):
+            registry = resolve_repo_reference(reference, ROOT)
+            load_bound(registry, record, observed)
+            stable_registry[reference] = record
+        else:
+            registry = Path(reference)
+            bucket_root(registry, storage)
+            if registry.resolve(strict=True) != registry:
+                raise ValueError(f"noncanonical Bucket registry: {registry}")
+            load_bound(registry, record, observed)
+            stable_registry[reference] = observed[reference]
     if (cfg.output_dir != profile["storage"]["output_dir"]
             or cfg.tensorboard_dir != profile["storage"]["tensorboard_dir"]):
         raise ValueError("recipe output paths do not match cluster storage")
@@ -101,11 +106,11 @@ def read_recipe(path, profile, *, worker=False, lock=None):
     if (profile["nodes"] > 1 and cfg.data_preparation_ranks not in (None, world)
             or cfg.data_preparation_ranks and cfg.data_preparation_ranks < world):
         raise ValueError("recipe preparation ranks do not match cluster topology")
-    buckets = set(profile["storage"]["buckets"].split(","))
+    buckets = set(storage["buckets"].split(","))
 
     def mounted(path):
-        return (path.is_absolute() and ".." not in path.parts
-                and any(path.is_relative_to(MEDIA_MOUNT / bucket) for bucket in buckets))
+        return (path.is_absolute() and ".." not in path.parts and
+                any(path.is_relative_to(Path(storage["bucket_mount"]) / bucket) for bucket in buckets))
 
     if (set(runtime["image_text"]["members"]) != set(cfg.train_datasets)
             or not set(runtime["image_text"]["buckets"]) <= buckets
@@ -121,35 +126,61 @@ def read_recipe(path, profile, *, worker=False, lock=None):
     index_paths = {f"{split}/{name}/tasks.sqlite" for name in lock["receipts"] for split in SPLITS}
     if lock["index_stamps"].keys() != index_paths:
         raise ValueError("index version stamps must cover every frozen train/val index")
+    references = lock.get("index_paths", {})
+    if references.keys() - index_paths:
+        raise ValueError("unexpected external indexes")
+    index_files, index_stamps = {}, {}
+    for relative in index_paths:
+        path = inside(root, relative)
+        if relative in references:
+            path = index_reference(Path(storage["recipe_root"]), references[relative])
+        index_files[relative] = path
+        stamp = lock["index_stamps"][relative]
+        if index_stamps.setdefault(str(path), stamp) != stamp:
+            raise ValueError(f"conflicting index version stamps: {path}")
+    publications = runtime.get("publications")
+    window = runtime.get("window")
+    if publications is not None and (publications.keys() != lock["receipts"].keys() or window is None):
+        raise ValueError("invalid consolidated publication/window bindings")
+
+    def require_tokenizer(contract):
+        for file, record in contract["tokenizer"].items():
+            path = Path(file)
+            if path.parent != Path(storage["t5"]):
+                raise ValueError(f"tokenizer differs from the profile: {path}")
+            require(path, record)
+
+    if window is not None:
+        require_tokenizer(window)
     for name in runtime["source_order"]:
         if not re.fullmatch(r"[A-Za-z0-9_]+", name):
             raise ValueError(f"unsafe source name: {name}")
         receipt_path = inside(root, f"receipts/{name}/{INDEX_RECEIPT}")
-        receipt = json.loads(load_bound(receipt_path, lock["receipts"][name]))
-        stamps[str(receipt_path)] = version_stamp(receipt_path)
-        if receipt["schema"] != 1 or receipt["source"] != name or set(receipt["splits"]) != set(SPLITS):
+        receipt = json.loads(load_bound(receipt_path, lock["receipts"][name], observed))
+        stamps[str(receipt_path)] = observed[str(receipt_path)]
+        if (receipt["schema"] != (1 if publications is None else 2) or receipt["source"] != name
+                or set(receipt["splits"]) != set(SPLITS)):
             raise ValueError(f"wrong receipt for {name}")
+        publication = receipt["publication"] if publications is None else publications[name]
         for split in SPLITS:
             if not worker:
-                require(inside(root, f"{split}/{name}/tasks.sqlite"), receipt["splits"][split]["index"], large=True)
+                require(index_files[f"{split}/{name}/tasks.sqlite"], receipt["splits"][split]["index"], large=True)
         source = VerifiedSource(**runtime["sources"][name], indexes=receipt["splits"],
                                 catalog_stamp=runtime["publication_stamps"].get(runtime["sources"][name]["config"]["catalog"]))
-        if source.name != name or source.config["catalog"] not in receipt["publication"]["inputs"]:
+        if source.name != name or source.config["catalog"] not in publication["inputs"]:
             raise ValueError(f"{name}: frozen source must bind its Catalog")
         for base in source.media.get("media_roots", [source.media.get("media_root")]):
             if not mounted(Path(base)):
                 raise ValueError(f"{name}: media root is not on the profile mounts")
         sources[name] = source
-        for file, record in receipt["publication"]["inputs"].items():
+        for file, record in publication["inputs"].items():
             path = Path(file)
             if not mounted(path):
                 raise ValueError(f"publication input is not on a mounted bucket: {file}")
             publication_paths.add(file)
             require(path, record, large=path.suffix == ".sqlite" or path.name in ("qa_report.json", "bad_frames.json"))
-        for file, record in receipt["window"]["tokenizer"].items():
-            if Path(file).parent != Path(profile["storage"]["t5"]):
-                raise ValueError(f"{name}: tokenizer differs from the profile")
-            require(Path(file), record)
+        if publications is None:
+            require_tokenizer(receipt["window"])
     if publication_paths != runtime["publication_stamps"].keys():
         raise ValueError("publication paths do not match frozen version stamps")
     dedup = runtime["image_text"].get("dedup", {})
@@ -168,35 +199,38 @@ def read_recipe(path, profile, *, worker=False, lock=None):
             before = version_stamp(file) if file.is_file() else None
             check_record(file, record, full=not large)
             actual = version_stamp(file)
-            expected_stamp = runtime["publication_stamps"].get(str(file), actual)
-            if file.is_relative_to(root):
-                expected_stamp = lock["index_stamps"].get(file.relative_to(root).as_posix(), expected_stamp)
+            expected_stamp = index_stamps.get(str(file), runtime["publication_stamps"].get(str(file), actual))
             if before != actual or expected_stamp != actual:
                 raise ValueError(f"stale publication or changed artifact: {file}")
             return str(file), actual
 
         with ThreadPoolExecutor(max_workers=16) as pool:
             stamps.update(pool.map(verify, requirements.items()))
-        stamps.update({str(file): version_stamp(file) for file in (config_path, runtime_path, image_text_path)})
+        observed.update(stamps)
+        stamps.update({str(file): observed[str(file)] for file in (config_path, runtime_path, image_text_path)})
+        stamps.update(stable_registry)
     else:
         stamps = {}
     verified = VerifiedRecipe(root, sources, runtime["tasks"], runtime["normalization"],
-                              runtime["image_text"], runtime["smoke"], runtime["validation"])
+                              runtime["image_text"], runtime["smoke"], runtime["validation"], index_files)
     return config_path, cfg, world, stamps, verified
 
 
-def readiness(path, profile):
-    lock_record = file_record(path)
-    config_path, cfg, world, stamps, verified = read_recipe(path, profile)
-    check_record(path, lock_record)
+def readiness(path, profile, observed=None):
+    observed = {} if observed is None else observed
+    payload = load_bytes(path, observed)
+    lock_record = content_record(payload)
+    config_path, cfg, world, stamps, verified = read_recipe(path, profile, lock=yaml.safe_load(payload), observed=observed)
+    if any(version_stamp(file) != expected for file, expected in observed.items()):
+        raise ValueError("recipe or inputs changed during verification")
     identity = {"schema": 2, "lock": lock_record, "profile": profile, "git_commit": git_head(), "files": stamps}
     return config_path, cfg, world, identity, verified
 
 
 def load_worker_recipe(path, profile_name, digest):
     profile = cluster_profile(profile_name)
-    payload = path.read_bytes()
-    if hashlib.sha256(payload).hexdigest() != digest:
+    payload = load_bytes(path)
+    if content_record(payload)["sha256"] != digest:
         raise ValueError("worker recipe lock differs from the accepted submission")
     config, cfg, world, _, verified = read_recipe(path, profile, worker=True, lock=yaml.safe_load(payload))
     return config, cfg, world, verified
@@ -208,12 +242,18 @@ def _preflight(path, profile, ready):
     if ready.is_symlink():
         raise ValueError(f"READY receipt cannot be a symlink: {ready}")
     status = subprocess.check_output(
-        ["git", "status", "--porcelain", "--untracked-files=all", "--", "data/vqa/datasets.json", "juice", "scripts/train",
+        ["git", "status", "--porcelain", "--untracked-files=all", "--", "juice", "scripts/train",
          "scripts/launch/aidi_common.py", "scripts/launch/cluster_profiles.py", "scripts/launch/cluster_profiles.yaml",
          "scripts/launch/train_recipe.py", "deployment/5090/submit", "deployment/H20/submit"], cwd=ROOT, text=True)
     if status:
         raise ValueError("preflight requires committed training and launch code")
-    config_path, cfg, world, identity, verified = readiness(path, profile)
+    observed = {}
+    config_path, cfg, world, identity, verified = readiness(path, profile, observed)
+    for reference, record in identity["files"].items():
+        if reference.startswith(REPO_SCHEME):
+            relative = resolve_repo_reference(reference, ROOT).relative_to(ROOT)
+            if content_record(subprocess.check_output(["git", "show", f"HEAD:{relative.as_posix()}"], cwd=ROOT)) != record:
+                raise ValueError(f"preflight requires committed registry bytes: {reference}")
     storage = profile["storage"]
     for item in ("t5", "siglip2"):
         if not Path(storage[item]).is_dir():
@@ -222,12 +262,13 @@ def _preflight(path, profile, ready):
                       HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
     cfg.validate_training_monitoring()
     result = real_batches(cfg, world, verified)
-    check_record(path, identity["lock"])
-    if any(version_stamp(file) != expected for file, expected in identity["files"].items()) or git_head() != identity["git_commit"]:
+    if any(version_stamp(file) != expected for file, expected in observed.items()) or git_head() != identity["git_commit"]:
         raise ValueError("recipe or inputs changed during real preflight")
     receipt = {**identity, "status": "READY", "result": result}
     if ready.is_file():
-        if json.loads(ready.read_text()) != receipt:
+        previous = json.loads(ready.read_text())
+        if (previous.get("status") != "READY" or previous.get("result") != result
+                or not readiness_matches(previous, identity)):
             raise ValueError(f"readiness receipt already exists and differs: {ready}")
     else:
         write_json(ready, receipt)
@@ -255,12 +296,38 @@ def plan_submission(path, profile, ready, *, require_ready):
             raise ValueError(f"no READY receipt; run preflight first: {ready}")
     else:
         receipt = json.loads(ready.read_text())
-        if receipt["status"] != "READY" or any(receipt.get(key) != value for key, value in identity.items()):
+        if receipt["status"] != "READY" or not readiness_matches(receipt, identity):
             raise ValueError("READY receipt is stale; preflight the same immutable recipe and code")
     return {"config": str(config_path), "profile": profile, "git_commit": identity["git_commit"],
             "recipe_lock": str(path), "recipe_digest": identity["lock"]["sha256"],
             "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size, "steps": cfg.num_steps,
             "output": str(Path(cfg.output_dir) / cfg.run_name), "ready": ready.is_file()}
+
+
+def readiness_matches(receipt, identity):
+    """Compare stable identities and accept an old repo-path stamp only for the same bound bytes."""
+    recorded = {key: receipt.get(key) for key in identity}
+    old_files = dict(recorded["files"] or {})
+    migrated = False
+    for reference, digest in identity["files"].items():
+        if not reference.startswith(REPO_SCHEME) or reference in old_files:
+            continue
+        relatives = [file for file, stamp in old_files.items() if file not in identity["files"]
+                     and Path(file).is_absolute() and file.endswith("/" + reference.removeprefix(REPO_SCHEME))
+                     and isinstance(stamp, list) and len(stamp) == 2 and stamp[0] == digest["size"]]
+        if len(relatives) != 1:
+            return False
+        del old_files[relatives[0]]
+        old_files[reference] = digest
+        migrated = True
+    if migrated:
+        recorded["files"] = old_files
+        profile = recorded["profile"]
+        if isinstance(profile, dict):
+            keys = ("bucket_mount", "recipe_root")
+            storage = identity["profile"]["storage"]
+            recorded["profile"] = {**profile, "storage": {**{key: storage[key] for key in keys}, **profile["storage"]}}
+    return recorded == identity
 
 
 def submit(plan, *, fk_wheels=None, apsw_wheel=None):

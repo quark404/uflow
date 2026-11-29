@@ -107,7 +107,7 @@ def parse_source_bundle(document, directory):
     return name, source
 
 
-def load_source_bundles(references, directory):
+def load_source_bundles(references, directory, *, publications=None):
     if not isinstance(references, (list, dict)) or not references:
         raise ValueError("source_bundles must be a nonempty list or source-to-path mapping")
     items = references.items() if isinstance(references, dict) else ((None, value) for value in references)
@@ -118,7 +118,7 @@ def load_source_bundles(references, directory):
         if isinstance(document, dict) and document.get("split_policy") == LOGICAL_EPISODE_SPLIT:
             from juice.dataloader.trajectory.catalog import load_source_config
 
-            source = load_source_config(document)
+            source = load_source_config(document, publications=publications)
             name = source["name"]
         else:
             name, source = parse_source_bundle(document, path.parent)

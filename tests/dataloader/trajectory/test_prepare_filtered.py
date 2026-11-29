@@ -11,6 +11,7 @@ from pathlib import Path
 import pickle
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -18,8 +19,10 @@ import lmdb
 import numpy as np
 
 from juice.dataloader.trajectory.catalog import connect_readonly, initialize
+from juice.dataloader.trajectory.common.conversion import source_contract
 from juice.dataloader.trajectory.common.publication import NORM_STATS, QA_REPORT, check_logical_catalog
-from scripts.data.trajectory import prepare_filtered
+from juice.dataloader.trajectory.sources import get_source
+from scripts.data.trajectory import prepare_filtered, publish_filtered
 
 
 LENGTH = 40
@@ -143,6 +146,36 @@ class PrepareFilteredTests(unittest.TestCase):
                 self.assertEqual(json.loads(header), old_rows[uuid])
         self.assertFalse((self.staging / "packs").exists())
         self.check_logical("abc130k", stats)
+
+    def test_abc_eef8_fit_labels_master_gripper_targets_from_reader(self):
+        self.make_catalog("abc130k", [
+            ("pack-a", "train", [("a-train", 0.5, "clean")]),
+            ("pack-b", "val", [("b-val", 5.0, "clean")]),
+        ], camera="top", gripper=0.6)
+        with patch.dict(prepare_filtered.ABC_SPLITS, train=1, val=1):
+            _, stats = self.stage("abc130k")
+        profile = get_source("abc130k")
+        source = profile.represent({
+            "name": "abc130k", "adapter": "hwm_lmdb", "primary_camera": "top", "cameras": ["top"],
+            "options": profile.options({"dataset_type": "abc130k", "setting_type": "abc130k_dual_arm"}, None),
+            "normalization": profile.native_normalization(),
+        }, action="eef8", state="eef8", calibration_provenance="pinned_hwm_urdf_source_base_native")
+        fk = SimpleNamespace(width=14, tcp_slots=(None, None), links=(None, None), contract=source_contract("abc130k"))
+
+        def project(_, values, valid, representation):
+            return (np.insert(values, (6, 13), 0, axis=1), np.insert(valid, (6, 13), True, axis=1))
+
+        with closing(connect_readonly(self.staging / "catalog.sqlite")) as database, \
+                patch("juice.dataloader.trajectory.common.representation.HWMJointConverter", return_value=fk), \
+                patch.object(publish_filtered, "project_joint_tcp", side_effect=project):
+            fitted = publish_filtered.fit_eef8(database, source, stats, {}, self.root)
+        action, state = fitted["action_stats"], fitted["state_stats"]
+        self.assertEqual(action["normalization"]["semantics"],
+                         "hwm_joint_target:eef8:absolute_observed_joint_target_with_master_gripper")
+        self.assertEqual(action["normalization"]["semantics"], f"hwm_joint_target:eef8:{profile.native_semantics}")
+        self.assertEqual(state["normalization"]["semantics"], "actual_observed_state_at_t_not_master_or_command")
+        np.testing.assert_allclose(np.asarray(action["mean"])[[7, 15]], 0.6)
+        np.testing.assert_allclose(np.asarray(state["mean"])[[7, 15]], 0.3)
 
     def test_clean2500_uses_destination_aligned_reader_for_qa_and_holdout(self):
         source = "robotwin2_clean_2500"

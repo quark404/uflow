@@ -18,10 +18,11 @@ from juice.dataloader.trajectory.common.publication import (
     check_logical_catalog, eef8_publication_contract, episode_camera_mapping, logical_media_roots,
     validate_media_packs,
 )
-from juice.dataloader.trajectory.common.representation import project_joint_tcp, representation_normalization
+from juice.dataloader.trajectory.common.representation import (
+    project_joint_tcp, representation_normalization, target_joint_semantics,
+)
 from juice.dataloader.trajectory.common.schema import EpisodeRef, make_adapter
 from juice.dataloader.trajectory.robomind2 import source as r8
-from juice.dataloader.trajectory.sources import get_source
 from juice.utils.mosaic import camera_contract
 from scripts.data.trajectory.action_quality import clean_frame_mask, fit_channels
 from scripts.data.trajectory.publish import copy_file, digest
@@ -62,9 +63,14 @@ def fit_eef8(connection, source, stats, masked, scratch):
         values = {kind: np.memmap(Path(fitted) / kind, mode="w+", dtype=np.float32,
                                  shape=(stats["frame_count"], arms * 8)) for kind in ("action", "state")}
         position = 0
+        semantics = None
         for row in rows:
             reference = EpisodeRef(source["name"], *tuple(row))
             episode = adapter.read_episode(reference)
+            target_semantics = target_joint_semantics(source["name"], episode.metadata["native_action_semantics"])
+            if semantics is not None and semantics != target_semantics:
+                raise ValueError(f"{reference.uuid}: inconsistent action semantics in the clean train fit")
+            semantics = target_semantics
             clean = clean_frame_mask(reference.length, excluded_destinations(reference.uuid))
             stop = position + int(clean.sum())
             for kind, sequence, valid in (
@@ -75,7 +81,6 @@ def fit_eef8(connection, source, stats, masked, scratch):
                     raise ValueError(f"{reference.uuid}: invalid EEF8 {kind} in the declared clean train frames")
                 values[kind][position:stop] = converted
             position = stop
-        semantics = get_source(source["name"]).native_semantics
         for kind, batch in values.items():
             spec = representation_normalization(source["name"], "eef8", semantics, observed=kind == "state")
             spec["quaternion"] = [list(range(arm * 8 + 3, arm * 8 + 7)) for arm in range(arms)]

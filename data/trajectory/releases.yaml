@@ -73,6 +73,32 @@ sources:
       published: true
       smoke_verified: false
       enabled_in_recipe: false
+    v2_eef8_20261129_single_top:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_clean_2500/v2_eef8_20261129_single_top/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_clean_2500/v2_eef8_20261129_single_top/PUBLISHED.json
+      representation: eef8
+      arm_count: 2
+      action_dim: 16
+      camera_layout: single_top
+      episodes:
+        retained: 2493
+        train: 2393
+        holdout: 100
+        rejected: 7
+      bad_frames:
+        masked_episodes: 2493
+        unique_frames: 2495
+        action_bad_frames: 2495
+        state_bad_frames: 2
+        action_first_step_placeholders: 2493
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 525236
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
   horizon_shanghai:
     v2_eef8_20261124:
       source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai/v2_eef8_20261124/source.yaml
@@ -1440,6 +1466,32 @@ sources:
         fit_split: train
         percentiles: [1, 99]
         clean_train_frames: 36320024
+      loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
+      published: true
+      smoke_verified: false
+      enabled_in_recipe: false
+  agibot:
+    v2_eef8_20261124:
+      source_yaml: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/agibot/v2_eef8_20261124/source.yaml
+      published_json: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/agibot/v2_eef8_20261124/PUBLISHED.json
+      representation: eef8
+      camera_layout: single_top
+      arm_count: 2
+      action_dim: 16
+      episodes:
+        retained: 108612
+        train: 107713
+        holdout: 899
+        rejected: 4234
+      bad_frames:
+        masked_episodes: 821
+        unique_frames: 4850
+        action_bad_frames: 4850
+        state_bad_frames: 4850
+      normalization:
+        fit_split: train
+        percentiles: [1, 99]
+        clean_train_frames: 58235950
       loader_preflight: {status: passed, device: cpu, episodes: 5, batches: 3, batch_size: 2, action_horizon: 16}
       published: true
       smoke_verified: false

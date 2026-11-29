@@ -404,10 +404,10 @@ class TrainConfig(YamlConfig):
             raise ValueError("image_text_only_training requires streaming pre-language mixed training with an action model and no trajectory")
         if (self.eef8_diagnostics not in ("off", "action", "action_state")
                 or (self.eef8_diagnostics != "off"
-                    and (not self.trajectory_only_training or self.action_dim != 16
+                    and (not self.mixed_training or self.image_text_only_training or self.action_dim != 16
                          or self.action_mode != "padded" or self.action_representation != "continuous"))
                 or (self.eef8_diagnostics == "action_state" and self.state_dim != 16)):
-            raise ValueError("EEF8 diagnostics require trajectory-only padded EEF8 actions and matching EEF8 state")
+            raise ValueError("EEF8 diagnostics require trajectory training with padded EEF8 actions and matching EEF8 state")
         if (type(self.eef8_diagnostics_detailed) is not bool
                 or (self.eef8_diagnostics_detailed and self.eef8_diagnostics == "off")):
             raise ValueError("eef8_diagnostics_detailed requires boolean opt-in and enabled EEF8 diagnostics")

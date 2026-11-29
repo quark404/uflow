@@ -286,8 +286,11 @@ def refresh_image_text(recipe, locked, output, destination):
                                     root / config)
     if source_cfg.text_canvas != cfg.text_canvas:
         raise ValueError("image-text refresh cannot change the shared text_canvas")
+    if ({name for name, weight in source_cfg.vla_tasks.items() if weight > 0}
+            != {name for name, weight in cfg.vla_tasks.items() if weight > 0}):
+        raise ValueError("image-text refresh cannot change active tasks in the frozen training and validation indexes")
     fields = ("run_name", "train_datasets", "train_dataset_samples", "vqa_source_weights", "validation_vqa_samples",
-              "image_text_dedup_index")
+              "image_text_dedup_index", "vla_tasks", "eef8_diagnostics", "trajectory_checkpoint_every")
     cfg = replace(cfg, **{key: getattr(source_cfg, key) for key in fields},
                   dataset_info_path=str(source_file(source_cfg.dataset_info_path, recipe.parent)),
                   trajectory_config=str(destination / "recipe/tasks.yaml"),

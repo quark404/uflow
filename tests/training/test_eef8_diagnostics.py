@@ -1,4 +1,4 @@
-"""Detached EEF8 metrics and output levels. Last modified: 2026-11-23."""
+"""Detached EEF8 metrics and output levels. Last modified: 2026-11-29."""
 
 import copy
 from dataclasses import replace
@@ -190,6 +190,26 @@ class EEF8DiagnosticsTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 validate_eef8_diagnostic_sources({"fixture": invalid}, "action_state")
         validate_eef8_diagnostic_sources({"fixture": {}}, "off")
+
+    def test_mixed_diagnostics_skip_image_text_without_changing_metric_keys(self):
+        cfg = TrainConfig(run_name="mixed-eef8", action_dim=16, state_dim=16, action_mode="padded",
+                          trajectory_config="tasks.yaml", mixed_training=True, train_datasets=["qa"],
+                          grad_accum_steps=2, vla_tasks={"action_policy": 1.0, "vqa_answer": 1.0},
+                          eef8_diagnostics="action")
+        for mode in ("action", "action_state"):
+            with self.subTest(mode=mode):
+                settings = replace(cfg, eef8_diagnostics=mode)
+                baseline = torch.tensor(1., requires_grad=True)
+                with mock.patch("juice.training.objectives.pre_vl.image_text_loss", return_value=(baseline, {})), \
+                        mock.patch("juice.training.monitoring.eef8_diagnostics.eef8_diagnostics") as diagnostics:
+                    loss, metrics = vla_flow_loss(None, {"image_text": True}, settings, record_eef8_diagnostics=True)
+                diagnostics.assert_not_called()
+                self.assertIs(loss, baseline)
+                self.assertEqual(set(metrics), {key for key in validation_metric_keys(settings) if "_eef8_" in key})
+                self.assertTrue(all(not value.requires_grad and not value.item() for value in metrics.values()))
+                self.assertEqual(summarize_vla_metrics(metrics, settings), {})
+        with self.assertRaisesRegex(ValueError, "EEF8 diagnostics require trajectory training"):
+            replace(cfg, trajectory_config=None, image_text_only_training=True, mixed_streaming_image_text=True)
 
     def test_fixed_validation_and_tensorboard_include_diagnostics(self):
         torch.manual_seed(101)

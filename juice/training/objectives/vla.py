@@ -129,7 +129,14 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     if enc.get("image_text", False):
         from juice.training.objectives.pre_vl import image_text_loss
 
-        return image_text_loss(model, enc, cfg)
+        loss, metrics = image_text_loss(model, enc, cfg)
+        if record_eef8_diagnostics:
+            from juice.training.monitoring.eef8_diagnostics import eef8_diagnostic_labels
+
+            zero = loss.detach().new_zeros(())
+            metrics.update((f"diag_{kind}_{label}", zero)
+                           for label in eef8_diagnostic_labels(cfg.eef8_diagnostics) for kind in ("sum", "count"))
+        return loss, metrics
     states = {m: enc[m].float() for m in "VLA"}
     heterogeneous = getattr(cfg, "action_mode", "fixed") == "heterogeneous"
     slot_mask = getattr(cfg, "action_padding_mask_mode", "none") == EEF8_SLOT_MASK

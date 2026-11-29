@@ -314,6 +314,7 @@ class CompiledRecipeTest(unittest.TestCase):
         self.assertEqual((h20["nodes"], h20["gpus_per_node"], h20["backend"]), (1, 2, "h20"))
         self.assertEqual((h20_full["nodes"], h20_full["gpus_per_node"], h20_full["nccl"]), (4, 8, "fabric"))
         self.assertEqual(h20_full["queue"], "project-h20-robot-lab-acloud-langfang")
+        self.assertEqual(h20_full["hardware"]["trajectory_checkpoint_every"], 0)
         self.assertEqual((h20_full["hardware"]["micro_batch_size"], h20_full["hardware"]["grad_accum_steps"]),
                          (32, 4))
         self.assertEqual(gpu5090_targets()[full["queue"]], ((1, 4), full["cluster"]))
@@ -506,13 +507,22 @@ class CompiledRecipeTest(unittest.TestCase):
                                  [0, 0, 0, 0])
             refreshed = self.root / "refreshed"
             new_version = index_root / "locked-v2"
-            recipe.write_text(yaml.safe_dump(replace(cfg, run_name="refreshed", vqa_source_weights=[1, 3]).to_dict()))
-            with patch("scripts.train.compile_recipe.freeze_index") as recompile:
+            updated = replace(cfg, run_name="refreshed", vqa_source_weights=[1, 3],
+                              vla_tasks=cfg.vla_tasks | {"action_policy": 6},
+                              eef8_diagnostics="action", trajectory_checkpoint_every=0)
+            recipe.write_text(yaml.safe_dump(replace(updated, vla_tasks=updated.vla_tasks | {"goal_prediction": 1}).to_dict()))
+            with self.assertRaisesRegex(ValueError, "cannot change active tasks"):
+                refresh_image_text(recipe, lock, refreshed, new_version)
+            recipe.write_text(yaml.safe_dump(updated.to_dict()))
+            with patch.object(sqlite3, "connect", side_effect=AssertionError("refresh opened SQLite")):
                 refresh_image_text(recipe, lock, refreshed, new_version)
                 publish_recipe(refreshed, new_version)
-                recompile.assert_not_called()
             _, refreshed_cfg, _, _, refreshed_runtime = train_recipe.read_recipe(new_version / LOCK, profile)
             self.assertEqual(refreshed_cfg.vqa_source_weights, [1, 3])
+            self.assertEqual(refreshed_cfg.vla_tasks, updated.vla_tasks)
+            self.assertEqual(refreshed_cfg.eef8_diagnostics, "action")
+            self.assertEqual(refreshed_cfg.trajectory_checkpoint_every, 0)
+            self.assertEqual(refreshed_cfg.run_name, "refreshed")
             self.assertEqual(refreshed_runtime.index_paths, verified.index_paths)
             self.assertEqual(refreshed_runtime.validation, verified.validation)
             train_index = source_version / "train/tasks.sqlite"

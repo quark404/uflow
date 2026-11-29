@@ -61,12 +61,14 @@ def fixture_source(root):
 
 
 class ExternalSubmitTests(unittest.TestCase):
-    def test_locked_h20_dry_run_packages_fk_and_preserves_profile_microbatch(self):
+    def test_locked_h20_reuses_dry_run_with_tuple_cameras_and_profile_microbatch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source, config, _ = fixture_source(root)
             frozen = yaml.safe_load(config.read_text())
-            effective = SimpleNamespace(to_dict=lambda: frozen | {"micro_batch_size": 32, "grad_accum_steps": 4})
+            effective = SimpleNamespace(to_dict=lambda: frozen | {
+                "micro_batch_size": 32, "grad_accum_steps": 4, "cameras": ("top",),
+            })
             verified = SimpleNamespace(sources={"fixture": None}, image_text={"members": {}})
             wheels = root / "wheels"
             wheels.mkdir()
@@ -76,24 +78,40 @@ class ExternalSubmitTests(unittest.TestCase):
             env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": "h20-4x8",
                    "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit"}
             args = ["submit", "langfang", "--directory", str(directory), "--source-root", str(source),
-                    "--config", str(config), "--locked-profile", "h20-4x8", "--fk-wheels", str(wheels), "--dry-run"]
-            with (patch.dict(os.environ, env), patch.object(sys, "argv", args),
+                    "--config", str(config), "--locked-profile", "h20-4x8", "--fk-wheels", str(wheels)]
+            submitter = Mock()
+            command = submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl
+            command.return_value = SimpleNamespace(job_id="fake", job_name="test_external_fake")
+            modules = {
+                "robo_orchard_jobs.job_submit.aidi.job_config": SimpleNamespace(JobSubmitParamForAIDI=Mock()),
+                "robo_orchard_jobs.job_submit.aidi.submitter": SimpleNamespace(AIDIJobSubmitter=submitter),
+                "sdk": SimpleNamespace(manager=lambda: Mock(list_jobs=Mock(return_value=[])), protect_launcher=Mock()),
+            }
+            with (patch.dict(os.environ, env), patch.dict(sys.modules, modules),
+                  patch.object(sys, "path", list(sys.path)),
                   patch("scripts.launch.train_recipe.load_worker_recipe",
                         return_value=(config, effective, 32, verified)) as load,
                   patch.object(submit, "inspect_recipe") as legacy, contextlib.redirect_stdout(io.StringIO())):
-                submit.main()
+                with patch.object(sys, "argv", args + ["--dry-run"]):
+                    submit.main()
+                self.assertFalse((directory / "submit_started.json").exists())
+                with patch.object(sys, "argv", args + ["--reuse-prepared"]):
+                    submit.main()
             legacy.assert_not_called()
-            load.assert_called_once_with(Path(env["JUICE_RECIPE_LOCK"]), "h20-4x8", env["JUICE_RECIPE_DIGEST"])
+            self.assertEqual(load.call_count, 2)
+            load.assert_called_with(Path(env["JUICE_RECIPE_LOCK"]), "h20-4x8", env["JUICE_RECIPE_DIGEST"])
+            command.assert_called_once()
             report = json.loads((directory / "submission_spec.json").read_text())
             spec = report["spec"]
             self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (4, 8))
             self.assertEqual(report["training_config"]["micro_batch_size"], 32)
             self.assertEqual(report["training_config"]["grad_accum_steps"], 4)
+            self.assertEqual(report["training_config"]["cameras"], ["top"])
             self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], "h20-4x8")
             self.assertIn(str(directory / "source/fk_wheels"), spec["to_upload"])
             self.assertIn("--no-index", " ".join(spec["cmd"]))
             self.assertEqual((directory / "source/fk_wheels" / wheel.name).read_bytes(), wheel.read_bytes())
-            self.assertFalse((directory / "submit_started.json").exists())
+            self.assertEqual(json.loads((directory / "accepted_job.json").read_text())["job_id"], "fake")
 
     def test_two_gpu_bundle_dry_run_preserves_cpu_preparation_and_freezes_tasks(self):
         with tempfile.TemporaryDirectory() as temporary:

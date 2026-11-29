@@ -364,12 +364,13 @@ def external_submission(args):
         "tensorboard": str(Path(config["tensorboard_dir"]) / run_name),
         "snapshot_source": str(source_root), "snapshot": str(source),
     }
-    if args.reuse_prepared and previous != report:
+    report_json = json.dumps(report, indent=2)
+    if args.reuse_prepared and previous != json.loads(report_json):
         raise ValueError("Prepared snapshot or submission specification changed since dry-run")
     if not args.reuse_prepared:
-        report_path.write_text(json.dumps(report, indent=2) + "\n")
+        report_path.write_text(report_json + "\n")
     if args.dry_run:
-        print(json.dumps(report, indent=2), flush=True)
+        print(report_json, flush=True)
         return
 
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI

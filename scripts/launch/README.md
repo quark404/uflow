@@ -21,7 +21,7 @@ python -B -m scripts.launch.train_recipe submit \
   --recipe "$RECIPE_LOCK" --profile h20-4x8
 ```
 
-- `h20-4x8` 为廊坊 32 卡，固定 `32 × 64 × 2 = 4096`、`trajectory_checkpoint_every=0`。双卡 `h20-2g` 使用配方中的 `2 × 64 × 2 = 256`，并在配方中关闭轨迹激活重计算。详见 [H20 基线](../../deployment/H20/README.md)。
+- `h20-4x8` 为廊坊 32 卡，默认 `32 × 64 × 2 = 4096`、`trajectory_checkpoint_every=0`。廊坊双卡 `lfh20-2g` 复用同一锁时，显式传 `--max-steps 300 --set run_name=my_benchmark batch_size=256 data_preparation_ranks=2 save_checkpoints=false validation_every=0`。`--set` 仅接受运行时白名单参数；数据、训练划分、归一化和学习率计划仍由锁固定，`validation_every=0` 只跳过验证执行。
 - 廊坊 32 卡 5090 使用 `lf5090-4x8`，锁内训练配置须符合 [5090 Batch 与显存基线](../../deployment/5090/README.md)。
 - 提交只做锁文件、Profile、全局 Batch 与 Git 的轻量校验，再从当前 `HEAD` 打包，经 `aidi_common.py` 提交；不读取真实 batch。加 `--dry-run` 仅打印计划，不提交。
 - 离线 FK wheels 默认使用 Profile 的 `fk_wheels`；可用 `--fk-wheels` 指定 wheel 文件或目录，镜像已内置 FK 时可用 `--no-fk-wheels`。

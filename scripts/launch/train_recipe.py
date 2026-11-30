@@ -16,10 +16,11 @@ import yaml
 
 from juice.dataloader.verified_recipe import VerifiedRecipe, VerifiedSource
 from juice.dataloader.vqa.catalog import REPO_SCHEME, resolve_repo_reference
+from juice.training.cli import parse_config_overrides
 from juice.training.config import TrainConfig
-from scripts.launch.cluster_profiles import bucket_root, cluster_profile, hardware_overrides
+from scripts.launch.cluster_profiles import HARDWARE_FIELDS, bucket_root, cluster_profile, hardware_overrides
 from scripts.launch.fk_wheels import offline_wheels
-from scripts.launch.submission import archive_snapshot
+from scripts.launch.submission import LOCK_RUNTIME_ENV, archive_snapshot, validate_run_name
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bound, load_bytes,
@@ -29,13 +30,19 @@ from scripts.train.index_artifacts import (
 
 ROOT = Path(__file__).resolve().parents[2]
 OPERATIONS = Path.home() / "uflow-operations"
+RUNTIME_FIELDS = HARDWARE_FIELDS.keys() | {
+    "run_name", "batch_size", "data_preparation_ranks", "num_workers", "prefetch",
+    "mixed_defer_metrics", "ema_cache_parameters", "ddp_bucket_cap_mb", "log_every", "console_every",
+    "save_checkpoints", "validation_every", "profile_steps", "profile_tail", "profile_trace_steps",
+    "profile_gc_objects", "profile_image_io", "data_profile_every",
+}
 
 
 def git_head():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
-def read_locked_config(path, profile, lock, observed=None):
+def read_locked_config(path, profile, lock, observed=None, *, overrides=None, max_steps=None):
     root = path.parent
     if (path.name != LOCK or not isinstance(lock, dict) or lock.get("schema") != LOCK_SCHEMA
             or lock.get("root") != str(root)
@@ -65,20 +72,30 @@ def read_locked_config(path, profile, lock, observed=None):
     if cfg.output_dir != storage["output_dir"] or cfg.tensorboard_dir != storage["tensorboard_dir"]:
         raise ValueError("recipe output paths do not match cluster storage")
     world = profile["nodes"] * profile["gpus_per_node"]
-    if overrides := hardware_overrides(profile):
-        cfg = replace(cfg, **overrides)
+    overrides = {} if overrides is None else overrides
+    if forbidden := overrides.keys() - RUNTIME_FIELDS:
+        raise ValueError(f"forbidden locked runtime overrides: {', '.join(sorted(forbidden))}")
+    frozen_batch = cfg.batch_size
+    if effective := hardware_overrides(profile) | overrides:
+        cfg = replace(cfg, **effective)
+    validate_run_name(cfg.run_name, allow_dot=False)
     cfg.validate_batch_size(world)
-    if (profile["nodes"] > 1 and cfg.data_preparation_ranks not in (None, world)
+    if (cfg.batch_size != frozen_batch and overrides.get("data_preparation_ranks") != world
+            or profile["nodes"] > 1 and cfg.data_preparation_ranks not in (None, world)
             or cfg.data_preparation_ranks and cfg.data_preparation_ranks < world):
-        raise ValueError("recipe preparation ranks do not match cluster topology")
+        raise ValueError("recipe preparation ranks must match the new topology when batch_size changes")
+    if max_steps is not None and (type(max_steps) is not int or not 1 <= max_steps <= cfg.num_steps):
+        raise ValueError("--max-steps must be positive and no greater than the locked schedule length")
+    cfg.validate_training_monitoring(locked=True)
     return config_path, cfg, world
 
 
-def read_recipe(path, profile, *, worker=False, lock=None, observed=None):
+def read_recipe(path, profile, *, worker=False, lock=None, observed=None, overrides=None, max_steps=None):
     if lock is None:
         lock = yaml.safe_load(load_bytes(path))
     observed = {} if observed is None else observed
-    config_path, cfg, world = read_locked_config(path, profile, lock, observed)
+    config_path, cfg, world = read_locked_config(path, profile, lock, observed,
+                                               overrides=overrides, max_steps=max_steps)
     root = path.parent
     storage = profile["storage"]
     expected_runtime = "recipe/runtime.json"
@@ -239,12 +256,17 @@ def readiness(path, profile, observed=None):
     return config_path, cfg, world, identity, verified
 
 
-def load_worker_recipe(path, profile_name, digest):
+def worker_runtime():
+    return json.loads(os.environ.get(LOCK_RUNTIME_ENV, "{}"))
+
+
+def load_worker_recipe(path, profile_name, digest, *, runtime=None):
     profile = cluster_profile(profile_name)
     payload = load_bytes(path)
     if content_record(payload)["sha256"] != digest:
         raise ValueError("worker recipe lock differs from the accepted submission")
-    config, cfg, world, _, verified = read_recipe(path, profile, worker=True, lock=yaml.safe_load(payload))
+    runtime = worker_runtime() if runtime is None else runtime
+    config, cfg, world, _, verified = read_recipe(path, profile, worker=True, lock=yaml.safe_load(payload), **runtime)
     return config, cfg, world, verified
 
 
@@ -301,7 +323,7 @@ def preflight(path, profile, ready):
         signal.signal(signal.SIGALRM, previous)
 
 
-def plan_submission(path, profile, *, fk_wheels=None):
+def plan_submission(path, profile, *, fk_wheels=None, overrides=None, max_steps=None):
     status = subprocess.check_output(
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True)
     if status:
@@ -311,11 +333,13 @@ def plan_submission(path, profile, *, fk_wheels=None):
         wheel_path = Path(wheel_path).expanduser().resolve()
         offline_wheels(wheel_path)
     payload = load_bytes(path)
-    config_path, cfg, world = read_locked_config(path, profile, yaml.safe_load(payload))
+    runtime = {"overrides": overrides or {}, "max_steps": max_steps}
+    config_path, cfg, world = read_locked_config(path, profile, yaml.safe_load(payload), **runtime)
     return {"config": str(config_path), "profile": profile, "git_commit": git_head(),
             "fk_wheels": str(wheel_path) if wheel_path else None,
             "recipe_lock": str(path), "recipe_digest": content_record(payload)["sha256"],
-            "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size, "steps": cfg.num_steps,
+            "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size,
+            "steps": cfg.num_steps if max_steps is None else max_steps, "runtime": runtime,
             "micro_batch_size": cfg.micro_batch_size, "grad_accum_steps": cfg.grad_accum_steps,
             "output": str(Path(cfg.output_dir) / cfg.run_name)}
 
@@ -372,7 +396,7 @@ def submit(plan, *, apsw_wheel=None):
     guarded = [sys.executable, "-B", "-m", "scripts.launch.aidi_common", "--", sys.executable, "-B"]
     environment = {**os.environ, "PYTHONPATH": str(snapshot), "JUICE_FROZEN_COMMIT": plan["git_commit"],
                    "JUICE_RECIPE_LOCK": plan["recipe_lock"], "JUICE_RECIPE_PROFILE": profile["name"],
-                   "JUICE_RECIPE_DIGEST": plan["recipe_digest"]}
+                   "JUICE_RECIPE_DIGEST": plan["recipe_digest"], LOCK_RUNTIME_ENV: json.dumps(plan["runtime"])}
     if profile["backend"] == "h20":
         subprocess.run([sys.executable, "-B", *command, "--dry-run"], cwd=snapshot, check=True, env=environment)
         command.append("--reuse-prepared")
@@ -388,14 +412,17 @@ def main(argv=None):
     parser.add_argument("--versioned-ready", action="store_true",
                         help="use a commit-specific READY receipt without replacing an earlier one")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE", help="override locked runtime settings")
+    parser.add_argument("--max-steps", type=int, help="cap this run without changing the locked LR schedule")
     wheels = parser.add_mutually_exclusive_group()
     wheels.add_argument("--fk-wheels", type=Path, help="override the Profile's offline FK wheel or directory")
     wheels.add_argument("--no-fk-wheels", dest="fk_wheels", action="store_const", const=False,
                         help="skip the offline bundle when the image already provides FK")
     parser.add_argument("--apsw-wheel", type=Path)
     args = parser.parse_args(argv)
-    if args.action == "preflight" and (args.dry_run or args.fk_wheels is not None or args.apsw_wheel):
-        parser.error("dry-run and runtime wheels are submit options")
+    if args.action == "preflight" and (args.dry_run or args.fk_wheels is not None or args.apsw_wheel
+                                       or args.set or args.max_steps is not None):
+        parser.error("dry-run, wheels and runtime overrides are submit options")
     if args.action == "submit" and args.versioned_ready:
         parser.error("--versioned-ready is a preflight option")
     started = time.monotonic()
@@ -405,7 +432,8 @@ def main(argv=None):
         ready = path.with_name(f"READY.{profile['name']}{suffix}.json")
         print(json.dumps({**preflight(path, profile, ready), "seconds": time.monotonic() - started}), flush=True)
     else:
-        plan = plan_submission(path, profile, fk_wheels=args.fk_wheels)
+        plan = plan_submission(path, profile, fk_wheels=args.fk_wheels,
+                               overrides=parse_config_overrides(args.set), max_steps=args.max_steps)
         if args.dry_run:
             print(json.dumps({**plan, "seconds": time.monotonic() - started}), flush=True)
         else:

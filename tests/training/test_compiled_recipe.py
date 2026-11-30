@@ -1,4 +1,4 @@
-"""Published recipe pipeline checks. Last modified: 2026-11-30."""
+"""Published recipe pipeline checks. Last modified: 2026-12-01."""
 
 from contextlib import closing, redirect_stdout
 from dataclasses import replace
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
@@ -516,6 +517,59 @@ class CompiledRecipeTest(unittest.TestCase):
                 for field in ("num_steps", "batch_size", "learning_rate", "lr_schedule", "train_datasets"):
                     self.assertEqual(getattr(worker_cfg, field), getattr(cfg, field))
                 self.assertEqual(set(h20_recipe.sources), {name})
+                dual = cluster_profile("lfh20-2g")
+                self.assertEqual(dual["queue"], h20["queue"])
+                self.assertEqual((dual["nodes"], dual["gpus_per_node"]), (1, 2))
+                self.assertEqual((dual["image"], dual["fk_wheels"]), (h20["image"], h20["fk_wheels"]))
+                dual["storage"].update(profile["storage"])
+                dual["hardware"].update(micro_batch_size=1, grad_accum_steps=4)
+                overrides = {"batch_size": 8, "data_preparation_ranks": 2, "run_name": "bench",
+                             "validation_every": 0, "num_workers": 4, "trajectory_io_threads": 0,
+                             "save_checkpoints": False}
+                with patch.object(train_recipe, "cluster_profile", return_value=dual):
+                    with redirect_stdout(StringIO()) as output:
+                        train_recipe.main(["submit", "--recipe", str(lock), "--profile", "lfh20-2g",
+                                           "--no-fk-wheels", "--dry-run", "--max-steps", "2", "--set",
+                                           *(f"{key}={json.dumps(value)}" for key, value in overrides.items())])
+                    dual_plan = json.loads(output.getvalue())
+                    self.assertEqual((dual_plan["global_batch"], dual_plan["world_size"], dual_plan["steps"]),
+                                     (8, 2, 2))
+                    with patch.dict(os.environ, {"JUICE_RECIPE_RUNTIME": json.dumps(dual_plan["runtime"])}):
+                        _, dual_cfg, _, dual_recipe = train_recipe.load_worker_recipe(
+                            lock, "lfh20-2g", dual_plan["recipe_digest"])
+                        with (patch.dict(os.environ, WORLD_SIZE="2", JUICE_RECIPE_LOCK=str(lock),
+                                         JUICE_RECIPE_PROFILE="lfh20-2g", JUICE_RECIPE_DIGEST=dual_plan["recipe_digest"]),
+                              patch.object(sys, "argv", ["train", "--config", dual_plan["config"]]),
+                              patch("scripts.train.train.train") as train):
+                            import_module("scripts.train.train").main()
+                        self.assertEqual(train.call_args.args[0], dual_cfg)
+                        self.assertEqual(train.call_args.kwargs["max_steps"], 2)
+                        self.assertEqual(train.call_args.kwargs["verified"], dual_recipe)
+                    self.assertEqual({key: getattr(dual_cfg, key) for key in overrides}, overrides)
+                    for field in ("num_steps", "learning_rate", "lr_schedule", "train_datasets", "vla_tasks",
+                                  "vqa_source_weights", "trajectory_val_task_cache_dir"):
+                        self.assertEqual(getattr(dual_cfg, field), getattr(worker_cfg, field))
+                    for field in ("index_paths", "normalization", "image_text", "validation"):
+                        self.assertEqual(getattr(dual_recipe, field), getattr(h20_recipe, field))
+                    from juice.dataloader.mixed import make_mixed_loader
+
+                    with closing(make_mixed_loader(replace(dual_cfg, num_workers=0), 0, 2, tokenizer,
+                                                   verified=dual_recipe)) as loader:
+                        self.assertIsNone(loader.validation)
+                        self.assertIsNone(loader.loaders["trajectory"].dataset.validation)
+                        self.assertEqual(loader.loaders["vqa"].dataset.held_images,
+                                         {tuple(entry) for entry in h20_recipe.image_text["held_images"]})
+                    for extra, message in (({"trajectory_config": "elsewhere"}, "forbidden"),
+                                           ({"vla_tasks": {}}, "forbidden"),
+                                           ({"num_steps": 1}, "forbidden"),
+                                           ({"run_name": "../escape"}, "invalid run name"),
+                                           ({"batch_size": 4}, "batch_size"),
+                                           ({"data_preparation_ranks": 3}, "preparation ranks")):
+                        with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, message):
+                            train_recipe.plan_submission(lock, dual, fk_wheels=False,
+                                                         overrides=overrides | extra)
+                    with self.assertRaisesRegex(ValueError, "batch_size"):
+                        train_recipe.plan_submission(lock, dual, fk_wheels=False)
                 for bad, message in (({"micro_batch_size": 2}, "batch_size"),
                                      ({"batch_size": 256}, "only typed hardware fields"),
                                      ({"learning_rate": 0.1}, "only typed hardware fields"),

@@ -36,15 +36,22 @@ def main() -> None:
         ap.error("--training-world-size is for execution; use --world-size for --dry-run")
 
     overrides = parse_config_overrides(args.set)
+    max_steps = args.max_steps
     verified = None
     lock = os.environ.get("JUICE_RECIPE_LOCK")
     if lock:
-        from scripts.launch.train_recipe import load_worker_recipe
+        from scripts.launch.train_recipe import load_worker_recipe, worker_runtime
 
+        runtime = worker_runtime()
+        if runtime and (overrides or max_steps is not None):
+            ap.error("cannot change the accepted locked runtime settings")
+        if not runtime:
+            runtime = {"overrides": overrides, "max_steps": max_steps}
         config, cfg, locked_world, verified = load_worker_recipe(
-            Path(lock), os.environ["JUICE_RECIPE_PROFILE"], os.environ["JUICE_RECIPE_DIGEST"])
-        if overrides or Path(args.config).resolve() != config:
-            ap.error("a locked recipe cannot be overridden or replaced by another configuration")
+            Path(lock), os.environ["JUICE_RECIPE_PROFILE"], os.environ["JUICE_RECIPE_DIGEST"], runtime=runtime)
+        max_steps = runtime.get("max_steps")
+        if Path(args.config).resolve() != config:
+            ap.error("a locked recipe cannot be replaced by another configuration")
         requested_world = args.world_size if args.dry_run else args.training_world_size
         if requested_world is None:
             requested_world = int(os.environ.get("WORLD_SIZE", "1"))
@@ -54,13 +61,16 @@ def main() -> None:
         cfg = TrainConfig.from_yaml(args.config, **overrides)
     if args.dry_run:
         world_size = args.world_size if args.world_size is not None else int(os.environ.get("WORLD_SIZE", "1"))
-        print(json.dumps(training_summary(cfg, world_size), indent=2))
+        summary = training_summary(cfg, world_size)
+        if max_steps is not None:
+            summary["max_steps"] = max_steps
+        print(json.dumps(summary, indent=2))
         return
     try:
-        cfg.validate_training_monitoring()
+        cfg.validate_training_monitoring(locked=verified is not None)
     except ValueError as error:
         ap.error(str(error))
-    train(cfg, resume=args.resume, max_steps=args.max_steps,
+    train(cfg, resume=args.resume, max_steps=max_steps,
           **({"training_world_size": args.training_world_size} if args.training_world_size is not None else {}),
           **({"verified": verified} if verified is not None else {}))
 

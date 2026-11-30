@@ -63,14 +63,15 @@ def fixture_source(root):
 
 
 class ExternalSubmitTests(unittest.TestCase):
-    def test_locked_h20_reuses_dry_run_with_tuple_cameras_and_profile_microbatch(self):
+    def test_locked_h20_reuses_dual_gpu_dry_run_with_runtime_overrides(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source, config, _ = fixture_source(root)
             frozen = yaml.safe_load(config.read_text()) | {"micro_batch_size": 8, "grad_accum_steps": 16}
             config.write_text(yaml.safe_dump(frozen))
             effective = SimpleNamespace(to_dict=lambda: frozen | {
-                "micro_batch_size": 64, "grad_accum_steps": 2, "cameras": ("top",),
+                "batch_size": 256, "micro_batch_size": 64, "grad_accum_steps": 2, "cameras": ("top",),
+                "run_name": "test_external_2g", "validation_every": 0, "data_preparation_ranks": 2,
             })
             verified = SimpleNamespace(sources={"fixture": None}, image_text={"members": {}})
             wheels = root / "wheels"
@@ -79,10 +80,11 @@ class ExternalSubmitTests(unittest.TestCase):
             with ZipFile(wheel, "w") as archive:
                 archive.writestr("pytorch_kinematics-0.7.6.dist-info/WHEEL", "Wheel-Version: 1.0\n")
             directory = root / "h20"
-            env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": "h20-4x8",
-                   "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit"}
+            env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": "lfh20-2g",
+                   "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit",
+                   "JUICE_RECIPE_RUNTIME": json.dumps({"overrides": {"batch_size": 256}, "max_steps": 300})}
             args = ["submit", "langfang", "--directory", str(directory), "--source-root", str(source),
-                    "--config", str(config), "--locked-profile", "h20-4x8", "--fk-wheels", str(wheel)]
+                    "--config", str(config), "--locked-profile", "lfh20-2g", "--fk-wheels", str(wheel)]
             submitter = Mock()
             command = submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl
             command.return_value = SimpleNamespace(job_id="fake", job_name="test_external_fake")
@@ -94,7 +96,7 @@ class ExternalSubmitTests(unittest.TestCase):
             with (patch.dict(os.environ, env), patch.dict(sys.modules, modules),
                   patch.object(sys, "path", list(sys.path)),
                   patch("scripts.launch.train_recipe.load_worker_recipe",
-                        return_value=(config, effective, 32, verified)) as load,
+                        return_value=(config, effective, 2, verified)) as load,
                   patch.object(submit, "inspect_recipe") as legacy, contextlib.redirect_stdout(io.StringIO())):
                 with patch.object(sys, "argv", args + ["--dry-run"]):
                     submit.main()
@@ -103,15 +105,18 @@ class ExternalSubmitTests(unittest.TestCase):
                     submit.main()
             legacy.assert_not_called()
             self.assertEqual(load.call_count, 2)
-            load.assert_called_with(Path(env["JUICE_RECIPE_LOCK"]), "h20-4x8", env["JUICE_RECIPE_DIGEST"])
+            load.assert_called_with(Path(env["JUICE_RECIPE_LOCK"]), "lfh20-2g", env["JUICE_RECIPE_DIGEST"])
             command.assert_called_once()
             report = json.loads((directory / "submission_spec.json").read_text())
             spec = report["spec"]
-            self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (4, 8))
+            self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (1, 2))
+            self.assertEqual(spec["queue_name"], "project-h20-robot-lab-acloud-langfang")
+            self.assertEqual(report["training_config"]["batch_size"], 256)
             self.assertEqual(report["training_config"]["micro_batch_size"], 64)
             self.assertEqual(report["training_config"]["grad_accum_steps"], 2)
             self.assertEqual(report["training_config"]["cameras"], ["top"])
-            self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], "h20-4x8")
+            self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], "lfh20-2g")
+            self.assertEqual(spec["env"]["JUICE_RECIPE_RUNTIME"], env["JUICE_RECIPE_RUNTIME"])
             self.assertIn(str(directory / "source/fk_wheels"), spec["to_upload"])
             self.assertIn("--no-index", " ".join(spec["cmd"]))
             self.assertEqual((directory / "source/fk_wheels" / wheel.name).read_bytes(), wheel.read_bytes())

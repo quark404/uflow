@@ -7,6 +7,7 @@ import subprocess
 
 
 LOCK_ENV = ("JUICE_RECIPE_LOCK", "JUICE_RECIPE_PROFILE", "JUICE_RECIPE_DIGEST", "JUICE_FROZEN_COMMIT")
+LOCK_RUNTIME_ENV = "JUICE_RECIPE_RUNTIME"
 
 
 def validate_run_name(run_name, *, allow_dot=True):
@@ -45,4 +46,6 @@ def training_env(storage, *, locked=False):
     }
     if locked:
         env.update({key: os.environ[key] for key in LOCK_ENV})
+        if LOCK_RUNTIME_ENV in os.environ:
+            env[LOCK_RUNTIME_ENV] = os.environ[LOCK_RUNTIME_ENV]
     return env

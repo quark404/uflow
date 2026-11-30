@@ -267,7 +267,7 @@ class TrainConfig(YamlConfig):
         if self.trajectory_val_task_cache_dir is not None and (
                 not isinstance(self.trajectory_val_task_cache_dir, str)
                 or not Path(self.trajectory_val_task_cache_dir).is_absolute()
-                or not self.trajectory_config or not self.validation_every):
+                or not self.trajectory_config):
             raise ValueError("trajectory_val_task_cache_dir requires an absolute path and published validation")
         for name in ("mixed_worker_tokenize", "mixed_worker_prepare", "mixed_non_blocking", "mixed_pin_memory",
                      "mixed_copy_stream", "mixed_merge_vision",
@@ -287,7 +287,7 @@ class TrainConfig(YamlConfig):
             if not self.image_text_only_training and any(self.vla_tasks.get(name, 0) <= 0 for name in
                    ("caption_joint", "caption_t2i", "caption_i2t")):
                 raise ValueError("streaming image-text requires all three caption objectives")
-        for name in ("tensorboard", "ema_cache_parameters", "data_preparation_readahead"):
+        for name in ("tensorboard", "ema_cache_parameters", "data_preparation_readahead", "save_checkpoints"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if self.tensorboard_dir is not None and (
@@ -489,8 +489,8 @@ class TrainConfig(YamlConfig):
         return (self.trajectory_only_training and self.validation_every == 0
                 and self.validation_trajectory_episodes == 0)
 
-    def validate_training_monitoring(self) -> None:
-        if not self.tensorboard or (not self.validation_every and not self.train_only_without_validation):
+    def validate_training_monitoring(self, *, locked: bool = False) -> None:
+        if not self.tensorboard or (not self.validation_every and not (locked or self.train_only_without_validation)):
             raise ValueError("training requires tensorboard=true and validation_every>0 except for explicit train-only runs")
 
     def validate_batch_size(self, world_size: int) -> None:

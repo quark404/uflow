@@ -44,7 +44,7 @@ profiles:
     gpus_per_node: 8
     nccl: fabric
     fk_wheels: *fk_cp310
-    hardware:
+    hardware: &h20_hardware
       micro_batch_size: 64
       grad_accum_steps: 2
       trajectory_checkpoint_every: 0
@@ -56,4 +56,7 @@ profiles:
       ddp_bf16_compress: true
       mmrit_sdpa_backend: cudnn
   lfh20-4x8: *h20_4x8
+  lfh20-2g:
+    {backend: h20, target: lfh20, nodes: 1, gpus_per_node: 2, nccl: fabric,
+     fk_wheels: *fk_cp310, hardware: *h20_hardware}
   bjh20-2x8: {backend: h20, target: bjh20, nodes: 2, gpus_per_node: 8, nccl: fabric, fk_wheels: *fk_cp310}

@@ -557,7 +557,7 @@ class TrajectoryStream(IterableDataset):
                     source.get("validation_episodes") != [] and source.get("split_policy") != LOGICAL_EPISODE_SPLIT
                     for source in self.dataset.sources.values()):
                 raise ValueError("training without validation requires a published val split or validation_episodes: [] for every source")
-            if not cfg.validation_every and any(
+            if verified is None and not cfg.validation_every and any(
                     source.get("validation_episodes")
                     or ((source.get("representations") or {}).get("xyz_stats") or {}).get("validation_episodes")
                     for source in self.dataset.sources.values()):
@@ -568,7 +568,8 @@ class TrajectoryStream(IterableDataset):
                     raise ValueError("trajectory image read experiments require catalog episodes")
                 setter(cfg.trajectory_image_read_mode)
             if verified is not None:
-                self.validation = verified.trajectory("val", preparation, smoke=smoke)
+                if cfg.validation_every:
+                    self.validation = verified.trajectory("val", preparation, smoke=smoke)
             elif use_published_val:
                 from juice.training.validation import published_trajectory_validation
 

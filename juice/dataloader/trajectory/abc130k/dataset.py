@@ -97,9 +97,12 @@ def release_environment(path, environment):
 
 
 class ReadonlyStore:
-    def __init__(self, max_open=4):
+    def __init__(self, max_open=4, max_mapped_bytes=16 * 1024**3):
         self.environments = OrderedDict()
         self.max_open = max_open
+        self.max_mapped_bytes = max_mapped_bytes
+        self.mapped_bytes = 0
+        self.map_sizes = {}
         self.pid = os.getpid()
         self.lock = RLock()
         self.active = {}
@@ -127,19 +130,25 @@ class ReadonlyStore:
         if path not in self.environments:
             self._trim(self.max_open - 1)
             with data_phase("trajectory_lmdb_open"):
-                self.environments[path] = acquire_environment(path, self.readahead and Path(path).name == "meta")
+                environment = acquire_environment(path, self.readahead and Path(path).name == "meta")
+            self.environments[path] = environment
+            self.map_sizes[environment] = mapped_size = environment.info()["map_size"]
+            self.mapped_bytes += mapped_size
         self.environments.move_to_end(path)
         return self.environments[path]
 
     def _trim(self, limit):
+        if len(self.environments) <= limit and self.mapped_bytes <= self.max_mapped_bytes:
+            return
         for key, environment in list(self.environments.items()):
-            if len(self.environments) <= limit:
+            if len(self.environments) <= limit and self.mapped_bytes <= self.max_mapped_bytes:
                 break
             if not self.active.get(environment):
                 self._release(key, environment)
 
     def _release(self, key, environment):
         self.environments.pop(key)
+        self.mapped_bytes -= self.map_sizes.pop(environment)
         release_environment(key, environment)
 
     @contextmanager
@@ -155,6 +164,8 @@ class ReadonlyStore:
                 self.active[environment] -= 1
                 if not self.active[environment]:
                     del self.active[environment]
+                    if self.map_sizes[environment] > self.max_mapped_bytes:
+                        self._release(environment.path(), environment)
                 self._trim(self.max_open)
 
     def get(self, path, key, array=False, optional=False, transaction=None):
@@ -197,6 +208,8 @@ class ReadonlyStore:
                 if self.pid == os.getpid():
                     release_environment(path, environment)
             self.environments.clear()
+            self.map_sizes.clear()
+            self.mapped_bytes = 0
 
 
 class ABC130KAdapter:

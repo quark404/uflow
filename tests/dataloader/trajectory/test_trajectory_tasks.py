@@ -1,6 +1,6 @@
 """Trajectory task and ABC adapter regressions.
 
-Last modified: 2026-11-25
+Last modified: 2026-11-30
 """
 
 from pathlib import Path
@@ -289,6 +289,24 @@ class ABCAdapterTest(unittest.TestCase):
                 self.assertFalse(store.active)
             finally:
                 store.close()
+
+    def test_idle_trajectory_maps_respect_byte_budget_without_evicting_active_readers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = [Path(temporary) / name for name in ("first", "second", "large")]
+            for path in paths:
+                with lmdb.open(str(path), map_size=32 * 1024**2) as environment:
+                    with environment.begin(write=True) as transaction:
+                        transaction.put(b"value", pickle.dumps(path.name))
+                        if path.name == "large":
+                            transaction.put(b"large", bytes(16 * 1024**2))
+            store = ReadonlyStore(max_open=64, max_mapped_bytes=12 * 1024**2)
+            self.addCleanup(store.close)
+            with store.transaction(paths[0]) as first:
+                self.assertEqual(store.get(paths[1], "value"), "second")
+                self.assertEqual(first.get(b"value"), pickle.dumps("first"))
+            self.assertEqual(list(store.environments), [str(paths[0])])
+            self.assertEqual(store.get(paths[2], "value"), "large")
+            self.assertEqual(list(store.environments), [str(paths[0])])
 
     def test_batched_keys_keep_order_duplicates_and_missing_key_errors(self):
         with tempfile.TemporaryDirectory() as temporary:

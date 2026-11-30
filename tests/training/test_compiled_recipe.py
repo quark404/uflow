@@ -279,6 +279,12 @@ class CompiledRecipeTest(unittest.TestCase):
         frozen = TrainConfig.from_yaml(staged / "recipe/train.yaml")
         self.assertAlmostEqual(frozen.trajectory_source_weights["first"], math.sqrt(2) / (1 + math.sqrt(2)))
         self.assertEqual(frozen.trajectory_val_task_cache_dir, str(destination / "val"))
+        self.assertEqual((frozen.micro_batch_size, frozen.grad_accum_steps), (8, 16))
+        h20 = cluster_profile("h20-4x8")
+        h20["storage"].update(buckets=self.root.name, bucket_mount=str(self.root.parent), recipe_root=str(bucket))
+        _, effective, world = train_recipe.read_locked_config(destination / LOCK, h20, lock)
+        self.assertEqual((world, effective.micro_batch_size, effective.grad_accum_steps,
+                          effective.batch_size, effective.trajectory_checkpoint_every), (32, 64, 2, 4096, 0))
         episodes, _ = deduplicate(self.inputs)
         task_path = destination / "train/second/tasks.sqlite"
         projected = read_index(task_path, episodes["second"]["train"], self.rules)

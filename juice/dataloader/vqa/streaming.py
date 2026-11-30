@@ -287,7 +287,7 @@ class StreamingImageText(IterableDataset):
         slot, slots = self.rank * workers + worker, self.world * workers
         rng = random.Random(self.seed + 104729 * (slot + 1))
         names = list(self.sources)
-        with ImageReader(max_open=None) as reader:
+        with ImageReader() as reader:
             streams = {name: self.records(name, members, slot, slots, reader, rng)
                        for name, members in self.sources.items()}
             while True:

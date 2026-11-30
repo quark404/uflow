@@ -305,7 +305,7 @@ def scan_pack(connection, config, split, path):
     layout, cameras = camera_contract(config.get("camera_layout", SINGLE_TOP))
     check_views = layout == T_MOSAIC or "publication_root" in config
     try:
-        with adapter.store.environment(path / "index").begin() as transaction:
+        with adapter.store.transaction(path / "index") as transaction:
             payload = transaction.get(b"__len__")
             if payload is not None:
                 if actual_records and len(payload) <= 20 and payload.isdigit():

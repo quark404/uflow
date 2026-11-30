@@ -169,7 +169,7 @@ class HWMTrajectoryAdapter:
                 raise ValueError("inline pack paths must be explicit and absolute")
             if any(part in {"train", "val", "test"} - {source["split"]} for part in path.parts + path.resolve().parts):
                 raise ValueError("split isolation: pack path disagrees with declared split")
-            with self.store.environment(path / "index").begin() as transaction:
+            with self.store.transaction(path / "index") as transaction:
                 for key, payload in transaction.cursor():
                     if key == b"__len__":
                         continue

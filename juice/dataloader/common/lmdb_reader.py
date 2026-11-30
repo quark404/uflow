@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from dataclasses import dataclass
 import io
 import math
-import os
 from pathlib import Path
 import pickle
 import pickletools
 
 from PIL import Image, ImageOps
 
+from juice.dataloader.common.lmdb_cache import LMDBCache
 from juice.dataloader.common.profiling import data_phase, image_read_details
 
 
@@ -43,38 +42,11 @@ class LMDBImage:
         return f"{self.directory}::{','.join(self.keys)}"
 
 
-class ImageReader:
+class ImageReader(LMDBCache):
     """Own LMDB environments in one process, for one loading iterator."""
 
-    def __init__(self, max_open=16):
-        if max_open is not None and max_open < 1:
-            raise ValueError("max_open must be positive")
-        self.max_open = max_open
-        self.environments = OrderedDict()
-        self.pid = os.getpid()
-
-    def environment(self, directory):
-        if os.getpid() != self.pid:
-            raise RuntimeError("create an ImageReader inside each worker; never inherit open LMDB handles")
-        directory = Path(directory)
-        if directory not in self.environments:
-            directory = directory.resolve()
-        if directory not in self.environments:
-            import lmdb
-
-            if self.max_open is not None and len(self.environments) >= self.max_open:
-                _, previous = self.environments.popitem(last=False)
-                previous.close()
-            with data_phase("lmdb_open"):
-                self.environments[directory] = lmdb.open(
-                    str(directory), readonly=True, lock=False, create=False, readahead=False,
-                )
-        self.environments.move_to_end(directory)
-        return self.environments[directory]
-
     def get(self, directory, key):
-        environment = self.environment(directory)
-        with data_phase("lmdb_get"), environment.begin() as transaction:
+        with self.transaction(directory) as transaction, data_phase("lmdb_get"):
             value = transaction.get(key.encode())
         if value is None:
             raise ValueError(f"missing LMDB key: {directory}::{key}")
@@ -113,11 +85,6 @@ class ImageReader:
         finally:
             for frame in frames:
                 frame.close()
-
-    def close(self):
-        for environment in self.environments.values():
-            environment.close()
-        self.environments.clear()
 
     def __enter__(self):
         return self

@@ -1,4 +1,4 @@
-"""Native LMDB schema, read-only access, data isolation and actual worker tests. Last modified: 2026-11-17."""
+"""Native LMDB schema, read-only access, data isolation and actual worker tests. Last modified: 2026-11-30."""
 
 from collections import Counter
 from dataclasses import replace
@@ -394,7 +394,22 @@ class LMDBVQATest(unittest.TestCase):
         reader.close()
         self.assertFalse(reader.environments)
 
-    def test_reader_can_retain_all_training_environments(self):
+    def test_reader_evicts_oversized_mapping_only_after_last_transaction(self):
+        directory = self.fixture.directory / "image"
+        key = "fixture:train:0/image/0"
+        with ImageReader(max_mapped_bytes=1024**2) as reader:
+            with reader.transaction(directory) as pending:
+                environment = reader.environment(directory)
+                self.assertGreater(environment.info()["map_size"], reader.max_mapped_bytes)
+                self.assertEqual(reader.get(directory, key), self.fixture.buffers["red"])
+                self.assertEqual(pickle.loads(pending.get(key.encode())), self.fixture.buffers["red"])
+            with self.assertRaises(lmdb.Error):
+                environment.stat()
+            self.assertEqual(reader.get(directory, key), self.fixture.buffers["red"])
+            self.assertFalse(reader.environments)
+            self.assertEqual(reader.mapped_bytes, 0)
+
+    def test_reader_can_opt_out_of_handle_count_limit(self):
         directories = [self.fixture.root / f"environment-{index}" for index in range(70)]
         for directory in directories:
             with lmdb.open(str(directory), map_size=1024 * 1024):

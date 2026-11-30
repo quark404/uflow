@@ -141,7 +141,7 @@ class VQAStream(IterableDataset):
         groups = self.indices_for_slot(worker, workers)
         rng = random.Random(self.seed + 104729 * (self.rank * workers + worker + 1))
         names = list(groups)
-        with ImageReader(max_open=None) as reader:
+        with ImageReader() as reader:
             sample_number = 0
             while True:
                 enabled = self.cfg.data_profile_every > 0 and sample_number % self.cfg.data_profile_every == 0

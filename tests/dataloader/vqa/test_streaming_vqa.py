@@ -1,4 +1,4 @@
-"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-25."""
+"""Small synthetic checks for the mixed image-text stream. Last modified: 2026-11-30."""
 
 from collections import Counter
 from dataclasses import replace
@@ -87,7 +87,7 @@ class StreamingImageTextTest(MixedDataTestCase):
         resumed = torch.load(directory / "checkpoints/checkpoint_000003.pt", weights_only=True)
         self.assertEqual(resumed["trajectory_normalization"], contract)
 
-    def test_training_readers_keep_all_environments(self):
+    def test_training_readers_use_default_cache_limits(self):
         cfg = replace(self.cfg, train_datasets=["qa"], train_dataset_samples=[0])
         streams = (
             (self.stream(cfg), "juice.dataloader.vqa.streaming.ImageReader"),
@@ -98,7 +98,7 @@ class StreamingImageTextTest(MixedDataTestCase):
                 iterator = iter(stream)
                 try:
                     self.assertEqual(next(iterator)["source"], "qa")
-                    reader.assert_called_once_with(max_open=None)
+                    reader.assert_called_once_with()
                 finally:
                     iterator.close()
 

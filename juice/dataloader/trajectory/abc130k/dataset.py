@@ -1,19 +1,17 @@
 """ABC LMDB adapter, independent of HWM imports, CUDA and model encoders."""
 
-from collections import OrderedDict
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from copy import deepcopy
 import io
 from importlib import import_module
-import os
 from pathlib import Path
 import pickle
 import pickletools
-from threading import RLock
 
 import numpy as np
 from PIL import Image
 
+from juice.dataloader.common.lmdb_cache import DEFAULT_MAX_MAPPED_BYTES, LMDBCache
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import data_phase, image_read_details
 from juice.dataloader.trajectory.common.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
@@ -56,117 +54,24 @@ def unpack_array(payload):
     return value
 
 
-_shared_environment_lock = RLock()
-_shared_environments = {}
+class ReadonlyStore(LMDBCache):
+    open_phase = "trajectory_lmdb_open"
+    environment_phase = "trajectory_lmdb_environment"
 
-
-def _reset_shared_environments():
-    global _shared_environment_lock, _shared_environments
-    for environment, _ in _shared_environments.values():
-        environment.close()
-    _shared_environment_lock = RLock()
-    _shared_environments = {}
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_shared_environments)
-
-
-def acquire_environment(path, readahead):
-    import lmdb
-
-    with _shared_environment_lock:
-        entry = _shared_environments.get(path)
-        if entry is None:
-            environment = lmdb.open(path, readonly=True, lock=False, create=False, readahead=readahead)
-            entry = [environment, 0]
-            _shared_environments[path] = entry
-        entry[1] += 1
-        return entry[0]
-
-
-def release_environment(path, environment):
-    with _shared_environment_lock:
-        entry = _shared_environments[path]
-        if entry[0] is not environment:
-            raise RuntimeError("shared trajectory LMDB environment mismatch")
-        entry[1] -= 1
-        if entry[1] == 0:
-            del _shared_environments[path]
-            environment.close()
-
-
-class ReadonlyStore:
-    def __init__(self, max_open=4, max_mapped_bytes=16 * 1024**3):
-        self.environments = OrderedDict()
-        self.max_open = max_open
-        self.max_mapped_bytes = max_mapped_bytes
-        self.mapped_bytes = 0
-        self.map_sizes = {}
-        self.pid = os.getpid()
-        self.lock = RLock()
-        self.active = {}
+    def __init__(self, max_open=4, max_mapped_bytes=DEFAULT_MAX_MAPPED_BYTES):
+        super().__init__(max_open, max_mapped_bytes)
         self.readahead = False
 
     def set_readahead(self, enabled):
         if type(enabled) is not bool:
             raise ValueError("trajectory readahead must be boolean")
-        with self.lock:
+        with self._lock:
             if self.readahead != enabled:
                 self.close()
                 self.readahead = enabled
 
-    def environment(self, path):
-        with self.lock:
-            return self._environment(path)
-
-    def _environment(self, path):
-        if self.pid != os.getpid():
-            raise RuntimeError("trajectory LMDB handles must be created inside the current worker")
-        if str(path) in self.environments:
-            self.environments.move_to_end(str(path))
-            return self.environments[str(path)]
-        path = str(Path(path).resolve())
-        if path not in self.environments:
-            self._trim(self.max_open - 1)
-            with data_phase("trajectory_lmdb_open"):
-                environment = acquire_environment(path, self.readahead and Path(path).name == "meta")
-            self.environments[path] = environment
-            self.map_sizes[environment] = mapped_size = environment.info()["map_size"]
-            self.mapped_bytes += mapped_size
-        self.environments.move_to_end(path)
-        return self.environments[path]
-
-    def _trim(self, limit):
-        if len(self.environments) <= limit and self.mapped_bytes <= self.max_mapped_bytes:
-            return
-        for key, environment in list(self.environments.items()):
-            if len(self.environments) <= limit and self.mapped_bytes <= self.max_mapped_bytes:
-                break
-            if not self.active.get(environment):
-                self._release(key, environment)
-
-    def _release(self, key, environment):
-        self.environments.pop(key)
-        self.mapped_bytes -= self.map_sizes.pop(environment)
-        release_environment(key, environment)
-
-    @contextmanager
-    def transaction(self, path):
-        with data_phase("trajectory_lmdb_environment"), self.lock:
-            environment = self.environment(path)
-            self.active[environment] = self.active.get(environment, 0) + 1
-        try:
-            with environment.begin() as transaction:
-                yield transaction
-        finally:
-            with self.lock:
-                self.active[environment] -= 1
-                if not self.active[environment]:
-                    del self.active[environment]
-                    if self.map_sizes[environment] > self.max_mapped_bytes:
-                        self._release(environment.path(), environment)
-                self._trim(self.max_open)
+    def _readahead_for(self, path):
+        return self.readahead and Path(path).name == "meta"
 
     def get(self, path, key, array=False, optional=False, transaction=None):
         if transaction is None:
@@ -199,17 +104,6 @@ class ReadonlyStore:
                     with data_phase("trajectory_deserialize"):
                         result.append(unpack_array(payload) if array else unpack(payload))
         return result
-
-    def close(self):
-        with self.lock:
-            if self.active:
-                raise RuntimeError("cannot close trajectory LMDB while transactions are active")
-            for path, environment in self.environments.items():
-                if self.pid == os.getpid():
-                    release_environment(path, environment)
-            self.environments.clear()
-            self.map_sizes.clear()
-            self.mapped_bytes = 0
 
 
 class ABC130KAdapter:
@@ -252,7 +146,7 @@ class ABC130KAdapter:
             parts = path.parts + path.resolve().parts
             if source["split"] == "train" and ("val" in parts or "test" in parts):
                 raise ValueError("validation/test ABC paths cannot be declared as training data")
-            with self.store.environment(path / "index").begin() as transaction:
+            with self.store.transaction(path / "index") as transaction:
                 for key, payload in transaction.cursor():
                     if key == b"__len__":
                         continue

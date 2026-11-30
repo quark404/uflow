@@ -45,6 +45,11 @@ profiles:
       micro_batch_size: 64
       grad_accum_steps: 2
       trajectory_checkpoint_every: 0
+      trajectory_io_threads: 12
+      mixed_pin_memory: true
+      mixed_non_blocking: true
+      mixed_copy_stream: true
+      gc_after_first_step: collect
       ddp_bf16_compress: true
       mmrit_sdpa_backend: cudnn
   lfh20-4x8: *h20_4x8

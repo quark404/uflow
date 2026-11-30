@@ -1,30 +1,30 @@
 # RoboTwin2 Clean 2500
 
-独立来源 `robotwin2_clean_2500`，不自动加入原来的 `robotwin2_0` 配方。
-来源为 HWM 的 LeRobot Clean：2,500 条轨迹、50 个任务、549,787 帧。
-与已有 `robotwin2_0` 有潜在重叠，跨来源去重尚未完成。
+独立来源 `robotwin2_clean_2500`，源自 HWM 的 LeRobot Clean 子集：**原始 2,500 条轨迹、50 个任务、549,787 帧**。在预训练策略 [pretrain_policy.yaml](../../../sources/pretrain_policy.yaml) 中，已正式用于替代 `robotwin2_0` 系列（排除 20k+ 的 `robotwin2_0` 及其变体）。
 
-## 转换与读取
+## 数据结构与物理语义
 
-- 已在 JFS 转换一套 HWM 格式 LMDB，并完成 Bucket 迁移与逐文件校验。
-- 按任务分成 50 个物理分片，是一个逻辑来源；只读取主相机，原分辨率无损 PNG。
-- 每条轨迹固定使用原始 episode 的第一条英文任务描述，不随帧切换；保留原始描述列表以便审计。原始文本可能存在描述或左右臂错误，尚未逐条核验。
-- 全部 2,500 条首选描述通过英文检查和 Flan-T5 的 128-token、未知词检查。
-- Clean 子集文件编号与原轨迹编号不同；转换使用 `source_episode_index` 核对 Parquet 和视频的原始编号，保留其映射。
-- 原始 action 与 `observation.state` 分别保存，joint、EEF7、EEF8 在读取时转换；不会为不同表示复制数据。no-state 不输入 state；state 读取当前帧并使用相同表示、归一化。
-- 原始 14 维顺序为左臂六关节、左夹爪、右臂六关节、右夹爪。全量转换检查中非末帧 `action[t] == state[t+1]`，不一致帧数为 0；state 是实测还是控制目标仍为 **TODO**。
-- UFlow 以目标帧索引：`target[t+1] = source_action[t]`，目标帧 0 无前驱并屏蔽；末帧 action 不虚构下一帧目标。
+- **存储与视角**：按任务分成 50 个物理分片（1 个逻辑来源），原分辨率无损 PNG（640×480）。
+- **语言描述**：每条轨迹固定使用原始 episode 的第一条英文任务描述，不随帧切换（保留原始描述列表供审计）；全部 2,500 条首选描述已通过英文与 Flan-T5 128-token / 未知词检查。
+- **原始编号与索引对齐**：转换保留 `source_episode_index` 映射；原始 14D 顺序为左臂 6 关节 + 左夹爪 + 右臂 6 关节 + 右夹爪，全量检查非末帧 `action[t] == state[t+1]` 不一致帧数为 `0`。
+- **目标帧对齐**：UFlow 以目标帧索引（`target[t+1] = source_action[t]`），目标帧 0 无前驱并屏蔽（不参与统计拟合与训练 loss），末帧不虚构下一帧目标。`action` 与 `observation.state` 独立读取，不互相替代。
 
-## 归一化与状态
+## 正式发布版本（当前主力：单主视角 `v2_eef8`）
 
-- Joint 和夹爪暂按原 RoboTwin2 ALOHA v2 的 HWM 固定 affine 使用；本源的机器人模型、TCP 与该 URDF 的实体一致性仍需核验。
-- EEF8：使用此来源专属、排除固定验证轨迹的训练集 XYZ min/max；单位四元数不做 affine，夹爪使用同一 HWM 参数。统计覆盖 2,400 条训练轨迹的 526,752 个有效帧。
-- EEF7 沿用已有历史 rotvec/π 方式，正式 norm 仍为 **TODO**；不能称为已完成 min-max。
-- 固定留出 100 条完整轨迹，已完成独立 catalog、joint/state 任务索引和本源 XYZ 统计；Bucket CPU 抽样加载通过，完整 GPU 训练尚待验证。
-- Bucket 数据：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/robotwin2_clean_2500/v1_20261117T201054`。
-- Bucket catalog：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_clean_2500/v1_20261117T201054`。
-- Bucket XYZ 统计：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/juice_artifacts/xyz_minmax/robotwin2_clean_2500/v1_20261117T201054/stats.json`。
-- 2026-11-17：取消本地两卡短训排队；后续在集群验证。
-- 2026-11-17：两条真实轨迹的 joint/EEF7/EEF8、state/no-state 和主视角读取通过；51 条轨迹通过 catalog、任务索引、训练集 XYZ 拟合和 EEF8 state/no-state 准备链路。以上均不是全量验收或训练测试。
+| 项目 | 正式单主视角版（当前预训锁使用） | 历史三视角版（保留对照） |
+|---|---|---|
+| **版本号** | `v2_eef8_20261129_single_top` | `v2_eef8_20261124` |
+| **相机布局** | `single_top`（仅 `top → head_camera`） | `t_mosaic_3view`（`head` + `left` + `right`） |
+| **保留轨迹（train / val）** | **2,493**（`2,393 / 100`，QA 剔除 7 条） | **2,493**（`2,393 / 100`） |
+| **归一化统计** | train-only QA 后 `p1/p99`（四元数不缩放） | train-only QA 后 `p1/p99` |
 
-选源配置：[robotwin2_clean_2500.yaml](../../../sources/robotwin2_clean_2500.yaml)。
+- **全量校验与实测（`v2_eef8_20261129_single_top`）**：
+  - 复用原生单视角媒体 `robotwin2_clean_2500/v1_20261117T201054`，原 100 条 `val` 完整保留且与 `train` 零重叠；全量校验 50/50 pack、**548,266 个帧键**通过 `CHECK_SOURCES`。
+  - `LOADER_PREFLIGHT` 实测 5 条真实轨迹、3 个 batch、16 步窗口，无 `NaN/Inf`；动作 / 状态归一化往返最大误差 **`1.49e-8` / `7.45e-9`**；相邻四元数最小点积 **`0.999267`**。
+  - 已登记至 [releases.yaml](../../../releases.yaml) 并编入全量单主视角锁文件。
+
+## 底层只读参考路径
+
+- 原生单视角媒体：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/robotwin2_clean_2500/v1_20261117T201054`
+- 历史单视角 Catalog：`/horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin2_clean_2500/v1_20261117T201054`
+- 选源配置：[robotwin2_clean_2500.yaml](../../../sources/robotwin2_clean_2500.yaml)

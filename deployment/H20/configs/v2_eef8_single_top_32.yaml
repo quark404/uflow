@@ -1,0 +1,74 @@
+run_name: v2_eef8_single_top_32
+output_dir: /job_data/uflow/v2_eef8_single_top_32
+hidden_size: 1280
+depth: 16
+num_heads: 20
+head_dim: 64
+trajectory_config: data/trajectory/tasks/v2_eef8_single_top_32.yaml
+camera_layout: single_top
+cameras: [top]
+image_space: siglip2
+image_size: 224
+mixed_training: true
+trajectory_only_training: true
+mixed_domain_cycle: [trajectory]
+language_protocol: pre
+action_mode: padded
+action_representation: continuous
+action_normalization: hwm_affine
+action_padding_mask_mode: eef8_slot_mask
+action_dim: 16
+state_dim: 16
+action_horizon: 16
+vla_tasks:
+  action_policy: 1.0
+  goal_prediction: 1.0
+  world_model: 1.0
+  joint_va: 1.0
+  world_model_no_language: 1.0
+trajectory_source_weights:
+  agilex: 0.052743888
+  challenge: 0.018478831
+  challenge_finetune: 0.003878646
+  challenge_self_collect: 0.004660444
+  droid: 0.032468705
+  horizon_agilex_piper: 0.090305339
+  horizon_beijing: 0.071495032
+  horizon_beijing_piper_x: 0.044699751
+  horizon_giga_piper: 0.039866311
+  horizon_giga_piper_x: 0.067862630
+  horizon_grasp_anything: 0.033047252
+  horizon_shanghai: 0.028467053
+  horizon_shanghai_fold_clothes: 0.056998544
+  horizon_shanghai_lowcam: 0.030755246
+  horizon_wuwen_piper_x: 0.097353041
+  rh20t_flexiv: 0.017405364
+  rh20t_flexiv_v2: 0.011775137
+  rh20t_franka: 0.007155188
+  rh20t_kuka: 0.011087497
+  rh20t_kuka_v2: 0.008313730
+  rh20t_ur5: 0.007649443
+  rh20t_ur5_v2: 0.012578162
+  robotwin1_0: 0.010540514
+  robotwin2_0: 0.036768023
+  robotwin2_0_arx_x5a: 0.008415704
+  robotwin2_0_franka_panda: 0.008002821
+  robotwin2_0_piper: 0.019242350
+  robotwin2_0_ur5_wsg: 0.007598166
+  table30v2_aloha: 0.046137573
+  table30v2_arx5: 0.035543487
+  table30v2_dos_w1: 0.054780208
+  table30v2_ur5: 0.023925919
+num_workers: 8
+prefetch: 8
+trajectory_io_threads: 8
+trajectory_persistent_workers: true
+trajectory_worker_sharing_strategy: file_system
+data_preparation_threads: 16
+data_preparation_readahead: false
+batch_size: 512
+micro_batch_size: 8
+grad_accum_steps: 2
+ddp_gradient_as_bucket_view: true
+validation_every: 0
+validation_trajectory_episodes: 0

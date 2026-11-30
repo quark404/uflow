@@ -32,6 +32,7 @@ python -m evaluation.simulation submit --checkpoint /horizon-bucket/<ckpt> \
   --preset cluster-smoke --episode-shard-size 5 --debug --dry-run
 python -m evaluation.simulation submit --checkpoint /horizon-bucket/<ckpt> \
   --run-name <name> --directory ~/uflow-operations/<name> --gpus-per-node 8 \
+  --prepared-seed-cache /horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json \
   --preset cluster-full --dry-run
 
 # 一次性构建 seed + 指令缓存，不加载 checkpoint；追加 --resume 恢复
@@ -65,6 +66,9 @@ python -m evaluation.simulation report /path/to/campaign/summary.json \
 `--seed-range START:END`（不含 END）和 `--seed-file`。不指定 preset 或 seed
 参数时展开全部 50 任务 × 2 场景 × 100 seed = 10,000 回合，默认每 shard 10 局，
 交错排列为 1,000 shard。
+全量集群 `submit`（包括未指定 preset/seed 的隐式全量）必须传入可读的
+`--prepared-seed-cache`，且所选回合均须有冻结指令；预检会输出源路径和回合数。
+不改变本地 `run`、smoke preset 或显式 `--seeds` 调试的原默认行为。
 
 ## 协议与加速
 

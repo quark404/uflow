@@ -1,29 +1,30 @@
-# EEF8 配方发布与提卡
+# 配方编译与锁文件流水线
 
-数据发布、配方编译与训练提交彼此解耦。只有显式提交才会申请 GPU。
+数据发布、配方编译与训练提交彼此解耦。所有产物写入全新 Bucket 目录，绝不覆盖已有版本；只有显式提交才会申请 GPU。
 
-1. 在 `PUBLISH → CHECK_SOURCES` 通过后，立即为新源构建一次任务索引。以训练配方定义窗口和分词契约：
+## 1. 单源建索引（`index_publication`）
 
-   ```sh
-   python -m scripts.data.trajectory.index_publication \
-     --recipe recipe.yaml --source SOURCE --output "$STAGING" \
-     --publish-to "$INDEX_BUCKET/SOURCE-v1"
-   ```
+新源通过 `PUBLISH → CHECK_SOURCES` 后，立即构建一次不可变索引分片（`train/tasks.sqlite`、`val/tasks.sqlite` 与 `index_receipt.json`）：
 
-   产物为独立的 `train/tasks.sqlite`、`val/tasks.sqlite` 和最后写入的 `index_receipt.json`。索引收据固定源版本、Catalog、QA、坏帧、归一化和分词资产；窗口规则变化应生成新分片。发布需授权，已有目录不会被覆盖。
+```bash
+python -m scripts.data.trajectory.index_publication \
+  --recipe recipe.yaml --source "$SOURCE" \
+  --output "$STAGING" --publish-to "$INDEX_BUCKET/$SOURCE-v1"
+```
 
-2. 在训练开始前用 `source-indexes.yaml` 将每个已启用的源映射到它的不可变分片目录。配方引用的文件路径相对配方目录解析：
+## 2. 编译锁文件（`compile_recipe`）
 
-   ```sh
-   python -m scripts.train.compile_recipe --recipe recipe.yaml \
-     --source-indexes source-indexes.yaml --output "$COMPILE_STAGING" \
-     --publish-to "$INDEX_BUCKET/RECIPE-v1"
-   ```
+离线完成跨源 `(pack, uuid)` 去重归属、train/val 零交叉校验、`single_top` 视角门禁、按去重后轨迹数 `sqrt` 重算权重，并冻结正式验证窗与图文成员，产出 `recipe.lock.yaml`（schema 2）：
 
-   每个 split 内按 collection 配置顺序保留首个 `(pack, uuid)` 所有者。跨 train/val 重叠直接报错；不挪动验证样本，不重新拟合源统计。受影响分片只投影已有索引、重排位置，不重读轨迹媒体。`overlap_ownership.jsonl` 记录每条被移除的别名，训练权重按去重后的 episode 数开平方再归一化。`recipe.lock.yaml` 在 Bucket 回读成功后写入。图文配方若引用仓库的 `data/vqa/datasets.json`，锁文件绑定其内容，运行时从同一代码快照读取而非从 Bucket 相对寻址。历史无收据分片只有显式 `--adopt-legacy-cache` 才能迁移，仍须通过有序 episode、窗口规则及 SQLite 完整性校验。
+```bash
+python -m scripts.train.compile_recipe \
+  --recipe recipe.yaml --source-indexes source-indexes.yaml \
+  --output "$COMPILE_STAGING" --publish-to "$INDEX_BUCKET/$RECIPE-v1"
+```
+
+- 未发生跨源重叠的源直接复用原索引分片，仅对受影响源做离线投影重排。
+- 图文注册表通过 `repo://` 与内容摘要绑定，可与轨迹索引独立重冻结。
 
 ## 3. 从锁文件直接提交（`train_recipe submit`）
 
 编译并发布 `recipe.lock.yaml` 后，在干净的 Git 工作区按[统一提交命令](../scripts/launch/README.md#1-集群训练)直接提交。提交入口只做锁文件、Profile、全局 Batch 与 Git 的轻量校验，然后基于当前 `HEAD` 打快照，经 `aidi_common.py` 提交；不取真实训练 batch、不扫描 Catalog 或 LMDB、不补建索引。`submit --dry-run` 可选，仅检查并打印计划，不提交作业。
-
-队列、拓扑和挂载由 Profile 定义。启动环境仍按原门禁检查 Bucket、独立输出目录和模型依赖；镜像未内置 FK 时传 `--fk-wheels`。

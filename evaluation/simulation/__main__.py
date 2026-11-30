@@ -8,7 +8,9 @@ from pathlib import Path
 import sys
 import uuid
 
-from evaluation.simulation.runners.manifest import DEFAULT_SEEDS, DEFAULT_MODES, build_manifest, load_seed_cache
+from evaluation.simulation.runners.manifest import (
+    DEFAULT_SEEDS, DEFAULT_MODES, SMOKE_PRESETS, build_manifest, load_seed_cache,
+)
 from evaluation.simulation.benchmarks.robotwin2 import ROBOTWIN_IMAGE
 from evaluation.simulation.benchmarks.robotwin2.run import ROBOTWIN_TASKS
 
@@ -101,7 +103,7 @@ def main(argv=None):
     submit.add_argument("--modes", nargs="+", choices=("clean", "randomized", "demo_clean", "demo_randomized"))
     submit.add_argument("--seeds", help="explicit seeds for a bounded smoke run")
     submit.add_argument("--prepared-seed-cache", type=Path,
-                        help="copy an expert-verified instruction cache into the job snapshot")
+                        help="required for full campaigns; snapshot an expert-verified seed and instruction cache")
     submit.add_argument("--online-expert-check", action="store_true")
     submit.add_argument("--no-defer-observations", action="store_true")
     submit.add_argument("--dry-run", action="store_true", help="print submission specification, do not submit")
@@ -200,7 +202,10 @@ def main(argv=None):
     if args.command == "submit":
         from evaluation.simulation.runners.submit import submit_campaign
 
-        print(json.dumps(submit_campaign(args), ensure_ascii=False))
+        try:
+            print(json.dumps(submit_campaign(args), ensure_ascii=False))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
         return
     try:
         seeds = None
@@ -215,8 +220,8 @@ def main(argv=None):
         if args.preset:
             if seeds is not None or list(args.tasks) != list(ROBOTWIN_TASKS) or list(args.modes) != list(DEFAULT_MODES):
                 parser.error("presets cannot be combined with explicit tasks, modes or seeds")
-        if args.preset in ("local-smoke", "cluster-smoke"):
-            count, seed_limit = (2, 2) if args.preset == "local-smoke" else (4, 10)
+        if args.preset in SMOKE_PRESETS:
+            count, seed_limit = SMOKE_PRESETS[args.preset]
             args.tasks = ROBOTWIN_TASKS[:count]
         manifest = None if args.resume and not args.dry_run else build_manifest(
             load_seed_cache(args.prepared_seed_cache), tasks=args.tasks, modes=args.modes,

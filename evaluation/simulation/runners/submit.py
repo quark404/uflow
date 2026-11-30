@@ -9,12 +9,16 @@ import shutil
 import subprocess
 
 from evaluation.outputs import writable_output_path
-from evaluation.simulation.runners.manifest import DEFAULT_SEEDS
+from evaluation.simulation.benchmarks.robotwin2.run import ROBOTWIN_TASKS
+from evaluation.simulation.runners.manifest import (
+    DEFAULT_MODES, DEFAULT_SEEDS, SMOKE_PRESETS, build_manifest, load_seed_cache,
+)
 
 
 ROOT = Path(__file__).resolve().parents[3]
 DEBUG_QUEUE = "project-5090-robot-lab-debug-bcloud-bj"
 DEFAULT_QUEUE = "project-5090-horizon-labs-aidc"
+STAGED_PREPARED_CACHE = "evaluation/simulation/benchmarks/robotwin2/prepared-cache.json"
 CLUSTER_ASSETS = {
     "JUICE_T5_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small",
     "JUICE_SIGLIP2_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224",
@@ -30,13 +34,17 @@ def submission_spec(args):
     queue = args.queue or (DEBUG_QUEUE if args.debug else DEFAULT_QUEUE)
     if "debug" in queue.lower() and not args.debug:
         raise ValueError("use --debug for the 240-minute debug queue")
-    if args.debug and (not args.tasks or not args.seeds) and getattr(args, "preset", None) not in (
-            "local-smoke", "cluster-smoke"):
+    preset = getattr(args, "preset", None)
+    if args.debug and (not args.tasks or not args.seeds) and preset not in SMOKE_PRESETS:
         raise ValueError("--debug requires explicit --tasks and --seeds for a bounded smoke run")
-    if getattr(args, "preset", None) and (args.tasks or args.modes or args.seeds):
+    if preset and (args.tasks or args.modes or args.seeds):
         raise ValueError("presets cannot be combined with explicit tasks, modes or seeds")
-    if getattr(args, "preset", None) == "cluster-full" and args.debug:
+    if preset == "cluster-full" and args.debug:
         raise ValueError("cluster-full cannot run in the debug queue")
+    prepared = getattr(args, "prepared_seed_cache", None)
+    if prepared is None and preset not in SMOKE_PRESETS and not args.seeds:
+        raise ValueError("full RoboTwin submission requires --prepared-seed-cache with frozen instructions; "
+                         "use scripts/launch/eval_robotwin.sh or pass the cache path explicitly")
     gpus = args.gpus_per_node or 8
     command = ["run", "--checkpoint", args.checkpoint, "--gpus-per-node", str(gpus),
                "--clients-per-gpu", str(args.clients_per_gpu), "--seed-policy", args.seed_policy,
@@ -50,10 +58,25 @@ def submission_spec(args):
         command += ["--unnorm-key", args.unnorm_key]
     if args.save_video:
         command.append("--save-video")
-    if getattr(args, "preset", None):
-        command += ["--preset", args.preset]
-    if getattr(args, "prepared_seed_cache", None):
-        command += ["--prepared-seed-cache", "evaluation/simulation/benchmarks/robotwin2/prepared-cache.json"]
+    if preset:
+        command += ["--preset", preset]
+    cache_details = {}
+    if prepared is not None:
+        prepared = prepared.expanduser().resolve()
+        cache = load_seed_cache(prepared)
+        if not isinstance(cache, dict) or not isinstance(cache.get("tasks"), dict):
+            raise ValueError(f"--prepared-seed-cache must contain a task mapping: {prepared}")
+        count, seed_limit = SMOKE_PRESETS.get(preset, (len(ROBOTWIN_TASKS), None))
+        manifest = build_manifest(cache, tasks=args.tasks or ROBOTWIN_TASKS[:count],
+                                  modes=args.modes or DEFAULT_MODES,
+                                  seeds=[int(seed) for seed in args.seeds.split(",")] if args.seeds else None,
+                                  shard_size=args.episode_shard_size, seed_policy=args.seed_policy,
+                                  seed_limit=seed_limit)
+        if any(not episode.get("instruction") for episode in manifest["episodes"]):
+            raise ValueError(f"--prepared-seed-cache must provide frozen instructions for every selected episode: "
+                             f"{prepared}")
+        command += ["--prepared-seed-cache", STAGED_PREPARED_CACHE]
+        cache_details["prepared_seed_cache"] = {"source": str(prepared), "episodes": len(manifest["episodes"])}
     if getattr(args, "online_expert_check", False):
         command.append("--online-expert-check")
     if getattr(args, "no_defer_observations", False):
@@ -66,7 +89,7 @@ def submission_spec(args):
     return {"job_name": args.run_name, "queue_name": queue, "num_workers": 1, "gpu_per_worker": gpus,
             "cpu_per_worker": min(24, 12 * gpus), "cpu_mem_ratio": 8,
             "wall_time": 240 if args.debug else 20160, "docker_image": args.image,
-            "output_path": f"/job_data/uflow/{args.run_name}", "command": command}
+            "output_path": f"/job_data/uflow/{args.run_name}", "command": command, **cache_details}
 
 
 def cache_submission_spec(args):
@@ -103,7 +126,6 @@ def submit_cache(args):
     plan = cache_submission_spec(args)
     if args.resume_fallback_failed and (args.dry_run or args.resume_inspection_root):
         from evaluation.simulation.runners.cache import inspect_resume
-        from evaluation.simulation.runners.manifest import build_manifest, load_seed_cache
         from evaluation.simulation.__main__ import _cache_settings
 
         seeds = [int(value) for value in args.seeds.split(",")] if args.seeds else None
@@ -134,9 +156,8 @@ def submit_campaign(args, *, plan=None):
         target = source / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(ROOT / name, target, ignore=ignore)
-    if getattr(args, "prepared_seed_cache", None):
-        shutil.copy2(args.prepared_seed_cache,
-                     source / "evaluation/simulation/benchmarks/robotwin2/prepared-cache.json")
+    if "prepared_seed_cache" in plan:
+        shutil.copy2(plan["prepared_seed_cache"]["source"], source / STAGED_PREPARED_CACHE)
     if getattr(args, "seed_cache", DEFAULT_SEEDS).resolve() != DEFAULT_SEEDS.resolve():
         shutil.copy2(args.seed_cache, source / "evaluation/simulation/benchmarks/robotwin2/submitted-cache.json")
     if plan.get("resume_source"):

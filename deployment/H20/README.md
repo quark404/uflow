@@ -1,75 +1,24 @@
-# H20 训练与部署
+# H20 平台规格与目录
 
-H20 与 5090 共用 `juice.training` 训练引擎。集群训练只读 bucket，
-从独立源码快照启动；具体约束见 [运行规范](../../.agent/instructions/runtime.md)
-和 [提交规范](../../.agent/instructions/cluster.md)。
+本目录维护 H20 平台的环境、配置基线与提交器实现。锁文件编译发布后，使用 [`train_recipe submit`](../../scripts/launch/README.md#1-集群训练) 直接提交。
 
-## 目录布局
+## 1. 目录结构
 
 ```text
 deployment/H20/
-├── environment/              # 本地 Conda、集群镜像和运行时依赖
-│   ├── Dockerfile.h20
-│   ├── constraints-h20.txt
-│   ├── environment.yml
-│   └── install_runtime.py
-├── configs/                  # H20 配方、数据来源与历史多机提交配置
-│   └── trajectory_tasks/     # 历史 1B 入口使用的 ABC 任务配置
-├── submit/
-│   ├── launcher.py           # RoboTwin 轨迹 / 图文混训配方及本地拉起
-│   ├── submit.py             # 外部配方预检与多机提交；兼容历史 1B 入口
-│   ├── mixed_h20.py          # 历史 3B 图文 + ABC 多机启动器
-│   ├── environment.py        # 节点缓存与离线模型路径
-│   └── job_storage.py        # 多机输出和 checkpoint 分发
-├── scripts/
-│   ├── run_robotwin2_local.sh # 本地 RoboTwin 训练
-│   ├── robotwin2_xyz_stats.py # 训练集 XYZ 范围统计
-│   ├── clean2500_lambda/     # Clean2500 图像 loss 双卡消融
-│   ├── clean2500_sampling/   # Clean2500 任务比例集群消融
-│   ├── clean2500_flow/       # Clean2500 flow 配方消融
-│   ├── pretrain_transfer/    # 预训练到后训练迁移实验说明
-│   └── vqav2_posttrain/      # VQAv2 后训练配方与提交
-├── optimization/             # 性能结果及按日期创建实验输出路径
-└── _archive_/                # 历史评测代码；新链路完整验收前保留，不参与测试收集
+├── environment/       # Conda、Dockerfile 与运行时依赖
+├── configs/           # H20 训练配方
+├── submit/            # 集群提交器与存储分发（submit.py / launcher.py / environment.py / job_storage.py）
+├── scripts/           # 本地训练与专项消融脚本
+└── optimization/      # H20 性能基线结论
 ```
 
-ABC 全量训练配置目前仍被历史多机入口和 RoboTwin 配方构造器复用，不能作为新训练的数据默认值。
-独立的旧 ABC 性能测试入口及 CPU 消融脚本已移除；本目录中的历史 1B / 3B
-旧调用只用于追溯，**不能直接视为当前多源训练配方**。
-
-## 本地训练与配方
-
-H20 基线使用 `micro_batch_size=64`、`grad_accum_steps=2` 并关闭轨迹激活重计算（`trajectory_checkpoint_every=0`）。本地双卡对应全局 Batch `256`；确保固定验证和 TensorBoard 开启。
-环境使用 PyTorch `2.8.0+cu128`；安装说明见 [环境准备](../../docs/install.md)。
-RoboTwin 支持 `pretrain`、`posttrain`、`posttrain_clean` 及 `joint` / `eef7` / `eef8`，
-state 可选择同表示或关闭。全量运行须提供 bucket 中的对应任务索引；
-多源 EEF8 混训还须提供各数据源训练集 XYZ 统计。
-
-```bash
-python -m deployment.H20.submit.launcher --stage posttrain --action eef8 \
-  --state same --sources robotwin2_0 --gpus 2 --run-name <新名称> \
-  --output-root <可写输出目录> --task-cache-dir <bucket索引目录> \
-  --eef8-xyz-stats <训练集统计文件> --prepare-only
-```
-
-去掉 `--prepare-only` 才会启动训练；本地 Docker 入口为
-`deployment/H20/scripts/run_robotwin2_local.sh`，运行前须指定空闲 GPU 和依赖目录。
-数据来源与归一化见 [RoboTwin 数据手册](../../data/trajectory/robotwin.md)。
-图文混训缺少跨源去重索引时不保证跨库图像隔离。
-
-## 集群与评测
-
-锁文件编译发布后，使用 [`train_recipe submit`](../../scripts/launch/README.md#1-集群训练) 直接提交。
+## 2. H20 硬件基线与 Profile
 
 | 规格 | Profile | `micro_batch_size` | `grad_accum_steps` | Global Batch |
 | --- | --- | ---: | ---: | ---: |
 | 廊坊 4×8 H20 | `h20-4x8`（别名 `lfh20-4x8`） | 64 | 2 | 4096 |
 | 北京 1×2 H20 | `h20-2g` | 64 | 2 | 256 |
 
-32 卡基线由 [Profile](../../scripts/launch/cluster_profiles.yaml) 设置；双卡需在配方中显式设置两个 Batch 参数与 `trajectory_checkpoint_every=0`。
-TensorBoard 写 `/job_tboard/<run_name>/`，
-`/job_data` 的持久化以平台实际设置为准。
-
-H20 和 5090 RoboTwin 评测入口与验收状态见 [仿真手册](../../evaluation/simulation/README.md)；
-旧 H20 脚本已归档。
-性能基线与有效设置见 [optimization/README.md](optimization/README.md)。
+- **激活重计算**：H20 基线关闭轨迹激活重计算（`trajectory_checkpoint_every=0`）；32 卡由 [Profile](../../scripts/launch/cluster_profiles.yaml) 设置，双卡基线须在配方中显式设置这三项。
+- **环境与输出**：PyTorch `2.8.0+cu128`（安装见 [docs/install.md](../../docs/install.md)）；输出写 `/job_data/` 下独立目录，TensorBoard 写 `/job_tboard/<run_name>/`。

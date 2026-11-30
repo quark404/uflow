@@ -1,0 +1,12 @@
+version: 1
+episode_config: ../sources/v2_eef8_single_top_32.yaml
+camera_layout: single_top
+cameras: [top]
+image_size: 224
+cache_episodes: 2
+tasks:
+  - {name: action_policy, horizon: 16, anchor_stride: 1, tail: drop}
+  - {name: goal_prediction, anchor_stride: 1, require_success: false}
+  - {name: world_model, horizon: 16, anchor_stride: 1, tail: drop}
+  - {name: joint_va, horizon: 16, anchor_stride: 1, tail: drop}
+  - {name: world_model_no_language, horizon: 16, anchor_stride: 1, tail: drop}

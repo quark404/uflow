@@ -8,6 +8,7 @@ from evaluation.simulation.benchmarks.robotwin2.run import ROBOTWIN_TASKS
 
 DEFAULT_SEEDS = Path(__file__).resolve().parents[1] / "benchmarks/robotwin2/robotwin2_100seeds.json"
 DEFAULT_MODES = ("demo_clean", "demo_randomized")
+SMOKE_PRESETS = {"local-smoke": (2, 2), "cluster-smoke": (4, 10)}
 MODE_NAMES = {"clean": "demo_clean", "randomized": "demo_randomized",
               "demo_clean": "demo_clean", "demo_randomized": "demo_randomized"}
 

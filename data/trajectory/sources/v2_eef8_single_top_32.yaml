@@ -1,0 +1,36 @@
+version: 1
+kind: collection
+inventory: /horizon-bucket/robot_lab/users/yaoting.huang-labs/catalog/robotwin_beijing_partition/v2_20261115/inventory.json
+source_bundles:
+  agilex: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/agilex/v2_eef8_20261124/source.yaml
+  challenge: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge/v2_eef8_20261124/source.yaml
+  challenge_finetune: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge_finetune/v2_eef8_20261124/source.yaml
+  challenge_self_collect: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/challenge_self_collect/v2_eef8_20261124/source.yaml
+  droid: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/droid/v2_eef8_20261124/source.yaml
+  horizon_agilex_piper: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_agilex_piper/v2_eef8_20261124/source.yaml
+  horizon_grasp_anything: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_grasp_anything/v2_eef8_20261124/source.yaml
+  horizon_beijing: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_beijing/v2_eef8_20261124/source.yaml
+  horizon_beijing_piper_x: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_beijing_piper_x/v2_eef8_20261124/source.yaml
+  horizon_giga_piper: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_giga_piper/v2_eef8_20261124/source.yaml
+  horizon_giga_piper_x: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_giga_piper_x/v2_eef8_20261124/source.yaml
+  horizon_shanghai: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai/v2_eef8_20261124/source.yaml
+  horizon_shanghai_fold_clothes: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_fold_clothes/v2_eef8_20261124/source.yaml
+  horizon_shanghai_lowcam: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_shanghai_lowcam/v2_eef8_20261124/source.yaml
+  horizon_wuwen_piper_x: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/horizon_wuwen_piper_x/v2_eef8_20261124/source.yaml
+  rh20t_flexiv: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_flexiv/v2_eef8_20261124/source.yaml
+  rh20t_flexiv_v2: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_flexiv_v2/v2_eef8_20261124/source.yaml
+  rh20t_franka: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_franka/v2_eef8_20261124/source.yaml
+  rh20t_kuka: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_kuka/v2_eef8_20261124/source.yaml
+  rh20t_kuka_v2: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_kuka_v2/v2_eef8_20261124/source.yaml
+  rh20t_ur5: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_ur5/v2_eef8_20261124/source.yaml
+  rh20t_ur5_v2: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/rh20t_ur5_v2/v2_eef8_20261124/source.yaml
+  robotwin1_0: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin1_0/v2_eef8_20261124/source.yaml
+  robotwin2_0: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0/v2_eef8_20261124/source.yaml
+  robotwin2_0_arx_x5a: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_arx_x5a/v2_eef8_20261124/source.yaml
+  robotwin2_0_franka_panda: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_franka_panda/v2_eef8_20261124/source.yaml
+  robotwin2_0_piper: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_piper/v2_eef8_20261124/source.yaml
+  robotwin2_0_ur5_wsg: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/robotwin2_0_ur5_wsg/v2_eef8_20261124/source.yaml
+  table30v2_aloha: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/table30v2_aloha/v2_eef8_20261124/source.yaml
+  table30v2_arx5: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/table30v2_arx5/v2_eef8_20261124/source.yaml
+  table30v2_dos_w1: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/table30v2_dos_w1/v2_eef8_20261124/source.yaml
+  table30v2_ur5: /horizon-bucket/robot_lab/users/yaoting.huang-labs/trajectory_cleaned/table30v2_ur5/v2_eef8_20261124/source.yaml

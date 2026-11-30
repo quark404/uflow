@@ -31,9 +31,11 @@ RUN_NAME=clean2500-local-200step PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/pyt
 ```
 
 ## 3. RoboTwin 2.0 全量 10k
+优先用此脚本：默认显式传入下方 Bucket 的冻结 seed + 指令缓存，换缓存只改 `SEED_CACHE`。直接调用底层 `evaluation.simulation submit` 做全量评测时也必须传 `--prepared-seed-cache`；缺失或只有 seed 的文件会在预检报错。预检 JSON 中应看到 `prepared_seed_cache.episodes: 10000` 和集群命令的 `--prepared-seed-cache`。
+
 ```bash
 RUN_NAME=clean2500-mixstate-15k-robotwin2-10k PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" SOURCE_REF=HEAD QUEUE=project-5090-horizon-labs-aidc GPUS_PER_NODE=8 CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/posttrain/clean2500-mixstate-fp32ddp-15k/v1_20261126/checkpoint_015000.pt SEED_CACHE=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json EMA_KEY=ema_fast EXTRA_ARGS=--unnorm-key=robotwin2_clean_2500 scripts/launch/eval_robotwin.sh --dry-run
-RUN_NAME=clean2500-mixstate-15k-robotwin2-10k PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" SOURCE_REF=HEAD QUEUE=project-5090-horizon-labs-aidc GPUS_PER_NODE=8 CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-models/posttrain/clean2500-mixstate-fp32ddp-15k/v1_20261126/checkpoint_015000.pt SEED_CACHE=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json EMA_KEY=ema_fast EXTRA_ARGS=--unnorm-key=robotwin2_clean_2500 scripts/launch/eval_robotwin.sh --submit
+RUN_NAME=c2500-mixstate-uf1118-60k PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/python" SOURCE_REF=HEAD QUEUE=project-5090-robot-lab-acloud-langfang GPUS_PER_NODE=8 CHECKPOINT=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-checkpoints/c2500_mixstate_uf1118_60k_bj_1127_7373c466_ea33_11f1_9b62_00163e492fd8_ckpt060000/checkpoint_060000.pt SEED_CACHE=/horizon-bucket/robot_lab/users/yaoting.huang-labs/uflow-data/robotwin2_prepared_seed_cache/v20261123_fallback/robotwin2_prepared_seed_cache_10k.json EMA_KEY=ema_fast EXTRA_ARGS=--unnorm-key=robotwin2_clean_2500 scripts/launch/eval_robotwin.sh --submit
 ```
 
 ## 4. VQA 四项评测
@@ -51,9 +53,9 @@ RUN_NAME=uf1118-60k-vqa-4bench PYTHON="$HOME/miniconda3/envs/uflow-h20/bin/pytho
 **集群训练：查作业 → 下到 JFS → 发布到 Bucket。** 可逐条执行（逐条复制时去掉行尾 `&&`），也可整段串行。
 
 ```bash
-JOB_ID=acloud-langfang-7f7ece16ba90 scripts/launch/inspect_job.sh &&
-JOB_ID=acloud-langfang-7f7ece16ba90 CKPT_NAME=checkpoint_015000.pt JFS_DEST_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-downloads/acloud-langfang-7f7ece16ba90 scripts/launch/download_ckpt.sh --submit &&
-SRC_RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-downloads/acloud-langfang-7f7ece16ba90 CKPT_NAME=checkpoint_015000.pt RELEASE_NAME=clean2500-mixstate-15k-20261118 scripts/launch/publish_ckpt.sh --submit
+JOB_ID=acloud-langfang-631e53f21a7c scripts/launch/inspect_job.sh &&
+JOB_ID=acloud-langfang-631e53f21a7c CKPT_NAME=checkpoint_030000.pt JFS_DEST_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-downloads/acloud-langfang-631e53f21a7c scripts/launch/download_ckpt.sh --submit &&
+SRC_RUN_DIR=/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training/clean2500-uf1118-60k-single-top-all2500-30k-local-20261125-r1 CKPT_NAME=checkpoint_030000.pt RELEASE_NAME=clean2500-uf1118-60k-single-top-all2500-30k-local-20261125-r1 scripts/launch/publish_ckpt.sh --submit
 ```
 
 **本地训练：查目录 → 直接发布，不用下载。**

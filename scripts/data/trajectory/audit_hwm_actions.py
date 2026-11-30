@@ -400,12 +400,15 @@ def main():
     parser.add_argument("--include-additional", action="store_true")
     args = parser.parse_args()
     inventory_path = Path(args.inventory)
-    inventory = json.loads(inventory_path.read_text())
+    inventory_bytes = inventory_path.read_bytes()
+    inventory = json.loads(inventory_bytes)
     target = writable_output(args.output)
     hwm = Path(args.hwm)
+    code_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report = {"checked_at": datetime.now().astimezone().isoformat(), "seed": args.seed,
               "hwm_commit": subprocess.check_output(["git", "-C", str(hwm), "rev-parse", "HEAD"], text=True).strip(),
-              "inventory_sha256": hashlib.sha256(inventory_path.read_bytes()).hexdigest(),
+              "inventory_sha256": hashlib.sha256(inventory_bytes).hexdigest(),
+              "audit_code_sha256": code_digest,
               "scope": "random_source_packs_then_episodes_then_two_32_step_blocks_no_images_no_training",
               "limits": {"packs": 3, "episodes": 6, "blocks_per_episode": 2, "steps_per_block": 32},
               "not_global_extrema_or_training_statistics": True,
@@ -417,10 +420,9 @@ def main():
         for key in ("seed", "hwm_commit", "inventory_sha256", "scope", "limits"):
             if previous[key] != report[key]:
                 raise ValueError(f"resume audit mismatch: {key}")
-        if previous.get("audit_code_sha256") != hashlib.sha256(Path(__file__).read_bytes()).hexdigest():
+        if previous.get("audit_code_sha256") != code_digest:
             raise ValueError("resume audit implementation changed; use a new report")
         report = previous
-    report["audit_code_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     for name, source in inventory["sources"].items():
         if args.sources and name not in args.sources:
             continue

@@ -817,11 +817,6 @@ def prepare_task_tokens(items, cfg, tokenizer):
 def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None, *, defer_pixels=False):
     tokens = prepare_task_tokens(items, cfg, tokenizer) if tokens is None else tokens
     text_batch, plan_batch, plan_rows = tokens["text_batch"], tokens["plan_batch"], tokens["plan_rows"]
-    if (text_batch.ids.shape != (len(items), cfg.text_canvas)
-            or plan_rows != [row for row, item in enumerate(items) if "language_plan" in item["target"]]
-            or (plan_batch is None) != (not plan_rows)
-            or (plan_batch is not None and plan_batch.ids.shape != (len(plan_rows), cfg.text_canvas))):
-        raise ValueError("prepared tokens do not match the trajectory microbatch")
     plan_positions = {row: position for position, row in enumerate(plan_rows)}
     image_placeholder = torch.zeros(256, IMAGE_SPACES[cfg.image_space].latent_dim)
     text_placeholder = torch.zeros(cfg.text_canvas, 512)

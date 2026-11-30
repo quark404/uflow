@@ -10,7 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from deployment.model_server.protocol import PolicyConnection
-from evaluation.simulation.benchmarks.robotwin2.camera import SINGLE_TOP, T_MOSAIC, camera_input_contract, named_rgb
+from evaluation.simulation.benchmarks.robotwin2.environment import (
+    SINGLE_TOP, T_MOSAIC, SelfCollisionGuard, camera_input_contract, named_rgb,
+)
 from evaluation.simulation.core.base import PolicyClient
 
 
@@ -437,7 +439,6 @@ def eval(task_env, model, observation):
     step = task_env.take_action_cnt
     action = model.step(example, step, current_qpos=current_qpos, state_qpos=state_qpos)
     if os.environ.get("UFLOW_ROBOTWIN_SELF_COLLISION_GUARD") == "1":
-        from evaluation.simulation.benchmarks.robotwin2.collision import SelfCollisionGuard
 
         if model.eef_solver is None:
             raise ValueError("experimental self-collision guard requires EEF7")

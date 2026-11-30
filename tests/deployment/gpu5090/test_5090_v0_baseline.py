@@ -1,4 +1,6 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-28."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-30."""
+
+from zipfile import ZipFile
 
 import json
 import os
@@ -477,7 +479,8 @@ class V0BaselineTests(unittest.TestCase):
                     wheel = None
                     fk_wheels = root / "wheels"
                     fk_wheels.mkdir()
-                    (fk_wheels / "pytorch_kinematics-0.7.6-py3-none-any.whl").touch()
+                    with ZipFile(fk_wheels / "pytorch_kinematics-0.7.6-py3-none-any.whl", "w") as archive:
+                        archive.writestr("pytorch_kinematics-0.7.6.dist-info/WHEEL", "Wheel-Version: 1.0\n")
                 directory = root / "submission"
                 def prepare_submission(*args):
                     upload = directory / "upload"

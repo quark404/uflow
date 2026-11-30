@@ -1,8 +1,9 @@
-"""Published recipe pipeline checks. Last modified: 2026-11-29."""
+"""Published recipe pipeline checks. Last modified: 2026-11-30."""
 
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from dataclasses import replace
 from importlib import import_module
+from io import StringIO
 import json
 import math
 import os
@@ -14,6 +15,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import numpy as np
 import yaml
@@ -291,6 +293,7 @@ class CompiledRecipeTest(unittest.TestCase):
         self.assertEqual(projected["blocks"], [(0, 0, range(1, 7))])
         record = file_record(task_path)
         profile = cluster_profile("lf5090-4x8")
+        profile["fk_wheels"] = None
         profile["storage"].update(buckets=self.root.name, bucket_mount=str(self.root.parent), recipe_root=str(bucket))
         task_path.unlink()
         with self.assertRaisesRegex(ValueError, "missing or stale artifact"):
@@ -318,6 +321,40 @@ class CompiledRecipeTest(unittest.TestCase):
         task_path.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "missing or stale artifact"):
             check_record(task_path, record)
+
+    def test_submit_selects_and_validates_fk_wheels_before_packaging(self):
+        lock = self.root / LOCK
+        lock.write_text("{}")
+        bundle = self.root / "wheels"
+        bundle.mkdir()
+        wheel_name = "pytorch_kinematics-0.7.6-py3-none-any.whl"
+        for wheel in (bundle / wheel_name, self.root / wheel_name):
+            with ZipFile(wheel, "w") as archive:
+                archive.writestr("pytorch_kinematics-0.7.6.dist-info/WHEEL", "Wheel-Version: 1.0\n")
+        profile = cluster_profile("h20-4x8")
+        self.assertTrue(profile["fk_wheels"])
+        profile["fk_wheels"] = str(bundle)
+        config = TrainConfig(run_name="wheel-fixture")
+        command = ["submit", "--recipe", str(lock), "--profile", "h20-4x8"]
+        with (patch.object(train_recipe, "cluster_profile", return_value=profile),
+              patch.object(train_recipe, "git_head", return_value="clean-commit"),
+              patch.object(train_recipe.subprocess, "check_output", return_value=""),
+              patch.object(train_recipe, "read_locked_config", return_value=(lock, config, 32)),
+              patch.object(train_recipe, "submit") as submit):
+            for flags, expected in (([], str(bundle)), (["--fk-wheels", str(self.root / wheel_name)], str(self.root / wheel_name)),
+                                    (["--no-fk-wheels"], None)):
+                with self.subTest(flags=flags), redirect_stdout(StringIO()) as output:
+                    train_recipe.main([*command, *flags, "--dry-run"])
+                    self.assertEqual(json.loads(output.getvalue())["fk_wheels"], expected)
+            submit.assert_not_called()
+            missing = self.root / "missing"
+            for flags in ([], ["--dry-run"]):
+                with self.subTest(flags=flags), self.assertRaisesRegex(FileNotFoundError, "--fk-wheels"):
+                    train_recipe.main([*command, "--fk-wheels", str(missing), *flags])
+            (bundle / wheel_name).write_bytes(b"not a wheel")
+            with self.assertRaisesRegex(ValueError, "wheel"):
+                train_recipe.main(command)
+            submit.assert_not_called()
 
     def test_profile_allowlists_and_val_cache_validation(self):
         full = cluster_profile("lf5090-4x8")
@@ -471,7 +508,7 @@ class CompiledRecipeTest(unittest.TestCase):
                 h20_ready = lock.with_name("READY.h20-4x8.json")
                 h20_verdict = train_recipe.preflight(lock, h20, h20_ready)
                 self.assertTrue(all(batch["size"] == 1 for batch in h20_verdict["batches"]))
-                h20_plan = train_recipe.plan_submission(lock, h20)
+                h20_plan = train_recipe.plan_submission(lock, h20, fk_wheels=False)
                 with patch.object(train_recipe, "cluster_profile", return_value=h20):
                     _, worker_cfg, world, h20_recipe = train_recipe.load_worker_recipe(
                         lock, "h20-4x8", h20_plan["recipe_digest"])
@@ -486,7 +523,7 @@ class CompiledRecipeTest(unittest.TestCase):
                     with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):
                         train_recipe.read_recipe(lock, {**h20, "hardware": h20["hardware"] | bad}, worker=True)
                 with patch.object(train_recipe, "ROOT", other_snapshot):
-                    plan = train_recipe.plan_submission(lock, profile)
+                    plan = train_recipe.plan_submission(lock, profile, fk_wheels=False)
                     _, _, _, identity, _ = train_recipe.readiness(lock, profile)
                 record = json.loads(ready.read_text())
                 self.assertTrue(train_recipe.readiness_matches(record, identity))

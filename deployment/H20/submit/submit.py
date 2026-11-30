@@ -6,7 +6,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import subprocess
@@ -17,6 +16,8 @@ import yaml
 
 from scripts.launch.aidi_common import prepare_aidi_submit_env
 from scripts.launch.cluster_profiles import IMAGES, STORAGE, cluster_profile
+from scripts.launch.fk_wheels import offline_wheels, package_wheels
+from scripts.launch.submission import active_run_exists, copy_snapshot_entry, training_env, validate_run_name
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -239,22 +240,15 @@ def external_submission(args):
                     continue
                 raise FileNotFoundError(f"Snapshot input missing: {origin}")
             destination = source / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
             ignore = IGNORE
             if relative == "data" and not has_trajectory:
                 ignore = lambda path, names: IGNORE(path, names) | (
                     {"trajectory"} if Path(path) == origin else set()
                 )
-            shutil.copytree(origin, destination, ignore=ignore)
+            copy_snapshot_entry(origin, destination, ignore=ignore)
         shutil.copy2(source_root / "pyproject.toml", source / "pyproject.toml")
         if args.fk_wheels:
-            wheels = sorted(args.fk_wheels.glob("*.whl"))
-            if not any(wheel.is_file() and wheel.name.startswith("pytorch_kinematics-") for wheel in wheels):
-                raise ValueError("--fk-wheels must contain the offline pytorch_kinematics wheel and its dependencies")
-            wheel_dir = source / "fk_wheels"
-            wheel_dir.mkdir()
-            for wheel in wheels:
-                shutil.copy2(wheel, wheel_dir / wheel.name)
+            package_wheels(source / "fk_wheels", offline_wheels(args.fk_wheels))
 
     if locked_profile:
         config, recipe = bound_config.to_dict(), {
@@ -301,8 +295,7 @@ def external_submission(args):
     if len({Path(item).name for item in upload}) != len(upload) or not all(Path(item).exists() for item in upload):
         raise ValueError("Upload roots must exist and have distinct remote names")
     run_name = config["run_name"]
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_name):
-        raise ValueError("run_name must be a safe single path component")
+    validate_run_name(run_name)
     if not Path(config["output_dir"]).resolve().is_relative_to("/job_data"):
         raise ValueError("Cluster output_dir must be under /job_data")
     if not Path(config["tensorboard_dir"]).resolve().is_relative_to("/job_tboard"):
@@ -315,11 +308,7 @@ def external_submission(args):
         "queue_name": queue,
         "env": {
             "JUICE_CLUSTER_IO_CONFIRMED": "1", "TENSORBOARD_DIR": "/job_tboard",
-            "JUICE_T5_DIR": STORAGE["t5"],
-            "JUICE_SIGLIP2_DIR": STORAGE["siglip2"],
-            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONUNBUFFERED": "1", "TOKENIZERS_PARALLELISM": "false", "OMP_NUM_THREADS": "1",
-            "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+            **training_env(STORAGE, locked=bool(locked_profile)), "OPENBLAS_NUM_THREADS": "1",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "TORCHINDUCTOR_COMPILE_THREADS": "2",
         },
         "cmd": [
@@ -342,8 +331,6 @@ def external_submission(args):
     }
     if locked_profile:
         spec["docker_image"] = profile["image"]
-        spec["env"].update({key: os.environ[key] for key in
-                            ("JUICE_RECIPE_LOCK", "JUICE_RECIPE_PROFILE", "JUICE_RECIPE_DIGEST", "JUICE_FROZEN_COMMIT")})
         if "fk_wheels" in upload_names:
             spec["cmd"].extend([
                 'python3 -m pip install --no-index --no-deps --target "$HOME/fk-runtime" fk_wheels/*.whl',
@@ -379,8 +366,7 @@ def external_submission(args):
     sys.path.insert(0, str(ROOT / "deployment/5090/submit"))
     from sdk import manager, protect_launcher
 
-    active = manager().list_jobs(cluster=cluster, queue=queue, history=False, limit=200)
-    if any((job.job_name or "") == run_name or (job.job_name or "").startswith(run_name + "_") for job in active):
+    if active_run_exists(manager(), cluster=cluster, queue=queue, prefix=run_name + "_", run_name=run_name):
         raise RuntimeError(f"An active run named {run_name} already exists")
     plan = AIDIJobSubmitter(JobSubmitParamForAIDI(**spec, job_password=secrets.token_urlsafe(24))).prepare_submission(
         str(directory / "submit.local.json")
@@ -404,7 +390,7 @@ def main():
     parser.add_argument("--reuse-prepared", action="store_true")
     parser.add_argument("--config", type=Path, help="external training YAML")
     parser.add_argument("--locked-profile")
-    parser.add_argument("--fk-wheels", type=Path, help="directory of offline FK wheels for a locked recipe")
+    parser.add_argument("--fk-wheels", type=Path, help="offline FK wheel or directory for a locked recipe")
     parser.add_argument("--nodes", type=int, help="node count for an external training YAML")
     parser.add_argument("--gpus-per-node", choices=(2, 8), type=int, default=8,
                         help="GPU count per external training node (default: 8)")
@@ -437,9 +423,7 @@ def main():
     queue, cluster, nodes, accum = TARGETS[args.target]
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"uflow_1b_{args.target}_{nodes}x8_b4096_{timestamp}"
-    active = manager().list_jobs(cluster=cluster, queue=queue, history=False, limit=200)
-    if any((job.job_name or "").startswith(f"uflow_1b_{args.target}_{nodes}x8_b4096_")
-           for job in active):
+    if active_run_exists(manager(), cluster=cluster, queue=queue, prefix=f"uflow_1b_{args.target}_{nodes}x8_b4096_"):
         raise RuntimeError(f"An active {args.target} run already exists")
 
     directory = args.directory.resolve()
@@ -454,9 +438,7 @@ def main():
         directory.mkdir(parents=True, mode=0o700)
         source.mkdir(mode=0o700)
         for relative in ("juice", "scripts", "deployment/H20", "data"):
-            destination = source / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(ROOT / relative, destination, ignore=IGNORE)
+            copy_snapshot_entry(ROOT / relative, source / relative, ignore=IGNORE)
         shutil.copy2(ROOT / "pyproject.toml", source / "pyproject.toml")
         shutil.copytree(RUNTIME_SITE, source / "runtime_site", ignore=IGNORE)
 
@@ -485,11 +467,7 @@ def main():
         "job_password": secrets.token_urlsafe(24), "project_id": "horizon-labs", "queue_name": queue,
         "env": {
             "JUICE_CLUSTER_IO_CONFIRMED": "1", "TENSORBOARD_DIR": "/job_tboard",
-            "JUICE_T5_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/flan-t5-small",
-            "JUICE_SIGLIP2_DIR": "/horizon-bucket/robot_lab/users/yaoting.huang-labs/siglip2-so400m-patch14-224",
-            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONUNBUFFERED": "1", "TOKENIZERS_PARALLELISM": "false", "OMP_NUM_THREADS": "1",
-            "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+            **training_env(STORAGE), "OPENBLAS_NUM_THREADS": "1",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "TORCHINDUCTOR_COMPILE_THREADS": "2",
         },
         "cmd": [

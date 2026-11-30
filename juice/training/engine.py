@@ -39,7 +39,7 @@ from juice.training.checkpoint import (
 from juice.training.config import TrainConfig
 from juice.dataloader.vqa.webdataset import make_loader
 from juice.training.objectives.loss import joint_flow_loss
-from juice.training.monitoring.metrics import training_loss_fields
+from juice.training.monitoring.metrics import step_usage, training_loss_fields
 from juice.training.monitoring.profiling import check_cuda_headroom
 from juice.training.monitoring.tensorboard import (
     check_tensorboard_available, create_tensorboard_writer, write_training_scalars, write_validation_scalars,
@@ -535,7 +535,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
         if cfg.mixed_training:
             from juice.dataloader.mixed import prepare_mixed_window
 
-            batches = [profiler.next_batch(data) for _ in range(cfg.grad_accum_steps)]
+            batches = [profiler.next_batch(data, mixed=True) for _ in range(cfg.grad_accum_steps)]
             with profiler.phase("prepare_window", cuda=False):
                 window = prepare_mixed_window(batches, cfg, text_encoder.tokenizer, device)
             if copy_stream is not None:
@@ -638,10 +638,10 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
                                   "note": "CPU and CUDA overlap; forward_loss may include loss collectives; backward_sync includes DDP",
                                   **dict(zip(phase_names, phase_values.tolist()))}), flush=True)
         stop_reason = runtime_stop_reason(cfg, time.monotonic() - run_started, rank == 0 and (out_dir / "STOP").exists())
-        stop_code = torch.tensor(2 if stop_reason == "stop_file" else int(stop_reason is not None), device=device)
         if distributed:
+            stop_code = torch.tensor(2 if stop_reason == "stop_file" else int(stop_reason is not None), device=device)
             dist.all_reduce(stop_code, op=dist.ReduceOp.MAX)
-        stop_reason = {0: None, 1: "time_budget", 2: "stop_file"}[int(stop_code)]
+            stop_reason = {0: None, 1: "time_budget", 2: "stop_file"}[int(stop_code)]
         final_step = done == end_step or stop_reason is not None
         if done % cfg.log_every == 0 or done == start_step + 1 or final_step:
             keys = sorted(sums)
@@ -649,15 +649,12 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
             if distributed:
                 dist.all_reduce(values)
                 values /= world
-            usage = torch.tensor([step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
-                                  profiler.data_wait_s], device=device)
-            if distributed:
-                dist.all_reduce(usage, op=dist.ReduceOp.MAX)
+            usage = step_usage(profiler, step_seconds, torch.cuda.max_memory_allocated(device) / 2**30,
+                               device, rank, world)
             if rank == 0:
                 record = {"step": done, "lr": lr, "grad_norm": float(grad_norm),
                           "sec_per_step": (time.monotonic() - t_start - validation_seconds) / (done - start_step),
-                          "last_step_seconds": float(usage[0]),
-                          "peak_allocated_gib": float(usage[1]), "data_wait_s": float(usage[2])}
+                          **usage}
                 logged_metrics = training_loss_fields(dict(zip(keys, values.tolist())), cfg, world)
                 record.update({key: round(value, 6) for key, value in logged_metrics.items()})
                 if done % cfg.console_every == 0 or done == start_step + 1 or final_step:

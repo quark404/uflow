@@ -1,7 +1,9 @@
-"""Detached EEF8 metrics and output levels. Last modified: 2026-11-29."""
+"""Detached EEF8 metrics and output levels. Last modified: 2026-12-01."""
 
 import copy
+from contextlib import nullcontext
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -13,7 +15,10 @@ import torch.distributed as dist
 import torch.multiprocessing as multiprocessing
 
 from juice.model.backbone import MMRiT, MMRiTConfig
+from juice.model.representations import TextBatch
+from juice.dataloader.mixed import mixed_window_normalizations
 from juice.training.config import TrainConfig
+from juice.training.engine import micro_step_loss, update_ema
 from juice.training.monitoring.eef8_diagnostics import (
     eef8_diagnostic_labels, eef8_diagnostics, validate_eef8_diagnostic_sources,
 )
@@ -54,6 +59,84 @@ def distributed_diagnostic_worker(rank, rendezvous):
                 torch.testing.assert_close(first.grad, second.grad, rtol=0, atol=0)
         assert int(metrics["diag_count_eef8_xyz_flow_mse"]) == 60
         assert int(metrics["diag_count_eef8_arm0_gripper_target_mean"]) == 10
+    finally:
+        dist.destroy_process_group()
+
+
+def deferred_metrics_worker(rank, rendezvous):
+    torch.set_num_threads(1)
+    dist.init_process_group("gloo", init_method=rendezvous, rank=rank, world_size=2, timeout=timedelta(seconds=30))
+    try:
+        torch.manual_seed(101)
+        initial = MMRiT(MMRiTConfig(image_latent_dim=8, image_grid=2, text_dim=8,
+                         text_bottleneck_dim=4, hidden_size=16, depth=1, text_preamble_depth=1,
+                         num_heads=2, head_dim=8, time_tokens=1, action_dim=16,
+                         action_mode="padded", state_dim=16, num_objectives=len(TASKS)))
+        cfg = TrainConfig(run_name="defer", batch_size=16, micro_batch_size=2, grad_accum_steps=4,
+                          action_dim=16, state_dim=16, action_mode="padded", mixed_training=True,
+                          trajectory_config="test.yaml", train_datasets=["test"],
+                          vla_tasks={"vqa_answer": 1., "joint_lva": 1.}, eef8_diagnostics="action_state")
+        torch.manual_seed(102 + rank)
+        text = TextBatch.from_ids(torch.tensor([[3, 4, 5, 6, 1, 0, 0, 0]]).repeat(2, 1),
+                                  torch.tensor([[1, 1, 1, 1, 1, 0, 0, 0]]).repeat(2, 1))
+        window, normalization_inputs = [], []
+        for _ in range(2):
+            question = {"image_text": True, "img": torch.randn(2, 4, 8), "txt": torch.randn(2, 8, 8),
+                        "text": text, "spans": torch.full((2,), 3), "qa_cond": torch.randn(2, 8, 8)}
+            action = batch()
+            action["A"] = torch.randn(2, 5, 16)
+            action["action_native_dims"] = torch.tensor([8, 16])
+            action["state"] = torch.randn(2, 16)
+            action["state_mask"] = torch.ones(2, 16, dtype=torch.bool)
+            action["valid"]["A"][rank, -2:] = False
+            action["valid"]["L"][rank, -2:] = False
+            action["task_ids"] = torch.full((2,), list(TASKS).index("joint_lva"))
+            window.extend((question, action))
+            normalization_inputs.extend(({"task_ids": torch.empty(2, dtype=torch.long)}, action))
+        normalizations = mixed_window_normalizations(
+            normalization_inputs, ["vqa", "trajectory"] * 2, cfg, "cpu")
+        histories = []
+        for defer in (False, True):
+            settings = replace(cfg, mixed_defer_metrics=defer)
+            model, ema, ema_fast = (copy.deepcopy(initial) for _ in range(3))
+            ddp = torch.nn.parallel.DistributedDataParallel(model, find_unused_parameters=True,
+                                                            gradient_as_bucket_view=True)
+            optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+            history = []
+            for step in range(3):
+                loss_values, totals = [], {}
+                with mock.patch("juice.training.engine.torch.autocast", return_value=nullcontext()), \
+                        mock.patch("juice.training.objectives.vla.dist.all_reduce", wraps=dist.all_reduce) as reduce:
+                    for position, (encoded, normalization) in enumerate(zip(window, normalizations)):
+                        torch.manual_seed(300 + 10 * step + rank + position)
+                        with ddp.no_sync() if position < len(window) - 1 else nullcontext():
+                            loss, metrics = micro_step_loss(ddp, encoded, settings,
+                                loss_normalization=normalization, record_eef8_diagnostics=step != 1)
+                            (loss / settings.grad_accum_steps).backward()
+                        loss_values.append(loss.detach())
+                        for name, value in metrics.items():
+                            totals[name] = totals.get(name, 0.) + value
+                    assert reduce.call_count == (0 if defer else 2 if step == 1 else 4)
+                keys = sorted(totals)
+                values = torch.stack([totals[name] for name in keys]) / settings.grad_accum_steps
+                dist.all_reduce(values)
+                reduced = dict(zip(keys, (values / dist.get_world_size()).unbind()))
+                if step != 1:
+                    assert reduced["diag_count_eef8_xyz_flow_mse"] > 0
+                gradients = [parameter.grad.clone() for parameter in model.parameters() if parameter.grad is not None]
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=False)
+                update_ema(ema, model, .99)
+                update_ema(ema_fast, model, .9)
+                history.append((copy.deepcopy((loss_values, gradients, model.state_dict(), optimizer.state_dict(),
+                                               ema.state_dict(), ema_fast.state_dict())), reduced))
+            histories.append(history)
+        for (reference, expected_metrics), (candidate, actual_metrics) in zip(*histories):
+            torch.testing.assert_close(candidate, reference, rtol=0, atol=0)
+            torch.testing.assert_close(actual_metrics, expected_metrics, rtol=2e-6, atol=1e-6)
+            for name in actual_metrics:
+                if name.startswith("diag_count_"):
+                    torch.testing.assert_close(actual_metrics[name], expected_metrics[name], rtol=0, atol=0)
     finally:
         dist.destroy_process_group()
 
@@ -265,6 +348,11 @@ class EEF8DiagnosticsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             multiprocessing.spawn(distributed_diagnostic_worker,
                                   args=((Path(directory) / "rendezvous").as_uri(),), nprocs=2, join=True)
+
+    def test_deferred_metrics_preserve_global_diagnostics_and_updates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            multiprocessing.spawn(deferred_metrics_worker,
+                                  args=((Path(directory) / "deferred").as_uri(),), nprocs=2, join=True)
 
 
 if __name__ == "__main__":

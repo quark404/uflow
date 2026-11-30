@@ -1,4 +1,4 @@
-"""Dataset grouping, immutable publication and image/text preservation contracts."""
+"""Dataset grouping, immutable publication and image/text preservation. Last modified: 2026-12-01."""
 
 from collections import Counter
 import gzip
@@ -16,7 +16,7 @@ from PIL import Image
 import pyarrow as arrow
 import pyarrow.parquet as parquet
 
-from scripts.data.vqa.convert import convert_job, load_receipts, publish, run, specification, verified_inputs
+from scripts.data.vqa.convert import convert_job, digest, load_receipts, publish, run, specification, verified_inputs
 from scripts.data.vqa.plan import FAMILIES, checked_path, job_for
 from scripts.data.vqa.readers import coco_captions, parquet_records, robopoint_records, tar_captions
 from juice.dataloader.vqa.adapters.lmdb_vqa import checked_source, episode_records, read_episode
@@ -252,7 +252,7 @@ class ImageTextConversionTest(unittest.TestCase):
             markers[job["id"]] = convert_job(self.output, job, proofs, "fixture")
             states[job["id"]] = {"state": "complete"}
         plan = {"families": {"pixelprose": {"name": "PixelProse"}}, "jobs": jobs, "existing_members": []}
-        publish(self.output, plan, states, markers, "fixture")
+        publish(self.output, plan, digest(plan), states, markers, "fixture")
         collection = json.loads((self.output / "collection.json").read_text())
         self.assertEqual(list(collection["families"]), ["pixelprose"])
         self.assertEqual(len(collection["families"]["pixelprose"]["members"]), 2)

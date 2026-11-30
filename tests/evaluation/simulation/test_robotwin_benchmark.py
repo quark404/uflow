@@ -1,4 +1,4 @@
-"""Benchmark planning and episode receipts. Last modified: 2026-11-19."""
+"""Benchmark planning and episode receipts. Last modified: 2026-12-01."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 
 from evaluation.simulation.benchmarks.robotwin2.adapter import summarize_physics, trace_physics, trace_planner_errors
-from evaluation.simulation.benchmarks.robotwin2.collision import SelfCollisionGuard
+from evaluation.simulation.benchmarks.robotwin2.environment import SelfCollisionGuard
 from evaluation.simulation.benchmarks.robotwin2.run import build_plan, parse_episodes, summarize
 
 

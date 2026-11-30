@@ -10,7 +10,7 @@ import eval_policy as upstream
 from envs.utils.create_actor import UnStableError
 
 from evaluation.simulation.benchmarks.robotwin2.seeds import SeedJournal, screen
-from evaluation.simulation.benchmarks.robotwin2.embodiment import local_embodiment
+from evaluation.simulation.benchmarks.robotwin2.environment import local_embodiment
 
 
 def fix_clutter_bounds(base_task):

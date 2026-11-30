@@ -226,13 +226,12 @@ def freeze_index(source_path, target, original, selected, rules, *, expected=Non
     target.parent.mkdir(parents=True, exist_ok=False)
     if unchanged:
         shutil.copyfile(source_path, target)
-        copied = file_record(target)
-        if expected is not None and copied != expected:
-            raise ValueError(f"SHA-256 mismatch: {target}")
+        if expected is not None:
+            check_record(target, expected)
         if not bound:
             with closing(sqlite3.connect(target)) as database, database:
                 bind_index_rows(database, selected.rows)
-            copied = file_record(target)
+        copied = expected if bound and expected is not None else file_record(target)
         return index_split_record(copied, selected, selected_digest), cached["blocks"], target
     positions = {identity: position for position, identity in enumerate(selected.ids)}
     rebase = {old: positions[identity] for old, identity in enumerate(original.ids) if identity in positions}

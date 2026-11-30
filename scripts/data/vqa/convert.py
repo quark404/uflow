@@ -235,7 +235,7 @@ def convert_job(root, job, proofs, implementation, reuse_implementations=()):
         return marker
 
 
-def publish(root, plan, states, markers, implementation, *, finished=False):
+def publish(root, plan, plan_digest, states, markers, implementation, *, finished=False):
     families = {name: {**value, "members": [], "states": {}, "counts": {}} for name, value in plan["families"].items()}
     totals = Counter()
     for job in plan["jobs"]:
@@ -265,7 +265,7 @@ def publish(root, plan, states, markers, implementation, *, finished=False):
         "state": state, "families": families, "training_ready": False,
         "policy": "One logical dataset per family; immutable LMDB shards are storage units, not independent sampling datasets. Existing train/review boundaries retained."})
     write_json(root / "conversion_status.json", {"updated_at": now(), "state": state, "pid": os.getpid(),
-        "host": socket.gethostname(), "implementation": implementation, "plan_sha256": digest(plan),
+        "host": socket.gethostname(), "implementation": implementation, "plan_sha256": plan_digest,
         "job_counts": dict(totals), "jobs": states})
     print(json.dumps({"updated_at": now(), "jobs": dict(totals)}), flush=True)
 
@@ -274,6 +274,7 @@ def run(plan, workers=8, follow=False, reuse_implementations=()):
     root = checked_path(plan["root"])
     root.mkdir(parents=True, exist_ok=True)
     implementation = implementation_signature()
+    plan_digest = digest(plan)
     states, markers = {}, {}
     selected = plan["jobs"]
     roots = {item["root"] for job in selected for item in job["inputs"]}
@@ -282,7 +283,7 @@ def run(plan, workers=8, follow=False, reuse_implementations=()):
         previous_path = root / "conversion_status.json"
         if previous_path.exists():
             previous = json.loads(previous_path.read_text())
-            if (previous.get("plan_sha256") != digest(plan)
+            if (previous.get("plan_sha256") != plan_digest
                     or previous.get("implementation") not in {implementation, *reuse_implementations}):
                 raise ValueError("plan/converter changed; use a new collection version")
         by_family = defaultdict(deque)
@@ -325,7 +326,7 @@ def run(plan, workers=8, follow=False, reuse_implementations=()):
                                               "error": f"{type(error).__name__}: {error}"}
                         print(json.dumps({"job": job["id"], **states[job["id"]]}), flush=True)
                 if time.monotonic() - last_report >= 30 or not (pending or active):
-                    publish(root, plan, states, markers, implementation)
+                    publish(root, plan, plan_digest, states, markers, implementation)
                     last_report = time.monotonic()
                 if not pending and not active and waiting:
                     if not follow:
@@ -344,7 +345,7 @@ def run(plan, workers=8, follow=False, reuse_implementations=()):
                     if not live:
                         break
                     time.sleep(5)
-        publish(root, plan, states, markers, implementation, finished=True)
+        publish(root, plan, plan_digest, states, markers, implementation, finished=True)
     return int(any(state["state"] != "complete" for state in states.values()))
 
 

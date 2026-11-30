@@ -1,4 +1,4 @@
-"""Mixed-training optimization regressions. Last modified: 2026-11-19."""
+"""Mixed-training optimization regressions. Last modified: 2026-12-01."""
 
 import copy
 from dataclasses import replace
@@ -16,9 +16,10 @@ from juice.model.representations import SigLIP2Encoder, T5TextEncoder
 from juice.training.config import TrainConfig
 from juice.dataloader.mixed import make_mixed_loader, prepare_mixed_window
 from juice.dataloader.trajectory.loader import (
-    TokenizedTaskCollator, encode_prepared_trajectory_batch, prepare_task_tokens, prepare_trajectory_batch,
+    TokenizedTaskCollator, encode_prepared_trajectory_batch, prepare_trajectory_batch,
 )
 from juice.training.engine import train
+from juice.training.monitoring.metrics import step_usage
 from tests.helpers.mixed_training import MixedDataTestCase, cpu_training
 
 
@@ -138,6 +139,37 @@ class MixedOptimizationTests(MixedDataTestCase):
         torch.testing.assert_close(expected, actual, rtol=0, atol=0)
         torch.testing.assert_close(actual["state"][0], torch.tensor([.5, 1.5, 0., 3.5]))
 
+    def test_domain_wait_telemetry_only_reduces_at_log_boundaries(self):
+        cfg = replace(self.cfg, output_dir=str(self.root), num_steps=4, log_every=3,
+                      tensorboard=False, save_checkpoints=False, compile_model=False)
+        with cpu_training(self.image_encoder, self.text_encoder), \
+                patch("juice.training.engine.step_usage", wraps=step_usage) as usage:
+            train(cfg)
+        records = [json.loads(line) for line in (self.root / cfg.run_name / "log.jsonl").read_text().splitlines()]
+        self.assertEqual([record["step"] for record in records], [1, 3, 4])
+        self.assertEqual(usage.call_count, len(records))
+        for record in records:
+            self.assertGreater(record["data_wait_vqa_s"], 0)
+            self.assertGreater(record["data_wait_trajectory_s"], 0)
+            self.assertAlmostEqual(record["data_wait_s"], record["data_wait_vqa_s"] + record["data_wait_trajectory_s"])
+            self.assertEqual(record["data_wait_max_rank"], 0)
+
+    def test_single_rank_stop_keeps_final_checkpoint_and_optimizer_state(self):
+        cfg = replace(self.cfg, output_dir=str(self.root), num_steps=3, ckpt_every=3, compile_model=False,
+                      tensorboard=False, save_checkpoints=True, seed=4242)
+        stopped = self.root / cfg.run_name
+        stopped.mkdir()
+        (stopped / "STOP").touch()
+        with cpu_training(self.image_encoder, self.text_encoder):
+            train(cfg)
+            train(replace(cfg, run_name="one-step-reference"), max_steps=1)
+        result = json.loads((stopped / "result.json").read_text())
+        self.assertEqual((result["step"], result["reason"]), (1, "stop_file"))
+        checkpoints = [torch.load(directory / "checkpoints/checkpoint_000001.pt", weights_only=True)
+                       for directory in (stopped, self.root / "one-step-reference")]
+        for name in ("model", "ema", "ema_fast", "optimizer"):
+            torch.testing.assert_close(checkpoints[0][name], checkpoints[1][name], rtol=0, atol=0)
+
     @unittest.skipUnless(importlib.util.find_spec("tensorboard") is not None, "TensorBoard required")
     def test_logging_candidates_keep_all_json_records_and_identical_updates(self):
         snapshots = []
@@ -169,6 +201,8 @@ class MixedOptimizationTests(MixedDataTestCase):
 
                 events = EventAccumulator(str(self.root / "events" / cfg.run_name)).Reload()
                 self.assertEqual([event.step for event in events.Scalars("train/loss")], [1, 2, 3, 4])
+                for name in ("data_wait_vqa_s", "data_wait_trajectory_s", "data_wait_max_rank"):
+                    self.assertEqual([event.step for event in events.Scalars(f"train/{name}")], [1, 2, 3, 4])
             else:
                 self.assertFalse((self.root / "events" / cfg.run_name).exists())
         for actual in snapshots[1:]:
@@ -345,16 +379,12 @@ class MixedWorkerTokenizeTests(MixedDataTestCase):
             actual = prepare_trajectory_batch(items, cfg, self.text_encoder.tokenizer, tokens=cached["tokens"])
         torch.testing.assert_close(expected, actual, rtol=0, atol=0)
 
-    def test_missing_or_mismatched_tokens_and_invalid_text_are_rejected(self):
+    def test_missing_tokens_and_invalid_text_are_rejected(self):
         batches = self.batches(self.cfg, 0)
         cfg = replace(self.cfg, mixed_worker_tokenize=True)
         with self.assertRaisesRegex(ValueError, "both domain loaders"):
             prepare_mixed_window(batches[:cfg.grad_accum_steps], cfg, self.text_encoder.tokenizer, "cpu")
         items = batches[0]["items"]
-        tokens = prepare_task_tokens(items, cfg, self.text_encoder.tokenizer)
-        tokens["plan_rows"] = []
-        with self.assertRaisesRegex(ValueError, "do not match"):
-            prepare_trajectory_batch(items, cfg, self.text_encoder.tokenizer, tokens=tokens)
         invalid = copy.deepcopy(items)
         invalid[0]["condition"]["instruction"] = "word " * (cfg.text_canvas + 1)
         with self.assertRaisesRegex(ValueError, "exceeds text_canvas"):

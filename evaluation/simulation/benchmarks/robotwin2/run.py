@@ -179,7 +179,7 @@ def write_json(path, payload):
 
 def run_benchmark(args, plan, seed_cache, driver):
     from evaluation.simulation.benchmarks.robotwin2.adapter import ModelClient
-    from evaluation.simulation.benchmarks.robotwin2.camera import T_MOSAIC, camera_input_contract
+    from evaluation.simulation.benchmarks.robotwin2.environment import T_MOSAIC, camera_input_contract
 
     runtime = Path(args.runtime).resolve()
     runtime_driver = runtime / "script/eval_policy.py"

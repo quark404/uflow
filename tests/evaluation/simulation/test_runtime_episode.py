@@ -1,4 +1,4 @@
-"""RoboTwin runtime episode protocol. Last modified: 2026-11-23."""
+"""RoboTwin runtime episode protocol. Last modified: 2026-12-01."""
 
 import importlib.util
 import json
@@ -15,7 +15,7 @@ from unittest import mock
 import numpy as np
 
 from evaluation.simulation.benchmarks.robotwin2.episode import episode_instruction, run_episode
-from evaluation.simulation.benchmarks.robotwin2.camera import configure_camera_capture
+from evaluation.simulation.benchmarks.robotwin2.environment import configure_camera_capture
 from evaluation.simulation.benchmarks.robotwin2.shard import evaluate_shard
 from evaluation.simulation.runners.ledger import Ledger
 from evaluation.simulation.runners.manifest import build_manifest

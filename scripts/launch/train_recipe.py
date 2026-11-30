@@ -18,6 +18,8 @@ from juice.dataloader.verified_recipe import VerifiedRecipe, VerifiedSource
 from juice.dataloader.vqa.catalog import REPO_SCHEME, resolve_repo_reference
 from juice.training.config import TrainConfig
 from scripts.launch.cluster_profiles import bucket_root, cluster_profile, hardware_overrides
+from scripts.launch.fk_wheels import offline_wheels
+from scripts.launch.submission import archive_snapshot
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bound, load_bytes,
@@ -299,14 +301,19 @@ def preflight(path, profile, ready):
         signal.signal(signal.SIGALRM, previous)
 
 
-def plan_submission(path, profile):
+def plan_submission(path, profile, *, fk_wheels=None):
     status = subprocess.check_output(
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True)
     if status:
         raise ValueError("submit requires a clean Git worktree; use a clean checkout of the intended commit")
+    wheel_path = profile.get("fk_wheels") if fk_wheels is None else fk_wheels
+    if wheel_path:
+        wheel_path = Path(wheel_path).expanduser().resolve()
+        offline_wheels(wheel_path)
     payload = load_bytes(path)
     config_path, cfg, world = read_locked_config(path, profile, yaml.safe_load(payload))
     return {"config": str(config_path), "profile": profile, "git_commit": git_head(),
+            "fk_wheels": str(wheel_path) if wheel_path else None,
             "recipe_lock": str(path), "recipe_digest": content_record(payload)["sha256"],
             "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size, "steps": cfg.num_steps,
             "micro_batch_size": cfg.micro_batch_size, "grad_accum_steps": cfg.grad_accum_steps,
@@ -339,7 +346,7 @@ def readiness_matches(receipt, identity):
     return recorded == identity
 
 
-def submit(plan, *, fk_wheels=None, apsw_wheel=None):
+def submit(plan, *, apsw_wheel=None):
     profile = plan["profile"]
     if profile["backend"] == "h20" and apsw_wheel is not None:
         raise ValueError("H20 uses its packaged APSW runtime; --apsw-wheel is only for 5090")
@@ -349,11 +356,7 @@ def submit(plan, *, fk_wheels=None, apsw_wheel=None):
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     write_json(directory / "submit_started.json", plan)
     snapshot = directory / "snapshot"
-    snapshot.mkdir(mode=0o700)
-    with subprocess.Popen(["git", "archive", plan["git_commit"]], cwd=ROOT, stdout=subprocess.PIPE) as archive:
-        subprocess.run(["tar", "-xf", "-", "-C", str(snapshot)], stdin=archive.stdout, check=True)
-        if archive.wait():
-            raise RuntimeError("git archive failed")
+    archive_snapshot(ROOT, plan["git_commit"], snapshot)
     config = ["--config", plan["config"], "--locked-profile", profile["name"]]
     target = directory / "submission"
     if profile["backend"] == "5090":
@@ -364,8 +367,8 @@ def submit(plan, *, fk_wheels=None, apsw_wheel=None):
     else:
         command = ["-m", "deployment.H20.submit.submit", *config,
                    "langfang" if profile["target"] == "lfh20" else "beijing", "--directory", str(target)]
-    if fk_wheels:
-        command.extend(["--fk-wheels", str(fk_wheels.resolve(strict=True))])
+    if plan["fk_wheels"]:
+        command.extend(["--fk-wheels", plan["fk_wheels"]])
     guarded = [sys.executable, "-B", "-m", "scripts.launch.aidi_common", "--", sys.executable, "-B"]
     environment = {**os.environ, "PYTHONPATH": str(snapshot), "JUICE_FROZEN_COMMIT": plan["git_commit"],
                    "JUICE_RECIPE_LOCK": plan["recipe_lock"], "JUICE_RECIPE_PROFILE": profile["name"],
@@ -385,10 +388,13 @@ def main(argv=None):
     parser.add_argument("--versioned-ready", action="store_true",
                         help="use a commit-specific READY receipt without replacing an earlier one")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--fk-wheels", type=Path)
+    wheels = parser.add_mutually_exclusive_group()
+    wheels.add_argument("--fk-wheels", type=Path, help="override the Profile's offline FK wheel or directory")
+    wheels.add_argument("--no-fk-wheels", dest="fk_wheels", action="store_const", const=False,
+                        help="skip the offline bundle when the image already provides FK")
     parser.add_argument("--apsw-wheel", type=Path)
     args = parser.parse_args(argv)
-    if args.action == "preflight" and (args.dry_run or args.fk_wheels or args.apsw_wheel):
+    if args.action == "preflight" and (args.dry_run or args.fk_wheels is not None or args.apsw_wheel):
         parser.error("dry-run and runtime wheels are submit options")
     if args.action == "submit" and args.versioned_ready:
         parser.error("--versioned-ready is a preflight option")
@@ -399,11 +405,11 @@ def main(argv=None):
         ready = path.with_name(f"READY.{profile['name']}{suffix}.json")
         print(json.dumps({**preflight(path, profile, ready), "seconds": time.monotonic() - started}), flush=True)
     else:
-        plan = plan_submission(path, profile)
+        plan = plan_submission(path, profile, fk_wheels=args.fk_wheels)
         if args.dry_run:
             print(json.dumps({**plan, "seconds": time.monotonic() - started}), flush=True)
         else:
-            submit(plan, fk_wheels=args.fk_wheels, apsw_wheel=args.apsw_wheel)
+            submit(plan, apsw_wheel=args.apsw_wheel)
 
 
 if __name__ == "__main__":

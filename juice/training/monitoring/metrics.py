@@ -1,6 +1,23 @@
 """Project reduced metrics onto the shared stdout, JSONL and TensorBoard schema."""
 
+import torch
+import torch.distributed as dist
+
 from juice.training.objectives.vla import TASKS, summarize_vla_metrics
+
+
+def step_usage(profiler, step_seconds, peak_gib, device, rank, world):
+    """Keep rank waits in distinct slots of the existing MAX; ties select the lowest rank."""
+    waits = [0.] * world
+    waits[rank] = profiler.data_wait_s
+    usage = torch.tensor([step_seconds, peak_gib, *profiler.domain_wait_s.values(), *waits], device=device)
+    if world > 1:
+        dist.all_reduce(usage, op=dist.ReduceOp.MAX)
+    if rank == 0:
+        step, peak, vqa, trajectory, *rank_waits = usage.tolist()
+        slowest = max(range(world), key=rank_waits.__getitem__)
+        return {"last_step_seconds": step, "peak_allocated_gib": peak, "data_wait_s": rank_waits[slowest],
+                "data_wait_vqa_s": vqa, "data_wait_trajectory_s": trajectory, "data_wait_max_rank": slowest}
 
 
 def vla_loss_fields(summary, reduced, *, validation=False, detailed=False):

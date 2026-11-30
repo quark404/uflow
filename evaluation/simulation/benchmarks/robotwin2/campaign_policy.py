@@ -8,7 +8,7 @@ from pathlib import Path
 
 import eval_policy as upstream
 
-from evaluation.simulation.benchmarks.robotwin2.embodiment import local_embodiment
+from evaluation.simulation.benchmarks.robotwin2.environment import local_embodiment
 from evaluation.simulation.benchmarks.robotwin2.expert import fix_clutter_bounds
 from evaluation.simulation.benchmarks.robotwin2.shard import evaluate_shard
 from evaluation.simulation.runners.shard_queue import ShardQueue

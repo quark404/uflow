@@ -1,3 +1,5 @@
+"""Training tail diagnostics and opt-in config tests. Last modified: 2026-12-01."""
+
 import contextlib
 import copy
 import gc
@@ -79,6 +81,17 @@ class TrainTailTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 TrainConfig(run_name="test", **changes)
         TrainConfig(run_name="test", profile_tail=True, profile_steps=500, ema_cache_parameters=True)
+
+    def test_production_optimizations_do_not_require_profiling(self):
+        options = dict(gc_after_first_step="collect", mixed_pin_memory=True, mixed_non_blocking=True,
+                       mixed_copy_stream=True, mixed_defer_metrics=True, trajectory_io_threads=12,
+                       ddp_bucket_cap_mb=50)
+        cfg = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml",
+                                    profile_tail=False, profile_steps=0, **options)
+        self.assertEqual({name: getattr(cfg, name) for name in options}, options)
+        with self.assertRaisesRegex(ValueError, "profile_gc_objects"):
+            TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml",
+                                  profile_tail=False, profile_steps=0, profile_gc_objects=True, **options)
 
     def test_gc_attribution_watchdog_cleanup_and_no_policy_change(self):
         thresholds, enabled, callbacks = gc.get_threshold(), gc.isenabled(), list(gc.callbacks)

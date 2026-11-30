@@ -22,11 +22,6 @@ HARDWARE_FIELDS = {
     "mixed_non_blocking": bool,
     "mixed_copy_stream": bool,
     "gc_after_first_step": str,
-    "trajectory_io_threads": int,
-    "mixed_pin_memory": bool,
-    "mixed_non_blocking": bool,
-    "mixed_copy_stream": bool,
-    "gc_after_first_step": str,
     "ddp_bf16_compress": bool,
     "mmrit_sdpa_backend": str,
 }

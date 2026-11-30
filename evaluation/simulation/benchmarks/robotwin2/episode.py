@@ -6,10 +6,10 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-from evaluation.simulation.benchmarks.robotwin2.camera import (
-    can_defer_observations, configure_camera_capture, policy_camera_args, selected_camera_metadata,
+from evaluation.simulation.benchmarks.robotwin2.environment import (
+    can_defer_observations, configure_camera_capture, initialize_success_state,
+    policy_camera_args, selected_camera_metadata,
 )
-from evaluation.simulation.benchmarks.robotwin2.success_state import initialize_success_state
 
 
 @contextmanager

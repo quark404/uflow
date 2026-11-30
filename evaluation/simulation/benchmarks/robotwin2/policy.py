@@ -6,12 +6,10 @@ import sys
 from pathlib import Path
 
 import eval_policy as upstream
-from evaluation.simulation.benchmarks.robotwin2.camera import (
-    SINGLE_TOP, T_MOSAIC, policy_camera_args, selected_camera_metadata,
+from evaluation.simulation.benchmarks.robotwin2.environment import (
+    SINGLE_TOP, T_MOSAIC, initialize_success_state, local_embodiment, policy_camera_args, selected_camera_metadata,
 )
 from evaluation.simulation.benchmarks.robotwin2.expert import fix_clutter_bounds
-from evaluation.simulation.benchmarks.robotwin2.embodiment import local_embodiment
-from evaluation.simulation.benchmarks.robotwin2.success_state import initialize_success_state
 
 
 def skip_wrist_rgb(camera):

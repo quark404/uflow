@@ -1,4 +1,4 @@
-"""Training runtime checks. Last modified: 2026-11-24."""
+"""Training runtime checks. Last modified: 2026-12-01."""
 
 import contextlib
 import copy
@@ -296,14 +296,31 @@ class TrainRuntimeTests(unittest.TestCase):
 
         profiler = StepProfiler(False, torch.device("cpu"), track_data_wait=True)
         trajectory = {"domain": "trajectory", "items": [{"_data_profile": "not inspected"}]}
-        plain_batch = [1, 2]
-        batches = iter((trajectory, plain_batch))
+        vqa = {"domain": "vqa", "items": []}
+        batches = iter((trajectory, vqa))
         with patch("juice.training.monitoring.profiling.time.perf_counter", side_effect=[2., 2.25, 30., 30.5]):
-            self.assertIs(profiler.next_batch(batches), trajectory)
-            self.assertIs(profiler.next_batch(batches), plain_batch)
+            self.assertIs(profiler.next_batch(batches, mixed=True), trajectory)
+            self.assertIs(profiler.next_batch(batches, mixed=True), vqa)
         self.assertEqual(profiler.data_wait_s, .75)
+        self.assertEqual(profiler.domain_wait_s, {"trajectory": .25, "vqa": .5})
         self.assertEqual(profiler.data_samples, [])
         self.assertEqual(profiler.results(), {})
+
+    def test_usage_max_keeps_domains_independent_and_resolves_rank_ties(self):
+        from juice.training.monitoring.metrics import step_usage
+
+        profiler = SimpleNamespace(data_wait_s=1., domain_wait_s={"vqa": .5, "trajectory": .5})
+
+        def cross_rank_max(usage, *, op):
+            self.assertEqual(op, torch.distributed.ReduceOp.MAX)
+            self.assertEqual(usage.tolist(), [2., 1., .5, .5, 1., 0., 0.])
+            usage.copy_(torch.tensor([3., 2., 1.5, 2., 1., 2., 2.]))
+
+        with patch("juice.training.monitoring.metrics.dist.all_reduce", side_effect=cross_rank_max) as reduce:
+            record = step_usage(profiler, 2., 1., "cpu", 0, 3)
+            reduce.assert_called_once()
+        self.assertEqual(record, {"last_step_seconds": 3., "peak_allocated_gib": 2., "data_wait_s": 2.,
+                                  "data_wait_vqa_s": 1.5, "data_wait_trajectory_s": 2., "data_wait_max_rank": 1})
 
     def test_runtime_validation(self):
         for values in ({"max_runtime_seconds": 0}, {"max_runtime_seconds": float("inf")},

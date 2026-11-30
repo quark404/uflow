@@ -126,6 +126,7 @@ def sample_trajectory_time(modality, batch, cfg, device):
 
 def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=True, profiler=None,
                   record_eef8_diagnostics=False):
+    """Keep window-normalized loss local and preserve global diagnostic sums under the step's rank mean."""
     if enc.get("image_text", False):
         from juice.training.objectives.pre_vl import image_text_loss
 
@@ -254,22 +255,26 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     local_sums = torch.stack(numerators)
     totals = torch.stack((torch.stack([*local_sums.detach().unbind(), *[pair[0] for pair in diagnostics.values()]]),
                           torch.stack([*denominators, *[pair[1] for pair in diagnostics.values()]])))
-    world = 1
-    if reduce_metrics and getattr(cfg, "mixed_training", False) and dist.is_initialized():
-        world = dist.get_world_size()
+    distributed_metrics = getattr(cfg, "mixed_training", False) and dist.is_initialized()
+    world = dist.get_world_size() if distributed_metrics else 1
+    reduced_world = world if reduce_metrics else 1
+    diagnostic_rank_scale = world if not reduce_metrics and loss_normalization is not None else 1
+    if reduce_metrics and distributed_metrics:
         with profiler.phase("metrics_reduce") if profiler is not None else nullcontext():
             dist.all_reduce(totals)
     scales = local_sums.new_tensor([cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action])
     if loss_normalization is None:
-        loss = (scales * local_sums * world / totals[1, :3].clamp_min(1)).sum()
+        loss = (scales * local_sums * reduced_world / totals[1, :3].clamp_min(1)).sum()
         reported = totals[0, :3] / totals[1, :3].clamp_min(1)
     else:
         loss = (scales * local_sums * loss_normalization).sum()
-        reported = totals[0, :3] * loss_normalization / world
+        reported = totals[0, :3] * loss_normalization / reduced_world
     for modality, value in zip("VLA", reported):
         metrics[f"loss_{modality}"] = value
     for modality, value in zip("VLA", scales * reported):
         metrics[f"weighted_loss_{modality}"] = value
+    if diagnostic_rank_scale != 1:
+        totals[:, 3:].mul_(diagnostic_rank_scale)
     for index, name in enumerate(diagnostics, start=3):
         metrics[f"diag_sum_{name}"] = totals[0, index]
         metrics[f"diag_count_{name}"] = totals[1, index]
@@ -291,8 +296,10 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
                                    enc.get("state"), enc.get("state_mask"))
         detail_totals = torch.stack((torch.stack([item[0] for item in details.values()]),
                                      torch.stack([item[1] for item in details.values()])))
-        if reduce_metrics and getattr(cfg, "mixed_training", False) and dist.is_initialized():
+        if reduce_metrics and distributed_metrics:
             dist.all_reduce(detail_totals)
+        elif diagnostic_rank_scale != 1:
+            detail_totals.mul_(diagnostic_rank_scale)
         for index, name in enumerate(details):
             metrics[f"diag_sum_{name}"] = detail_totals[0, index]
             metrics[f"diag_count_{name}"] = detail_totals[1, index]

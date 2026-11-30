@@ -1,4 +1,4 @@
-"""One-time screening, fixed seed scheduling and expert-free policy initialization. Last modified: 2026-11-19."""
+"""One-time screening, fixed seed scheduling and expert-free policy initialization. Last modified: 2026-12-01."""
 import importlib
 import json
 import os
@@ -67,14 +67,13 @@ def load_drivers():
             xlim[0] += 0.3
             return xlim[:]
     base.Base_Task = BaseTask
-    smoke = types.ModuleType('evaluation.simulation.benchmarks.robotwin2.embodiment')
-    smoke.local_embodiment = lambda args, root: None
-    modules = {'eval_policy': upstream, 'envs': types.ModuleType('envs'), 'envs.utils': types.ModuleType('envs.utils'), 'envs.utils.create_actor': actor, 'envs._base_task': base, 'evaluation.simulation.benchmarks.robotwin2.embodiment': smoke}
+    modules = {'eval_policy': upstream, 'envs': types.ModuleType('envs'), 'envs.utils': types.ModuleType('envs.utils'), 'envs.utils.create_actor': actor, 'envs._base_task': base}
     modules['envs.utils'].ArmTag = str
     modules['envs.utils'].get_face_prod = lambda q, a, b: q[0]
     for name in ('evaluation.simulation.benchmarks.robotwin2.expert', 'evaluation.simulation.benchmarks.robotwin2.policy'):
         sys.modules.pop(name, None)
-    with patch.dict(sys.modules, modules):
+    with patch.dict(sys.modules, modules), patch(
+            "evaluation.simulation.benchmarks.robotwin2.environment.local_embodiment"):
         prepare = importlib.import_module('evaluation.simulation.benchmarks.robotwin2.expert')
         modules[prepare.__name__] = prepare
         policy = importlib.import_module('evaluation.simulation.benchmarks.robotwin2.policy')

@@ -247,8 +247,9 @@ class StepProfiler:
         self.data_samples = []
         self.track_data_wait = track_data_wait
         self.data_wait_s = 0.
+        self.domain_wait_s = {"vqa": 0., "trajectory": 0.}
 
-    def next_batch(self, iterator):
+    def next_batch(self, iterator, *, mixed=False):
         if not self.enabled and not self.track_data_wait:
             return next(iterator)
         if not self.enabled or (self.tail_monitor is None and self.trace is None):
@@ -261,6 +262,8 @@ class StepProfiler:
                 batch = next(iterator)
                 seconds = time.perf_counter() - started
         self.data_wait_s += seconds
+        if mixed:
+            self.domain_wait_s[batch["domain"]] += seconds
         if not self.enabled:
             return batch
         self.cpu["data_wait"] += seconds

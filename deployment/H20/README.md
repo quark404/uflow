@@ -9,8 +9,7 @@ deployment/H20/
 ├── environment/       # Conda、Dockerfile 与运行时依赖约束
 ├── configs/           # H20 训练配方基线
 ├── submit/            # 集群提交器与存储分发（submit.py / launcher.py / environment.py / job_storage.py）
-├── scripts/           # 本地运行与历史专项消融脚本（非标准锁版提卡入口）
-└── _archive_/         # 已废弃的历史 H20 仿真脚本（待清理，禁止用于新作业）
+└── scripts/           # 本地运行与历史专项消融脚本（非标准锁版提卡入口）
 ```
 
 ## 2. H20 硬件基线与 Profile

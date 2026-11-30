@@ -7,7 +7,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import secrets
 import shlex
 import shutil
@@ -16,6 +15,8 @@ import sys
 
 from scripts.launch.aidi_common import prepare_aidi_submit_env
 from scripts.launch.cluster_profiles import IMAGES, QUEUES, cluster_profile, gpu5090_targets
+from scripts.launch.fk_wheels import offline_wheels, package_wheels
+from scripts.launch.submission import active_run_exists, copy_snapshot_entry, training_env, validate_run_name
 
 _sdk = importlib.import_module("deployment.5090.submit.sdk")
 ROOT = _sdk.ROOT
@@ -243,15 +244,11 @@ def locked_submission_spec(profile):
         "project_id": runtime["project_id"], "cpu_per_worker": runtime["cpu_per_worker"],
         "cpu_mem_ratio": runtime["cpu_mem_ratio"], "to_upload": runtime["upload"],
         "env": {
-            **{name: os.environ[name] for name in
-               ("JUICE_RECIPE_LOCK", "JUICE_RECIPE_PROFILE", "JUICE_RECIPE_DIGEST", "JUICE_FROZEN_COMMIT")},
-            "JUICE_T5_DIR": storage["t5"], "JUICE_SIGLIP2_DIR": storage["siglip2"],
+            **training_env(storage, locked=True),
             "JUICE_INPUT_BUCKETS": storage["buckets"], "JUICE_OUTPUT_ROOT": storage["output_dir"],
             "JUICE_NODE_CACHE_ROOT": storage["node_cache_root"],
             "JUICE_MIN_FREE_GPU_GIB": str(runtime["minimum_free_gpu_gib"]), "PYTHON_EXEC": python,
-            "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1",
-            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "TOKENIZERS_PARALLELISM": "false",
-            "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "TMPDIR": storage["node_cache_root"],
+            "HF_HUB_DISABLE_PROGRESS_BARS": "1", "TMPDIR": storage["node_cache_root"],
         },
         "cmd": [
             "set -e",
@@ -324,8 +321,8 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
            optimized=False, full_queue=None, bf16_comparison=False,
            global_batch_size=None, num_steps=None, tensorboard_2gpu=False, tensorboard_queue=None,
            run_name=None, locked_profile=None):
-    if run_name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", run_name):
-        raise ValueError("invalid run name; use letters, digits, hyphens or underscores")
+    if run_name is not None:
+        validate_run_name(run_name, allow_dot=False)
     from robo_orchard_jobs.job_submit.aidi.job_config import JobSubmitParamForAIDI
     from robo_orchard_jobs.job_submit.aidi.submitter import AIDIJobSubmitter
     from robo_orchard_jobs.job_submit.aidi.aidi_submit_job import AIDISDKSubmitConfig
@@ -334,9 +331,7 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
         raise FileExistsError("use a new submission directory")
     if apsw_wheel is not None and (apsw_wheel.name != APSW_WHEEL or not apsw_wheel.is_file()):
         raise ValueError(f"provide the previously verified offline wheel: {APSW_WHEEL}")
-    wheels = sorted(fk_wheels.glob("*.whl")) if fk_wheels is not None else []
-    if fk_wheels is not None and not any(wheel.name.startswith("pytorch_kinematics-") for wheel in wheels):
-        raise ValueError("--fk-wheels must contain the offline pytorch_kinematics wheel and its dependencies")
+    wheels = offline_wheels(fk_wheels) if fk_wheels is not None else []
     if locked_profile:
         cfg, world, profile = locked_training_config(CONFIG, locked_profile, run_name)
         full_nodes, overrides = profile["nodes"], {}
@@ -388,8 +383,7 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
     else:
         active_prefix = f"{run_name}_"
     cfg.run_name = overrides["run_name"] = run_name
-    active = manager().list_jobs(cluster=cluster, queue=queue, history=False, limit=200)
-    if any(job.job_name == run_name or (job.job_name or "").startswith(active_prefix) for job in active):
+    if active_run_exists(manager(), cluster=cluster, queue=queue, prefix=active_prefix, run_name=run_name):
         raise RuntimeError(f"an active V0 job already matches {active_prefix}")
     directory.mkdir(parents=True, mode=0o700)
     source = directory / "source"
@@ -398,21 +392,13 @@ def submit(directory, *, apsw_wheel=None, fk_wheels=None, validation_2gpu=False,
     paths = list(spec["to_upload"])
     if bf16_comparison or tensorboard_2gpu:
         paths.remove("evaluation")
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.local.json", ".output", ".result", ".git",
+                                   "cambrian7m_mmu_valprobe1024.linehash")
     for relative in paths:
-        original, target = ROOT / relative, source / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if original.is_dir():
-            shutil.copytree(original, target, ignore=shutil.ignore_patterns(
-                "__pycache__", "*.pyc", "*.local.json", ".output", ".result", ".git",
-                "cambrian7m_mmu_valprobe1024.linehash"))
-        else:
-            shutil.copy2(original, target)
-    runtime = source / "deployment/5090/runtime"
-    runtime.mkdir()
+        copy_snapshot_entry(ROOT / relative, source / relative, ignore=ignore)
     if apsw_wheel is not None:
         wheels.append(apsw_wheel)
-    for wheel in wheels:
-        shutil.copy2(wheel, runtime / wheel.name)
+    package_wheels(source / "deployment/5090/runtime", wheels)
     python = profile["runtime"]["python"] if locked_profile else "/opt/juice-5090/bin/python"
     if wheels:
         spec["cmd"].extend([
@@ -653,7 +639,7 @@ if __name__ == "__main__":
     parser.add_argument("--node-rank", type=int, default=0)
     parser.add_argument("--master-addr")
     parser.add_argument("--apsw-wheel", type=Path)
-    parser.add_argument("--fk-wheels", type=Path, help="directory of offline FK dependency wheels")
+    parser.add_argument("--fk-wheels", type=Path, help="offline FK wheel or directory")
     parser.add_argument("--draft-root", type=Path)
     parser.add_argument("--runtime", type=Path)
     parser.add_argument("--state-cache")

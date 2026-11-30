@@ -1,4 +1,4 @@
-"""Offline evaluation contracts. Last modified: 2026-11-26."""
+"""Offline evaluation contracts. Last modified: 2026-12-01."""
 
 import asyncio
 import json
@@ -20,7 +20,7 @@ from juice.utils.mosaic import MOSAIC_CAMERAS, SINGLE_TOP, T_MOSAIC, t_mosaic
 from evaluation.simulation.core.metrics import summarize_episodes
 from deployment.model_server.protocol import dispatch, pack_message, unpack_message
 from evaluation.simulation.benchmarks.robotwin2.adapter import ModelClient, eval as robotwin_eval, reset_model
-from evaluation.simulation.benchmarks.robotwin2.camera import can_defer_observations, policy_camera_args
+from evaluation.simulation.benchmarks.robotwin2.environment import can_defer_observations, policy_camera_args
 from tests.helpers.vla import model
 
 
@@ -172,7 +172,7 @@ class PolicyTest(unittest.TestCase):
             check_trajectory_resume(mosaic, old_payload, {})
 
     def test_mixed_checkpoint_selects_layout_by_unnorm_key(self):
-        from evaluation.simulation.benchmarks.robotwin2.camera import selected_camera_metadata
+        from evaluation.simulation.benchmarks.robotwin2.environment import selected_camera_metadata
         from juice.training.checkpoint import check_trajectory_resume
 
         original = make_policy()

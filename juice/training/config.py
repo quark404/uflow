@@ -245,9 +245,8 @@ class TrainConfig(YamlConfig):
             raise ValueError("state_dropout_prob must be between 0 and 1")
         if type(self.use_objective_embedding) is not bool or (self.use_objective_embedding and not self.action_dim):
             raise ValueError("use_objective_embedding requires an action-enabled model")
-        if type(self.profile_image_io) is not bool or (self.profile_image_io and (
-                not self.mixed_training or self.profile_steps <= 0 or self.data_profile_every <= 0)):
-            raise ValueError("profile_image_io requires mixed training and sampled step profiling")
+        if self.gc_after_first_step not in ("off", "collect", "freeze"):
+            raise ValueError("gc_after_first_step must be off, collect or freeze")
         if self.trajectory_image_read_mode not in ("parallel", "serial", "batched"):
             raise ValueError("trajectory_image_read_mode must be parallel, serial or batched")
         if self.trajectory_image_read_mode != "parallel" and not self.mixed_training:
@@ -288,7 +287,7 @@ class TrainConfig(YamlConfig):
             if not self.image_text_only_training and any(self.vla_tasks.get(name, 0) <= 0 for name in
                    ("caption_joint", "caption_t2i", "caption_i2t")):
                 raise ValueError("streaming image-text requires all three caption objectives")
-        for name in ("tensorboard", "ema_cache_parameters", "profile_gc_objects", "data_preparation_readahead"):
+        for name in ("tensorboard", "ema_cache_parameters", "data_preparation_readahead"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if self.tensorboard_dir is not None and (
@@ -306,19 +305,10 @@ class TrainConfig(YamlConfig):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
-        for name in ("profile_steps", "data_profile_every", "validation_every", "trajectory_checkpoint_every"):
+        for name in ("validation_every", "trajectory_checkpoint_every"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be a nonnegative integer")
-        if type(self.profile_tail) is not bool or (self.profile_tail and self.profile_steps == 0):
-            raise ValueError("profile_tail requires boolean opt-in and positive profile_steps")
-        if (type(self.profile_trace_steps) is not int or not 0 <= self.profile_trace_steps <= 8
-                or (self.profile_trace_steps and min(self.num_steps, self.profile_steps) < 100 + self.profile_trace_steps)):
-            raise ValueError("profile_trace_steps must be 0..8, with training/profiling covering the window after step 100")
-        if self.gc_after_first_step not in ("off", "collect", "freeze"):
-            raise ValueError("gc_after_first_step must be off, collect or freeze")
-        if self.profile_gc_objects and (
-                not self.profile_tail or min(self.num_steps, self.profile_steps) <= 100):
-            raise ValueError("GC experiments require tail diagnostics and training/profiling beyond step 100")
+        self._validate_diagnostics()
         if self.validation_seed is not None and (type(self.validation_seed) is not int or self.validation_seed < 0):
             raise ValueError("validation_seed must be a nonnegative integer or null")
         if self.validation_every and not self.mixed_training:
@@ -476,6 +466,23 @@ class TrainConfig(YamlConfig):
                 raise ValueError(f"unknown regime {name!r} (product, t2i, i2t)")
         if self.qa_answer_window <= 0:
             raise ValueError("qa_answer_window must be positive")
+
+    def _validate_diagnostics(self) -> None:
+        for name in ("profile_steps", "data_profile_every"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        if type(self.profile_image_io) is not bool or (self.profile_image_io and (
+                not self.mixed_training or self.profile_steps == 0 or self.data_profile_every == 0)):
+            raise ValueError("profile_image_io requires mixed training and sampled step profiling")
+        if type(self.profile_tail) is not bool or (self.profile_tail and self.profile_steps == 0):
+            raise ValueError("profile_tail requires boolean opt-in and positive profile_steps")
+        profiled_steps = min(self.num_steps, self.profile_steps)
+        if (type(self.profile_trace_steps) is not int or not 0 <= self.profile_trace_steps <= 8
+                or (self.profile_trace_steps and profiled_steps < 100 + self.profile_trace_steps)):
+            raise ValueError("profile_trace_steps must be 0..8, with training/profiling covering the window after step 100")
+        if type(self.profile_gc_objects) is not bool or (
+                self.profile_gc_objects and (not self.profile_tail or profiled_steps <= 100)):
+            raise ValueError("profile_gc_objects requires boolean opt-in and tail diagnostics beyond step 100")
 
     @property
     def train_only_without_validation(self) -> bool:

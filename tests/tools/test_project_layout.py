@@ -1,4 +1,4 @@
-"""Project layout regression. Last modified: 2026-11-30."""
+"""Project layout regression. Last modified: 2026-12-01."""
 
 import ast
 import json
@@ -105,7 +105,7 @@ class ProjectLayoutTests(unittest.TestCase):
                      "evaluation/vqa/core/runner.py", "evaluation/vqa/run.py",
                      "evaluation/vqa/analysis/checkpoints.py", "evaluation/vqa/analysis/guidance_ablation.py",
                      "evaluation/simulation/benchmarks/robotwin2/kinematics.py",
-                     "evaluation/simulation/benchmarks/robotwin2/collision.py",
+                     "evaluation/simulation/benchmarks/robotwin2/environment.py",
                      "evaluation/simulation/analysis/analyze_robotwin_actions.py",
                      "evaluation/simulation/analysis/robotwin_denoise_summary.py"):
             self.assertTrue((ROOT / path).is_file(), path)

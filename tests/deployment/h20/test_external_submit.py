@@ -1,4 +1,6 @@
-"""Offline tests for external H20 submission. Last modified: 2026-11-29."""
+"""Offline tests for external H20 submission. Last modified: 2026-12-01."""
+
+from zipfile import ZipFile
 
 import builtins
 import contextlib
@@ -74,12 +76,13 @@ class ExternalSubmitTests(unittest.TestCase):
             wheels = root / "wheels"
             wheels.mkdir()
             wheel = wheels / "pytorch_kinematics-0.7.6-py3-none-any.whl"
-            wheel.write_bytes(b"wheel fixture")
+            with ZipFile(wheel, "w") as archive:
+                archive.writestr("pytorch_kinematics-0.7.6.dist-info/WHEEL", "Wheel-Version: 1.0\n")
             directory = root / "h20"
             env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": "h20-4x8",
                    "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit"}
             args = ["submit", "langfang", "--directory", str(directory), "--source-root", str(source),
-                    "--config", str(config), "--locked-profile", "h20-4x8", "--fk-wheels", str(wheels)]
+                    "--config", str(config), "--locked-profile", "h20-4x8", "--fk-wheels", str(wheel)]
             submitter = Mock()
             command = submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl
             command.return_value = SimpleNamespace(job_id="fake", job_name="test_external_fake")
@@ -371,6 +374,11 @@ class ExternalSubmitTests(unittest.TestCase):
             with patch.object(sys, "argv", base + ["--reuse-prepared"]), patch.dict(sys.modules, modules), \
                     patch.object(sys, "path", list(sys.path)), patch.dict(os.environ, {"HTTP_PROXY": "test-proxy"}), \
                     contextlib.redirect_stdout(io.StringIO()):
+                manager.list_jobs.return_value = [SimpleNamespace(job_name="test_external_existing")]
+                with self.assertRaisesRegex(RuntimeError, "already exists"):
+                    submit.main()
+                submitter.assert_not_called()
+                manager.list_jobs.return_value = [SimpleNamespace(job_name="test_external2")]
                 submit.main()
                 self.assertEqual(os.environ["HTTP_PROXY"], "test-proxy")
             receipt = json.loads((destination / "accepted_job.json").read_text())

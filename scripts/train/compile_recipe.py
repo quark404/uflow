@@ -3,7 +3,6 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-import hashlib
 import json
 import math
 import os

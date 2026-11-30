@@ -316,7 +316,7 @@ class TrainConfig(YamlConfig):
             raise ValueError("profile_trace_steps must be 0..8, with training/profiling covering the window after step 100")
         if self.gc_after_first_step not in ("off", "collect", "freeze"):
             raise ValueError("gc_after_first_step must be off, collect or freeze")
-        if (self.gc_after_first_step != "off" or self.profile_gc_objects) and (
+        if self.profile_gc_objects and (
                 not self.profile_tail or min(self.num_steps, self.profile_steps) <= 100):
             raise ValueError("GC experiments require tail diagnostics and training/profiling beyond step 100")
         if self.validation_seed is not None and (type(self.validation_seed) is not int or self.validation_seed < 0):

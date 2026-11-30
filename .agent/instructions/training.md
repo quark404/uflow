@@ -1,25 +1,24 @@
 ---
 name: training-runs
-description: Invariants and defaults for configuring, launching, and debugging uflow training runs (local or cluster) — AdamW, DDP, V/L/A loss weights, global batch math, fixed validation, TensorBoard, checkpoints, data feeding, OOM triage. Load when editing training configs or the training loop, or before starting any training run including smoke tests.
+description: Invariants, defaults, posttraining initialization, and OOM/failure triage for uflow training runs (local or cluster). Load when editing training configs or the training loop, or before starting any pretraining, posttraining, or smoke run.
 ---
 
-# Training Run SOP
+# Training & Posttraining SOP
 
-Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster submission & code-freeze rules: `cluster.md`. Starting any run requires authorization (`runtime.md` §1).
+Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Authorization, storage, and cluster submission: `cluster.md`.
 
 ## 1. Non-Negotiable Invariants
 
 - **Optimizer:** AdamW only.
-- **Distributed:** keep DDP `gradient_as_bucket_view`, the matching zero-grad logic, and independent `PrefixStore` process groups.
-- **Loss:** Baseline V/L/A modality loss weights are **`1 / 0.25 / 1`**; `domain_window_v1` valid-target reduction and independent noise timesteps per modality. Explicitly requested experiments may change the relevant loss settings; record the recipe. Dataset **sampling** weights are a separate knob from modality **loss** weights.
-- **Checkpoints:** full checkpoints contain model, AdamW states, and both EMAs; save on rank 0 only.
-- **Engine:** one training engine for all routes (image-text + trajectory, trajectory-only); never fork a trainer per experiment.
+- **Distributed:** Keep DDP `gradient_as_bucket_view`, matching zero-grad logic, and independent `PrefixStore` process groups.
+- **Loss:** Baseline V/L/A modality loss weights are **`1 / 0.25 / 1`** with `domain_window_v1` valid-target reduction and independent noise timesteps per modality. Explicitly requested ablations may change loss weights; record the recipe. Dataset **sampling** weights are separate from modality **loss** weights.
+- **Checkpoints:** Full checkpoints contain model, AdamW states, and both EMAs; save on rank 0 only.
+- **Engine:** One training engine for all routes (image-text + trajectory, trajectory-only); never fork a trainer per experiment.
 
 ## 2. Configuration Defaults & Parameterized Launches
 
-- Base configs live in `deployment/H20/configs/` or `deployment/5090/configs/` and act as **read-only baselines during submission**.
-- **No per-experiment submit scripts in Git:** Do not duplicate `submit.py` folders or edit tracked baseline configs in-place just to launch an ablation or post-training sweep. Render per-run merged configs/overrides under `~/uflow-operations/<run_id>/`. For locked recipes, follow the [canonical submit command](../../scripts/launch/README.md#1-集群训练).
-- **Global batch = GPUs × micro × accumulation.** Recompute and record it whenever `micro` or `accumulation` changes.
+- Base configs in `deployment/{H20,5090}/configs/` and `scripts/launch/cluster_profiles.yaml` are **read-only baselines during submission**. Never duplicate `submit.py` or edit tracked configs in-place to launch a run; render per-run overrides strictly under `~/uflow-operations/<run_id>/`.
+- **Global batch = GPUs × micro × accumulation.** Recompute and record whenever `micro` or `accumulation` changes.
 
 | Preset | micro | accumulation | Extra |
 | :--- | ---: | ---: | :--- |
@@ -27,27 +26,28 @@ Human guides: `docs/train.md`, `docs/loss.md`, `docs/architecture.md`. Cluster s
 | H20 1×2 | 64 | 2 | `global_batch=256`, `trajectory_checkpoint_every=0` |
 | 5090 test | 8 | 16 | `mmrit_sdpa_backend=cudnn`, `trajectory_checkpoint_every=2` |
 
-- For 2–32 GPUs, use the same [trajectory DataLoader defaults](../../docs/train.md) per rank: `8w/p8/t8`, persistent workers and `file_system` sharing. Check CPU, `/dev/shm` and FD capacity before launch.
-- CPU preparation ranks, loader workers, and GPUs are independent settings — never derive one from another.
+- Keep DataLoader defaults consistent with `scripts/launch/cluster_profiles.yaml` and `docs/train.md` (persistent workers, `file_system` sharing; check CPU, `/dev/shm`, and FD capacity before launch). CPU preparation ranks, loader workers, and GPUs are independent — never derive one from another.
 
-## 3. Data Feeding
+## 3. Data Feeding & Observability
 
-- Image-text: stream LMDB with live tokenizer filtering.
-- Trajectory (all sources): read the pre-built offline per-source task indexes; never rebuild at runtime. Rebuild manually only after task-window or filter code changes (`data.md` §3B).
-- **Source selection:** the active image-text and trajectory sources are whatever the frozen recipe declares — verify them in the submission config, never infer from registration or a past baseline; ignore legacy `D04`. Sampled readability checks ≠ training acceptance.
-- Recipe ledger for large-scale runs: `training-data-versions.md`. Registered/converted data is not active until declared in the recipe.
+- **Image-text:** Stream LMDB with live tokenizer filtering.
+- **Trajectory:** Read pre-built offline per-source task indexes; never rebuild at runtime. Rebuild manually only after task-window or filter code changes (`data.md` §3B).
+- **Source selection:** Active sources are strictly whatever the frozen recipe declares — verify in the submission config, never infer from registration or past baselines; ignore legacy `D04`. Sampled readability ≠ training acceptance. Large-scale recipe ledger: `data.md` §5.
+- **Observability (every new run, including smoke tests):** Enable TensorBoard (cluster: `/job_tboard/<run_name>`) and fixed holdout validation (default every **1,000** steps; isolated at startup by episode/image). Validation loss ≠ VQA accuracy or robot success rate (`evaluation.md`).
 
-## 4. Observability (Every New Run, Including Smoke Tests)
+## 4. OOM & Failure Triage
 
-- Enable **TensorBoard** (cluster: `/job_tboard/<run_name>`).
-- Enable **fixed holdout validation**, default every **1,000** steps. Holdout is isolated at startup (trajectory by episode, image-text by image) and never trained on.
-- Validation loss ≠ VQA accuracy or robot success rate; use `evaluation.md` for those.
-
-## 5. OOM & Failure Triage
-
-- **OOM:** profile parameters, optimizer states, EMA, gradients, and activations first. Never mask OOM by switching to SGD, shrinking the backbone, or dropping modalities.
-- **Failures:** stop the run once an issue is confirmed, diagnose with `.codex/skills/debug/`, and **report root cause before modifying tracked code or relaunching** (no silent hotfix-and-resubmit).
+- **OOM:** Profile parameters, optimizer states, EMA, gradients, and activations first. Never mask OOM by switching to SGD, shrinking the backbone, or dropping modalities.
+- **Failures:** Stop the run once confirmed, diagnose with `.codex/skills/debug/`, and **report root cause before modifying tracked code or relaunching** (no silent hotfix-and-resubmit).
 - Logs/checkpoints go to personal JFS `uflow-training/` or cluster `/job_data`; never into Git.
+
+## 5. Posttraining
+
+- Set `posttrain_from` to a complete, verified checkpoint (cluster inputs must be under an owned, versioned `/horizon-bucket/` path).
+- Initialize the complete raw `model` from the checkpoint — **never** `ema` or `ema_fast`. Strictly load every model parameter (no backbone-only init, no discarding task embeddings).
+- Start a fresh optimizer, both EMAs, LR schedule, and step counter. Use `--resume` only to continue an existing posttraining run with full state restore.
+- Inherit the checkpoint's objective-embedding setting and `num_objectives`; verify action/state representation, horizon, language protocol, and objective order; fit normalization on the target dataset's `train` split only.
+- **Clean2500 baseline:** EEF8 action/state, five tasks at `6:1:1:1:1`, V/L/A weights `1 / 0.25 / 1`, cosine LR (`deployment/H20/scripts/clean2500_flow/submit.py`). Confirm full recipe before launch.
 
 ## 6. Local Dry Run
 

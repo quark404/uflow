@@ -1,6 +1,6 @@
 # 回归测试与治理规范
 
-测试按被测模块分层归档，**严禁**在 `tests/` 下存放训练脚本、临时调试文件、真实 benchmark 运行结果或大规模数据副本。完整执行规范见 [.agent 测试规范](../.agent/instructions/testing.md) 与 [工程标准](../.agent/instructions/engineering.md)。
+测试按被测模块分层归档，**严禁**在 `tests/` 下存放训练脚本、临时调试文件、真实 benchmark 运行结果或大规模数据副本。完整执行规范见 [工程与测试规范](../.agent/instructions/engineering.md)。
 
 ## 1. 目录结构与覆盖范围
 

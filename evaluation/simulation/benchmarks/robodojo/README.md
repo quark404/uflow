@@ -6,7 +6,7 @@ HWM 已有 RoboDojo 客户端，位置为 `examples/simBenchmarks/RoboDojo/eval_
 其仿真器和 XPolicyLab 位于客户端镜像 `docker.hobot.cc/imagesys/starvla-robodojo-client:v4.6`。
 这里复用镜像内的 RoboDojo/XPolicyLab rollout，而不是复制仿真器或沿用 RoboTwin 评测协议。
 
-当前已实现 **UFlow 模型服务 ↔ XPolicyLab RPC** 桥接，并在该镜像内以模拟模型服务测试了双向 WebSocket、批量观察和动作。单卡 `stack_blocks` 使用模拟策略完成 550 步真实仿真回合，验证了图像、动作和原生回合收尾，**不代表真实模型通过或正式评测可用**：本项目 RoboDojo 训练来源的关节表示、归一化和模型 checkpoint 尚未验收；具体进度见 `data/trajectory/adaptation/posttrain/robodojo/README.md`。不允许借用 RoboTwin 的 checkpoint/统计数据冒充 RoboDojo。当前桥接仅接受显式声明的 `robodojo*` 14D 关节 checkpoint、单头相机、无 state；state 模型暂不支持。
+当前已实现 **UFlow 模型服务 ↔ XPolicyLab RPC** 桥接，并在该镜像内以模拟模型服务测试了双向 WebSocket、批量观察和动作。单卡 `stack_blocks` 使用模拟策略完成 550 步真实仿真回合，验证了图像、动作和原生回合收尾，**不代表真实模型通过或正式评测可用**：本项目 RoboDojo 训练来源的关节表示、归一化和模型 checkpoint 尚未验收；具体进度见 `data/trajectory/adaptation/README.md`。不允许借用 RoboTwin 的 checkpoint/统计数据冒充 RoboDojo。当前桥接仅接受显式声明的 `robodojo*` 14D 关节 checkpoint、单头相机、无 state；state 模型暂不支持。
 
 ## 协议
 

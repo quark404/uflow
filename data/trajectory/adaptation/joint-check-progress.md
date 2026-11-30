@@ -1,6 +1,6 @@
 # 轨迹关节值检测进度（Legacy / Frozen）
 
-> **只读历史快照**：2026-11-19 候选索引进度（路径与约束见 [joint-check.md](joint-check.md)）。此文件仍为 `check_joints.py --progress-file` 默认路径，新版清洗不写入。
+> **只读历史快照**：2026-11-19 候选索引进度（各家族契约见 [README.md](README.md)）。此文件仍为 `check_joints.py --progress-file` 默认路径，新版清洗不写入。
 
 ## 2026-11-19 v2 索引汇总
 

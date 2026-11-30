@@ -4,7 +4,7 @@
 
 ## `mix-state`：五任务加 16D state 作为主干基线。
 
-**参考** 内部假设 / 待补充 paper；[Clean2500 基线配方](../../.agent/instructions/posttrain.md#2-clean2500-baseline)。｜**做法与结果** 五任务按 `6:1:1:1:1` 混训，使用 16D state；同 seed SR 为 34.0% / 54.5% / 11.2%。｜**结论与处置** 保留，为本组同 seed 对照的最高总体 SR。
+**参考** 内部假设 / 待补充 paper；[Clean2500 基线配方](../../.agent/instructions/training.md#5-posttraining)。｜**做法与结果** 五任务按 `6:1:1:1:1` 混训，使用 16D state；同 seed SR 为 34.0% / 54.5% / 11.2%。｜**结论与处置** 保留，为本组同 seed 对照的最高总体 SR。
 
 ## `drop25`：Clean 最佳但 Randomized 退步，只留开关。
 

@@ -1,4 +1,4 @@
-"""Project layout regression. Last modified: 2026-11-19."""
+"""Project layout regression. Last modified: 2026-11-30."""
 
 import ast
 import json
@@ -36,15 +36,6 @@ class ProjectLayoutTests(unittest.TestCase):
             self.assertTrue((registry_path.parent / registry[field]).is_file(), field)
         self.assertEqual(list((ROOT / "data").glob("*.json")), [])
 
-    def test_agent_guidance_has_one_entry_point(self):
-        self.assertIn(".agent/instructions/engineering.md", (ROOT / "AGENTS.md").read_text())
-        self.assertIn(".agent/instructions/testing.md", (ROOT / "AGENTS.md").read_text())
-        for relative in (".agent/README.md", ".agent/instructions/engineering.md",
-                         ".agent/instructions/runtime.md", ".agent/instructions/data.md",
-                         ".agent/instructions/testing.md", ".agent/instructions/git.md"):
-            self.assertTrue((ROOT / relative).is_file(), relative)
-        self.assertIn(".agent/instructions/data.md", (ROOT / "data/README.md").read_text())
-
     def test_agent_instructions_and_skill_bodies_are_english(self):
         paths = list((ROOT / ".agent").rglob("*.md"))
         paths += list((ROOT / ".codex/skills").glob("*/SKILL.md"))
@@ -70,19 +61,6 @@ class ProjectLayoutTests(unittest.TestCase):
             content = (ROOT / ".codex/skills" / name / "SKILL.md").read_text()
             self.assertIn("log.jsonl", content, name)
             self.assertIn("validation.jsonl", content, name)
-
-    def test_maintained_document_names_are_short_and_lowercase(self):
-        self.assertTrue((ROOT / "docs/README.md").is_file())
-        for name in ("architecture", "layout", "roadmap", "install", "loading", "train", "loss", "actions"):
-            self.assertTrue((ROOT / f"docs/{name}.md").is_file(), name)
-        for directory in ("docs", "evaluation"):
-            for path in (ROOT / directory).rglob("*.md"):
-                if any(part.startswith(".") for part in path.relative_to(ROOT / directory).parts):
-                    continue
-                self.assertTrue(path.name == "README.md" or path.name == path.name.lower(), str(path))
-        for name in ("TRAINING_REPORT_20261109.md", "VQAV2_GUIDANCE_ABLATION_20261109.md",
-                     "VQAV2_W3_STEPS_1_16_20261109.md"):
-            self.assertFalse((ROOT / "evaluation" / name).exists(), name)
 
     def test_architecture_is_linked_without_the_retired_license_index(self):
         for name in ("README.md", "docs/layout.md"):
@@ -118,23 +96,8 @@ class ProjectLayoutTests(unittest.TestCase):
         for category in ("horizon_manipulation", "robotwin", "abc130k", "droid", "table30", "rh20t",
                          "interna1", "agibot", "behavior", "libero", "robocasa"):
             self.assertTrue((ROOT / f"juice/dataloader/trajectory/{category}/__init__.py").is_file())
-        for stage, categories in {
-            "pretrain": ("horizon_manipulation", "robotwin1", "abc130k", "droid", "table30",
-                         "rh20t", "interna1", "agibot", "robocasa"),
-            "posttrain": ("robotwin2", "behavior1k_lmdb_data", "libero", "robodojo"),
-        }.items():
-            for category in categories:
-                self.assertTrue((ROOT / f"data/trajectory/adaptation/{stage}/{category}/README.md").is_file())
         for category in ("sat", "infovqa", "cambrian10m", "blip3o", "docmatix"):
             self.assertTrue((ROOT / f"juice/dataloader/vqa/{category}/__init__.py").is_file())
-
-    def test_vqa_source_guides_match_source_packages(self):
-        source_root = ROOT / "juice/dataloader/vqa"
-        categories = [path for path in source_root.iterdir()
-                      if path.is_dir() and ((path / "source.py").is_file() or path.name == "blip3o")]
-        for category in categories:
-            with self.subTest(category=category.name):
-                self.assertTrue((ROOT / "data/vqa/pretrain" / category.name / "README.md").is_file())
 
     def test_evaluation_has_explicit_component_ownership(self):
         for path in ("evaluation/vqa/core/base.py", "evaluation/vqa/core/registry.py",

@@ -5,7 +5,7 @@
 
 ## 1. 本地开发环境（H20 示例）
 
-在共享服务器变更或新建环境前需先确认授权（见 `.agent/instructions/runtime.md`）：
+在共享服务器变更或新建环境前需先确认授权（见 `.agent/instructions/cluster.md` §1）：
 
 ```bash
 conda env create -f deployment/H20/environment/environment.yml

@@ -1,3 +1,5 @@
+"""GC maintenance and profiling regression tests. Last modified: 2026-11-30."""
+
 import contextlib
 import gc
 import io
@@ -21,19 +23,19 @@ class TrainGCTests(unittest.TestCase):
     def config(self, **changes):
         return TrainConfig(run_name="test", num_steps=500, profile_steps=500, profile_tail=True, **changes)
 
-    def test_config_is_explicit_and_requires_long_diagnostics(self):
+    def test_config_is_explicit_and_allows_production_gc(self):
         config = TrainConfig(run_name="test")
         self.assertEqual(config.gc_after_first_step, "off")
         self.assertFalse(config.profile_gc_objects)
         for changes in ({"gc_after_first_step": None}, {"gc_after_first_step": "disable"},
-                        {"profile_gc_objects": 1}, {"gc_after_first_step": "collect", "profile_tail": False},
-                        {"gc_after_first_step": "freeze", "profile_steps": 100},
-                        {"profile_gc_objects": True, "num_steps": 100}):
+                        {"profile_gc_objects": 1}, {"profile_gc_objects": True, "num_steps": 100}):
             values = {"num_steps": 500, "profile_steps": 500, "profile_tail": True} | changes
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 TrainConfig(run_name="test", **values)
         for mode in ("off", "collect", "freeze"):
             self.config(gc_after_first_step=mode, profile_gc_objects=True)
+            prod = TrainConfig(run_name="test", gc_after_first_step=mode, profile_tail=False)
+            self.assertEqual(prod.gc_after_first_step, mode)
 
     def test_collect_runs_once_and_keeps_default_policy(self):
         enabled, thresholds = gc.isenabled(), gc.get_threshold()

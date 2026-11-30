@@ -12,17 +12,21 @@
 - **图文（LMDB 流式）**：按分片分配给各 rank/worker，实时按 tokenizer、`128` 文本画布与 `12` QA 答案窗过滤；配置 `image_text_dedup_index` 时启用跨源去重，未配置时仅保证单库内留出隔离。
 - **轨迹（在线窗口）**：默认 `single_top`；`trajectory_image_read_mode=batched` 在单次 LMDB 事务内读取当前帧与目标帧（单源 LMDB LRU 上限 `64`）。窗口构造时按锚点四元数自动做符号连续化；`TrajectoryTaskDataset` 预留可选 `condition.camera` sidecar 接口（默认关闭）。
 
-## 3. DataLoader 并发标准（2–32 卡统一）
+## 3. DataLoader 并发标准（H20 生产默认）
 
 ```yaml
 num_workers: 8
 prefetch: 8
-trajectory_io_threads: 8
+trajectory_io_threads: 12
 trajectory_persistent_workers: true
 trajectory_worker_sharing_strategy: file_system
+mixed_pin_memory: true
+mixed_non_blocking: true
+mixed_copy_stream: true
+gc_after_first_step: collect
 ```
 
-- **保序并发**：worker 主线程按 RNG 抽样，`trajectory_io_threads` 线程池并发解码并按原顺序交付（排障可设为 `0`）。
+- **保序并发与异步 H2D**：worker 主线程按 RNG 抽样，`trajectory_io_threads` 线程池并发解码并按原顺序交付（排障可设为 `0`）；配合锁页内存、独立 copy stream 与首步 `gc.collect()` 消除长尾。
 - **自动兜底**：`TMPDIR` 超 48 字节或不可写时自动切至 `/tmp/u_<uid>`（防 shm socket 越界）；启动自动将 FD 软上限提至 `65536`。
 
 ## 核心代码入口

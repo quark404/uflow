@@ -1,13 +1,15 @@
 # 轨迹数据导航
 
-本目录只维护当前活跃的 **`v2_eef8` 单主视角（`top`）** 资产与台账。
+本目录维护当前活跃的 **`v2_eef8` 单主视角（`top`）** 资产、物理契约与发布台账。
 
 | 入口 | 用途 |
-|---|---|
+| :--- | :--- |
 | [releases.yaml](releases.yaml) | 唯一正式发布台账，记录每个已验收源的版本、条数与状态。 |
+| [adaptation/README.md](adaptation/README.md) | 全部 12 个机器人家族的物理语义、动作/状态对齐与特殊约束总表。 |
 | [sources/pretrain_policy.yaml](sources/pretrain_policy.yaml) | 预训练选源策略（当前启用全单主视角 `single_top`，纳入单视角 `robotwin2_clean_2500`，排除 `robotwin2_0` 系列）。 |
 | [sources/](sources/) & [tasks/](tasks/) | 源媒体/Catalog 配置与相机/窗口任务规则。 |
-| [数据接入指南](../../docs/data-onboarding.md) | 清洗、发布、验收、建索引与编锁标准流程。 |
+| [数据接入与发布手册](../../docs/data-onboarding.md) | 清洗、发布、验收、建索引与编锁标准流程。 |
+| [robotwin.md](robotwin.md) | **Legacy / Frozen**：旧版 19 源 Pretrain / 5 本体 Posttrain 配方参考。 |
 | [VQA 注册表](../vqa/datasets.json) | 图文数据独立注册表，与轨迹索引解耦。 |
 
 ## 当前数据总账（`v2_eef8` 单主视角）

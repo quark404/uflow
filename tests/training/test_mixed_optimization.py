@@ -287,6 +287,7 @@ class MixedOptimizationTests(MixedDataTestCase):
         image_encoder.eval()
         text_encoder = T5TextEncoder.__new__(T5TextEncoder)
         torch.nn.Module.__init__(text_encoder)
+        text_encoder._prepared_attention_mask = False
         text_encoder.model = T5EncoderModel(T5Config(
             vocab_size=2048, d_model=512, d_ff=64, num_layers=1, num_heads=8,
             dropout_rate=0.)).to(device).eval().requires_grad_(False)

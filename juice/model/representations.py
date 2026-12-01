@@ -217,9 +217,12 @@ class T5TextEncoder(nn.Module):
 
     def __init__(self, model_id: str = TEXT_ENCODER_ID, revision: str = TEXT_ENCODER_REVISION, canvas: int = TEXT_CANVAS):
         super().__init__()
+        from packaging.version import Version
+        from transformers import __version__ as transformers_version
         from transformers import T5EncoderModel
 
         self.canvas = canvas
+        self._prepared_attention_mask = Version(transformers_version) >= Version("5.13")
         local = _local_dir("JUICE_T5_DIR")
         if local is not None:
             self.model = T5EncoderModel.from_pretrained(str(local), local_files_only=True).eval().requires_grad_(False)
@@ -234,7 +237,12 @@ class T5TextEncoder(nn.Module):
     @torch.no_grad()
     def encode(self, tb: TextBatch, dtype: torch.dtype = torch.float32) -> torch.Tensor:
         """TextBatch -> normalized text states [B, L, 512] (T5 state / 0.2), in `dtype`."""
-        raw = self.model(input_ids=tb.ids, attention_mask=tb.valid.long()).last_hidden_state.to(dtype=dtype)
+        if self._prepared_attention_mask:
+            mask = torch.zeros_like(tb.valid[:, None, None, :], dtype=self.model.dtype)
+            mask.masked_fill_(~tb.valid[:, None, None, :], torch.finfo(self.model.dtype).min)
+        else:
+            mask = tb.valid.long()
+        raw = self.model(input_ids=tb.ids, attention_mask=mask).last_hidden_state.to(dtype=dtype)
         return raw / TEXT_LATENT_STD
 
     def decode(self, ids: list[int]) -> str:

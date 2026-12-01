@@ -1,4 +1,4 @@
-"""CPU regression for the non-trajectory VQA data and loss path. Last modified: 2026-11-18."""
+"""CPU regression for the non-trajectory VQA data and loss path. Last modified: 2026-12-01."""
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -84,6 +84,7 @@ class BaseVQARouteTest(unittest.TestCase):
             torch.manual_seed(42)
             encoder = T5TextEncoder.__new__(T5TextEncoder)
             torch.nn.Module.__init__(encoder)
+            encoder._prepared_attention_mask = False
             encoder.canvas = 128
             encoder.model = T5EncoderModel(T5Config(vocab_size=1024, d_model=32, d_ff=64, d_kv=16,
                                                    num_layers=1, num_heads=2, dropout_rate=0.0)).eval()

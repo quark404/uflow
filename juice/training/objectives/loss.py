@@ -38,6 +38,7 @@ All random draws use the global torch RNG in a fixed order, so a seed reproduces
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 import torch
 
 from juice.model.representations import TextBatch
@@ -46,6 +47,13 @@ from juice.model.sampling import shift_time
 T_EPS = 0.05
 JOINT, T2I, I2T = 0, 1, 2
 REGIME_CODES = {"product": JOINT, "t2i": T2I, "i2t": I2T}
+
+
+@lru_cache(maxsize=32)
+def caption_objectives(device):
+    from juice.training.objectives.vla import CAPTION_TASKS, TASKS
+
+    return torch.tensor([list(TASKS).index(task) for task in CAPTION_TASKS], device=device)
 
 
 def flow_denominator(time: torch.Tensor, weight_max: float | None, *, floor: float = T_EPS) -> torch.Tensor:
@@ -255,9 +263,9 @@ def joint_flow_loss(
                            else torch.zeros((), device=device)).detach(),
     }
     if diagnostics:
-        from juice.training.objectives.vla import CAPTION_TASKS, TASKS
+        from juice.training.objectives.vla import TASKS
 
-        objectives = torch.tensor([list(TASKS).index(task) for task in CAPTION_TASKS], device=device)[regime]
+        objectives = caption_objectives(device)[regime]
         objectives = torch.where(spans >= 1, list(TASKS).index("vqa_answer"), objectives)
         masks = (img_tok_active, txt_mask, torch.zeros(b, 1, device=device))
         errors = (img_l2, l2, torch.zeros(b, 1, device=device))

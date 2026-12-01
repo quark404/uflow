@@ -347,16 +347,28 @@ def prepare_mixed_window(batches, cfg, tokenizer, device):
     return [(item, normalizations.for_microbatch(index)) for index, item in enumerate(prepared)]
 
 
-def mixed_metrics(metrics, batch, cfg):
+def mixed_metadata(batches, cfg, reference):
+    domains = ("vqa", "trajectory")
+    rows = []
+    for batch in batches:
+        counts = [sum(item["source"] == name for item in batch["items"]) if batch["domain"] == "vqa" else 0
+                  for name in cfg.train_datasets]
+        rows.append([float(batch["domain"] == domain) for domain in domains] + counts)
+    return reference.new_tensor(rows)
+
+
+def mixed_metrics(metrics, batch, cfg, *, metadata=None):
     """Fixed metric keys across ranks; losses are conditional on the data domain."""
     result = dict(metrics)
-    for domain in ("vqa", "trajectory"):
+    domains = ("vqa", "trajectory")
+    if metadata is None:
+        metadata = mixed_metadata([batch], cfg, metrics["loss"])[0]
+    for index, domain in enumerate(domains):
         selected = batch["domain"] == domain
-        result[f"domain_{domain}"] = metrics["loss"].new_tensor(float(selected))
+        result[f"domain_{domain}"] = metadata[index]
         result[f"loss_{domain}"] = metrics["loss"] * selected
-    for name in cfg.train_datasets:
-        count = sum(item["source"] == name for item in batch["items"]) if batch["domain"] == "vqa" else 0
-        result[f"rows_source_{name}"] = metrics["loss"].new_tensor(count)
+    for index, name in enumerate(cfg.train_datasets, start=len(domains)):
+        result[f"rows_source_{name}"] = metadata[index]
     return result
 
 

@@ -471,6 +471,13 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
             model.register_comm_hook(state=None, hook=bf16_compress_hook)
     if cfg.compile_model:
         model = torch.compile(model)
+    if cfg.mixed_training and cfg.action_dim:
+        from juice.training.objectives.loss import caption_objectives
+        from juice.training.objectives.vla import loss_scales
+
+        if cfg.language_protocol == "pre":
+            caption_objectives(device)
+        loss_scales(device, torch.float32, cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action)
     opt = torch.optim.AdamW(
         (p for p in raw_model.parameters() if p.requires_grad), lr=cfg.learning_rate,
         betas=(0.9, cfg.adam_beta2), weight_decay=cfg.weight_decay, fused=True,
@@ -542,6 +549,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
             from juice.dataloader.mixed import start_mixed_window
 
             batches = [profiler.next_batch(data, mixed=True) for _ in range(cfg.grad_accum_steps)]
+            metadata = None
             with profiler.phase("prepare_window", cuda=False):
                 window, normalizations = start_mixed_window(batches, cfg, text_encoder.tokenizer, device)
             if copy_stream is not None:
@@ -588,9 +596,11 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
                 with profiler.phase("backward_sync" if last and distributed else "backward_no_sync"):
                     (loss / cfg.grad_accum_steps).backward()
             if cfg.mixed_training:
-                from juice.dataloader.mixed import mixed_metrics
+                from juice.dataloader.mixed import mixed_metadata, mixed_metrics
 
-                metrics = mixed_metrics(metrics, batch, cfg)
+                if metadata is None:
+                    metadata = mixed_metadata(batches, cfg, metrics["loss"])
+                metrics = mixed_metrics(metrics, batch, cfg, metadata=metadata[accum])
             for key, value in metrics.items():
                 sums[key] = sums.get(key, 0.0) + value.float()
         if cfg.mixed_training:

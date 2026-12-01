@@ -5,6 +5,7 @@ Actions always use normalized physical coordinates; adapters live inside MMRiT.
 """
 import math
 from contextlib import nullcontext
+from functools import lru_cache
 import torch
 import torch.distributed as dist
 from juice.model.action import EEF8_SLOT_MASK
@@ -32,6 +33,11 @@ TASKS = {
     "caption_t2i": ("L", "V", False),
     "caption_i2t": ("", "L", False),
 }
+
+
+@lru_cache(maxsize=128)
+def loss_scales(device, dtype, image, text, action):
+    return torch.tensor([image, text, action], device=device, dtype=dtype)
 
 
 def validate_tasks(tasks):
@@ -261,7 +267,7 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     if reduce_metrics and distributed_metrics:
         with profiler.phase("metrics_reduce") if profiler is not None else nullcontext():
             dist.all_reduce(totals)
-    scales = local_sums.new_tensor([cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action])
+    scales = loss_scales(local_sums.device, local_sums.dtype, cfg.lambda_img, cfg.lambda_txt, cfg.lambda_action)
     if loss_normalization is None:
         loss = (scales * local_sums * reduced_world / totals[1, :3].clamp_min(1)).sum()
         reported = totals[0, :3] / totals[1, :3].clamp_min(1)

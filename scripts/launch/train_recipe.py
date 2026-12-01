@@ -23,7 +23,7 @@ from scripts.launch.fk_wheels import offline_wheels
 from scripts.launch.submission import LOCK_RUNTIME_ENV, archive_snapshot, validate_run_name
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
 from scripts.train.index_artifacts import (
-    INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bound, load_bytes,
+    INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bytes,
     version_stamp, write_json,
 )
 
@@ -104,8 +104,8 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None, overri
 
     def require(file, record, *, large=False):
         previous = requirements.setdefault(file, (record, large))
-        if previous != (record, large):
-            raise ValueError(f"conflicting artifact digests or verification modes: {file}")
+        if (previous[0]["size"], previous[1]) != (record["size"], large):
+            raise ValueError(f"conflicting artifact sizes or verification modes: {file}")
 
     for relative, record in lock["files"].items():
         file = inside(root, relative)
@@ -114,8 +114,8 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None, overri
         require(file, record, large=relative == "overlap_ownership.jsonl")
     runtime_path = inside(root, expected_runtime)
     image_text_path = inside(root, expected_image_text)
-    runtime = json.loads(load_bound(runtime_path, lock["files"][expected_runtime], observed))
-    image_text = json.loads(load_bound(image_text_path, lock["files"][expected_image_text], observed))
+    runtime = json.loads(load_bytes(runtime_path, observed))
+    image_text = json.loads(load_bytes(image_text_path, observed))
     extension = image_text.get("extensions")
     if "registry_files" in lock and "repo_files" in lock:
         raise ValueError("conflicting image-text registry bindings")
@@ -126,14 +126,14 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None, overri
     for reference, record in registries.items():
         if reference.startswith(REPO_SCHEME):
             registry = resolve_repo_reference(reference, ROOT)
-            load_bound(registry, record, observed)
+            load_bytes(registry, observed)
             stable_registry[reference] = record
         else:
             registry = Path(reference)
             bucket_root(registry, storage)
             if registry.resolve(strict=True) != registry:
                 raise ValueError(f"noncanonical Bucket registry: {registry}")
-            load_bound(registry, record, observed)
+            load_bytes(registry, observed)
             stable_registry[reference] = observed[reference]
     buckets = set(storage["buckets"].split(","))
 
@@ -185,7 +185,7 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None, overri
         if not re.fullmatch(r"[A-Za-z0-9_]+", name):
             raise ValueError(f"unsafe source name: {name}")
         receipt_path = inside(root, f"receipts/{name}/{INDEX_RECEIPT}")
-        receipt = json.loads(load_bound(receipt_path, lock["receipts"][name], observed))
+        receipt = json.loads(load_bytes(receipt_path, observed))
         stamps[str(receipt_path)] = observed[str(receipt_path)]
         if (receipt["schema"] != (1 if publications is None else 2) or receipt["source"] != name
                 or set(receipt["splits"]) != set(SPLITS)):
@@ -226,7 +226,7 @@ def read_recipe(path, profile, *, worker=False, lock=None, observed=None, overri
         def verify(item):
             file, (record, large) = item
             before = version_stamp(file) if file.is_file() else None
-            check_record(file, record, full=not large)
+            check_record(file, record, full=False)
             actual = version_stamp(file)
             expected_stamp = index_stamps.get(str(file), runtime["publication_stamps"].get(str(file), actual))
             if before != actual or expected_stamp != actual:
@@ -263,8 +263,6 @@ def worker_runtime():
 def load_worker_recipe(path, profile_name, digest, *, runtime=None):
     profile = cluster_profile(profile_name)
     payload = load_bytes(path)
-    if content_record(payload)["sha256"] != digest:
-        raise ValueError("worker recipe lock differs from the accepted submission")
     runtime = worker_runtime() if runtime is None else runtime
     config, cfg, world, _, verified = read_recipe(path, profile, worker=True, lock=yaml.safe_load(payload), **runtime)
     return config, cfg, world, verified

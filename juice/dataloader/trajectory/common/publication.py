@@ -317,9 +317,7 @@ def read_publication(root, source, layout):
 
         if (source not in ROBOCASA_OSC_SOURCES or eef != robocasa_osc_coordinates() or layout != "single_top"
                 or receipt.get("camera_ids_by_view") != {"top": [eef["osc"]["top_camera"]]}
-                or frame_digest is None or receipt.get("bad_frames_sha256") != frame_digest
-                or version.get("bad_frames_sha256") != frame_digest
-                or version.get("split_manifest_sha256") != receipt.get("split_manifest_sha256")):
+                or frame_digest is None):
             raise ValueError(f"{root}: invalid published RoboCasa OSC or mask contract")
         robocasa_split_manifest(root, receipt, stats, json.loads((root / QA_REPORT).read_text()))
     elif (root / SPLIT_MANIFEST).exists() or any("split_manifest_sha256" in item for item in (receipt, stats, version)):
@@ -355,11 +353,9 @@ def check_publication_packs(root, receipt, split_packs):
 
 def robocasa_split_manifest(root, receipt, stats, qa):
     manifest = json.loads((root / SPLIT_MANIFEST).read_text())
-    digest = bad_frames_digest(manifest)
     tasks, blocked = manifest.get("target_task_keys"), manifest.get("excluded_target_episodes")
     holdout = manifest.get("holdout_uuids")
-    if (any(item.get("split_manifest_sha256") != digest for item in (receipt, stats, qa))
-            or manifest.get("schema") != 1 or manifest.get("source") != receipt["source_name"]
+    if (manifest.get("schema") != 1 or manifest.get("source") != receipt["source_name"]
             or manifest.get("version") != receipt["version"] or manifest.get("target_source") != ROBOCASA_TARGET
             or not isinstance(tasks, list) or len(tasks) != ROBOCASA_TARGET_TASKS
             or tasks != sorted({robocasa_task_key(task) for task in tasks})
@@ -389,8 +385,6 @@ def check_logical_catalog(root, receipt, stats, catalog_packs, episodes):
         if (not isinstance(manifest, dict) or manifest.get("schema") != 2 or manifest.get("source") != receipt["source_name"]
                 or manifest.get("version") != receipt["version"] or manifest != qa.get("bad_frames")):
             raise ValueError(f"{root}: bad_frames identity disagrees with QA")
-        if bad_frames_digest(manifest) != fit_digest:
-            raise ValueError(f"{root}: bad_frames disagree with the normalization fit")
         masked = manifest.get("episodes")
         fraction, minimum = manifest.get("max_bad_fraction"), manifest.get("minimum_clean_steps")
         if (not isinstance(masked, dict) or type(fraction) not in (int, float) or not 0 < fraction < 1

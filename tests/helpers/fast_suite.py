@@ -1,25 +1,14 @@
-"""Discover offline tests without process-heavy integrations. Last modified: 2026-11-24."""
+"""Discover offline tests without process-heavy integrations. Last modified: 2026-12-01."""
 
 import unittest
 
 
 INTEGRATIONS = (
-    "tests.dataloader.common.test_compact_vqa.CompactVQATest.test_distributed_helpers_and_conversion_error_propagation",
-    "tests.dataloader.common.test_data_preparation.DataPreparationTest.test_three_rank_equivalence_single_scan_errors_and_restart",
-    "tests.dataloader.common.test_preparation_handoff.PreparationHandoffTests.test_collective_preparation_then_smaller_training_group",
-    "tests.dataloader.trajectory.test_collection_task_cache.CollectionTaskCacheTest.test_two_rank_preparation_and_reuse",
-    "tests.dataloader.trajectory.test_trajectory_catalog.TrajectoryCatalogTest.test_distributed_preparation_shares_only_checked_immutable_pack_set",
-    "tests.dataloader.trajectory.test_trajectory_task_cache.TrajectoryTaskCacheTest.test_two_rank_preparation_and_reuse",
-    "tests.deployment.gpu5090.test_cluster_5090.Cluster5090Test.test_preflight_then_preparation_share_one_default_group_under_torchrun",
-    "tests.deployment.h20.test_cluster_storage.ClusterStorageTests.test_node_local_and_shared_resume_on_cpu",
-    "tests.deployment.h20.test_cluster_storage.ClusterStorageTests.test_reinitialization_uses_fresh_keys_in_persistent_agent_store",
-    "tests.evaluation.simulation.test_campaign_integration.CampaignIntegrationTest",
-    "tests.evaluation.simulation.test_process_cleanup.ProcessCleanupTest",
-    "tests.training.test_eef8_diagnostics.EEF8DiagnosticsTests.test_two_rank_diagnostics_reduce_even_when_one_rank_has_no_targets",
-    "tests.training.test_language_alignment.AlignedTrainingTest.test_two_rank_accumulation_supports_either_domain_last",
-    "tests.training.test_mixed_loss.MixedDDPTest",
-    "tests.training.test_tensorboard_logging.TensorBoardEventsTests.test_http_dashboard_reads_startup_live_metrics_and_resume",
-    "tests.training.test_training_validation.TrainingValidationTests.test_distributed_validation_handles_empty_shards_without_forward_collectives",
+    "tests.training.test_mixed_loss.MixedDDPTest.test_async_window_matches_sync_adamw_and_collective_order",
+    "tests.training.test_mixed_loss.MixedDDPTest.test_prepared_tasks_preserve_global_adamw",
+    "tests.training.test_mixed_loss.MixedDDPTest.test_window_micro_partitions_match_global_adamw",
+    "tests.training.test_mixed_loss.MixedDDPTest.test_bucket_views_survive_zeroing_and_no_sync_without_changing_gradients",
+    "tests.training.test_mixed_loss.MixedDDPTest.test_two_ranks_match_global_batch_with_missing_modalities",
 )
 
 

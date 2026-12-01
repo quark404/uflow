@@ -26,9 +26,12 @@ class ShardQueue:
         self.claims.mkdir(parents=True, exist_ok=True)
         self.receipts.mkdir(parents=True, exist_ok=True)
         self.shard_ids = tuple(shard_ids)
+        self._cursor = 0
 
     def claim(self, worker):
-        for shard_id in self.shard_ids:
+        while self._cursor < len(self.shard_ids):
+            shard_id = self.shard_ids[self._cursor]
+            self._cursor += 1
             path = self.claims / f"{shard_id:06d}"
             try:
                 path.mkdir()
@@ -78,3 +81,4 @@ class ShardQueue:
         for claim in self.claims.iterdir():
             if claim.is_dir():
                 shutil.rmtree(claim)
+        self._cursor = 0

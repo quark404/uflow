@@ -1,4 +1,4 @@
-"""Run or submit a fixed-seed RoboTwin 2.0 campaign."""
+"""Run simulation evaluations or submit a fixed-seed RoboTwin 2.0 campaign."""
 
 import argparse
 from datetime import datetime
@@ -63,8 +63,22 @@ def _cache_settings(args, seed_cache, manifest):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("libero-campaign", "libero-submit"):
+        if argv[0] == "libero-campaign":
+            from evaluation.simulation.benchmarks.libero.campaign import main as entry
+        else:
+            from evaluation.simulation.benchmarks.libero.submit import main as entry
+        return entry(argv[1:])
+    if argv and argv[0] == "libero":
+        from evaluation.simulation.benchmarks.libero.run import main as libero_main
+
+        return libero_main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("libero", help="evaluate LIBERO or LIBERO-plus against a policy server")
+    commands.add_parser("libero-campaign", help="run a sharded LIBERO campaign")
+    commands.add_parser("libero-submit", help="submit a single-node LIBERO campaign")
     run = commands.add_parser(
         "run", help="run a single-node fixed-seed campaign",
         description=("10,000 episodes at 2–5 episodes/minute/GPU require approximately 33–83 GPU-hours. "

@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import importlib
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ from juice.training.cli import parse_config_overrides
 from juice.training.config import TrainConfig
 from scripts.launch.cluster_profiles import HARDWARE_FIELDS, bucket_root, cluster_profile, hardware_overrides
 from scripts.launch.fk_wheels import offline_wheels
-from scripts.launch.submission import LOCK_RUNTIME_ENV, archive_snapshot, validate_run_name
+from scripts.launch.submission import LOCK_RUNTIME_ENV, archive_snapshot, prune_recipe_snapshots, validate_run_name
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
 from scripts.train.index_artifacts import (
     INDEX_RECEIPT, SPLITS, check_record, content_record, index_reference, inside, load_bytes,
@@ -380,6 +381,14 @@ def submit(plan, *, apsw_wheel=None):
     write_json(directory / "submit_started.json", plan)
     snapshot = directory / "snapshot"
     archive_snapshot(ROOT, plan["git_commit"], snapshot)
+
+    def job_status(job_id):
+        from scripts.launch.aidi_common import prepare_aidi_submit_env
+
+        with prepare_aidi_submit_env():
+            return importlib.import_module("deployment.5090.submit.sdk").manager().get_job(job_id).status
+
+    prune_recipe_snapshots(OPERATIONS, directory, job_status)
     config = ["--config", plan["config"], "--locked-profile", profile["name"]]
     target = directory / "submission"
     if profile["backend"] == "5090":

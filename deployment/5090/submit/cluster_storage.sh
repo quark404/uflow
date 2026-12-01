@@ -53,18 +53,24 @@ else
   mkdir -p "$output_root/$JUICE_RUN_NAME"
 fi
 printf 'Job output: %s -> %s\n' "$output_root/$JUICE_RUN_NAME" "$resolved_output"
-export HOME="$cache_root/juice-$JUICE_RUN_NAME"
-export TMPDIR="$(mktemp -d "$cache_root/juice-ipc.XXXXXXXX")"
-export HF_HOME="$HOME/huggingface"
-export XDG_CACHE_HOME="$HOME/cache"
-export TORCH_HOME="$HOME/torch"
-export TRITON_CACHE_DIR="$HOME/triton"
-export CUDA_CACHE_PATH="$HOME/cuda"
-export HF_HUB_CACHE="$HF_HOME/hub"
-export HF_ASSETS_CACHE="$HF_HOME/assets"
-export HF_DATASETS_CACHE="$HF_HOME/datasets"
-export TRANSFORMERS_CACHE="$HF_HUB_CACHE"
-export TORCHINDUCTOR_CACHE_DIR="$HOME/torchinductor"
+if [[ "${JUICE_LOCAL_CACHE:-0}" == 1 ]]; then
+  source scripts/launch/local_cache.sh
+  export TMPDIR="${TMPDIR:-$HOME/uflow-scratch/t}"
+  mkdir -p "$TMPDIR"
+else
+  export HOME="$cache_root/juice-$JUICE_RUN_NAME"
+  export TMPDIR="$(mktemp -d "$cache_root/juice-ipc.XXXXXXXX")"
+  export HF_HOME="$HOME/huggingface"
+  export XDG_CACHE_HOME="$HOME/cache"
+  export TORCH_HOME="$HOME/torch"
+  export TRITON_CACHE_DIR="$HOME/triton"
+  export CUDA_CACHE_PATH="$HOME/cuda"
+  export HF_HUB_CACHE="$HF_HOME/hub"
+  export HF_ASSETS_CACHE="$HF_HOME/assets"
+  export HF_DATASETS_CACHE="$HF_HOME/datasets"
+  export TRANSFORMERS_CACHE="$HF_HUB_CACHE"
+  export TORCHINDUCTOR_CACHE_DIR="$HOME/torchinductor"
+  mkdir -p "$HOME" "$TMPDIR" "$HF_HOME" "$XDG_CACHE_HOME" "$TORCH_HOME" "$TRITON_CACHE_DIR" "$CUDA_CACHE_PATH" "$HF_HUB_CACHE" "$HF_ASSETS_CACHE" "$HF_DATASETS_CACHE" "$TORCHINDUCTOR_CACHE_DIR"
+fi
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
-mkdir -p "$HOME" "$TMPDIR" "$HF_HOME" "$XDG_CACHE_HOME" "$TORCH_HOME" "$TRITON_CACHE_DIR" "$CUDA_CACHE_PATH" "$HF_HUB_CACHE" "$HF_ASSETS_CACHE" "$HF_DATASETS_CACHE" "$TORCHINDUCTOR_CACHE_DIR"
 exec > >(tee "$output_root/$JUICE_RUN_NAME/node_${MACHINE_RANK:-0}.console.log") 2>&1

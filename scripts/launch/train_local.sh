@@ -37,8 +37,9 @@ done
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 [[ -f "$CONFIG" && -r "$CONFIG" ]] || fail "Set CONFIG to a readable training YAML"
+source scripts/launch/local_cache.sh
 export PYTHONDONTWRITEBYTECODE=1
-scratch=/tmp/yaoting.huang-labs/uflow/launch
+scratch="${TMPDIR:-$HOME/uflow-scratch/t}"
 mkdir -p -- "$scratch"
 export TMPDIR="$scratch" TEMP="$scratch" TMP="$scratch"
 args=(-m scripts.train.train --config "$CONFIG" --set "${settings[@]}")

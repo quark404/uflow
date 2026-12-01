@@ -23,7 +23,6 @@ LAMBDAS = {"08": 0.8, "05": 0.5, "03": 0.3, "01": 0.1}
 WEIGHTS = {"action_policy": 0.6, "goal_prediction": 0.1, "world_model": 0.1,
            "joint_va": 0.1, "world_model_no_language": 0.1}
 OUTPUT_BASE = Path("/jfs-public/smartauto/users/yaoting.huang-labs/uflow-training")
-SCRATCH_BASE = Path("/tmp/yaoting.huang-labs/uflow")
 
 
 def gpu_check(devices):
@@ -82,8 +81,12 @@ def lane(name, output, operation):
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "TORCHINDUCTOR_COMPILE_THREADS": "2",
         "JUICE_T5_DIR": str(BUCKET / "flan-t5-small"),
         "JUICE_SIGLIP2_DIR": str(BUCKET / "siglip2-so400m-patch14-224"),
-        "TMPDIR": "/tmp", "PYTHONPATH": str(ROOT),
+        "TMPDIR": os.environ.get("TMPDIR") or str(Path.home() / "uflow-scratch/t"), "PYTHONPATH": str(ROOT),
     })
+    for key, folder in (("TORCHINDUCTOR_CACHE_DIR", "inductor"), ("TRITON_CACHE_DIR", "triton")):
+        env.setdefault(key, str(Path.home() / "uflow-scratch/cache" / folder))
+        Path(env[key]).mkdir(parents=True, exist_ok=True)
+    Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     prefix = Path(sys.executable).resolve().parents[1]
     libraries = prefix / "lib/python3.11/site-packages/nvidia"
     env["LD_LIBRARY_PATH"] = ":".join(
@@ -95,12 +98,6 @@ def lane(name, output, operation):
         status_path.write_text(json.dumps(status, indent=2) + "\n")
         try:
             gpu_check(devices)
-            scratch = SCRATCH_BASE / f"c2500-{operation.name}-{name}-{label}"
-            scratch.mkdir(parents=True, exist_ok=False)
-            env.update({"HOME": str(scratch), "HF_HOME": str(scratch / "hf"),
-                        "XDG_CACHE_HOME": str(scratch / "cache"), "TORCH_HOME": str(scratch / "torch"),
-                        "TRITON_CACHE_DIR": str(scratch / "triton"), "CUDA_CACHE_PATH": str(scratch / "cuda"),
-                        "TORCHINDUCTOR_CACHE_DIR": str(scratch / "inductor")})
             command = [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nnodes=1",
                        "--nproc-per-node=32", "-m", "scripts.train.train", "--config",
                        str(output / run_name / "recipe/train.yaml"), "--training-world-size", "2"]

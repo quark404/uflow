@@ -18,7 +18,7 @@ from juice.dataloader.trajectory.common.publication import robocasa_split_manife
 from juice.training.config import TrainConfig
 from scripts.launch import train_recipe
 from scripts.launch.cluster_profiles import cluster_profile, hardware_overrides
-from scripts.launch.submission import archive_snapshot
+from scripts.launch.submission import archive_snapshot, prune_recipe_snapshots
 from scripts.train import compile_recipe
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
 from scripts.train.index_artifacts import file_record, version_stamp
@@ -61,6 +61,11 @@ class LockedLaunchTests(unittest.TestCase):
         (repo / ".gitignore").write_text("ignored.txt\n")
         (repo / "modified").write_text("old")
         (repo / "deleted").write_text("old")
+        for name in ("docs/references/file", "docs/.report/file", "examples/.vision/file",
+                     "docs/references-extra/file", "examples/visible/file"):
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
         git("add", ".")
         git("commit", "-m", "fixture")
         commit = git("rev-parse", "HEAD")
@@ -79,6 +84,64 @@ class LockedLaunchTests(unittest.TestCase):
         self.assertEqual(os.readlink(snapshot / "link"), "new")
         self.assertFalse((snapshot / "ignored.txt").exists())
         self.assertFalse((snapshot / ".git").exists())
+        for name in ("docs/references", "docs/.report", "examples/.vision"):
+            self.assertFalse((snapshot / name).exists())
+        self.assertTrue((snapshot / "docs/references-extra/file").exists())
+        self.assertTrue((snapshot / "examples/visible/file").exists())
+
+    def test_snapshot_retention_protects_active_unknown_current_and_other_files(self):
+        operations = self.base / "operations"
+        operations.mkdir()
+        for i in range(10):
+            run = operations / f"recipe-{i}"
+            (run / "snapshot").mkdir(parents=True)
+            (run / "submission/source").mkdir(parents=True)
+            (run / "submission/accepted_job.json").write_text(json.dumps({"job_id": str(i)}))
+            (run / "keep.log").write_text("keep")
+            os.utime(run, (100 + i, 100 + i))
+        current = operations / "recipe-0"
+        statuses = {"1": "Running", "2": "unknown", "3": "Succeeded", "4": "Failed"}
+        (operations / "recipe-link").symlink_to(operations / "recipe-3", target_is_directory=True)
+        prune_recipe_snapshots(operations, current, lambda job: statuses.get(job, "Succeeded"))
+        for i in (0, 1, 2, 5, 6, 7, 8, 9):
+            self.assertTrue((operations / f"recipe-{i}" / "snapshot").exists(), i)
+        for i in (3, 4):
+            run = operations / f"recipe-{i}"
+            self.assertFalse((run / "snapshot").exists())
+            self.assertFalse((run / "submission/source").exists())
+            self.assertTrue((run / "keep.log").exists())
+            self.assertTrue((run / "submission/accepted_job.json").exists())
+
+    def test_snapshot_retention_skips_missing_receipt_and_symlinked_source(self):
+        operations = self.base / "operations"
+        operations.mkdir()
+        target = self.base / "unrelated"
+        target.mkdir()
+        for i in range(7):
+            run = operations / f"recipe-{i}"
+            (run / "submission").mkdir(parents=True)
+            (run / "snapshot").symlink_to(target, target_is_directory=True)
+            if i:
+                (run / "submission/accepted_job.json").write_text(json.dumps({"job_id": str(i)}))
+            os.utime(run, (100 + i, 100 + i))
+        prune_recipe_snapshots(operations, operations / "recipe-6", lambda job: "Succeeded", keep=0)
+        self.assertTrue(target.is_dir())
+        self.assertTrue((operations / "recipe-0/snapshot").is_symlink())
+        self.assertTrue((operations / "recipe-1/snapshot").is_symlink())
+
+    def test_snapshot_retention_preserves_source_if_status_query_fails(self):
+        operations = self.base / "operations"
+        run = operations / "recipe-old"
+        (run / "submission").mkdir(parents=True)
+        (run / "snapshot").mkdir()
+        (run / "submission/accepted_job.json").write_text(json.dumps({"job_id": "job"}))
+        def fail(_):
+            raise RuntimeError("unavailable")
+
+        with redirect_stderr(StringIO()) as output:
+            prune_recipe_snapshots(operations, operations / "recipe-current", fail, keep=0)
+        self.assertTrue((run / "snapshot").is_dir())
+        self.assertIn("unable to verify", output.getvalue())
 
     def test_dirty_worktree_warns_but_submit_plan_is_allowed(self):
         lock = self.root / LOCK

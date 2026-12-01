@@ -539,11 +539,11 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
         record_eef8 = (cfg.eef8_diagnostics != "off"
                        and ((step + 1) % cfg.log_every == 0 or step == start_step or step + 1 == end_step))
         if cfg.mixed_training:
-            from juice.dataloader.mixed import prepare_mixed_window
+            from juice.dataloader.mixed import start_mixed_window
 
             batches = [profiler.next_batch(data, mixed=True) for _ in range(cfg.grad_accum_steps)]
             with profiler.phase("prepare_window", cuda=False):
-                window = prepare_mixed_window(batches, cfg, text_encoder.tokenizer, device)
+                window, normalizations = start_mixed_window(batches, cfg, text_encoder.tokenizer, device)
             if copy_stream is not None:
                 from juice.dataloader.transfer import PreparedWindowCopy
 
@@ -559,7 +559,7 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
             if cfg.mixed_training:
                 from juice.training.objectives.pre_vl import encode_batch
 
-                prepared, loss_normalization = window[accum] if copy_stream is None else window_copy.get(accum)
+                prepared = window[accum] if copy_stream is None else window_copy.get(accum)
                 with profiler.phase("encode"):
                     enc = encode_batch(prepared, device, image_encoder, text_encoder,
                                        non_blocking=cfg.mixed_non_blocking,
@@ -582,6 +582,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
                     options = {"profiler": profiler} if cfg.profile_tail and profiler.enabled else {}
                     if record_eef8:
                         options["record_eef8_diagnostics"] = True
+                    if cfg.mixed_training:
+                        loss_normalization = normalizations.for_microbatch(accum)
                     loss, metrics = micro_step_loss(model, enc, cfg, loss_normalization=loss_normalization, **options)
                 with profiler.phase("backward_sync" if last and distributed else "backward_no_sync"):
                     (loss / cfg.grad_accum_steps).backward()
@@ -591,6 +593,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
                 metrics = mixed_metrics(metrics, batch, cfg)
             for key, value in metrics.items():
                 sums[key] = sums.get(key, 0.0) + value.float()
+        if cfg.mixed_training:
+            normalizations.wait()
         if opt_state is not None:
             opt.load_state_dict(opt_state)
             opt_state = None

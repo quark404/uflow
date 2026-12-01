@@ -6,7 +6,7 @@ from juice.model.representations import TextBatch
 from juice.tasks.planning import answer_span
 from juice.training.objectives.loss import joint_flow_loss
 from juice.dataloader.trajectory.loader import (
-    encode_prepared_trajectory_batch, prepare_task_tokens, prepare_trajectory_batch, tile_views,
+    encode_prepared_trajectory_batch, prepare_task_tokens, prepare_trajectory_batch, stack_trajectory_pixels,
 )
 from juice.training.objectives.vla import CAPTION_TASKS, TASKS
 
@@ -41,19 +41,22 @@ class ImageTextCollator:
 
 
 def finish_trajectory_batch(prepared, cfg):
+    signed = cfg.language_protocol == "pre"
     if "current_views" in prepared:
         prepared = dict(prepared)
-        prepared["current_pixels"] = torch.stack([tile_views(views) for views in prepared.pop("current_views")])
+        prepared["current_pixels"] = stack_trajectory_pixels(prepared.pop("current_views"))
         future_views = prepared.pop("future_views")
-        prepared["future_pixels"] = torch.stack([tile_views(views) for views in future_views]) if future_views else None
-    if cfg.language_protocol == "pre":
-        prepared["current_pixels"].mul_(2).sub_(1)
-        if prepared["future_pixels"] is not None:
-            prepared["future_pixels"].mul_(2).sub_(1)
+        prepared["future_pixels"] = stack_trajectory_pixels(future_views) if future_views else None
+        prepared["signed_pixels"] = signed
+    if signed:
+        for key in ("current_pixels", "future_pixels"):
+            pixels = prepared[key]
+            if pixels is not None and pixels.dtype != torch.uint8:
+                pixels.mul_(2).sub_(1)
     return prepared
 
 
-def prepare_batch(items, cfg, tokenizer, tokens=None):
+def prepare_batch(items, cfg, tokenizer, tokens=None, *, defer_pixels=False):
     image_text = cfg.language_protocol == "pre" and all(item["task"] in ("vqa_answer", *CAPTION_TASKS) for item in items)
     if image_text:
         tokens = image_text_tokens(items, cfg, tokenizer) if tokens is None else tokens
@@ -64,7 +67,8 @@ def prepare_batch(items, cfg, tokenizer, tokens=None):
             "text_batch": tokens["text_batch"], "spans": tokens["spans"],
             "has_qa": bool((tokens["spans"] >= 1).any()),
         }
-    return finish_trajectory_batch(prepare_trajectory_batch(items, cfg, tokenizer, tokens=tokens), cfg)
+    return finish_trajectory_batch(
+        prepare_trajectory_batch(items, cfg, tokenizer, tokens=tokens, defer_pixels=defer_pixels), cfg)
 
 
 def encode_batch(prepared, device, image_encoder, text_encoder, *,

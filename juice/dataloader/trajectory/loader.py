@@ -777,6 +777,17 @@ def tile_views(views):
     return functional.interpolate(canvas[None], size=(height, width), mode="bilinear", align_corners=False)[0]
 
 
+def stack_trajectory_pixels(frames):
+    """Keep homogeneous single-view pixels in uint8 until they reach the encoder device."""
+    shape = frames[0].shape
+    if (len(shape) == 4 and shape[:2] == (1, 3) and shape[-2] and shape[-1]
+            and torch.get_default_device().type == "cpu" and torch.get_default_dtype() == torch.float32
+            and all(frame.shape == shape and frame.dtype == torch.uint8 and frame.device.type == "cpu"
+                    for frame in frames)):
+        return torch.stack([frame[0] for frame in frames])
+    return torch.stack([tile_views(frame) for frame in frames])
+
+
 @torch.no_grad()
 def prepare_task_tokens(items, cfg, tokenizer):
     texts = []
@@ -895,6 +906,17 @@ def encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encod
     device = torch.device(device)
     def move(value):
         return {key: move(item) for key, item in value.items()} if isinstance(value, dict) else value.to(device, non_blocking=non_blocking)
+
+    def pixels_on_device(key):
+        """A device divisor keeps CUDA on true division, not scalar reciprocal multiplication."""
+        pixels = prepared[key].to(device, non_blocking=non_blocking)
+        if pixels.dtype == torch.uint8:
+            pixels = pixels.to(torch.float32)
+            pixels.div_(pixels.new_full((), 255.0))
+            if prepared["signed_pixels"]:
+                pixels.mul_(2).sub_(1)
+        return pixels
+
     encoded = move(prepared["encoded"])
     if "feature_shapes" in prepared:
         image_shape, text_shape = prepared["feature_shapes"]
@@ -902,10 +924,10 @@ def encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encod
         encoded["L"] = torch.zeros(text_shape, device=device)
         encoded["goal_vision"] = torch.zeros(image_shape, device=device)
     with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-        current_pixels = prepared["current_pixels"].to(device, non_blocking=non_blocking)
+        current_pixels = pixels_on_device("current_pixels")
         future_features = None
         if merge_vision and prepared["future_pixels"] is not None:
-            future_pixels = prepared["future_pixels"].to(device, non_blocking=non_blocking)
+            future_pixels = pixels_on_device("future_pixels")
             features = image_encoder(torch.cat((current_pixels, future_pixels)))
             encoded["current_vision"], future_features = features.split((len(current_pixels), len(future_pixels)))
         else:
@@ -926,7 +948,7 @@ def encode_prepared_trajectory_batch(prepared, device, image_encoder, text_encod
             encoded["L"][prepared["plan_rows"]] = plan_features.float()
         if prepared["future_pixels"] is not None:
             if future_features is None:
-                future_features = image_encoder(prepared["future_pixels"].to(device, non_blocking=non_blocking))
+                future_features = image_encoder(pixels_on_device("future_pixels"))
             for position, row in enumerate(prepared["future_rows"]):
                 key = "goal_vision" if prepared["goal_rows"][position] else "V"
                 encoded[key][row] = future_features[position].float()

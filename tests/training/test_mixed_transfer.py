@@ -1,3 +1,5 @@
+"""Mixed-batch pinning and CUDA copy lookahead. Last modified: 2026-12-01."""
+
 import copy
 from dataclasses import replace
 import unittest
@@ -66,21 +68,21 @@ class MixedTransferTests(MixedDataTestCase):
         compute = unittest.mock.Mock()
         stream.wait_stream.side_effect = lambda unused: events.append("copy_wait")
         compute.wait_stream.side_effect = lambda unused: events.append("compute_wait")
-        window = [({"pixels": torch.zeros(2)}, torch.ones(3)) for unused in range(2)]
+        window = [{"pixels": torch.zeros(2)} for unused in range(2)]
 
         def transfer(copier, position):
             events.append(f"copy{position}")
-            return copier.window[position][0]
+            return copier.window[position]
 
         with patch("juice.dataloader.transfer.torch.cuda.current_stream", return_value=compute), \
                 patch.object(PreparedWindowCopy, "copy", transfer), \
                 patch.object(torch.Tensor, "record_stream", side_effect=lambda unused: events.append("record")):
             copier = PreparedWindowCopy(window, "cuda", stream)
-            self.assertIs(copier.get(0)[0], window[0][0])
-            self.assertIs(copier.get(1)[0], window[1][0])
+            self.assertIs(copier.get(0), window[0])
+            self.assertIs(copier.get(1), window[1])
             with self.assertRaises(ValueError):
                 copier.get(1)
-        self.assertEqual(events, ["copy_wait", "copy0", "compute_wait", "record", "copy1",
+        self.assertEqual(events, ["copy0", "compute_wait", "record", "copy1",
                                   "compute_wait", "record"])
 
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
@@ -97,10 +99,13 @@ class MixedTransferTests(MixedDataTestCase):
             if mode != "o02":
                 prepared_window = [(pin_prepared_batch(prepared), normalization)
                                    for prepared, normalization in prepared_window]
-            copier = PreparedWindowCopy(prepared_window, device, torch.cuda.Stream(device=device)) if mode == "stream" else None
+            copier = (PreparedWindowCopy([prepared for prepared, unused in prepared_window], device,
+                                         torch.cuda.Stream(device=device)) if mode == "stream" else None)
             losses = []
             for position in range(len(window)):
-                prepared, normalization = copier.get(position) if copier else prepared_window[position]
+                prepared, normalization = prepared_window[position]
+                if copier is not None:
+                    prepared = copier.get(position)
                 encoded = encode_prepared_trajectory_batch(prepared, device, self.image_encoder,
                                                            self.text_encoder, non_blocking=mode != "o02")
                 loss, unused = vla_flow_loss(model, encoded, cfg, loss_normalization=normalization.to(device))
@@ -120,16 +125,15 @@ class MixedTransferTests(MixedDataTestCase):
         window = self.window()
         expected = [map_tensors(copy.deepcopy(prepared), lambda tensor: tensor.to(device))
                     for prepared, unused in window]
-        pinned = [(pin_prepared_batch(prepared), normalization) for prepared, normalization in window]
-        for prepared, unused in pinned:
+        pinned = [pin_prepared_batch(prepared) for prepared, unused in window]
+        for prepared in pinned:
             map_tensors(prepared, lambda tensor: self.assertTrue(tensor.is_pinned()))
         stream = torch.cuda.Stream(device=device)
         cpu_rng, cuda_rng = torch.random.get_rng_state(), torch.cuda.get_rng_state(device)
         copier = PreparedWindowCopy(pinned, device, stream)
         observed = []
         for position in range(len(window)):
-            prepared, normalization = copier.get(position)
-            self.assertIs(normalization, window[position][1])
+            prepared = copier.get(position)
             observed.append(map_tensors(prepared, lambda tensor: tensor.clone()))
             del prepared
             torch.empty(1024 * 1024, device=device).fill_(position)
@@ -139,7 +143,7 @@ class MixedTransferTests(MixedDataTestCase):
         for before, after in zip(expected, observed):
             torch.testing.assert_close(before, after, rtol=0, atol=0)
         with self.assertRaisesRegex(ValueError, "pinned CPU"):
-            PreparedWindowCopy(window, device, stream)
+            PreparedWindowCopy([prepared for prepared, unused in window], device, stream)
 
 
 class MixedNonBlockingTests(MixedDataTestCase):
@@ -190,7 +194,7 @@ class MixedNonBlockingTests(MixedDataTestCase):
                 collect(prepared[key])
             transferred = set()
             def transfer(tensor, *args, **kwargs):
-                if id(tensor) in source_ids:
+                if id(tensor) in source_ids and args == (torch.device("cpu"),):
                     self.assertTrue(kwargs.get("non_blocking"))
                     transferred.add(id(tensor))
                 return original(tensor, *args, **kwargs)

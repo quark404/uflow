@@ -29,7 +29,6 @@ class PreparedWindowCopy:
         if self.device.type != "cuda" or not window:
             raise ValueError("Copy lookahead requires a nonempty CUDA window")
         self.window, self.stream, self.position = window, stream, 0
-        stream.wait_stream(torch.cuda.current_stream(self.device))
         self.pending = self.copy(0)
 
     def copy(self, position):
@@ -39,7 +38,7 @@ class PreparedWindowCopy:
             return tensor.to(self.device, non_blocking=True)
 
         with torch.cuda.stream(self.stream):
-            return map_tensors(self.window[position][0], transfer)
+            return map_tensors(self.window[position], transfer)
 
     def get(self, position):
         if position != self.position or position >= len(self.window):
@@ -50,4 +49,4 @@ class PreparedWindowCopy:
         map_tensors(prepared, lambda tensor: tensor.record_stream(compute))
         self.position += 1
         self.pending = self.copy(self.position) if self.position < len(self.window) else None
-        return prepared, self.window[position][1]
+        return prepared

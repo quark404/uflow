@@ -260,7 +260,30 @@ def validate_mixed_batch(batch, allow_caption=False):
         raise ValueError("mixed microbatches must be nonempty and domain-homogeneous")
 
 
-def mixed_window_normalizations(encodings, domains, cfg, device):
+class WindowNormalizations:
+    """Own the in-flight FP32 sum and resolve it only for a loss that uses it."""
+
+    def __init__(self, totals, work, positions, scale):
+        self.totals, self.work, self.positions, self.scale = totals, work, positions, scale
+        self.values = None
+
+    def wait(self):
+        if self.work is not None:
+            self.work.wait()
+            self.work = None
+
+    def for_microbatch(self, index):
+        position = self.positions[index]
+        if position is None:
+            return None
+        if self.values is None:
+            self.wait()
+            fractions = self.totals[:, 3] / self.totals[:, 3].sum()
+            self.values = self.scale * fractions[:, None] / self.totals[:, :3].clamp_min(1)
+        return self.values[position]
+
+
+def start_window_normalizations(encodings, domains, cfg, device, *, async_op=True):
     from juice.training.objectives.vla import vla_target_counts
     import torch.distributed as dist
 
@@ -269,7 +292,7 @@ def mixed_window_normalizations(encodings, domains, cfg, device):
              else ("vqa", "trajectory"))
     if len(encodings) != cfg.grad_accum_steps or len(domains) != len(encodings) or set(domains) != set(names):
         raise ValueError("loss window must contain a complete accumulation step and all configured domains")
-    totals = torch.zeros(len(names), 4)
+    totals = torch.zeros(len(names), 4, dtype=torch.float32, device="cpu")
     for encoded, domain in zip(encodings, domains):
         position = names.index(domain)
         if not (cfg.language_protocol == "pre" and domain == "vqa"):
@@ -277,15 +300,18 @@ def mixed_window_normalizations(encodings, domains, cfg, device):
         totals[position, 3] += encoded["task_ids"].shape[0]
     totals = totals.to(device)
     world = dist.get_world_size() if dist.is_initialized() else 1
-    if world > 1:
-        dist.all_reduce(totals)
-    fractions = totals[:, 3] / totals[:, 3].sum()
-    normalizations = cfg.grad_accum_steps * world * fractions[:, None] / totals[:, :3].clamp_min(1)
-    return [None if cfg.language_protocol == "pre" and domain == "vqa"
-            else normalizations[names.index(domain)] for domain in domains]
+    work = dist.all_reduce(totals, async_op=async_op) if world > 1 else None
+    positions = [None if cfg.language_protocol == "pre" and domain == "vqa"
+                 else names.index(domain) for domain in domains]
+    return WindowNormalizations(totals, work, positions, cfg.grad_accum_steps * world)
 
 
-def prepare_mixed_window(batches, cfg, tokenizer, device):
+def mixed_window_normalizations(encodings, domains, cfg, device):
+    normalizations = start_window_normalizations(encodings, domains, cfg, device, async_op=False)
+    return [normalizations.for_microbatch(index) for index in range(len(domains))]
+
+
+def start_mixed_window(batches, cfg, tokenizer, device, *, async_op=True):
     from juice.training.objectives.pre_vl import finish_trajectory_batch, prepare_batch
 
     prepared = []
@@ -296,22 +322,29 @@ def prepare_mixed_window(batches, cfg, tokenizer, device):
         if "prepared" in batch:
             prepared.append(finish_trajectory_batch(batch["prepared"], cfg))
         else:
-            prepared.append(prepare_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens")))
+            prepared.append(prepare_batch(batch["items"], cfg, tokenizer, tokens=batch.get("tokens"),
+                                          defer_pixels=batch["domain"] == "trajectory"))
     if cfg.mixed_prepare_tasks:
         from juice.training.objectives.vla import prepare_task_sampling
 
         for item in prepared:
             if not item.get("image_text", False):
                 item["encoded"]["task_sampling"] = prepare_task_sampling(item["encoded"], cfg)
-    normalizations = mixed_window_normalizations([item["encoded"] for item in prepared],
-                                                [batch["domain"] for batch in batches], cfg, device)
+    normalizations = start_window_normalizations([item["encoded"] for item in prepared],
+                                                [batch["domain"] for batch in batches], cfg, device,
+                                                async_op=async_op)
     if cfg.mixed_pin_memory:
         from juice.dataloader.transfer import pin_prepared_batch
 
         if torch.device(device).type != "cuda":
             raise ValueError("Mixed prepared pinning requires CUDA training")
         prepared = [pin_prepared_batch(item) for item in prepared]
-    return list(zip(prepared, normalizations))
+    return prepared, normalizations
+
+
+def prepare_mixed_window(batches, cfg, tokenizer, device):
+    prepared, normalizations = start_mixed_window(batches, cfg, tokenizer, device, async_op=False)
+    return [(item, normalizations.for_microbatch(index)) for index, item in enumerate(prepared)]
 
 
 def mixed_metrics(metrics, batch, cfg):

@@ -1,10 +1,11 @@
-"""Partition-invariant mixed losses and real two-rank Gloo/AdamW regression."""
+"""Partition-invariant mixed losses and two-rank Gloo/AdamW regression. Last modified: 2026-12-01."""
 
 import contextlib
 import copy
 from datetime import timedelta
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -13,6 +14,8 @@ import torch.distributed as dist
 import torch.multiprocessing as multiprocessing
 
 from juice.model.backbone import MMRiT, MMRiTConfig
+from juice.model.representations import TextBatch
+from juice.training.config import TrainConfig
 from juice.training.objectives.loss import T_EPS
 from juice.dataloader.mixed import mixed_window_normalizations
 from juice.training.objectives.vla import TASKS, summarize_vla_metrics, vla_flow_loss
@@ -434,7 +437,92 @@ def window_ddp_worker(rank, rendezvous, defer_metrics=False, prepare_tasks=False
         dist.destroy_process_group()
 
 
+def async_window_ddp_worker(rank, rendezvous):
+    from torch.distributed.algorithms.ddp_comm_hooks.default_hooks import allreduce_hook
+    from juice.dataloader.mixed import start_window_normalizations
+
+    torch.set_num_threads(1)
+    dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2,
+                            timeout=timedelta(seconds=30))
+    try:
+        fixture = LossPartitionFixture()
+        cfg = TrainConfig(run_name="async-window").to_dict()
+        cfg.update(vars(fixture.cfg), language_protocol="pre", grad_accum_steps=3, mixed_training=True)
+        config = SimpleNamespace(**cfg)
+        trajectory = select_encoded(fixture.domains["trajectory"][0], torch.arange(rank, rank + 2))
+        question = {"image_text": True, "img": trajectory["current_vision"][:1], "txt": trajectory["L"][:1],
+                    "text": TextBatch.from_ids(torch.tensor([[3, 4, 5, 6, 1, 0]]), torch.tensor([[1, 1, 1, 1, 1, 0]])),
+                    "spans": torch.tensor([3]), "qa_cond": trajectory["instruction"][:1],
+                    "task_ids": torch.tensor([list(TASKS).index("vqa_answer")])}
+        all_reduce = dist.all_reduce
+
+        vqa, traj = (question, "vqa"), (trajectory, "trajectory")
+        for batches in ((vqa, traj, traj), (traj, traj, vqa), (vqa, vqa, vqa)):
+            encodings, domains = zip(*batches)
+            config.image_text_only_training = "trajectory" not in domains
+            results, orders = [], []
+            for asynchronous in (False, True):
+                model = copy.deepcopy(fixture.model)
+                ddp = torch.nn.parallel.DistributedDataParallel(model, find_unused_parameters=True,
+                                                                gradient_as_bucket_view=True)
+                ddp.register_comm_hook(None, allreduce_hook)
+                optimizer = torch.optim.AdamW(ddp.parameters(), lr=1e-4)
+                order, timing = [], []
+
+                def reduce(tensor, *args, **kwargs):
+                    order.append((tensor.shape, tensor.dtype, kwargs.get("op", dist.ReduceOp.SUM),
+                                  kwargs.get("group") or dist.group.WORLD))
+                    work = all_reduce(tensor, *args, **kwargs)
+                    if len(order) == 1 and asynchronous:
+                        def wait():
+                            timing.append("wait")
+                            return work.wait()
+                        return mock.Mock(wait=wait)
+                    return work
+
+                torch.manual_seed(407 + rank)
+                with mock.patch.object(dist, "all_reduce", side_effect=reduce) as reductions:
+                    denominators = start_window_normalizations(encodings, domains, config, "cpu",
+                                                               async_op=asynchronous)
+                    assert reductions.call_args.kwargs.get("async_op", False) == asynchronous
+                    norms, losses = [], []
+                    for position, (encoded, domain) in enumerate(batches):
+                        timing.append(domain)
+                        norm = denominators.for_microbatch(position)
+                        norms.append(norm)
+                        with ddp.no_sync() if position < len(batches) - 1 else contextlib.nullcontext():
+                            loss, _ = vla_flow_loss(ddp, encoded, config, loss_normalization=norm)
+                            (loss / len(batches)).backward()
+                        losses.append(loss.detach())
+                    denominators.wait()
+                if asynchronous:
+                    expected_timing = list(domains)
+                    wait_position = len(domains) if config.image_text_only_training else domains.index("trajectory") + 1
+                    expected_timing.insert(wait_position, "wait")
+                    assert timing == expected_timing, timing
+                assert norms[domains.index("vqa")] is None
+                if not config.image_text_only_training:
+                    assert denominators.totals[1, 1] == 0
+                    assert norms[domains.index("trajectory")][1] == 4.8
+                gradients = [parameter.grad for parameter in model.parameters()]
+                optimizer.step()
+                results.append((denominators.totals, norms, losses, gradients, model.state_dict(), optimizer.state_dict(),
+                                torch.random.get_rng_state()))
+                orders.append(order)
+            assert orders[0] == orders[1]
+            assert orders[0][0][:3] == ((len(set(domains)), 4), torch.float32, dist.ReduceOp.SUM)
+            assert len(orders[0]) == 2 + domains.count("trajectory"), orders[0]
+            torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
+    finally:
+        dist.destroy_process_group()
+
+
 class MixedDDPTest(unittest.TestCase):
+    def test_async_window_matches_sync_adamw_and_collective_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            multiprocessing.spawn(async_window_ddp_worker, args=(str(Path(directory) / "async-window"),),
+                                  nprocs=2, join=True)
+
     def test_prepared_tasks_preserve_global_adamw(self):
         with tempfile.TemporaryDirectory() as directory:
             multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "prepared-window"), False, True),

@@ -16,10 +16,12 @@ from juice.model.representations import SigLIP2Encoder, T5TextEncoder, TextBatch
 from juice.training.config import TrainConfig
 from juice.dataloader.mixed import make_mixed_loader, prepare_mixed_window
 from juice.dataloader.trajectory.loader import (
-    TokenizedTaskCollator, encode_prepared_trajectory_batch, prepare_trajectory_batch,
+    TokenizedTaskCollator, encode_prepared_trajectory_batch, prepare_trajectory_batch, tile_views,
 )
-from juice.training.engine import encode_micro_batch, train
+from juice.dataloader.transfer import PreparedWindowCopy, pin_prepared_batch
+from juice.training.engine import encode_micro_batch, micro_step_loss, train
 from juice.training.monitoring.metrics import step_usage
+from juice.training.objectives.pre_vl import finish_trajectory_batch
 from tests.helpers.mixed_training import MixedDataTestCase, cpu_training
 
 
@@ -306,6 +308,92 @@ class MixedOptimizationTests(MixedDataTestCase):
 
 
 class MixedWorkerTokenizeTests(MixedDataTestCase):
+    def assert_deferred_pixel_equivalence(self, device):
+        device = torch.device(device)
+        iterator = iter(make_mixed_loader(self.cfg, 0, 1, self.text_encoder.tokenizer))
+        try:
+            items = next(batch["items"] for batch in iterator if batch["domain"] == "trajectory")
+        finally:
+            iterator.close()
+        expected_pixels = torch.arange(256, dtype=torch.uint8).reshape(1, 1, 16, 16).repeat(1, 3, 1, 1)
+        pixels = expected_pixels.clone()
+        views = pixels.transpose(-1, -2)
+        self.assertFalse(views.is_contiguous())
+        with torch.no_grad():
+            for protocol in ("separate_v1", "pre"):
+                cfg = replace(self.cfg, language_protocol=protocol)
+                for current, future in (([views, pixels], []), ([views, views], [pixels]),
+                                        ([views, pixels.repeat(2, 1, 1, 1)], [views]),
+                                        ([views, pixels], [pixels.repeat(2, 1, 1, 1)])):
+                    reference = prepare_trajectory_batch(items, cfg, self.text_encoder.tokenizer)
+                    reference.update(current_views=current, future_views=future, future_rows=[0] if future else [],
+                                     goal_rows=[False] if future else [])
+                    prepared = finish_trajectory_batch(reference, cfg)
+                    if device.type == "cuda":
+                        copy_stream = PreparedWindowCopy([pin_prepared_batch(prepared)], device,
+                                                         torch.cuda.Stream(device=device))
+                        prepared = copy_stream.get(0)
+                    observed = []
+                    def encode(batch):
+                        observed.append(batch)
+                        return batch.new_zeros(len(batch), 256, 1152)
+
+                    encode_prepared_trajectory_batch(prepared, device, encode, self.text_encoder)
+                    for frames, key, actual in zip((current, future), ("current_pixels", "future_pixels"), observed):
+                        expected = torch.stack([tile_views(frame) for frame in frames])
+                        if protocol == "pre":
+                            expected.mul_(2).sub_(1)
+                        self.assertEqual(prepared[key].dtype, torch.uint8 if all(len(frame) == 1 for frame in frames)
+                                         else torch.float32)
+                        self.assertEqual((actual.cpu() - expected).abs().max().item(), 0.)
+                    self.assertEqual(len(observed), 1 + bool(future))
+                    if not future:
+                        self.assertIsNone(prepared["future_pixels"])
+        self.assertTrue(torch.equal(pixels, expected_pixels))
+
+    def test_deferred_single_view_preserves_all_256_pixel_values(self):
+        self.assert_deferred_pixel_equivalence("cpu")
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
+    def test_cuda_deferred_single_view_preserves_all_256_pixel_values(self):
+        self.assert_deferred_pixel_equivalence("cuda")
+
+    def test_uint8_transfer_preserves_mixed_updates_and_rng(self):
+        cfg = replace(self.cfg, language_protocol="pre", output_dir=str(self.root), num_steps=2,
+                      ckpt_every=2, tensorboard=False, compile_model=False, seed=4242,
+                      mixed_worker_tokenize=True, mixed_compact_features=True, mixed_worker_prepare=True)
+
+        def finish_eager(prepared, cfg):
+            prepared = dict(prepared)
+            for name in ("current", "future"):
+                views = prepared.pop(f"{name}_views")
+                prepared[f"{name}_pixels"] = torch.stack([tile_views(view) for view in views]) if views else None
+            return finish_trajectory_batch(prepared, cfg)
+
+        results = []
+        for name, finish in (("eager", finish_eager), ("deferred", finish_trajectory_batch)):
+            losses, gradients = [], []
+            def measure_loss(*args, **kwargs):
+                result = micro_step_loss(*args, **kwargs)
+                losses.append(result[0].detach())
+                return result
+
+            clip = torch.nn.utils.clip_grad_norm_
+            def measure_gradients(parameters, *args, **kwargs):
+                gradients.append([parameter.grad.clone() for parameter in parameters])
+                return clip(parameters, *args, **kwargs)
+
+            with cpu_training(self.image_encoder, self.text_encoder), \
+                    patch("juice.training.objectives.pre_vl.finish_trajectory_batch", side_effect=finish), \
+                    patch("juice.training.engine.micro_step_loss", side_effect=measure_loss), \
+                    patch.object(torch.nn.utils, "clip_grad_norm_", side_effect=measure_gradients):
+                train(replace(cfg, run_name=name))
+            checkpoint = torch.load(self.root / name / "checkpoints/checkpoint_000002.pt", weights_only=True)
+            results.append((losses, gradients, torch.random.get_rng_state(),
+                            {key: checkpoint[key] for key in ("model", "optimizer", "ema", "ema_fast")}))
+        self.assertEqual(len(results[0][0]), 4)
+        torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
+
     def assert_items_equal(self, before, after):
         if isinstance(before, torch.Tensor):
             torch.testing.assert_close(before, after, rtol=0, atol=0)
@@ -374,8 +462,8 @@ class MixedWorkerTokenizeTests(MixedDataTestCase):
                                                 cfg, self.text_encoder.tokenizer, "cpu")
                 actual = prepare_mixed_window(candidate[position:position + cfg.grad_accum_steps],
                                               worker_cfg, self.text_encoder.tokenizer, "cpu")
-                torch.testing.assert_close(expected, actual, rtol=0, atol=0)
-                for (left, unused), (right, unused) in zip(expected, actual):
+                for (left, left_norm), (right, right_norm) in zip(expected, actual):
+                    torch.testing.assert_close(left_norm, right_norm, rtol=0, atol=0)
                     left = encode_batch(left, "cpu", self.image_encoder, self.text_encoder)
                     right = encode_batch(right, "cpu", self.image_encoder, self.text_encoder)
                     torch.testing.assert_close(left, right, rtol=0, atol=0)

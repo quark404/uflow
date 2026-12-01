@@ -26,6 +26,7 @@ for arg in "${EXTRA_ARGS[@]}"; do
 done
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+source scripts/launch/local_cache.sh
 [[ "$CHECKPOINT" == /horizon-bucket/* && -f "$CHECKPOINT" && -r "$CHECKPOINT" ]] ||
     fail "Set CHECKPOINT to a readable /horizon-bucket/ checkpoint"
 [[ -f "$SEED_CACHE" && -r "$SEED_CACHE" ]] || fail "SEED_CACHE must be a readable prepared cache: $SEED_CACHE"

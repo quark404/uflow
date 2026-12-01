@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$repo/deployment/H20/optimization/run_paths.sh"
+source "$repo/scripts/launch/local_cache.sh"
 root=${1:-$(h20_experiment_output robotwin2_trajectory)}
 runtime_site=${UFLOW_RUNTIME_SITE:?Set UFLOW_RUNTIME_SITE to the APSW and TensorBoard dependencies}
 eef_site=${UFLOW_EEF_SITE:?Set UFLOW_EEF_SITE to the Python 3.10 EEF dependencies}
@@ -28,8 +29,10 @@ if [[ -e "$root" ]]; then
 fi
 mkdir -p "$root"
 root="$(cd "$root" && pwd)"
-runtime="${TMPDIR:-/tmp}/uflow-h20-robotwin-$(id -u)-$$"
+runtime="${TMPDIR:-$HOME/uflow-scratch/t}/uflow-h20-robotwin-$(id -u)-$$"
 mkdir -p "$runtime"
+hf_home="${HF_HOME:-$HOME/.cache/huggingface}"
+mkdir -p "$hf_home"
 episodes=()
 if [[ "${UFLOW_EPISODES_PER_SOURCE:-1000}" != full ]]; then
   episodes=(--episodes-per-source "${UFLOW_EPISODES_PER_SOURCE:-1000}")
@@ -62,13 +65,14 @@ timeout --signal=TERM --kill-after=60s "${UFLOW_TIMEOUT_SECONDS:-604800}s" \
   docker run --rm --gpus "\"device=$gpu_devices\"" --user "$(id -u):$(id -g)" \
   --network host --shm-size=32g --ulimit nofile=65535:524288 --entrypoint python -w /workspace \
   -v "$repo:/workspace:ro" -v "$root:/runout" -v "$runtime:/runtime" \
+  -v "$hf_home:/shared-hf" -v "$TORCHINDUCTOR_CACHE_DIR:/shared-inductor" -v "$TRITON_CACHE_DIR:/shared-triton" \
   -v "$runtime_site:/runtime-site:ro" -v "$eef_site:/eef-site:ro" \
   "${extra_mounts[@]}" \
   -v /horizon-bucket/robot_lab:/horizon-bucket/robot_lab:ro \
   -v /horizon-bucket/robot_lab2:/horizon-bucket/robot_lab2:ro \
   -e PYTHONPATH=/workspace:/eef-site:/runtime-site -e HOME=/runtime -e TMPDIR=/runtime \
-  -e USER=uflow -e LOGNAME=uflow -e HF_HOME=/runtime/huggingface -e XDG_CACHE_HOME=/runtime/cache \
-  -e TORCH_HOME=/runtime/torch -e TRITON_CACHE_DIR=/runtime/triton -e CUDA_CACHE_PATH=/runtime/cuda \
+  -e USER=uflow -e LOGNAME=uflow -e HF_HOME=/shared-hf -e XDG_CACHE_HOME=/runtime/cache \
+  -e TORCH_HOME=/runtime/torch -e TRITON_CACHE_DIR=/shared-triton -e TORCHINDUCTOR_CACHE_DIR=/shared-inductor -e CUDA_CACHE_PATH=/runtime/cuda \
   -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONUNBUFFERED=1 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   -e TOKENIZERS_PARALLELISM=false -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
   -e GLOO_SOCKET_IFNAME=lo -e NCCL_SOCKET_IFNAME=lo -e NCCL_IB_DISABLE=1 \

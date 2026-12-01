@@ -36,6 +36,7 @@ mode="${1:---dry-run}"
 [[ -z "$INIT_FROM" || -z "$POSTTRAIN_FROM" ]] || fail "Choose INIT_FROM or POSTTRAIN_FROM, not both"
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+source scripts/launch/local_cache.sh
 case "$PLATFORM" in
     h20)
         QUEUE="${QUEUE:-project-h20-robot-lab-acloud-langfang}"

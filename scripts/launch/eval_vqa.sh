@@ -27,6 +27,7 @@ for arg in "${EXTRA_ARGS[@]}"; do
 done
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
+source scripts/launch/local_cache.sh
 export PYTHONDONTWRITEBYTECODE=1
 scratch=/tmp/yaoting.huang-labs/uflow/launch
 mkdir -p -- "$scratch"

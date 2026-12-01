@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+source scripts/launch/local_cache.sh
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 export RUN_NAME="${RUN_NAME:-bucket_999m_$(date -u +%Y%m%dT%H%M%SZ)}"
 if [[ ! "$RUN_NAME" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
@@ -14,9 +15,6 @@ if [[ -e /jfs-public ]] || ! mountpoint -q /juice-output; then
 fi
 export RUN_ROOT="/juice-output/$RUN_NAME"
 mkdir "$RUN_ROOT"
-export HOME=/tmp
-export HF_HOME="$RUN_ROOT/hf-cache"
-export XDG_CACHE_HOME="$RUN_ROOT/cache"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 export HF_HUB_DISABLE_TELEMETRY=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=4 JUICE_MIN_FREE_GPU_GIB=30

@@ -324,8 +324,9 @@ def preflight(path, profile, ready):
 def plan_submission(path, profile, *, fk_wheels=None, overrides=None, max_steps=None, dry_run=False):
     status = subprocess.check_output(
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True)
-    if status and not dry_run:
-        raise ValueError("submit requires a clean Git worktree; use a clean checkout of the intended commit")
+    if status:
+        print("warning: dirty Git worktree; snapshot includes tracked and non-ignored untracked files",
+              file=sys.stderr, flush=True)
     wheel_path = profile.get("fk_wheels") if fk_wheels is None else fk_wheels
     if wheel_path:
         wheel_path = Path(wheel_path).expanduser().resolve()

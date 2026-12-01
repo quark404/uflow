@@ -180,7 +180,6 @@ class TrainConfig(YamlConfig):
     profile_gc_objects: bool = False
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
-    trajectory_checkpoint_every: int = 0
     ddp_gradient_as_bucket_view: bool = False
     ddp_bucket_cap_mb: float | None = None
     mmrit_sdpa_backend: str = "auto"
@@ -204,6 +203,7 @@ class TrainConfig(YamlConfig):
     @classmethod
     def from_document(cls, raw, path, **overrides):
         if isinstance(raw, dict):
+            raw = {key: value for key, value in raw.items() if key != "trajectory_checkpoint_every"}
             retired = _RETIRED_TRAIN_OPTIONS.intersection(raw)
             if retired:
                 if any(raw[key] is not False for key in retired):
@@ -316,9 +316,8 @@ class TrainConfig(YamlConfig):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
-        for name in ("validation_every", "trajectory_checkpoint_every"):
-            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
-                raise ValueError(f"{name} must be a nonnegative integer")
+        if type(self.validation_every) is not int or self.validation_every < 0:
+            raise ValueError("validation_every must be a nonnegative integer")
         self._validate_diagnostics()
         if self.validation_seed is not None and (type(self.validation_seed) is not int or self.validation_seed < 0):
             raise ValueError("validation_seed must be a nonnegative integer or null")

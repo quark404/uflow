@@ -30,11 +30,19 @@ def copy_snapshot_entry(origin, destination, *, ignore):
 
 
 def archive_snapshot(root, commit, destination):
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    if head != commit:
+        raise ValueError("Git HEAD changed before the workspace snapshot")
     destination.mkdir(mode=0o700)
-    with subprocess.Popen(["git", "archive", commit], cwd=root, stdout=subprocess.PIPE) as archive:
-        subprocess.run(["tar", "-xf", "-", "-C", str(destination)], stdin=archive.stdout, check=True)
-        if archive.wait():
-            raise RuntimeError("git archive failed")
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root)
+    for relative in set(os.fsdecode(path) for path in files.split(b"\0") if path):
+        source = root / relative
+        if not os.path.lexists(source):
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target, follow_symlinks=False)
 
 
 def training_env(storage, *, locked=False):

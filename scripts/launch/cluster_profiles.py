@@ -16,7 +16,6 @@ QUEUES = _DOCUMENT["queues"]
 HARDWARE_FIELDS = {
     "micro_batch_size": int,
     "grad_accum_steps": int,
-    "trajectory_checkpoint_every": int,
     "trajectory_io_threads": int,
     "mixed_pin_memory": bool,
     "mixed_non_blocking": bool,
@@ -54,7 +53,8 @@ def cluster_profile(name):
     profile = _DOCUMENT["profiles"][name]
     if (profile["backend"] not in ("h20", "5090")
             or (profile["backend"] == "5090" and profile.get("nccl") not in ("fabric", "loopback"))
-            or any(type(profile[field]) is not int or profile[field] < 1 for field in ("nodes", "gpus_per_node"))):
+            or any(type(profile[field]) is not int or profile[field] < 1 for field in ("nodes", "gpus_per_node"))
+            or (profile["backend"] == "h20" and profile["gpus_per_node"] not in (1, 2, 4, 8))):
         raise ValueError(f"invalid cluster profile: {name}")
     profile = deepcopy({**profile, "name": name})
     hardware_overrides(profile)

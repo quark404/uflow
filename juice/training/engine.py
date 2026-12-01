@@ -97,7 +97,6 @@ def build_model(cfg: TrainConfig) -> MMRiT:
         num_objectives=num_objectives, use_objective_embedding=cfg.use_objective_embedding,
         action_representation=cfg.action_representation),
         sdpa_backend=cfg.mmrit_sdpa_backend)
-    model.trajectory_checkpoint_every = cfg.trajectory_checkpoint_every
     return model
 
 
@@ -105,14 +104,14 @@ def wrap_distributed_model(model, cfg: TrainConfig, local_rank: int):
     """Skip unused-parameter discovery when a covered trajectory graph always synchronizes.
 
     Mixed windows start at a cycle boundary and contain whole cycles, including on resume.
-    The non-checkpointed padded continuous trajectory graph backpropagates through all
+    The padded continuous trajectory graph backpropagates through all
     three output heads and their shared conditioning, even for masked targets.
     """
     mixed_pre = cfg.mixed_training and cfg.language_protocol == "pre"
     trajectory_sync_covers_all_parameters = (
         mixed_pre and not cfg.trajectory_only_training and cfg.mixed_domain_cycle[-1] == "trajectory"
         and cfg.action_mode == "padded" and cfg.action_adapter == "continuous"
-        and not cfg.use_objective_embedding and not cfg.trajectory_checkpoint_every
+        and not cfg.use_objective_embedding
     )
     return torch.nn.parallel.DistributedDataParallel(
         model, device_ids=[local_rank], gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view,

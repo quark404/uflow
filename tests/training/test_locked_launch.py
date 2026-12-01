@@ -1,21 +1,27 @@
 """Locked recipe loading and launch configuration. Last modified: 2026-12-01."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import warnings
 
 import yaml
 
 from juice.dataloader.trajectory.common.publication import robocasa_split_manifest
+from juice.training.config import TrainConfig
 from scripts.launch import train_recipe
-from scripts.launch.cluster_profiles import cluster_profile
+from scripts.launch.cluster_profiles import cluster_profile, hardware_overrides
+from scripts.launch.submission import archive_snapshot
+from scripts.train import compile_recipe
 from scripts.train.compile_recipe import LOCK, LOCK_SCHEMA
-from scripts.train.index_artifacts import version_stamp
+from scripts.train.index_artifacts import file_record, version_stamp
 
 
 class LockedLaunchTests(unittest.TestCase):
@@ -28,6 +34,119 @@ class LockedLaunchTests(unittest.TestCase):
         self.profile = cluster_profile("h20-4x8")
         self.profile["storage"].update(
             buckets="bucket", bucket_mount=str(self.base), recipe_root=str(self.root.parent))
+
+    def test_single_gpu_h20_profile_and_external_cli(self):
+        profile = cluster_profile("h20-1x1")
+        self.assertEqual((profile["queue"], profile["nodes"], profile["gpus_per_node"]),
+                         ("project-h20-robot-lab-acloud-langfang", 1, 1))
+        self.assertEqual(hardware_overrides(profile), hardware_overrides(cluster_profile("h20-4x8")))
+        from deployment.H20.submit import submit as h20_submit
+        for gpus in (1, 2, 4, 8):
+            with self.subTest(gpus=gpus), patch.object(h20_submit, "external_submission") as submit, \
+                    patch("sys.argv", ["submit", "langfang", "--directory", str(self.base / "out"),
+                                       "--config", "train.yaml", "--nodes", "1",
+                                       "--gpus-per-node", str(gpus), "--dry-run"]):
+                h20_submit.main()
+                self.assertEqual(submit.call_args.args[0].gpus_per_node, gpus)
+
+    def test_dirty_worktree_snapshot_includes_current_files_and_deletions(self):
+        repo = self.base / "repo"
+        repo.mkdir()
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], stderr=subprocess.DEVNULL).decode().strip()
+
+        git("init")
+        git("config", "user.email", "test@example.invalid")
+        git("config", "user.name", "Test")
+        (repo / ".gitignore").write_text("ignored.txt\n")
+        (repo / "modified").write_text("old")
+        (repo / "deleted").write_text("old")
+        git("add", ".")
+        git("commit", "-m", "fixture")
+        commit = git("rev-parse", "HEAD")
+        (repo / "modified").write_text("new")
+        (repo / "deleted").unlink()
+        (repo / "new").write_text("untracked")
+        (repo / "ignored.txt").write_text("ignored")
+        os.chmod(repo / "new", 0o755)
+        (repo / "link").symlink_to("new")
+        snapshot = self.base / "snapshot"
+        archive_snapshot(repo, commit, snapshot)
+        self.assertEqual((snapshot / "modified").read_text(), "new")
+        self.assertFalse((snapshot / "deleted").exists())
+        self.assertEqual((snapshot / "new").read_text(), "untracked")
+        self.assertTrue((snapshot / "new").stat().st_mode & 0o100)
+        self.assertEqual(os.readlink(snapshot / "link"), "new")
+        self.assertFalse((snapshot / "ignored.txt").exists())
+        self.assertFalse((snapshot / ".git").exists())
+
+    def test_dirty_worktree_warns_but_submit_plan_is_allowed(self):
+        lock = self.root / LOCK
+        lock.write_text("{}")
+        cfg = SimpleNamespace(run_name="dirty", batch_size=128, num_steps=100,
+                              micro_batch_size=64, grad_accum_steps=2, output_dir="/job_data")
+        with patch.object(train_recipe, "read_locked_config", return_value=("train.yaml", cfg, 1)), \
+                patch.object(train_recipe, "git_head", return_value="head"), \
+                patch.object(train_recipe.subprocess, "check_output", return_value=" M code.py\n"), \
+                redirect_stderr(StringIO()) as output:
+            plan = train_recipe.plan_submission(lock, self.profile, fk_wheels=False)
+        self.assertTrue(plan["git_dirty"])
+        self.assertIn("warning", output.getvalue().lower())
+
+    def test_retired_checkpoint_field_is_only_ignored_in_stored_configs(self):
+        for value in (0, 2, None, "legacy"):
+            raw = {"run_name": "legacy", "trajectory_checkpoint_every": value}
+            with self.subTest(value=value), warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                cfg = TrainConfig.from_document(raw, "legacy.yaml")
+                self.assertEqual(caught, [])
+                self.assertNotIn("trajectory_checkpoint_every", cfg.to_dict())
+                self.assertEqual(raw["trajectory_checkpoint_every"], value)
+        with self.assertRaisesRegex(ValueError, "unknown config keys"):
+            TrainConfig.from_document({"run_name": "legacy"}, "legacy.yaml",
+                                      trajectory_checkpoint_every=2)
+        with self.assertRaisesRegex(ValueError, "unknown config keys"):
+            TrainConfig.from_document({"run_name": "legacy", "misspelled_option": 1}, "legacy.yaml")
+
+    def test_platform_profiles_reject_retired_checkpoint_override(self):
+        for name in ("h20-4x8", "lf5090-4x8"):
+            profile = cluster_profile(name)
+            self.assertNotIn("trajectory_checkpoint_every", hardware_overrides(profile))
+            profile["hardware"] = {**profile.get("hardware", {}), "trajectory_checkpoint_every": 2}
+            with self.subTest(profile=name), self.assertRaisesRegex(ValueError, "typed hardware fields"):
+                hardware_overrides(profile)
+
+    def test_refresh_image_text_accepts_legacy_locked_checkpoint_option(self):
+        source = self.base / "source.yaml"
+        catalog = self.base / "catalog.json"
+        catalog.write_text("{}")
+        cfg = TrainConfig(run_name="legacy", action_dim=3, trajectory_config="tasks.yaml",
+                          dataset_info_path=str(catalog))
+        document = {**cfg.to_dict(), "trajectory_checkpoint_every": 2}
+        source.write_text(yaml.safe_dump(document))
+        (self.root / "recipe/train.yaml").write_text(yaml.safe_dump(document))
+        (self.root / "recipe/runtime.json").write_text("{}")
+        (self.root / "recipe/vqa.json").write_text("{}")
+        files = {f"recipe/{name}": file_record(self.root / "recipe" / name)
+                 for name in ("train.yaml", "runtime.json", "vqa.json")}
+        lock = {"schema": LOCK_SCHEMA, "root": str(self.root), "config": "recipe/train.yaml",
+                "files": files, "receipts": {}, "index_stamps": {},
+                "summary": {"image_text_sources": 0}}
+        locked = self.root / LOCK
+        locked.write_text(yaml.safe_dump(lock))
+        output, destination = self.base / "output", self.root.parent / "v2"
+
+        def freeze(cfg, target):
+            target.write_text("{}")
+            return {}, {"members": []}
+
+        with patch.object(compile_recipe, "BUCKET", self.root.parent), \
+                patch.object(compile_recipe, "freeze_image_text_inputs", side_effect=freeze):
+            result = compile_recipe.refresh_image_text(source, locked, output, destination)
+        self.assertEqual(result, output / LOCK)
+        refreshed = yaml.safe_load((output / "recipe/train.yaml").read_text())
+        self.assertNotIn("trajectory_checkpoint_every", refreshed)
+        self.assertEqual(refreshed["trajectory_config"], str(destination / "recipe/tasks.yaml"))
 
     def test_locked_h20_configuration_and_runtime_overrides(self):
         template = Path("deployment/H20/configs/mixed_vqa_abc130k_h20_32gpu.yaml")
@@ -42,6 +161,7 @@ class LockedLaunchTests(unittest.TestCase):
             tensorboard_dir=self.profile["storage"]["tensorboard_dir"],
             mixed_streaming_image_text=True, trajectory_source_weights={"source": 1.0},
             validation_trajectory_episodes=1,
+            trajectory_checkpoint_every=2,
         )
         config["vla_tasks"].update(caption_joint=1.0, caption_t2i=1.0, caption_i2t=1.0)
         path = self.root / "recipe/train.yaml"
@@ -62,6 +182,15 @@ class LockedLaunchTests(unittest.TestCase):
                                                            overrides={"num_workers": 4})
         self.assertEqual(effective.num_workers, 4)
         self.assertEqual(effective.trajectory_source_weights, {"source": 1.0})
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _, legacy, _ = train_recipe.read_locked_config(lock_path, self.profile, lock)
+        self.assertEqual(caught, [])
+        self.assertNotIn("trajectory_checkpoint_every", legacy.to_dict())
+        self.assertFalse(hasattr(legacy, "trajectory_checkpoint_every"))
+        with self.assertRaisesRegex(ValueError, "forbidden"):
+            train_recipe.read_locked_config(lock_path, self.profile, lock,
+                                            overrides={"trajectory_checkpoint_every": 1})
         config["console_every"] = 37
         path.write_text(yaml.safe_dump(config))
         _, edited, _ = train_recipe.read_locked_config(lock_path, self.profile, lock)

@@ -31,7 +31,6 @@ from dataclasses import asdict, dataclass, field
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.utils.checkpoint import checkpoint
 
 # 1D RoPE position of the first time token. Text canvases longer than this keep
 # the time tokens here instead of moving them to the end of the canvas. The
@@ -315,7 +314,6 @@ class MMRiT(nn.Module):
         from juice.model.action_schema import validate_action_mode
         validate_action_mode(cfg)
         self.cfg = cfg
-        self.trajectory_checkpoint_every = 0
         h = cfg.hidden_size
         self.latent_in = nn.Linear(cfg.image_latent_dim, h)
         self.register_buffer("pos_embed", sincos_2d(h, cfg.image_grid).unsqueeze(0), persistent=False)
@@ -529,14 +527,9 @@ class MMRiT(nn.Module):
                 keep(image_key_mask, img.shape[1]), keep(action_key_mask, action.shape[1])], dim=1)
             if self.cfg.state_dim:
                 joint_mask = torch.cat((joint_mask, state_condition_mask.any(-1, keepdim=True)), 1)
-        for block_index, block in enumerate(self.blocks):
+        for block in self.blocks:
             if action is None:
                 img_tokens, txt_tokens = block(img_tokens, txt_tokens, txt_key_mask=side_mask)
-            elif (self.trajectory_checkpoint_every and self.training and torch.is_grad_enabled()
-                  and (block_index + 1) % self.trajectory_checkpoint_every == 0):
-                img_tokens, txt_tokens, act_tokens = checkpoint(
-                    block, img_tokens, txt_tokens, act=act_tokens, joint_key_mask=joint_mask,
-                    use_reentrant=False)
             else:
                 img_tokens, txt_tokens, act_tokens = block(
                     img_tokens, txt_tokens, act=act_tokens, joint_key_mask=joint_mask)

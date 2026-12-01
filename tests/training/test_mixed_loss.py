@@ -606,7 +606,6 @@ class MixedDDPTest(unittest.TestCase):
                      vla_tasks={"action_policy": 6.}), True),
             (replace(cfg, action_adapter="mlp"), True),
             (replace(cfg, use_objective_embedding=True), True),
-            (replace(cfg, trajectory_checkpoint_every=1), True),
             (replace(cfg, language_protocol="separate_v1"), False),
         ]
         for config, expected in variants:

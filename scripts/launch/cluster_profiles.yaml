@@ -46,7 +46,6 @@ profiles:
     hardware: &h20_hardware
       micro_batch_size: 64
       grad_accum_steps: 2
-      trajectory_checkpoint_every: 0
       trajectory_io_threads: 12
       mixed_pin_memory: true
       mixed_non_blocking: true
@@ -55,6 +54,9 @@ profiles:
       ddp_bf16_compress: true
       mmrit_sdpa_backend: cudnn
   lfh20-4x8: *h20_4x8
+  h20-1x1:
+    {backend: h20, target: lfh20, nodes: 1, gpus_per_node: 1,
+     fk_wheels: *fk_cp310, hardware: *h20_hardware}
   lfh20-2g:
     {backend: h20, target: lfh20, nodes: 1, gpus_per_node: 2,
      fk_wheels: *fk_cp310, hardware: *h20_hardware}

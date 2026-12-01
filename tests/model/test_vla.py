@@ -1,4 +1,4 @@
-"""Small CPU regression tests, without pretrained weights or model downloads. Last modified: 2026-11-23."""
+"""Small CPU regression tests, without pretrained weights or model downloads. Last modified: 2026-12-01."""
 import copy
 import unittest
 from types import SimpleNamespace
@@ -11,45 +11,6 @@ from tests.helpers.vla import batch, config, model
 
 
 class VLATest(unittest.TestCase):
-    def test_trajectory_checkpointing_preserves_gradients_and_weights(self):
-        baseline = model()
-        baseline.blocks.append(copy.deepcopy(baseline.blocks[0]))
-        checkpointed = copy.deepcopy(baseline)
-        checkpointed.trajectory_checkpoint_every = 2
-        encoded = batch()
-        for task in ("action_policy", "goal_prediction", "world_model", "joint_va", "world_model_no_language"):
-            results = []
-            for network in (baseline, checkpointed):
-                network.zero_grad(set_to_none=True)
-                torch.manual_seed(79)
-                loss, metrics = vla_flow_loss(network, encoded, config(task))
-                loss.backward()
-                results.append((loss.detach(), metrics, {name: parameter.grad for name, parameter in
-                                                        network.named_parameters()}, torch.get_rng_state()))
-            with self.subTest(task=task):
-                torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
-        self.assertEqual(list(baseline.state_dict()), list(checkpointed.state_dict()))
-        checkpointed.eval()
-        with mock.patch("juice.model.backbone.checkpoint", side_effect=AssertionError("eval recomputed")):
-            vla_flow_loss(checkpointed, encoded, config("world_model"))
-        checkpointed.train()
-        with mock.patch("juice.model.backbone.checkpoint", side_effect=AssertionError("no-grad recomputed")):
-            with torch.no_grad():
-                vla_flow_loss(checkpointed, encoded, config("world_model"))
-        with mock.patch("juice.model.backbone.checkpoint", side_effect=AssertionError("image/text recomputed")):
-            checkpointed(encoded["V"], torch.zeros(2), encoded["L"], torch.zeros(2), image_text=True)
-
-    def test_trajectory_checkpointing_configuration_reaches_model(self):
-        from juice.training.engine import build_model
-
-        cfg = TrainConfig(run_name="checkpointing", hidden_size=16, depth=2,
-                          num_heads=2, head_dim=8, action_dim=3, trajectory_checkpoint_every=2)
-        self.assertEqual(build_model(cfg).trajectory_checkpoint_every, 2)
-        self.assertEqual(TrainConfig(run_name="default").trajectory_checkpoint_every, 0)
-        for value in (-1, True, 1.5):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "trajectory_checkpoint_every"):
-                TrainConfig(run_name="invalid", trajectory_checkpoint_every=value)
-
     def test_explicit_tasks_preserve_loss_metrics_gradients_and_rng(self):
         for device in ("cpu", "cuda") if torch.cuda.is_available() else ("cpu",):
             network = model().to(device)

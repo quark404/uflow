@@ -392,7 +392,7 @@ def main():
     parser.add_argument("--locked-profile")
     parser.add_argument("--fk-wheels", type=Path, help="offline FK wheel or directory for a locked recipe")
     parser.add_argument("--nodes", type=int, help="node count for an external training YAML")
-    parser.add_argument("--gpus-per-node", choices=(2, 8), type=int, default=8,
+    parser.add_argument("--gpus-per-node", choices=(1, 2, 4, 8), type=int, default=8,
                         help="GPU count per external training node (default: 8)")
     parser.add_argument("--source-root", type=Path, default=ROOT, help="training source snapshot to package")
     parser.add_argument("--dry-run", action="store_true", help="prepare and inspect without contacting AIDI")
@@ -405,8 +405,8 @@ def main():
         parser.error("steps must be positive")
     if args.nodes is not None and (args.nodes <= 0 or args.config is None):
         parser.error("--nodes requires --config and a positive node count")
-    if args.gpus_per_node != 8 and (args.config is None or args.nodes != 1):
-        parser.error("--gpus-per-node 2 requires --config and --nodes 1")
+    if args.gpus_per_node != 8 and args.config is None:
+        parser.error("--gpus-per-node requires --config")
     if args.config:
         return external_submission(args)
     if args.dry_run or args.source_root != ROOT:

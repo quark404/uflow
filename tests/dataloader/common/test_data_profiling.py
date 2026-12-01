@@ -1,3 +1,5 @@
+"""Data profiling configuration and instrumentation. Last modified: 2026-12-01."""
+
 import unittest
 from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
@@ -49,9 +51,11 @@ class DataProfilingTests(unittest.TestCase):
         self.assertFalse(cfg.profile_image_io)
         self.assertEqual(cfg.trajectory_image_read_mode, "parallel")
         for changes in ({"profile_image_io": True}, {"trajectory_image_read_mode": "unknown"},
-                        {"trajectory_image_read_mode": "serial"}, {"profile_image_io": 1}):
+                        {"profile_image_io": 1}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 TrainConfig(run_name="test", **changes)
+        self.assertEqual(TrainConfig(run_name="test", trajectory_image_read_mode="serial").trajectory_image_read_mode,
+                         "serial")
 
     def test_disabled_timing_does_not_read_clock(self):
         with patch("juice.dataloader.common.profiling.time.perf_counter", side_effect=AssertionError("disabled clock")):

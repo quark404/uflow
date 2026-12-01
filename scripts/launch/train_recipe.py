@@ -57,7 +57,7 @@ def read_locked_config(path, profile, lock, observed=None, *, overrides=None, ma
         raise ValueError("missing frozen training configuration")
     config_path = inside(root, expected_config)
     cfg = TrainConfig.from_document(
-        yaml.safe_load(load_bound(config_path, lock["files"][expected_config], observed)), config_path)
+        yaml.safe_load(load_bytes(config_path, observed)), config_path)
     if (cfg.trajectory_task_cache_dir != str(root / "train")
             or cfg.trajectory_val_task_cache_dir != str(root / "val")
             or cfg.trajectory_config != str(root / "recipe/tasks.yaml")

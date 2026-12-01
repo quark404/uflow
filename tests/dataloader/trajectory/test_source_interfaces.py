@@ -1,6 +1,6 @@
 """Trajectory source registration and representation contracts.
 
-Last modified: 2026-11-27
+Last modified: 2026-12-01
 """
 
 import importlib
@@ -17,17 +17,57 @@ from juice.dataloader.trajectory.common.representation import representation_nor
 
 
 class TrajectorySourceInterfaceTests(unittest.TestCase):
-    def test_each_pinned_source_has_an_independent_module(self):
+    def test_registry_order_and_special_policies(self):
+        from juice.dataloader.trajectory.sources import SOURCES, get_source
+
+        self.assertEqual(tuple(SOURCES), (
+            "challenge", "challenge_finetune", "challenge_self_collect", "horizon_beijing",
+            "horizon_beijing_piper_x", "horizon_grasp_anything", "horizon_shanghai",
+            "horizon_shanghai_fold_clothes", "agilex", "robotwin1_0", "table30v2_aloha",
+            "interna1_agile_split_aloha", "horizon_pnp", "horizon_shanghai_lowcam",
+            "horizon_shanghai_highcam", "horizon_shanghai_piper_x", "horizon_giga_piper",
+            "horizon_giga_piper_x", "horizon_agilex_piper", "horizon_wuwen_piper_x",
+            "robotwin2_0", "robotwin2_0_piper", "robotwin2_0_ur5_wsg", "robotwin2_0_arx_x5a",
+            "robotwin2_0_franka_panda", "robotwin2_clean_2500", "abc130k", "agibot", "droid",
+            "egodex", "interna1_arx_lift2", "libero_goal", "libero_object", "libero_spatial",
+            "libero_10", "table30v2_ur5", "table30v2_arx5", "table30v2_dos_w1",
+            "behavior_manipulation", "behavior_navigation", "rh20t_flexiv", "rh20t_flexiv_v2",
+            "rh20t_ur5", "rh20t_ur5_v2", "rh20t_franka", "rh20t_kuka", "rh20t_kuka_v2",
+            "robocasa_pretrain", "robocasa_pretrain_mg", "robocasa_target", "robodojo_v21",
+            "robomind2_franka_set1", "robomind2_franka_set2", "robomind2_ur01", "robomind2_ur03",
+        ))
+        self.assertEqual(get_source("horizon_grasp_anything").instruction_groups,
+                         ("agilex", "horizon_piper_grasp_anything_2025"))
+        self.assertEqual(get_source("robocasa_pretrain_mg").record_filters,
+                         (("if_mobile", False), ("if_mimicgen", True)))
+        self.assertEqual(get_source("robodojo_v21").representations, ())
+
+    def test_each_pinned_source_has_a_registered_interface(self):
         from juice.dataloader.trajectory.sources import SOURCE_MODULES, SOURCES, get_source
 
         for name, profile in SOURCES.items():
             with self.subTest(name=name):
                 module = importlib.import_module(SOURCE_MODULES[name])
-                self.assertIs(get_source(name), module.SOURCE)
+                self.assertEqual(module.__name__, "juice.dataloader.trajectory.registry")
+                self.assertIs(get_source(name), profile)
                 self.assertEqual(profile.family, source_contract(name)["family"])
                 self.assertNotIn(".sources.", module.__name__)
         with self.assertRaises(KeyError):
             get_source("unregistered")
+
+    def test_rh20t_registry_preserves_order_and_options(self):
+        from juice.dataloader.trajectory.registry import RH20T_NAMES
+        from juice.dataloader.trajectory.sources import get_source
+
+        names = ("rh20t_flexiv", "rh20t_flexiv_v2", "rh20t_ur5", "rh20t_ur5_v2",
+                 "rh20t_franka", "rh20t_kuka", "rh20t_kuka_v2")
+        self.assertEqual(RH20T_NAMES, names)
+        for name in names:
+            profile = get_source(name)
+            self.assertEqual(profile.family, "rh20t")
+            self.assertEqual(profile.options({"dataset_type": "rh20t"}, None),
+                             {"family": "rh20t", "setting_type": None,
+                              "record_filters": {}, "adapter_version": 1})
 
     def test_action_selection_excludes_humans_without_changing_historical_registry(self):
         from juice.dataloader.trajectory.sources import action_sources, get_source

@@ -1,4 +1,4 @@
-"""VQA source registration contracts. Last modified: 2026-11-24."""
+"""VQA source registration contracts. Last modified: 2026-12-01."""
 
 import importlib
 import json
@@ -13,6 +13,22 @@ from juice.dataloader.vqa.catalog import load_catalog, resolve_dataset_sources
 
 
 class VQASourceInterfaceTests(unittest.TestCase):
+    def test_registry_order_and_raw_reader_policies(self):
+        from juice.dataloader.vqa.datasets import SOURCES, get_source
+
+        self.assertEqual(tuple(SOURCES), (
+            "sat", "infovqa", "vqav2", "gqa", "textvqa", "aokvqa", "refcoco", "nlvr2",
+            "robo2vlm", "robovqa", "robospatial", "whatsup", "visualwebinstruct", "docmatix",
+            "robopoint", "coco2014", "blip3o_short_caption", "blip3o_long_caption", "journeydb",
+            "pixelprose", "blip3o_60k", "dalle3", "allava", "cambrian10m", "coco_internvl",
+            "coco_karpathy", "cocorem", "cocotextv2", "cocotextv2_gpt4o", "okvqa", "tallyqa",
+        ))
+        self.assertEqual(get_source("gqa").source, "gqa_balanced")
+        self.assertEqual(get_source("blip3o_60k").raw_sources, ("blip3o_60k_media",))
+        self.assertEqual(get_source("blip3o_long_caption").raw_reader, "tar_caption")
+        self.assertEqual(get_source("pixelprose").raw_reader, "pixelprose")
+        self.assertEqual(get_source("cambrian10m").kinds, ("vqa", "caption"))
+
     def test_robopoint_is_an_explicit_single_image_train_source(self):
         selected = resolve_dataset_sources("data/vqa/datasets.json", "robopoint")
         self.assertEqual(list(selected), ["bucket_robopoint_vqa_images_01_train"])
@@ -51,7 +67,10 @@ class VQASourceInterfaceTests(unittest.TestCase):
         self.assertTrue((set(catalog["datasets"]) - {"abc130k"}) <= set(SOURCES))
         for name in SOURCES:
             module = importlib.import_module(SOURCE_MODULES[name])
-            self.assertIs(get_source(name), module.SOURCE)
+            if module.__name__ == "juice.dataloader.vqa.registry":
+                self.assertIs(get_source(name), SOURCES[name])
+            else:
+                self.assertIs(get_source(name), module.SOURCE)
             self.assertNotIn(".datasets.", module.__name__)
         with self.assertRaises(KeyError):
             get_source("unregistered")

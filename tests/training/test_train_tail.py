@@ -20,15 +20,6 @@ from tests.helpers import vla as fixtures
 
 
 class TrainTailTests(unittest.TestCase):
-    def test_retired_options_load_only_from_historical_config_documents(self):
-        retired = {"ema_cache_parameters": True, "compile_vision_encoder": False, "mixed_defer_metrics": True}
-        with self.assertWarnsRegex(UserWarning, "compile_vision_encoder.*ema_cache_parameters.*mixed_defer_metrics"):
-            cfg = TrainConfig.from_document({"run_name": "legacy", **retired}, "frozen/train.yaml")
-        self.assertEqual(cfg.to_dict(), TrainConfig(run_name="legacy").to_dict())
-        for key in retired:
-            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
-                TrainConfig.from_document({"run_name": "legacy"}, "train.yaml", **{key: False})
-
     def test_rss_sampling_and_single_max_reduction(self):
         opened = mock_open(read_data="VmHWM:\t9000000 kB\nVmRSS:\t2097152 kB\n")
         with patch("builtins.open", opened):

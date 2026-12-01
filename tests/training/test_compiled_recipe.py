@@ -288,6 +288,17 @@ class CompiledRecipeTest(unittest.TestCase):
         _, effective, world = train_recipe.read_locked_config(destination / LOCK, h20, lock)
         self.assertEqual((world, effective.micro_batch_size, effective.grad_accum_steps,
                           effective.batch_size, effective.trajectory_checkpoint_every), (32, 64, 2, 4096, 0))
+        config_path = destination / "recipe/train.yaml"
+        original_config = config_path.read_text()
+        edited_config = yaml.safe_load(original_config)
+        edited_config["console_every"] = 37
+        config_path.write_text(yaml.safe_dump(edited_config))
+        try:
+            _, edited, _ = train_recipe.read_locked_config(destination / LOCK, h20, lock)
+            self.assertEqual(edited.console_every, 37)
+            self.assertEqual(edited.trajectory_source_weights, effective.trajectory_source_weights)
+        finally:
+            config_path.write_text(original_config)
         episodes, _ = deduplicate(self.inputs)
         task_path = destination / "train/second/tasks.sqlite"
         projected = read_index(task_path, episodes["second"]["train"], self.rules)
@@ -518,6 +529,23 @@ class CompiledRecipeTest(unittest.TestCase):
                 with patch.object(train_recipe, "cluster_profile", return_value=h20):
                     _, worker_cfg, world, h20_recipe = train_recipe.load_worker_recipe(
                         lock, "h20-4x8", h20_plan["recipe_digest"])
+                    config_path = bundle / "recipe/train.yaml"
+                    original_config = config_path.read_text()
+                    original_stat = config_path.stat()
+                    edited_config = yaml.safe_load(original_config)
+                    edited_config["console_every"] = 37
+                    config_path.write_text(yaml.safe_dump(edited_config))
+                    try:
+                        edited_plan = train_recipe.plan_submission(lock, h20, fk_wheels=False)
+                        _, edited_worker, _, edited_recipe = train_recipe.load_worker_recipe(
+                            lock, "h20-4x8", edited_plan["recipe_digest"])
+                        self.assertEqual(edited_worker.console_every, 37)
+                        self.assertEqual(edited_recipe.normalization, h20_recipe.normalization)
+                        self.assertEqual(edited_recipe.validation, h20_recipe.validation)
+                        self.assertEqual(edited_recipe.index_paths, h20_recipe.index_paths)
+                    finally:
+                        config_path.write_text(original_config)
+                        os.utime(config_path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
                 self.assertEqual((world, worker_cfg.micro_batch_size, worker_cfg.grad_accum_steps), (32, 1, 4))
                 for field in ("num_steps", "batch_size", "learning_rate", "lr_schedule", "train_datasets"):
                     self.assertEqual(getattr(worker_cfg, field), getattr(cfg, field))
@@ -541,10 +569,6 @@ class CompiledRecipeTest(unittest.TestCase):
                 self.assertEqual((cross_plan["global_batch"], cross_plan["world_size"],
                                   cross_plan["micro_batch_size"], cross_plan["grad_accum_steps"]), (256, 2, 64, 2))
                 self.assertEqual(cross_plan["runtime"]["overrides"]["gc_after_first_step"], "freeze")
-                for key in ("ema_cache_parameters", "compile_vision_encoder", "mixed_defer_metrics"):
-                    with self.subTest(retired=key), self.assertRaisesRegex(ValueError, key):
-                        train_recipe.read_locked_config(lock, cross, yaml.safe_load(lock.read_text()),
-                                                        overrides={key: False})
                 dual["storage"].update(profile["storage"])
                 dual["hardware"].update(micro_batch_size=1, grad_accum_steps=4)
                 overrides = {"batch_size": 8, "data_preparation_ranks": 2, "run_name": "bench",

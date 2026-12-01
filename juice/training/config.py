@@ -262,8 +262,6 @@ class TrainConfig(YamlConfig):
             raise ValueError("gc_after_first_step must be off, collect or freeze")
         if self.trajectory_image_read_mode not in ("parallel", "serial", "batched"):
             raise ValueError("trajectory_image_read_mode must be parallel, serial or batched")
-        if self.trajectory_image_read_mode != "parallel" and not self.mixed_training:
-            raise ValueError("trajectory_image_read_mode experiments require mixed_training")
         if self.trajectory_worker_sharing_strategy not in ("default", "file_system"):
             raise ValueError("trajectory_worker_sharing_strategy must be default or file_system")
         if type(self.trajectory_persistent_workers) is not bool:

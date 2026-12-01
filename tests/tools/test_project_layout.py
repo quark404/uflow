@@ -85,18 +85,16 @@ class ProjectLayoutTests(unittest.TestCase):
             "juice/model", "juice/training", "juice/dataloader/common",
             "juice/dataloader/vqa",
             "juice/dataloader/trajectory/abc130k",
-            "juice/dataloader/trajectory/robotwin",
             "deployment/model_server", "scripts/data/trajectory",
         ):
             self.assertTrue((ROOT / directory / "__init__.py").is_file(), directory)
 
-    def test_dataset_categories_are_packages_not_flat_source_piles(self):
+    def test_dataset_registries_and_specialized_readers_exist(self):
         for registry in ("juice/dataloader/trajectory/sources", "juice/dataloader/vqa/datasets"):
             self.assertEqual({path.name for path in (ROOT / registry).glob("*.py")}, {"__init__.py", "base.py"})
-        for category in ("horizon_manipulation", "robotwin", "abc130k", "droid", "table30", "rh20t",
-                         "interna1", "agibot", "behavior", "libero", "robocasa"):
-            self.assertTrue((ROOT / f"juice/dataloader/trajectory/{category}/__init__.py").is_file())
-        for category in ("sat", "infovqa", "cambrian10m", "blip3o", "docmatix"):
+        for registry in ("juice/dataloader/trajectory/registry.py", "juice/dataloader/vqa/registry.py"):
+            self.assertTrue((ROOT / registry).is_file())
+        for category in ("sat", "infovqa", "docmatix"):
             self.assertTrue((ROOT / f"juice/dataloader/vqa/{category}/__init__.py").is_file())
 
     def test_evaluation_has_explicit_component_ownership(self):

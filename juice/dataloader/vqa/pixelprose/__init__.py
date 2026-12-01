@@ -1,1 +1,0 @@
-"""PixelProse image caption source."""

@@ -98,3 +98,9 @@ class TrajectorySource:
         from juice.dataloader.trajectory.common.conversion import convert_observations
 
         return convert_observations(self.name, observations, common_from_base, state_contract=state_contract)
+
+
+class RoboDojoSource(TrajectorySource):
+    @property
+    def representations(self):
+        return ()

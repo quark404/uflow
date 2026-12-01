@@ -1,1 +1,0 @@
-"""RefCOCO question-answer source."""

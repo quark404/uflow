@@ -1,1 +1,0 @@
-"""VQAv2 source."""

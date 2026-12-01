@@ -1,1 +1,0 @@
-"""RoboDojo raw LMDB source."""

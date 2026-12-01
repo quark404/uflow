@@ -92,7 +92,8 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                  cached_seed_max_retries=3, server_python=sys.executable, client_python=sys.executable,
                  server_module="evaluation.simulation.server.server_policy",
                  client_module="evaluation.simulation.runners.client", preflight=preflight_renderer,
-                 startup_timeout=1200):
+                 startup_timeout=1200, summary_fn=summarize, report_writer=None, simulator_env=None,
+                 worker_module="evaluation.simulation.runners.worker", worker_python=sys.executable):
     root = writable_output_path(root)
     if resume:
         if not root.is_dir():
@@ -129,8 +130,10 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
             queue.recover_claims()
             work = _work(manifest, ledger.rows())
             if not work:
-                report = summarize(ledger.rows(), manifest)
+                report = summary_fn(ledger.rows(), manifest)
                 _write(root / "summary.json", report)
+                if report_writer:
+                    report_writer(root, report)
                 return report
             environment = preflight(gpus, python=client_python) if preflight else dict(os.environ)
             run_id = uuid.uuid4().hex
@@ -170,11 +173,12 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                         name = f"{run_id}-gpu{index}-client{client}"
                         log = (root / f"worker-{name}.log").open("w")
                         logs.append(log)
-                        command = [sys.executable, "-u", "-m", "evaluation.simulation.runners.worker",
+                        command = [worker_python, "-u", "-m", worker_module,
                                    "--plan", str(plan_path), "--worker", name, "--port", str(port),
                                    "--client-module", client_module, "--client-python", client_python]
                         workers.append(subprocess.Popen(
                             command, env={**environment, "CUDA_VISIBLE_DEVICES": str(gpu),
+                                          **(simulator_env or {}).get(str(gpu), {}),
                                           "UFLOW_CONTROLLER_LOCK_FD": str(lock.fileno())},
                             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                             pass_fds=(lock.fileno(),)))
@@ -194,5 +198,8 @@ def run_campaign(root, manifest, settings, gpus, *, clients_per_gpu=4, resume=Fa
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)
                 _reconcile(queue, ledger)
-                _write(root / "summary.json", summarize(ledger.rows(), manifest))
-            return summarize(ledger.rows(), manifest)
+                report = summary_fn(ledger.rows(), manifest)
+                _write(root / "summary.json", report)
+                if report_writer:
+                    report_writer(root, report)
+            return report

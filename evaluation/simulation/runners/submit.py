@@ -184,6 +184,7 @@ def submit_campaign(args, *, plan=None):
                    "TOKENIZERS_PARALLELISM": "false", "OMP_NUM_THREADS": "2",
                    "OPENBLAS_NUM_THREADS": "2"}
     environment.update({name: os.environ.get(name, default) for name, default in CLUSTER_ASSETS.items()})
+    environment.update(plan.get("environment", {}))
     if plan.get("resume_source"):
         environment["UFLOW_CACHE_RESUME_SOURCE"] = "evaluation/simulation/cache-resume-source"
         environment["UFLOW_CACHE_RESUME_DESTINATION"] = plan["resume_destination"]

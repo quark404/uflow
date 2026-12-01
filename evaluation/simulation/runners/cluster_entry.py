@@ -9,6 +9,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("WORKING_PATH", str(Path(__file__).resolve().parents[3])))
 
+if __name__ == "__main__" and os.environ.get("UFLOW_SIMULATION_PYTHON"):
+    python = os.environ.pop("UFLOW_SIMULATION_PYTHON")
+    os.execvp(python, [python, "-m", "evaluation.simulation", *json.loads(os.environ["UFLOW_SIMULATION_ARGS"])])
+
 from evaluation.simulation.__main__ import main
 from evaluation.outputs import writable_output_path
 

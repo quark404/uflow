@@ -28,6 +28,7 @@ from juice.dataloader.trajectory import build_task_dataset
 from juice.dataloader.trajectory.catalog import CatalogEpisodes, load_source_config
 from juice.dataloader.common.profiling import attach_data_timings, data_phase, sample_timings
 from juice.dataloader.trajectory.tasks import NO_INSTRUCTION_TASKS, TrajectoryTaskDataset
+from juice.dataloader.trajectory.common.hwm import CorruptHWMImageError
 from juice.dataloader.trajectory.common.language import require_english_text
 from juice.dataloader.trajectory.common.normalization import normalize_action, normalization_parameters, validate_normalization_contract
 from juice.dataloader.trajectory.common.publication import (
@@ -678,11 +679,22 @@ class TrajectoryStream(IterableDataset):
                                 worker=worker, sample_number=sample_number)
             return item
 
+        def next_valid(sample_number, read_candidate):
+            for attempt in range(9):
+                try:
+                    return read_candidate(sample_number)
+                except CorruptHWMImageError as error:
+                    if attempt == 8:
+                        raise RuntimeError(f"9 consecutive unreadable HWM samples: {error}") from error
+
         try:
             threads = self.cfg.trajectory_io_threads
             if not threads:
+                def read_serial(number):
+                    return read(self.dataset, number)
+
                 for sample_number in count():
-                    yield finish(sample_number, *read(self.dataset, sample_number))
+                    yield finish(sample_number, *next_valid(sample_number, read_serial))
                 return
 
             with ExitStack() as stack:
@@ -704,10 +716,15 @@ class TrajectoryStream(IterableDataset):
                     return pool.submit(read_thread, next(numbers), draw())
 
                 pending = deque(submit() for _ in range(2 * threads))
+
+                def read_pending(_):
+                    try:
+                        return pending.popleft().result()
+                    finally:
+                        pending.append(submit())
+
                 for sample_number in count():
-                    sample = pending.popleft().result()
-                    pending.append(submit())
-                    yield finish(sample_number, *sample)
+                    yield finish(sample_number, *next_valid(sample_number, read_pending))
         finally:
             self.dataset.close()
 

@@ -2,11 +2,15 @@
 
 from collections import OrderedDict
 import io
+import logging
+import os
 from pathlib import Path
 from threading import RLock
+import time
 
 import numpy as np
 from PIL import Image
+from torch.utils.data import get_worker_info
 
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import data_phase, image_read_details
@@ -24,6 +28,11 @@ PRIMARY_CAMERAS = {
     "libero": ("agentview",), "table30v2": ("cam_global", "cam_high"),
     "behavior": ("head",), "rh20t": (), "robocasa": ("robot0_agentview_left",),
 }
+
+
+class CorruptHWMImageError(OSError):
+    """A frame could not be decoded after rereading the image LMDB."""
+
 
 ROBOTWIN_DEFAULT_INSTRUCTIONS = {
     "block_hammer_beat": "Hit the block with a hammer.",
@@ -706,8 +715,8 @@ class HWMTrajectoryAdapter:
             raise IndexError("image step outside episode")
         original = self.image_camera(reference, camera)
         image_camera = f"rgb_{original}" if self.family == "behavior" else original
-        payload = self.store.get(Path(reference.path) / "image", f"{reference.uuid}/{image_camera}/{step}")
-        return self.decode_image(payload, reference, step, camera)
+        shard, key = Path(reference.path) / "image", f"{reference.uuid}/{image_camera}/{step}"
+        return self._decode_with_retry(shard, key, self.store.get(shard, key), reference, step, camera)
 
     def read_images(self, reference, steps, camera):
         steps = tuple(steps)
@@ -715,17 +724,36 @@ class HWMTrajectoryAdapter:
             raise ValueError("batched images require valid steps")
         original = self.image_camera(reference, camera)
         image_camera = f"rgb_{original}" if self.family == "behavior" else original
-        payloads = self.store.get_many(
-            Path(reference.path) / "image", [f"{reference.uuid}/{image_camera}/{step}" for step in steps])
+        shard = Path(reference.path) / "image"
+        keys = [f"{reference.uuid}/{image_camera}/{step}" for step in steps]
+        payloads = self.store.get_many(shard, keys)
         images = []
         try:
-            for step, payload in zip(steps, payloads):
-                images.append(self.decode_image(payload, reference, step, camera))
+            for step, key, payload in zip(steps, keys, payloads):
+                images.append(self._decode_with_retry(shard, key, payload, reference, step, camera))
         except BaseException:
             for image in images:
                 image.close()
             raise
         return images
+
+    def _decode_with_retry(self, shard, key, payload, reference, step, camera):
+        try:
+            return self.decode_image(payload, reference, step, camera)
+        except OSError:
+            pass
+        for delay in (0.02, 0.04):
+            time.sleep(delay)
+            try:
+                return self.decode_image(self.store.get(shard, key), reference, step, camera)
+            except OSError as error:
+                last_error = error
+        worker = get_worker_info()
+        context = (f"HWM image decode failed after 3 attempts: source={reference.source} shard={shard} "
+                   f"episode={reference.uuid} frame={step} camera={camera} key={key} "
+                   f"rank={os.environ.get('RANK', '0')} worker={worker.id if worker else 'main'}: {last_error}")
+        logging.getLogger(__name__).warning("%s", context)
+        raise CorruptHWMImageError(context) from last_error
 
     def image_camera(self, reference, camera):
         mapping = self.read_metadata(reference)["metadata"]["camera_mapping"]

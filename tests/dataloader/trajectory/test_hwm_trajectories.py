@@ -1,4 +1,4 @@
-"""HWM trajectory contracts and batched image reads. Last modified: 2026-11-18."""
+"""HWM trajectory contracts and batched image reads. Last modified: 2026-12-01."""
 
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ from juice.dataloader.trajectory import build_episode_dataset, build_task_datase
 from juice.dataloader.trajectory.catalog import discover_packs, load_source_config, scan_catalog
 from juice.dataloader.trajectory.collection import collection_sources, scan_collection
 from juice.dataloader.trajectory.tasks import TaskRule, TrajectoryTaskDataset
-from juice.dataloader.trajectory.common.hwm import HWMTrajectoryAdapter, PRIMARY_CAMERAS
+from juice.dataloader.trajectory.common.hwm import CorruptHWMImageError, HWMTrajectoryAdapter, PRIMARY_CAMERAS
 from juice.dataloader.trajectory.common.normalization import NORMALIZERS, register_action_normalizer
 from juice.dataloader.trajectory.common.schema import make_adapter
 from juice.dataloader.trajectory.common.storage import unpack_numeric
@@ -126,6 +126,38 @@ class HWMTrajectoryTest(unittest.TestCase):
         self.assertFalse(adapter.store.active)
         with self.assertRaises(ValueError):
             returned[0].getpixel((0, 0))
+
+    def test_bad_image_rereads_only_failed_key_and_logs_persistent_failure(self):
+        from PIL import ImageFile
+
+        source, _ = self.source("robotwin")
+        adapter, episode = self.read(source)
+        ref = episode.ref
+        original_load = ImageFile.ImageFile.load
+        calls = []
+
+        def load(image):
+            calls.append(image)
+            if len(calls) <= 2:
+                raise OSError("broken data stream")
+            return original_load(image)
+
+        with patch.object(ImageFile.ImageFile, "load", load), patch.object(adapter.store, "get", wraps=adapter.store.get) as read:
+            images = adapter.read_images(ref, (3,), "top")
+            self.assertEqual(len(read.call_args_list), 4)
+            self.assertTrue(all(call.args[1] == f"{ref.uuid}/head_camera/3" for call in read.call_args_list))
+            images[0].close()
+
+        with patch.object(adapter, "decode_image", side_effect=OSError("truncated image")) as decode, \
+                patch.dict("os.environ", {"RANK": "11"}), \
+                patch("juice.dataloader.trajectory.common.hwm.get_worker_info", return_value=type("Worker", (), {"id": 1})()), \
+                self.assertLogs("juice.dataloader.trajectory.common.hwm", level="WARNING") as logs:
+            with self.assertRaises(CorruptHWMImageError):
+                adapter.read_image(ref, 4, "top")
+        self.assertEqual(decode.call_count, 3)
+        self.assertEqual(len(logs.output), 1)
+        for value in (f"source={ref.source}", f"shard={ref.path}/image", f"episode={ref.uuid}", "frame=4", "rank=11", "worker=1"):
+            self.assertIn(value, logs.output[0])
 
     def test_native_values_are_not_clipped_or_normalized(self):
         source, joints = self.source("robotwin")

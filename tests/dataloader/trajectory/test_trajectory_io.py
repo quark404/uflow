@@ -1,7 +1,7 @@
-"""Trajectory loader I/O safeguards and seeded sampling. Last modified: 2026-11-25."""
+"""Trajectory loader I/O safeguards and seeded sampling. Last modified: 2026-12-01."""
 
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from dataclasses import replace
 from io import StringIO
 from itertools import accumulate, islice
@@ -23,6 +23,7 @@ import yaml
 
 from juice.dataloader.mixed import MixedLoader
 from juice.dataloader.trajectory.catalog import scan_catalog
+from juice.dataloader.trajectory.common.hwm import CorruptHWMImageError
 from juice.dataloader.trajectory.loader import (
     TrajectoryStream, configure_trajectory_nofile, make_trajectory_loader, task_partitions, trajectory_worker_init,
 )
@@ -247,3 +248,34 @@ print(json.dumps({
             partition = rng.choices(range(len(firsts)), cum_weights=cumulative, k=1)[0]
             expected.append(int(firsts[partition]) + indices.step * rng.randrange(int(counts[partition])))
         self.assertEqual([item["index"] for item in islice(trajectory, 50)], expected)
+
+    def test_stream_resamples_only_bad_hwm_images_with_a_bounded_budget(self):
+        def stream(threads):
+            trajectory = TrajectoryStream.__new__(TrajectoryStream)
+            trajectory.dataset = dataset = Fixture()
+            trajectory.cfg = SimpleNamespace(vla_tasks=dataset.weights, data_profile_every=0,
+                                             profile_image_io=False, trajectory_color_jitter=None,
+                                             trajectory_io_threads=threads)
+            trajectory.seed, trajectory.rank, trajectory.world = 231, 1, 2
+            dataset.thread_reader = lambda: dataset
+            return iter(trajectory)
+
+        with closing(stream(0)) as samples:
+            baseline = [sample["index"] for sample in islice(samples, 20)]
+        bad = baseline[0]
+        original = Fixture.__getitem__
+
+        def read(dataset, index):
+            if index == bad:
+                raise CorruptHWMImageError("bad frame")
+            return original(dataset, index)
+
+        for threads in (0, 2):
+            with self.subTest(threads=threads):
+                with patch.object(Fixture, "__getitem__", read), closing(stream(threads)) as samples:
+                    self.assertEqual([sample["index"] for sample in islice(samples, 10)],
+                                     [index for index in baseline if index != bad][:10])
+                with patch.object(Fixture, "__getitem__", side_effect=CorruptHWMImageError("bad frame")), \
+                        closing(stream(threads)) as samples:
+                    with self.assertRaisesRegex(RuntimeError, "9 consecutive unreadable HWM samples"):
+                        next(samples)

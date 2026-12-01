@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 import tempfile
@@ -17,7 +18,9 @@ from juice.model.backbone import MMRiT, MMRiTConfig
 from juice.model.representations import TextBatch
 from juice.training.config import TrainConfig
 from juice.training.objectives.loss import T_EPS
-from juice.dataloader.mixed import mixed_window_normalizations
+from juice.dataloader.mixed import mixed_window_normalizations, start_window_normalizations
+from juice.model.action import eef8_slot_mask
+from juice.training.engine import update_ema, wrap_distributed_model
 from juice.training.objectives.vla import TASKS, summarize_vla_metrics, vla_flow_loss
 from tests.helpers import vla as flow_fixtures
 
@@ -437,9 +440,15 @@ def window_ddp_worker(rank, rendezvous, defer_metrics=False, prepare_tasks=False
         dist.destroy_process_group()
 
 
+def pre_vqa_batch(trajectory):
+    return {"image_text": True, "img": trajectory["current_vision"][:1], "txt": trajectory["L"][:1],
+            "text": TextBatch.from_ids(torch.tensor([[3, 4, 5, 6, 1, 0]]), torch.tensor([[1, 1, 1, 1, 1, 0]])),
+            "spans": torch.tensor([3]), "qa_cond": trajectory["instruction"][:1],
+            "task_ids": torch.tensor([list(TASKS).index("vqa_answer")])}
+
+
 def async_window_ddp_worker(rank, rendezvous):
     from torch.distributed.algorithms.ddp_comm_hooks.default_hooks import allreduce_hook
-    from juice.dataloader.mixed import start_window_normalizations
 
     torch.set_num_threads(1)
     dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2,
@@ -450,10 +459,7 @@ def async_window_ddp_worker(rank, rendezvous):
         cfg.update(vars(fixture.cfg), language_protocol="pre", grad_accum_steps=3, mixed_training=True)
         config = SimpleNamespace(**cfg)
         trajectory = select_encoded(fixture.domains["trajectory"][0], torch.arange(rank, rank + 2))
-        question = {"image_text": True, "img": trajectory["current_vision"][:1], "txt": trajectory["L"][:1],
-                    "text": TextBatch.from_ids(torch.tensor([[3, 4, 5, 6, 1, 0]]), torch.tensor([[1, 1, 1, 1, 1, 0]])),
-                    "spans": torch.tensor([3]), "qa_cond": trajectory["instruction"][:1],
-                    "task_ids": torch.tensor([list(TASKS).index("vqa_answer")])}
+        question = pre_vqa_batch(trajectory)
         all_reduce = dist.all_reduce
 
         vqa, traj = (question, "vqa"), (trajectory, "trajectory")
@@ -517,7 +523,108 @@ def async_window_ddp_worker(rank, rendezvous):
         dist.destroy_process_group()
 
 
+def trajectory_ddp_config():
+    return TrainConfig(run_name="trajectory-ddp", action_dim=16, state_dim=16, action_mode="padded",
+                       action_padding_mask_mode="eef8_slot_mask", action_normalization="hwm_affine", mixed_training=True,
+                       trajectory_config="trajectory.yaml", train_datasets=["test-vqa"],
+                       vla_tasks={"vqa_answer": 1., "action_policy": 6.}, grad_accum_steps=2,
+                       depth=2, ddp_bucket_cap_mb=.01, ddp_gradient_as_bucket_view=True)
+
+
+def trajectory_ending_ddp_worker(rank, rendezvous):
+    from torch.distributed.algorithms.ddp_comm_hooks.default_hooks import bf16_compress_hook
+
+    torch.set_num_threads(1)
+    dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2,
+                            timeout=timedelta(seconds=30))
+    try:
+        cfg = trajectory_ddp_config()
+        trajectory = ddp_batch(rank, "trajectory")
+        trajectory["A"] = trajectory["A"][..., :cfg.action_dim].contiguous()
+        trajectory["action_native_dims"].fill_(8 if rank == 0 else 16)
+        trajectory["action_dim_mask"] = eef8_slot_mask(trajectory["action_native_dims"], trajectory["valid"]["A"])
+        trajectory["A"].masked_fill_(~trajectory["action_dim_mask"], 0)
+        trajectory["task_ids"].fill_(list(TASKS).index("action_policy"))
+        trajectory["state"] = torch.zeros(2, cfg.state_dim)
+        trajectory["state_mask"] = torch.zeros_like(trajectory["state"], dtype=torch.bool)
+        batches = (pre_vqa_batch(trajectory), trajectory)
+        torch.manual_seed(301)
+        initial = MMRiT(MMRiTConfig(image_latent_dim=8, image_grid=2, text_dim=8, text_bottleneck_dim=4,
+            hidden_size=16, depth=cfg.depth, text_preamble_depth=1, num_heads=2, head_dim=8, time_tokens=1,
+            action_dim=cfg.action_dim, action_mode=cfg.action_mode, state_dim=cfg.state_dim))
+        ddp_type = torch.nn.parallel.DistributedDataParallel
+
+        def cpu_ddp(module, *, device_ids, **options):
+            return ddp_type(module, **options)
+
+        results, rebuilt = [], []
+        for baseline in (True, False):
+            model = copy.deepcopy(initial)
+            if baseline:
+                ddp = ddp_type(model, find_unused_parameters=True, gradient_as_bucket_view=cfg.ddp_gradient_as_bucket_view,
+                               bucket_cap_mb=cfg.ddp_bucket_cap_mb)
+            else:
+                with mock.patch.object(torch.nn.parallel, "DistributedDataParallel", side_effect=cpu_ddp):
+                    ddp = wrap_distributed_model(model, cfg, rank)
+            ddp.register_comm_hook(None, bf16_compress_hook)
+            optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.learning_rate,
+                                          betas=(.9, cfg.adam_beta2), weight_decay=cfg.weight_decay)
+            ema, ema_fast = (copy.deepcopy(model).requires_grad_(False) for _ in range(2))
+            torch.manual_seed(601 + rank)
+            steps = []
+            for step in range(4):
+                denominators = start_window_normalizations(batches, cfg.mixed_domain_cycle, cfg, "cpu")
+                with ddp.no_sync():
+                    vqa_loss, _ = vla_flow_loss(ddp, batches[0], cfg)
+                    (vqa_loss / cfg.grad_accum_steps).backward()
+                if step == 0:
+                    assert model.state_projection.weight.grad is None
+                trajectory_loss, _ = vla_flow_loss(ddp, batches[1], cfg,
+                                                    loss_normalization=denominators.for_microbatch(1))
+                (trajectory_loss / cfg.grad_accum_steps).backward()
+                gradients = [parameter.grad.detach().clone() for parameter in model.parameters()]
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm, error_if_nonfinite=True)
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=False)
+                update_ema(ema, model, cfg.ema_decay)
+                update_ema(ema_fast, model, cfg.ema_fast_decay)
+                steps.append((vqa_loss.detach(), trajectory_loss.detach(), gradients, copy.deepcopy(model.state_dict()),
+                              copy.deepcopy(optimizer.state_dict()), copy.deepcopy(ema.state_dict()),
+                              copy.deepcopy(ema_fast.state_dict()), torch.random.get_rng_state()))
+            results.append(steps)
+            rebuilt.append(ddp._get_ddp_logging_data()["has_rebuilt_buckets"])
+        assert rebuilt == [0, 1], rebuilt
+        torch.testing.assert_close(results[0], results[1], rtol=0, atol=0)
+    finally:
+        dist.destroy_process_group()
+
+
 class MixedDDPTest(unittest.TestCase):
+    def test_ddp_only_skips_unused_search_for_proven_trajectory_endings(self):
+        cfg = trajectory_ddp_config()
+        variants = [
+            (cfg, False),
+            (replace(cfg, grad_accum_steps=4, mixed_domain_cycle=["vqa", "trajectory", "vqa", "trajectory"]), False),
+            (replace(cfg, mixed_domain_cycle=["trajectory", "vqa"]), True),
+            (replace(cfg, image_text_only_training=True, mixed_streaming_image_text=True, trajectory_config=None,
+                     mixed_domain_cycle=["vqa"], vla_tasks={"vqa_answer": 1.}), True),
+            (replace(cfg, trajectory_only_training=True, train_datasets=[], mixed_domain_cycle=["trajectory"],
+                     vla_tasks={"action_policy": 6.}), True),
+            (replace(cfg, action_adapter="mlp"), True),
+            (replace(cfg, use_objective_embedding=True), True),
+            (replace(cfg, trajectory_checkpoint_every=1), True),
+            (replace(cfg, language_protocol="separate_v1"), False),
+        ]
+        for config, expected in variants:
+            with self.subTest(config=config), mock.patch.object(torch.nn.parallel, "DistributedDataParallel") as ddp:
+                wrap_distributed_model(mock.sentinel.model, config, 0)
+                self.assertIs(ddp.call_args.kwargs["find_unused_parameters"], expected)
+
+    def test_trajectory_ending_rebuilds_bf16_buckets_without_changing_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            multiprocessing.spawn(trajectory_ending_ddp_worker, args=(str(Path(directory) / "trajectory-ending"),),
+                                  nprocs=2, join=True)
+
     def test_async_window_matches_sync_adamw_and_collective_order(self):
         with tempfile.TemporaryDirectory() as directory:
             multiprocessing.spawn(async_window_ddp_worker, args=(str(Path(directory) / "async-window"),),

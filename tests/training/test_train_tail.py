@@ -7,11 +7,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 import torch
 
+from juice.model.representations import SigLIP2Encoder, compile_siglip2_encoder
 from juice.training.config import TrainConfig
+from juice.training.monitoring import metrics, profiling
 from juice.training.monitoring.profiling import StepProfiler, StepTailMonitor, StepTraceWindow
 from juice.training.engine import micro_step_loss, update_ema
 from juice.training.objectives.vla import vla_flow_loss
@@ -19,6 +21,49 @@ from tests.helpers import vla as fixtures
 
 
 class TrainTailTests(unittest.TestCase):
+    def test_siglip_compile_keeps_exact_frozen_features_across_batch_sizes(self):
+        from torch._dynamo.utils import counters
+        from transformers import SiglipVisionConfig, SiglipVisionModel
+
+        with torch.random.fork_rng():
+            torch.manual_seed(4242)
+            encoder = SigLIP2Encoder.__new__(SigLIP2Encoder)
+            torch.nn.Module.__init__(encoder)
+            encoder.vision = SiglipVisionModel(SiglipVisionConfig(
+                hidden_size=16, intermediate_size=24, num_hidden_layers=1, num_attention_heads=2,
+                image_size=8, patch_size=4, attention_dropout=0.))
+            encoder.eval().requires_grad_(False)
+            compiled = compile_siglip2_encoder(encoder)
+            initial = counters["stats"]["unique_graphs"]
+            with torch.autocast("cpu", dtype=torch.bfloat16):
+                for batch in (2, 5, 7, 2):
+                    image = torch.rand(batch, 3, 8, 8).mul_(2).sub_(1).requires_grad_()
+                    expected, actual = encoder(image), compiled(image)
+                    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+                    self.assertFalse(actual.requires_grad)
+            self.assertEqual(counters["stats"]["unique_graphs"] - initial, 1)
+
+    def test_rss_sampling_and_single_max_reduction(self):
+        opened = mock_open(read_data="VmHWM:\t9000000 kB\nVmRSS:\t2097152 kB\n")
+        with patch("builtins.open", opened):
+            self.assertEqual(profiling.process_rss_gib(), 2.0)
+        opened.assert_called_once_with("/proc/self/status")
+        profiler = StepProfiler(False, torch.device("cpu"))
+
+        def rank_max(usage, *, op):
+            self.assertEqual(op, torch.distributed.ReduceOp.MAX)
+            usage[4] = 3.0
+            usage[-1] = 0.75
+
+        with patch.object(metrics, "process_rss_gib", return_value=2.0), \
+                patch.object(metrics.dist, "all_reduce", side_effect=rank_max) as reduce, \
+                patch.object(torch.cuda, "synchronize") as synchronize:
+            stats = metrics.step_usage(profiler, 1., 4., "cpu", 0, 2)
+        reduce.assert_called_once()
+        synchronize.assert_not_called()
+        self.assertEqual((stats["rss_max_gib"], stats["rss_rank0_gib"], stats["data_wait_max_rank"]),
+                         (3.0, 2.0, 1))
+
     def test_trace_config_is_bounded_and_opt_in(self):
         self.assertEqual(TrainConfig(run_name="test").profile_trace_steps, 0)
         for steps in (-1, 9, True, 1.5):
@@ -76,8 +121,10 @@ class TrainTailTests(unittest.TestCase):
         cfg = TrainConfig(run_name="test")
         self.assertFalse(cfg.profile_tail)
         self.assertFalse(cfg.ema_cache_parameters)
+        self.assertFalse(cfg.compile_vision_encoder)
         for changes in ({"profile_tail": True}, {"profile_tail": 1, "profile_steps": 1},
-                        {"ema_cache_parameters": "true"}):
+                        {"ema_cache_parameters": "true"}, {"compile_vision_encoder": "true"},
+                        {"compile_vision_encoder": True, "image_space": "webssl_dino"}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 TrainConfig(run_name="test", **changes)
         TrainConfig(run_name="test", profile_tail=True, profile_steps=500, ema_cache_parameters=True)
@@ -85,7 +132,7 @@ class TrainTailTests(unittest.TestCase):
     def test_production_optimizations_do_not_require_profiling(self):
         options = dict(gc_after_first_step="collect", mixed_pin_memory=True, mixed_non_blocking=True,
                        mixed_copy_stream=True, mixed_defer_metrics=True, trajectory_io_threads=12,
-                       ddp_bucket_cap_mb=50)
+                       ddp_bucket_cap_mb=50, compile_vision_encoder=True)
         cfg = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml",
                                     profile_tail=False, profile_steps=0, **options)
         self.assertEqual({name: getattr(cfg, name) for name in options}, options)

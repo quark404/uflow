@@ -12,18 +12,36 @@ from unittest.mock import patch
 import torch
 import yaml
 
-from juice.model.representations import SigLIP2Encoder, T5TextEncoder
+from juice.model.representations import SigLIP2Encoder, T5TextEncoder, TextBatch
 from juice.training.config import TrainConfig
 from juice.dataloader.mixed import make_mixed_loader, prepare_mixed_window
 from juice.dataloader.trajectory.loader import (
     TokenizedTaskCollator, encode_prepared_trajectory_batch, prepare_trajectory_batch,
 )
-from juice.training.engine import train
+from juice.training.engine import encode_micro_batch, train
 from juice.training.monitoring.metrics import step_usage
 from tests.helpers.mixed_training import MixedDataTestCase, cpu_training
 
 
 class MixedOptimizationTests(MixedDataTestCase):
+    def test_prepared_qa_flag_preserves_eager_features_for_qa_and_caption(self):
+        from juice.training.objectives.pre_vl import encode_batch, prepare_batch
+
+        cfg = replace(self.cfg, language_protocol="pre")
+        text = TextBatch.from_ids(torch.tensor([[7, 8, 1, 0]]), torch.tensor([[1, 1, 1, 0]]))
+        for task, span in (("vqa_answer", 2), ("caption_joint", -1)):
+            spans = torch.tensor([span])
+            items = [{"task": task, "condition": {"vision": [torch.zeros(3, 8, 8, dtype=torch.uint8)]}}]
+            prepared = prepare_batch(items, cfg, None, {"text_batch": text, "spans": spans})
+            self.assertEqual(prepared["has_qa"], span >= 1)
+            expected = encode_micro_batch(
+                {"pixel_values": prepared["pixel_values"], "input_ids": prepared["text_batch"].ids,
+                 "attention_mask": prepared["text_batch"].valid, "answer_tok_start": spans},
+                "cpu", self.image_encoder, self.text_encoder, False, merge_text=True)
+            actual = encode_batch(prepared, "cpu", self.image_encoder, self.text_encoder, merge_text=True)
+            self.assertTrue(actual.pop("image_text"))
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
     def test_mixed_recipes_enable_batch_preparation_and_can_revert(self):
         root = Path(__file__).resolve().parents[2]
         paths = list((root / "deployment/H20/configs").glob("*.yaml"))
@@ -139,16 +157,19 @@ class MixedOptimizationTests(MixedDataTestCase):
         torch.testing.assert_close(expected, actual, rtol=0, atol=0)
         torch.testing.assert_close(actual["state"][0], torch.tensor([.5, 1.5, 0., 3.5]))
 
-    def test_domain_wait_telemetry_only_reduces_at_log_boundaries(self):
+    def test_wait_and_rss_telemetry_only_sample_at_log_boundaries(self):
         cfg = replace(self.cfg, output_dir=str(self.root), num_steps=4, log_every=3,
                       tensorboard=False, save_checkpoints=False, compile_model=False)
         with cpu_training(self.image_encoder, self.text_encoder), \
-                patch("juice.training.engine.step_usage", wraps=step_usage) as usage:
+                patch("juice.training.engine.step_usage", wraps=step_usage) as usage, \
+                patch("juice.training.monitoring.metrics.process_rss_gib", return_value=2.5) as rss:
             train(cfg)
         records = [json.loads(line) for line in (self.root / cfg.run_name / "log.jsonl").read_text().splitlines()]
         self.assertEqual([record["step"] for record in records], [1, 3, 4])
         self.assertEqual(usage.call_count, len(records))
+        self.assertEqual(rss.call_count, len(records))
         for record in records:
+            self.assertEqual((record["rss_rank0_gib"], record["rss_max_gib"]), (2.5, 2.5))
             self.assertGreater(record["data_wait_vqa_s"], 0)
             self.assertGreater(record["data_wait_trajectory_s"], 0)
             self.assertAlmostEqual(record["data_wait_s"], record["data_wait_vqa_s"] + record["data_wait_trajectory_s"])
@@ -201,7 +222,8 @@ class MixedOptimizationTests(MixedDataTestCase):
 
                 events = EventAccumulator(str(self.root / "events" / cfg.run_name)).Reload()
                 self.assertEqual([event.step for event in events.Scalars("train/loss")], [1, 2, 3, 4])
-                for name in ("data_wait_vqa_s", "data_wait_trajectory_s", "data_wait_max_rank"):
+                for name in ("data_wait_vqa_s", "data_wait_trajectory_s", "data_wait_max_rank",
+                             "rss_max_gib", "rss_rank0_gib"):
                     self.assertEqual([event.step for event in events.Scalars(f"train/{name}")], [1, 2, 3, 4])
             else:
                 self.assertFalse((self.root / "events" / cfg.run_name).exists())

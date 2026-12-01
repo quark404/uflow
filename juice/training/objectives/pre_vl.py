@@ -62,6 +62,7 @@ def prepare_batch(items, cfg, tokenizer, tokens=None):
             "encoded": {"task_ids": torch.tensor([list(TASKS).index(item["task"]) for item in items])},
             "pixel_values": torch.stack([item["condition"]["vision"][0] for item in items]),
             "text_batch": tokens["text_batch"], "spans": tokens["spans"],
+            "has_qa": bool((tokens["spans"] >= 1).any()),
         }
     return finish_trajectory_batch(prepare_trajectory_batch(items, cfg, tokenizer, tokens=tokens), cfg)
 
@@ -75,7 +76,7 @@ def encode_batch(prepared, device, image_encoder, text_encoder, *,
             {"pixel_values": prepared["pixel_values"], "input_ids": prepared["text_batch"].ids,
              "attention_mask": prepared["text_batch"].valid, "answer_tok_start": prepared["spans"]},
             device, image_encoder, text_encoder, False,
-            non_blocking=non_blocking, merge_text=merge_text)
+            non_blocking=non_blocking, merge_text=merge_text, has_qa=prepared["has_qa"])
         return {"image_text": True, **encoded}
     return encode_prepared_trajectory_batch(
         prepared, device, image_encoder, text_encoder,

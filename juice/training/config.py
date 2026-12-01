@@ -178,6 +178,7 @@ class TrainConfig(YamlConfig):
     profile_gc_objects: bool = False
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
+    compile_vision_encoder: bool = False
     trajectory_checkpoint_every: int = 0
     ddp_gradient_as_bucket_view: bool = False
     ddp_bucket_cap_mb: float | None = None
@@ -200,6 +201,11 @@ class TrainConfig(YamlConfig):
     validation_seed: int | None = None
 
     def __post_init__(self) -> None:
+        if type(self.compile_vision_encoder) is not bool or (
+                self.compile_vision_encoder and (
+                    self.image_space != "siglip2"
+                    or (self.action_dim and not self.trajectory_config and not self.image_text_only_training))):
+            raise ValueError("compile_vision_encoder is a boolean opt-in for the frozen SigLIP2 encoder")
         if self.posttrain_from and (self.init_from or self.init_backbone_only):
             raise ValueError("posttrain_from cannot be combined with init_from or init_backbone_only")
         if self.num_objectives is not None and (type(self.num_objectives) is not int or self.num_objectives < 12):

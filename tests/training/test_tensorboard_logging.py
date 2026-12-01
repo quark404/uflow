@@ -349,7 +349,7 @@ class TensorBoardTrainerTests(MixedDataTestCase):
                 self.assertFalse({"step_profile", "step_profile_rank", "data_profile", "gc_object_census", "tail_step"}
                                  & {record.get("event") for record in printed})
                 self.assertTrue({"loss", "step", "lr", "grad_norm", "last_step_seconds", "sec_per_step",
-                                 "peak_allocated_gib"} <= training.keys())
+                                 "peak_allocated_gib", "rss_max_gib", "rss_rank0_gib"} <= training.keys())
                 self.assertFalse(any(name.startswith(("rows_", "domain_", "active_", "loss_target_",
                                                       "weighted_loss_", "time_")) for name in training))
                 self.assertEqual(validation["split_sha256"], json.loads(

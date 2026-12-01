@@ -156,6 +156,11 @@ def build_image_encoder(space_name: str) -> nn.Module:
     return encoder.eval().requires_grad_(False)
 
 
+def compile_siglip2_encoder(encoder: nn.Module) -> nn.Module:
+    """Capture a dynamic batch without Inductor changing the BF16 encoder numerics."""
+    return torch.compile(encoder, backend="aot_eager", dynamic=True, fullgraph=True)
+
+
 def build_image_decoder(space_name: str) -> nn.Module:
     from juice.model.rae_decoder import RAEDecoder
 

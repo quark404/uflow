@@ -64,6 +64,12 @@ def fixture_source(root):
 
 class ExternalSubmitTests(unittest.TestCase):
     def test_locked_h20_reuses_dual_gpu_dry_run_with_runtime_overrides(self):
+        self.check_locked_h20_dual_gpu_submission("lfh20-2g", 1, 2)
+
+    def test_locked_h20_cross_node_packages_two_single_gpu_workers(self):
+        self.check_locked_h20_dual_gpu_submission("lfh20-2x1", 2, 1)
+
+    def check_locked_h20_dual_gpu_submission(self, profile, nodes, gpus_per_node):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source, config, _ = fixture_source(root)
@@ -80,11 +86,11 @@ class ExternalSubmitTests(unittest.TestCase):
             with ZipFile(wheel, "w") as archive:
                 archive.writestr("pytorch_kinematics-0.7.6.dist-info/WHEEL", "Wheel-Version: 1.0\n")
             directory = root / "h20"
-            env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": "lfh20-2g",
+            env = {"JUICE_RECIPE_LOCK": "/bucket/v1/recipe.lock.yaml", "JUICE_RECIPE_PROFILE": profile,
                    "JUICE_RECIPE_DIGEST": "fixture-digest", "JUICE_FROZEN_COMMIT": "fixture-commit",
                    "JUICE_RECIPE_RUNTIME": json.dumps({"overrides": {"batch_size": 256}, "max_steps": 300})}
             args = ["submit", "langfang", "--directory", str(directory), "--source-root", str(source),
-                    "--config", str(config), "--locked-profile", "lfh20-2g", "--fk-wheels", str(wheel)]
+                    "--config", str(config), "--locked-profile", profile, "--fk-wheels", str(wheel)]
             submitter = Mock()
             command = submitter.return_value.prepare_submission.return_value.sdk_submit_config.command_impl
             command.return_value = SimpleNamespace(job_id="fake", job_name="test_external_fake")
@@ -105,17 +111,17 @@ class ExternalSubmitTests(unittest.TestCase):
                     submit.main()
             legacy.assert_not_called()
             self.assertEqual(load.call_count, 2)
-            load.assert_called_with(Path(env["JUICE_RECIPE_LOCK"]), "lfh20-2g", env["JUICE_RECIPE_DIGEST"])
+            load.assert_called_with(Path(env["JUICE_RECIPE_LOCK"]), profile, env["JUICE_RECIPE_DIGEST"])
             command.assert_called_once()
             report = json.loads((directory / "submission_spec.json").read_text())
             spec = report["spec"]
-            self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (1, 2))
+            self.assertEqual((spec["num_workers"], spec["gpu_per_worker"]), (nodes, gpus_per_node))
             self.assertEqual(spec["queue_name"], "project-h20-robot-lab-acloud-langfang")
             self.assertEqual(report["training_config"]["batch_size"], 256)
             self.assertEqual(report["training_config"]["micro_batch_size"], 64)
             self.assertEqual(report["training_config"]["grad_accum_steps"], 2)
             self.assertEqual(report["training_config"]["cameras"], ["top"])
-            self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], "lfh20-2g")
+            self.assertEqual(spec["env"]["JUICE_RECIPE_PROFILE"], profile)
             self.assertEqual(spec["env"]["JUICE_RECIPE_RUNTIME"], env["JUICE_RECIPE_RUNTIME"])
             self.assertIn(str(directory / "source/fk_wheels"), spec["to_upload"])
             self.assertIn("--no-index", " ".join(spec["cmd"]))

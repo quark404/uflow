@@ -30,7 +30,9 @@ import torch.distributed as dist
 from juice.utils.distributed import init_process_group
 
 from juice.model.backbone import MMRiT, MMRiTConfig
-from juice.model.representations import IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, to_unit_range
+from juice.model.representations import (
+    IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, compile_siglip2_encoder, to_unit_range,
+)
 from juice.training.checkpoint import (
     check_loss_reduction, check_trajectory_resume, checkpoint_payload, load_backbone_weights, load_posttrain_weights,
     load_weights,
@@ -109,7 +111,7 @@ def wrap_distributed_model(model, cfg: TrainConfig, local_rank: int):
 
 @torch.no_grad()
 def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_known: bool, *,
-                       non_blocking=False, merge_text=False) -> dict:
+                       non_blocking=False, merge_text=False, has_qa=None) -> dict:
     """Frozen-encoder states of one micro-batch (bfloat16 autocast, as in the paper's runs)."""
     device = torch.device(device)
     tb = TextBatch.from_ids(batch["input_ids"].to(device, non_blocking=non_blocking),
@@ -119,7 +121,9 @@ def encode_micro_batch(batch: dict, device, image_encoder, text_encoder, need_kn
     with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
         out["img"] = image_encoder(to_unit_range(batch["pixel_values"].to(device, non_blocking=non_blocking)))
         out["qa_cond"] = None
-        if bool((spans >= 1).any()):
+        if has_qa is None:
+            has_qa = bool((spans >= 1).any())
+        if has_qa:
             # Condition states of QA rows: T5 states of "question prefix + EOS" alone,
             # so the clean prefix slots carry no information about the answer.
             pos = torch.arange(tb.ids.shape[1], device=device)[None, :]
@@ -402,6 +406,8 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
         text_encoder = (T5TextEncoder(canvas=cfg.text_canvas)
                         if cfg.trajectory_config or cfg.image_text_only_training else T5TextEncoder()).to(device)
         image_encoder = build_image_encoder(cfg.image_space).to(device)
+        if cfg.compile_vision_encoder:
+            image_encoder = compile_siglip2_encoder(image_encoder)
     model = build_model(cfg).to(device)
     opt_state = None
     if resume:

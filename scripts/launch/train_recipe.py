@@ -34,7 +34,7 @@ RUNTIME_FIELDS = HARDWARE_FIELDS.keys() | {
     "run_name", "batch_size", "data_preparation_ranks", "num_workers", "prefetch",
     "mixed_defer_metrics", "ema_cache_parameters", "ddp_bucket_cap_mb", "log_every", "console_every",
     "save_checkpoints", "validation_every", "profile_steps", "profile_tail", "profile_trace_steps",
-    "profile_gc_objects", "profile_image_io", "data_profile_every",
+    "profile_gc_objects", "profile_image_io", "data_profile_every", "compile_vision_encoder",
 }
 
 
@@ -323,10 +323,10 @@ def preflight(path, profile, ready):
         signal.signal(signal.SIGALRM, previous)
 
 
-def plan_submission(path, profile, *, fk_wheels=None, overrides=None, max_steps=None):
+def plan_submission(path, profile, *, fk_wheels=None, overrides=None, max_steps=None, dry_run=False):
     status = subprocess.check_output(
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True)
-    if status:
+    if status and not dry_run:
         raise ValueError("submit requires a clean Git worktree; use a clean checkout of the intended commit")
     wheel_path = profile.get("fk_wheels") if fk_wheels is None else fk_wheels
     if wheel_path:
@@ -335,7 +335,7 @@ def plan_submission(path, profile, *, fk_wheels=None, overrides=None, max_steps=
     payload = load_bytes(path)
     runtime = {"overrides": overrides or {}, "max_steps": max_steps}
     config_path, cfg, world = read_locked_config(path, profile, yaml.safe_load(payload), **runtime)
-    return {"config": str(config_path), "profile": profile, "git_commit": git_head(),
+    return {"config": str(config_path), "profile": profile, "git_commit": git_head(), "git_dirty": bool(status),
             "fk_wheels": str(wheel_path) if wheel_path else None,
             "recipe_lock": str(path), "recipe_digest": content_record(payload)["sha256"],
             "run_name": cfg.run_name, "world_size": world, "global_batch": cfg.batch_size,
@@ -432,7 +432,7 @@ def main(argv=None):
         ready = path.with_name(f"READY.{profile['name']}{suffix}.json")
         print(json.dumps({**preflight(path, profile, ready), "seconds": time.monotonic() - started}), flush=True)
     else:
-        plan = plan_submission(path, profile, fk_wheels=args.fk_wheels,
+        plan = plan_submission(path, profile, fk_wheels=args.fk_wheels, dry_run=args.dry_run,
                                overrides=parse_config_overrides(args.set), max_steps=args.max_steps)
         if args.dry_run:
             print(json.dumps({**plan, "seconds": time.monotonic() - started}), flush=True)

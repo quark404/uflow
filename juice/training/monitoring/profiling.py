@@ -12,6 +12,14 @@ import time
 import torch
 
 
+def process_rss_gib() -> float:
+    with open("/proc/self/status") as status:
+        for line in status:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) / 2**20
+    raise RuntimeError("/proc/self/status did not report VmRSS")
+
+
 class GCExperiment:
     def __init__(self, directory, rank, mode, census=False, synchronize=None, first_step=1):
         if type(first_step) is not int or first_step < 1:

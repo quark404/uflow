@@ -313,14 +313,16 @@ class TrainRuntimeTests(unittest.TestCase):
 
         def cross_rank_max(usage, *, op):
             self.assertEqual(op, torch.distributed.ReduceOp.MAX)
-            self.assertEqual(usage.tolist(), [2., 1., .5, .5, 1., 0., 0.])
-            usage.copy_(torch.tensor([3., 2., 1.5, 2., 1., 2., 2.]))
+            self.assertEqual(usage.tolist(), [2., 1., .5, .5, 2.5, 1., 0., 0.])
+            usage.copy_(torch.tensor([3., 2., 1.5, 2., 3., 1., 2., 2.]))
 
-        with patch("juice.training.monitoring.metrics.dist.all_reduce", side_effect=cross_rank_max) as reduce:
+        with patch("juice.training.monitoring.metrics.process_rss_gib", return_value=2.5), \
+                patch("juice.training.monitoring.metrics.dist.all_reduce", side_effect=cross_rank_max) as reduce:
             record = step_usage(profiler, 2., 1., "cpu", 0, 3)
             reduce.assert_called_once()
         self.assertEqual(record, {"last_step_seconds": 3., "peak_allocated_gib": 2., "data_wait_s": 2.,
-                                  "data_wait_vqa_s": 1.5, "data_wait_trajectory_s": 2., "data_wait_max_rank": 1})
+                                  "data_wait_vqa_s": 1.5, "data_wait_trajectory_s": 2., "data_wait_max_rank": 1,
+                                  "rss_max_gib": 3., "rss_rank0_gib": 2.5})
 
     def test_runtime_validation(self):
         for values in ({"max_runtime_seconds": 0}, {"max_runtime_seconds": float("inf")},

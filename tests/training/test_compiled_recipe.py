@@ -316,6 +316,9 @@ class CompiledRecipeTest(unittest.TestCase):
             status.return_value = " M docs/unrelated.md\n"
             with self.assertRaisesRegex(ValueError, "clean Git worktree"):
                 train_recipe.main(command)
+            with redirect_stdout(StringIO()) as output:
+                train_recipe.main([*command, "--dry-run"])
+            self.assertTrue(json.loads(output.getvalue())["git_dirty"])
             self.assertEqual(submit.call_count, 2)
             preflight.assert_not_called()
             audit.assert_not_called()
@@ -521,6 +524,21 @@ class CompiledRecipeTest(unittest.TestCase):
                 self.assertEqual(dual["queue"], h20["queue"])
                 self.assertEqual((dual["nodes"], dual["gpus_per_node"]), (1, 2))
                 self.assertEqual((dual["image"], dual["fk_wheels"]), (h20["image"], h20["fk_wheels"]))
+                cross = cluster_profile("lfh20-2x1")
+                self.assertEqual((cross["nodes"], cross["gpus_per_node"], cross["nccl"]), (2, 1, "fabric"))
+                for key in ("image", "fk_wheels", "queue", "hardware"):
+                    self.assertEqual(cross[key], dual[key])
+                cross["storage"].update(profile["storage"])
+                with patch.object(train_recipe, "cluster_profile", return_value=cross), \
+                        patch.object(train_recipe, "submit") as submit, redirect_stdout(StringIO()) as output:
+                    train_recipe.main(["submit", "--recipe", str(lock), "--profile", "lfh20-2x1",
+                                       "--no-fk-wheels", "--dry-run", "--max-steps", "2", "--set",
+                                       "batch_size=256", "data_preparation_ranks=2", "compile_vision_encoder=true"])
+                submit.assert_not_called()
+                cross_plan = json.loads(output.getvalue())
+                self.assertEqual((cross_plan["global_batch"], cross_plan["world_size"],
+                                  cross_plan["micro_batch_size"], cross_plan["grad_accum_steps"]), (256, 2, 64, 2))
+                self.assertTrue(cross_plan["runtime"]["overrides"]["compile_vision_encoder"])
                 dual["storage"].update(profile["storage"])
                 dual["hardware"].update(micro_batch_size=1, grad_accum_steps=4)
                 overrides = {"batch_size": 8, "data_preparation_ranks": 2, "run_name": "bench",

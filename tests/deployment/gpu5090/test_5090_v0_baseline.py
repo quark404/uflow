@@ -1,4 +1,4 @@
-"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-11-30."""
+"""Checks for the current 5090 full-data smoke baseline. Last modified: 2026-12-01."""
 
 from zipfile import ZipFile
 
@@ -117,7 +117,6 @@ class V0BaselineTests(unittest.TestCase):
         self.assertEqual(config.shuffle_buffer, 8)
         self.assertTrue(config.save_checkpoints)
         self.assertEqual((config.validation_every, config.ckpt_every, config.save_keep), (1000, 5000, 8))
-        self.assertFalse(config.mixed_defer_metrics)
         self.assertEqual(config.trajectory_image_read_mode, "batched")
         self.assertEqual(config.ckpt_milestones, list(range(5000, 40001, 5000)))
         self.assertTrue(config.tensorboard)
@@ -360,7 +359,6 @@ class V0BaselineTests(unittest.TestCase):
             "baseline": {},
             "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
             "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
-            "ema": {"ema_cache_parameters": True},
             "tasks": {"mixed_prepare_tasks": True},
             "batched": {"trajectory_image_read_mode": "batched"},
             "vision": {"mixed_merge_vision": True},
@@ -391,7 +389,6 @@ class V0BaselineTests(unittest.TestCase):
         expected = {
             "micro_batch_size": 8,
             "grad_accum_steps": 4,
-            "mixed_defer_metrics": False,
             "trajectory_image_read_mode": "batched",
         }
         self.assertEqual(module.OPTIMIZED, expected)
@@ -408,7 +405,7 @@ class V0BaselineTests(unittest.TestCase):
                 self.assertEqual(cfg.batch_size, world * (64 if nodes else 32))
                 self.assertEqual((cfg.num_workers, cfg.prefetch), (16, 32))
                 self.assertFalse(cfg.mixed_merge_vision or cfg.mixed_pin_memory or cfg.mixed_copy_stream)
-                self.assertFalse(cfg.mixed_prepare_tasks or cfg.ema_cache_parameters)
+                self.assertFalse(cfg.mixed_prepare_tasks)
                 command = module.training_command(
                     overrides, world, full_nodes=nodes,
                     master_addr="10.0.0.1" if nodes == 4 else None)
@@ -527,7 +524,6 @@ class V0BaselineTests(unittest.TestCase):
                     self.assertEqual((receipt["micro_batch_size"], receipt["grad_accum_steps"]),
                                      (8, expected_recipe["grad_accum_steps"]))
                     frozen = json.loads((directory / "training_config.json").read_text())
-                    self.assertFalse(frozen["mixed_defer_metrics"])
                     self.assertEqual(frozen["trajectory_image_read_mode"], "batched")
                 if nodes is None:
                     name = mode.get("ablation")

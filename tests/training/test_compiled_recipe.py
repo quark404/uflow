@@ -368,7 +368,9 @@ class CompiledRecipeTest(unittest.TestCase):
         self.assertEqual((full["nodes"], full["gpus_per_node"], full["nccl"]), (4, 8, "fabric"))
         self.assertEqual((single["nodes"], single["gpus_per_node"], single["nccl"]), (1, 8, "loopback"))
         self.assertEqual((h20["nodes"], h20["gpus_per_node"], h20["backend"]), (1, 2, "h20"))
-        self.assertEqual((h20_full["nodes"], h20_full["gpus_per_node"], h20_full["nccl"]), (4, 8, "fabric"))
+        self.assertEqual((h20_full["nodes"], h20_full["gpus_per_node"]), (4, 8))
+        for name in ("h20-2g", "h20-4x8", "lfh20-4x8", "lfh20-2g", "lfh20-2x1", "bjh20-2x8"):
+            self.assertNotIn("nccl", cluster_profile(name))
         self.assertEqual(h20_full["queue"], "project-h20-robot-lab-acloud-langfang")
         self.assertEqual(h20_full["hardware"]["trajectory_checkpoint_every"], 0)
         for profile in (h20_full, cluster_profile("lfh20-4x8")):
@@ -525,7 +527,7 @@ class CompiledRecipeTest(unittest.TestCase):
                 self.assertEqual((dual["nodes"], dual["gpus_per_node"]), (1, 2))
                 self.assertEqual((dual["image"], dual["fk_wheels"]), (h20["image"], h20["fk_wheels"]))
                 cross = cluster_profile("lfh20-2x1")
-                self.assertEqual((cross["nodes"], cross["gpus_per_node"], cross["nccl"]), (2, 1, "fabric"))
+                self.assertEqual((cross["nodes"], cross["gpus_per_node"]), (2, 1))
                 for key in ("image", "fk_wheels", "queue", "hardware"):
                     self.assertEqual(cross[key], dual[key])
                 cross["storage"].update(profile["storage"])
@@ -533,12 +535,16 @@ class CompiledRecipeTest(unittest.TestCase):
                         patch.object(train_recipe, "submit") as submit, redirect_stdout(StringIO()) as output:
                     train_recipe.main(["submit", "--recipe", str(lock), "--profile", "lfh20-2x1",
                                        "--no-fk-wheels", "--dry-run", "--max-steps", "2", "--set",
-                                       "batch_size=256", "data_preparation_ranks=2", "compile_vision_encoder=true"])
+                                       "batch_size=256", "data_preparation_ranks=2", "gc_after_first_step=freeze"])
                 submit.assert_not_called()
                 cross_plan = json.loads(output.getvalue())
                 self.assertEqual((cross_plan["global_batch"], cross_plan["world_size"],
                                   cross_plan["micro_batch_size"], cross_plan["grad_accum_steps"]), (256, 2, 64, 2))
-                self.assertTrue(cross_plan["runtime"]["overrides"]["compile_vision_encoder"])
+                self.assertEqual(cross_plan["runtime"]["overrides"]["gc_after_first_step"], "freeze")
+                for key in ("ema_cache_parameters", "compile_vision_encoder", "mixed_defer_metrics"):
+                    with self.subTest(retired=key), self.assertRaisesRegex(ValueError, key):
+                        train_recipe.read_locked_config(lock, cross, yaml.safe_load(lock.read_text()),
+                                                        overrides={key: False})
                 dual["storage"].update(profile["storage"])
                 dual["hardware"].update(micro_batch_size=1, grad_accum_steps=4)
                 overrides = {"batch_size": 8, "data_preparation_ranks": 2, "run_name": "bench",

@@ -82,7 +82,7 @@ class MixedOptimizationTests(MixedDataTestCase):
         return prepare_mixed_window(batches, cfg, self.text_encoder.tokenizer, "cpu")
 
     def test_new_switches_are_default_off_and_strict(self):
-        for name in ("mixed_merge_vision", "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks",
+        for name in ("mixed_merge_vision", "mixed_merge_text", "mixed_prepare_tasks",
                      "mixed_compact_features"):
             self.assertFalse(getattr(TrainConfig(run_name="legacy"), name))
             self.assertTrue(getattr(replace(self.cfg, **{name: True}), name))
@@ -196,13 +196,12 @@ class MixedOptimizationTests(MixedDataTestCase):
     @unittest.skipUnless(importlib.util.find_spec("tensorboard") is not None, "TensorBoard required")
     def test_logging_candidates_keep_all_json_records_and_identical_updates(self):
         snapshots = []
-        for mode in ("baseline", "console", "no_tb", "merge_vision", "merge_text", "defer", "prepare_tasks",
+        for mode in ("baseline", "console", "no_tb", "merge_vision", "merge_text", "prepare_tasks",
                      "compact", "compact_worker"):
             cfg = replace(self.cfg, run_name=mode, output_dir=str(self.root / "runs"),
                           num_steps=4, log_every=1, console_every=3 if mode == "console" else 1,
                           tensorboard=mode != "no_tb", tensorboard_dir=str(self.root / "events"),
                           mixed_merge_vision=mode == "merge_vision", mixed_merge_text=mode == "merge_text",
-                          mixed_defer_metrics=mode == "defer",
                           mixed_prepare_tasks=mode == "prepare_tasks",
                           mixed_compact_features=mode in ("compact", "compact_worker"),
                           mixed_worker_tokenize=mode == "compact_worker",

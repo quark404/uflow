@@ -14,7 +14,6 @@ mixed_compact_features: true
 mixed_worker_prepare: true
 mixed_merge_text: true
 mixed_merge_vision: true
-mixed_defer_metrics: false
 trajectory_image_read_mode: batched
 mixed_streaming_image_text: true
 mixed_domain_cycle: [vqa, trajectory]

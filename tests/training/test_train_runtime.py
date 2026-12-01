@@ -109,19 +109,6 @@ class TrainRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex((RuntimeError, ValueError), message):
                     train(cfg)
 
-    def test_deferred_metrics_dispatch_requires_window_and_preserves_default(self):
-        cfg = flow_fixtures.config("action_policy")
-        cfg.action_dim, cfg.mixed_training, cfg.mixed_defer_metrics = 3, True, True
-        normalization = torch.ones(3)
-        with patch("juice.training.engine.torch.autocast", return_value=contextlib.nullcontext()), \
-                patch("juice.training.objectives.vla.vla_flow_loss", return_value=(torch.tensor(1.), {})) as objective:
-            with self.assertRaisesRegex(ValueError, "window normalization"):
-                micro_step_loss(None, {}, cfg)
-            objective.assert_not_called()
-            micro_step_loss(None, {}, cfg, loss_normalization=normalization)
-            self.assertFalse(objective.call_args.kwargs["reduce_metrics"])
-            self.assertIs(objective.call_args.kwargs["loss_normalization"], normalization)
-
     def test_loss_preserves_default_metric_collectives(self):
         cfg = flow_fixtures.config("action_policy")
         cfg.action_dim = 3

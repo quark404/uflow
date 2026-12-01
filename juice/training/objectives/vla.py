@@ -258,7 +258,6 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
     distributed_metrics = getattr(cfg, "mixed_training", False) and dist.is_initialized()
     world = dist.get_world_size() if distributed_metrics else 1
     reduced_world = world if reduce_metrics else 1
-    diagnostic_rank_scale = world if not reduce_metrics and loss_normalization is not None else 1
     if reduce_metrics and distributed_metrics:
         with profiler.phase("metrics_reduce") if profiler is not None else nullcontext():
             dist.all_reduce(totals)
@@ -273,8 +272,6 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
         metrics[f"loss_{modality}"] = value
     for modality, value in zip("VLA", scales * reported):
         metrics[f"weighted_loss_{modality}"] = value
-    if diagnostic_rank_scale != 1:
-        totals[:, 3:].mul_(diagnostic_rank_scale)
     for index, name in enumerate(diagnostics, start=3):
         metrics[f"diag_sum_{name}"] = totals[0, index]
         metrics[f"diag_count_{name}"] = totals[1, index]
@@ -298,8 +295,6 @@ def vla_flow_loss(model, enc, cfg, *, loss_normalization=None, reduce_metrics=Tr
                                      torch.stack([item[1] for item in details.values()])))
         if reduce_metrics and distributed_metrics:
             dist.all_reduce(detail_totals)
-        elif diagnostic_rank_scale != 1:
-            detail_totals.mul_(diagnostic_rank_scale)
         for index, name in enumerate(details):
             metrics[f"diag_sum_{name}"] = detail_totals[0, index]
             metrics[f"diag_count_{name}"] = detail_totals[1, index]

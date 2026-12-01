@@ -36,13 +36,12 @@ profiles:
   lf5090-1x8: {backend: "5090", target: lf5090, nodes: 1, gpus_per_node: 8, nccl: loopback, digest: gpu5090_digest, fk_wheels: *fk_cp310}
   bj5090-4x8: {backend: "5090", target: bj5090, nodes: 4, gpus_per_node: 8, nccl: fabric, digest: gpu5090_digest, fk_wheels: *fk_cp310}
   aidc5090-1x8: {backend: "5090", target: aidc5090, nodes: 1, gpus_per_node: 8, nccl: loopback, digest: gpu5090_digest, fk_wheels: *fk_cp310}
-  h20-2g: {backend: h20, target: bjh20, nodes: 1, gpus_per_node: 2, nccl: fabric, fk_wheels: *fk_cp310}
+  h20-2g: {backend: h20, target: bjh20, nodes: 1, gpus_per_node: 2, fk_wheels: *fk_cp310}
   h20-4x8: &h20_4x8
     backend: h20
     target: lfh20
     nodes: 4
     gpus_per_node: 8
-    nccl: fabric
     fk_wheels: *fk_cp310
     hardware: &h20_hardware
       micro_batch_size: 64
@@ -57,9 +56,9 @@ profiles:
       mmrit_sdpa_backend: cudnn
   lfh20-4x8: *h20_4x8
   lfh20-2g:
-    {backend: h20, target: lfh20, nodes: 1, gpus_per_node: 2, nccl: fabric,
+    {backend: h20, target: lfh20, nodes: 1, gpus_per_node: 2,
      fk_wheels: *fk_cp310, hardware: *h20_hardware}
   lfh20-2x1:
-    {backend: h20, target: lfh20, nodes: 2, gpus_per_node: 1, nccl: fabric,
+    {backend: h20, target: lfh20, nodes: 2, gpus_per_node: 1,
      fk_wheels: *fk_cp310, hardware: *h20_hardware}
-  bjh20-2x8: {backend: h20, target: bjh20, nodes: 2, gpus_per_node: 8, nccl: fabric, fk_wheels: *fk_cp310}
+  bjh20-2x8: {backend: h20, target: bjh20, nodes: 2, gpus_per_node: 8, fk_wheels: *fk_cp310}

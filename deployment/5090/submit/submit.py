@@ -35,7 +35,6 @@ ABLATIONS = {
     "baseline": {},
     "pin": {"mixed_pin_memory": True, "mixed_non_blocking": True},
     "copy": {"mixed_pin_memory": True, "mixed_non_blocking": True, "mixed_copy_stream": True},
-    "ema": {"ema_cache_parameters": True},
     "tasks": {"mixed_prepare_tasks": True},
     "batched": {"trajectory_image_read_mode": "batched"},
     "vision": {"mixed_merge_vision": True},
@@ -43,7 +42,6 @@ ABLATIONS = {
                    "profile_image_io": True, "profile_tail": True},
 }
 OPTIMIZED = {
-    "mixed_defer_metrics": False,
     "trajectory_image_read_mode": "batched",
     "micro_batch_size": 8,
     "grad_accum_steps": 4,

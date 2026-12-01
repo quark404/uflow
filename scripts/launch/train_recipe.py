@@ -32,9 +32,9 @@ ROOT = Path(__file__).resolve().parents[2]
 OPERATIONS = Path.home() / "uflow-operations"
 RUNTIME_FIELDS = HARDWARE_FIELDS.keys() | {
     "run_name", "batch_size", "data_preparation_ranks", "num_workers", "prefetch",
-    "mixed_defer_metrics", "ema_cache_parameters", "ddp_bucket_cap_mb", "log_every", "console_every",
+    "ddp_bucket_cap_mb", "log_every", "console_every",
     "save_checkpoints", "validation_every", "profile_steps", "profile_tail", "profile_trace_steps",
-    "profile_gc_objects", "profile_image_io", "data_profile_every", "compile_vision_encoder",
+    "profile_gc_objects", "profile_image_io", "data_profile_every",
 }
 
 

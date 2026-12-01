@@ -52,7 +52,8 @@ def cluster_profile(name):
     if name not in _DOCUMENT["profiles"]:
         raise ValueError(f"unknown cluster profile: {name}")
     profile = _DOCUMENT["profiles"][name]
-    if (profile["backend"] not in ("h20", "5090") or profile["nccl"] not in ("fabric", "loopback")
+    if (profile["backend"] not in ("h20", "5090")
+            or (profile["backend"] == "5090" and profile.get("nccl") not in ("fabric", "loopback"))
             or any(type(profile[field]) is not int or profile[field] < 1 for field in ("nodes", "gpus_per_node"))):
         raise ValueError(f"invalid cluster profile: {name}")
     profile = deepcopy({**profile, "name": name})

@@ -7,6 +7,7 @@ Unknown keys are an error, so a typo cannot silently fall back to a default.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,9 @@ import yaml
 
 from juice.model.representations import IMAGE_SPACES, TEXT_CANVAS
 from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract
+
+
+_RETIRED_TRAIN_OPTIONS = frozenset({"ema_cache_parameters", "compile_vision_encoder", "mixed_defer_metrics"})
 
 
 class YamlConfig:
@@ -125,7 +129,6 @@ class TrainConfig(YamlConfig):
     mixed_copy_stream: bool = False
     mixed_merge_vision: bool = False
     mixed_merge_text: bool = False
-    mixed_defer_metrics: bool = False
     mixed_prepare_tasks: bool = False
     mixed_compact_features: bool | None = None
     vqa_compact_index: bool = False
@@ -171,14 +174,12 @@ class TrainConfig(YamlConfig):
     max_grad_norm: float = 1.0
     ema_decay: float = 0.99995
     ema_fast_decay: float = 0.9996       # the released weights are this EMA
-    ema_cache_parameters: bool = False
     profile_tail: bool = False
     profile_trace_steps: int = 0
     gc_after_first_step: str = "off"
     profile_gc_objects: bool = False
     ddp_bf16_compress: bool = False      # bf16 gradient all-reduce
     compile_model: bool = True
-    compile_vision_encoder: bool = False
     trajectory_checkpoint_every: int = 0
     ddp_gradient_as_bucket_view: bool = False
     ddp_bucket_cap_mb: float | None = None
@@ -200,12 +201,18 @@ class TrainConfig(YamlConfig):
     validation_trajectory_episodes: int = 100
     validation_seed: int | None = None
 
+    @classmethod
+    def from_document(cls, raw, path, **overrides):
+        if isinstance(raw, dict):
+            retired = _RETIRED_TRAIN_OPTIONS.intersection(raw)
+            if retired:
+                if any(raw[key] is not False for key in retired):
+                    warnings.warn(f"{path}: ignoring retired training options {sorted(retired)}",
+                                  UserWarning, stacklevel=2)
+                raw = {key: value for key, value in raw.items() if key not in retired}
+        return super().from_document(raw, path, **overrides)
+
     def __post_init__(self) -> None:
-        if type(self.compile_vision_encoder) is not bool or (
-                self.compile_vision_encoder and (
-                    self.image_space != "siglip2"
-                    or (self.action_dim and not self.trajectory_config and not self.image_text_only_training))):
-            raise ValueError("compile_vision_encoder is a boolean opt-in for the frozen SigLIP2 encoder")
         if self.posttrain_from and (self.init_from or self.init_backbone_only):
             raise ValueError("posttrain_from cannot be combined with init_from or init_backbone_only")
         if self.num_objectives is not None and (type(self.num_objectives) is not int or self.num_objectives < 12):
@@ -277,7 +284,7 @@ class TrainConfig(YamlConfig):
             raise ValueError("trajectory_val_task_cache_dir requires an absolute path and published validation")
         for name in ("mixed_worker_tokenize", "mixed_worker_prepare", "mixed_non_blocking", "mixed_pin_memory",
                      "mixed_copy_stream", "mixed_merge_vision",
-                     "mixed_merge_text", "mixed_defer_metrics", "mixed_prepare_tasks", "mixed_compact_features",
+                     "mixed_merge_text", "mixed_prepare_tasks", "mixed_compact_features",
                      "vqa_compact_index",
                      "mixed_streaming_image_text"):
             value = getattr(self, name)
@@ -293,7 +300,7 @@ class TrainConfig(YamlConfig):
             if not self.image_text_only_training and any(self.vla_tasks.get(name, 0) <= 0 for name in
                    ("caption_joint", "caption_t2i", "caption_i2t")):
                 raise ValueError("streaming image-text requires all three caption objectives")
-        for name in ("tensorboard", "ema_cache_parameters", "data_preparation_readahead", "save_checkpoints"):
+        for name in ("tensorboard", "data_preparation_readahead", "save_checkpoints"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be boolean")
         if self.tensorboard_dir is not None and (

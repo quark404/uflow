@@ -348,7 +348,7 @@ class LossPartitionTest(unittest.TestCase):
             mixed_window_normalizations(encoded[:1], ["vqa"], self.fixture.cfg, "cpu")
 
 
-def window_ddp_worker(rank, rendezvous, defer_metrics=False, prepare_tasks=False):
+def window_ddp_worker(rank, rendezvous, prepare_tasks=False):
     torch.set_num_threads(1)
     dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank, world_size=2,
                             timeout=timedelta(seconds=90))
@@ -360,7 +360,7 @@ def window_ddp_worker(rank, rendezvous, defer_metrics=False, prepare_tasks=False
             distributed = torch.nn.parallel.DistributedDataParallel(model, gradient_as_bucket_view=True)
             cfg = copy.copy(fixture.cfg)
             cfg.mixed_training, cfg.grad_accum_steps = True, 16 // micro
-            cfg.action_dim, cfg.mixed_defer_metrics = 32, defer_metrics
+            cfg.action_dim = 32
             cfg.mixed_prepare_tasks = prepare_tasks
             reference_cfg = copy.copy(cfg)
             reference_cfg.mixed_training = False
@@ -389,19 +389,12 @@ def window_ddp_worker(rank, rendezvous, defer_metrics=False, prepare_tasks=False
                         sync = contextlib.nullcontext() if position == len(windows) - 1 else distributed.no_sync()
                         with sync, mock.patch("juice.training.objectives.vla.sample_time", side_effect=[times[modality][indices] for modality in "VLA"]), \
                              mock.patch("torch.randn_like", side_effect=[noise[modality][indices] for modality in "VLA"]):
-                            if defer_metrics:
-                                from juice.training.engine import micro_step_loss
-
-                                with mock.patch("juice.training.engine.torch.autocast", return_value=contextlib.nullcontext()):
-                                    loss, metrics = micro_step_loss(distributed, encoded, cfg,
-                                                                   loss_normalization=normalization)
-                            else:
-                                loss, metrics = vla_flow_loss(distributed, encoded, cfg, loss_normalization=normalization)
+                            loss, metrics = vla_flow_loss(distributed, encoded, cfg, loss_normalization=normalization)
                             (loss / cfg.grad_accum_steps).backward()
                             total_loss += metrics["loss"] / cfg.grad_accum_steps
                             for name, value in metrics.items():
                                 metric_totals[name] = metric_totals.get(name, 0.) + value
-                    assert loss_collectives.call_count == (0 if defer_metrics else cfg.grad_accum_steps)
+                    assert loss_collectives.call_count == cfg.grad_accum_steps
                 keys = sorted(metric_totals)
                 values = torch.stack([metric_totals[name] for name in keys]) / cfg.grad_accum_steps
                 dist.all_reduce(values)
@@ -602,6 +595,7 @@ def trajectory_ending_ddp_worker(rank, rendezvous):
 class MixedDDPTest(unittest.TestCase):
     def test_ddp_only_skips_unused_search_for_proven_trajectory_endings(self):
         cfg = trajectory_ddp_config()
+        self.assertEqual(tuple(cfg.mixed_domain_cycle), ("vqa", "trajectory"))
         variants = [
             (cfg, False),
             (replace(cfg, grad_accum_steps=4, mixed_domain_cycle=["vqa", "trajectory", "vqa", "trajectory"]), False),
@@ -632,12 +626,7 @@ class MixedDDPTest(unittest.TestCase):
 
     def test_prepared_tasks_preserve_global_adamw(self):
         with tempfile.TemporaryDirectory() as directory:
-            multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "prepared-window"), False, True),
-                                  nprocs=2, join=True)
-
-    def test_deferred_metrics_preserve_global_adamw(self):
-        with tempfile.TemporaryDirectory() as directory:
-            multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "deferred-window"), True),
+            multiprocessing.spawn(window_ddp_worker, args=(str(Path(directory) / "prepared-window"), True),
                                   nprocs=2, join=True)
 
     def test_window_micro_partitions_match_global_adamw(self):

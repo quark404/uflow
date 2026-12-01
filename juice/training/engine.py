@@ -31,7 +31,7 @@ from juice.utils.distributed import init_process_group
 
 from juice.model.backbone import MMRiT, MMRiTConfig
 from juice.model.representations import (
-    IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, compile_siglip2_encoder, to_unit_range,
+    IMAGE_SPACES, T5TextEncoder, TextBatch, build_image_encoder, to_unit_range,
 )
 from juice.training.checkpoint import (
     check_loss_reduction, check_trajectory_resume, checkpoint_payload, load_backbone_weights, load_posttrain_weights,
@@ -60,20 +60,19 @@ def lr_at(cfg: TrainConfig, step: int) -> float:
 
 
 @torch.no_grad()
-def update_ema(ema: torch.nn.Module, model: torch.nn.Module, decay: float, *,
-               parameter_lists=None, profiler=None) -> None:
+def update_ema(ema: torch.nn.Module, model: torch.nn.Module, decay: float, *, profiler=None) -> None:
     if profiler is None:
-        ema_params = [parameter.data for parameter in ema.parameters()] if parameter_lists is None else parameter_lists[0]
+        ema_params = [parameter.data for parameter in ema.parameters()]
         torch._foreach_mul_(ema_params, decay)
-        model_params = [parameter.detach() for parameter in model.parameters()] if parameter_lists is None else parameter_lists[1]
+        model_params = [parameter.detach() for parameter in model.parameters()]
         torch._foreach_add_(ema_params, model_params, alpha=1.0 - decay)
         return
     with profiler.phase("ema_parameter_views", cuda=False):
-        ema_params = [parameter.data for parameter in ema.parameters()] if parameter_lists is None else parameter_lists[0]
+        ema_params = [parameter.data for parameter in ema.parameters()]
     with profiler.phase("ema_mul"):
         torch._foreach_mul_(ema_params, decay)
     with profiler.phase("ema_parameter_views", cuda=False):
-        model_params = [parameter.detach() for parameter in model.parameters()] if parameter_lists is None else parameter_lists[1]
+        model_params = [parameter.detach() for parameter in model.parameters()]
     with profiler.phase("ema_add"):
         torch._foreach_add_(ema_params, model_params, alpha=1.0 - decay)
 
@@ -170,10 +169,6 @@ def micro_step_loss(model, enc: dict, cfg: TrainConfig, *, loss_normalization=No
             options = {"profiler": profiler} if profiler is not None else {}
             if record_eef8_diagnostics:
                 options["record_eef8_diagnostics"] = True
-            if getattr(cfg, "mixed_defer_metrics", False) and not enc.get("image_text", False):
-                if not cfg.mixed_training or loss_normalization is None:
-                    raise ValueError("mixed_defer_metrics requires mixed window normalization")
-                return vla_flow_loss(model, enc, cfg, loss_normalization=loss_normalization, reduce_metrics=False, **options)
             return vla_flow_loss(model, enc, cfg, loss_normalization=loss_normalization, **options)
         return joint_flow_loss(
             model, enc["img"], enc["txt"], enc["text"], cfg, enc["spans"], enc["qa_cond"],
@@ -418,8 +413,6 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
         text_encoder = (T5TextEncoder(canvas=cfg.text_canvas)
                         if cfg.trajectory_config or cfg.image_text_only_training else T5TextEncoder()).to(device)
         image_encoder = build_image_encoder(cfg.image_space).to(device)
-        if cfg.compile_vision_encoder:
-            image_encoder = compile_siglip2_encoder(image_encoder)
     model = build_model(cfg).to(device)
     opt_state = None
     if resume:
@@ -508,11 +501,6 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
                           "global_batch_size": cfg.batch_size, "micro_batch_size": cfg.micro_batch_size,
                           "grad_accum_steps": cfg.grad_accum_steps, "num_steps": cfg.num_steps}), flush=True)
     copy_stream = torch.cuda.Stream(device=device) if cfg.mixed_copy_stream else None
-    cached_ema = cached_ema_fast = None
-    if cfg.ema_cache_parameters:
-        model_parameters = list(raw_model.parameters())
-        cached_ema = (list(ema.parameters()), model_parameters)
-        cached_ema_fast = (list(ema_fast.parameters()), model_parameters)
     tail_monitor = None
     step_trace = None
     if cfg.profile_trace_steps:
@@ -621,12 +609,12 @@ def _train(cfg, resume, max_steps, resources, training_world_size=None, *, verif
         with profiler.phase("zero_grad"):
             opt.zero_grad(set_to_none=not (distributed and cfg.ddp_gradient_as_bucket_view))
         with profiler.phase("ema"):
-            if cfg.profile_tail or cfg.ema_cache_parameters:
-                ema_profiler = profiler if cfg.profile_tail and profiler.enabled else None
+            if cfg.profile_tail:
+                ema_profiler = profiler if profiler.enabled else None
                 with profiler.phase("ema_slow"):
-                    update_ema(ema, raw_model, cfg.ema_decay, parameter_lists=cached_ema, profiler=ema_profiler)
+                    update_ema(ema, raw_model, cfg.ema_decay, profiler=ema_profiler)
                 with profiler.phase("ema_fast"):
-                    update_ema(ema_fast, raw_model, cfg.ema_fast_decay, parameter_lists=cached_ema_fast, profiler=ema_profiler)
+                    update_ema(ema_fast, raw_model, cfg.ema_fast_decay, profiler=ema_profiler)
             else:
                 update_ema(ema, raw_model, cfg.ema_decay)
                 update_ema(ema_fast, raw_model, cfg.ema_fast_decay)

@@ -11,7 +11,6 @@ from unittest.mock import mock_open, patch
 
 import torch
 
-from juice.model.representations import SigLIP2Encoder, compile_siglip2_encoder
 from juice.training.config import TrainConfig
 from juice.training.monitoring import metrics, profiling
 from juice.training.monitoring.profiling import StepProfiler, StepTailMonitor, StepTraceWindow
@@ -21,27 +20,14 @@ from tests.helpers import vla as fixtures
 
 
 class TrainTailTests(unittest.TestCase):
-    def test_siglip_compile_keeps_exact_frozen_features_across_batch_sizes(self):
-        from torch._dynamo.utils import counters
-        from transformers import SiglipVisionConfig, SiglipVisionModel
-
-        with torch.random.fork_rng():
-            torch.manual_seed(4242)
-            encoder = SigLIP2Encoder.__new__(SigLIP2Encoder)
-            torch.nn.Module.__init__(encoder)
-            encoder.vision = SiglipVisionModel(SiglipVisionConfig(
-                hidden_size=16, intermediate_size=24, num_hidden_layers=1, num_attention_heads=2,
-                image_size=8, patch_size=4, attention_dropout=0.))
-            encoder.eval().requires_grad_(False)
-            compiled = compile_siglip2_encoder(encoder)
-            initial = counters["stats"]["unique_graphs"]
-            with torch.autocast("cpu", dtype=torch.bfloat16):
-                for batch in (2, 5, 7, 2):
-                    image = torch.rand(batch, 3, 8, 8).mul_(2).sub_(1).requires_grad_()
-                    expected, actual = encoder(image), compiled(image)
-                    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-                    self.assertFalse(actual.requires_grad)
-            self.assertEqual(counters["stats"]["unique_graphs"] - initial, 1)
+    def test_retired_options_load_only_from_historical_config_documents(self):
+        retired = {"ema_cache_parameters": True, "compile_vision_encoder": False, "mixed_defer_metrics": True}
+        with self.assertWarnsRegex(UserWarning, "compile_vision_encoder.*ema_cache_parameters.*mixed_defer_metrics"):
+            cfg = TrainConfig.from_document({"run_name": "legacy", **retired}, "frozen/train.yaml")
+        self.assertEqual(cfg.to_dict(), TrainConfig(run_name="legacy").to_dict())
+        for key in retired:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                TrainConfig.from_document({"run_name": "legacy"}, "train.yaml", **{key: False})
 
     def test_rss_sampling_and_single_max_reduction(self):
         opened = mock_open(read_data="VmHWM:\t9000000 kB\nVmRSS:\t2097152 kB\n")
@@ -120,19 +106,14 @@ class TrainTailTests(unittest.TestCase):
     def test_configuration_is_opt_in(self):
         cfg = TrainConfig(run_name="test")
         self.assertFalse(cfg.profile_tail)
-        self.assertFalse(cfg.ema_cache_parameters)
-        self.assertFalse(cfg.compile_vision_encoder)
-        for changes in ({"profile_tail": True}, {"profile_tail": 1, "profile_steps": 1},
-                        {"ema_cache_parameters": "true"}, {"compile_vision_encoder": "true"},
-                        {"compile_vision_encoder": True, "image_space": "webssl_dino"}):
+        for changes in ({"profile_tail": True}, {"profile_tail": 1, "profile_steps": 1}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 TrainConfig(run_name="test", **changes)
-        TrainConfig(run_name="test", profile_tail=True, profile_steps=500, ema_cache_parameters=True)
+        TrainConfig(run_name="test", profile_tail=True, profile_steps=500)
 
     def test_production_optimizations_do_not_require_profiling(self):
         options = dict(gc_after_first_step="collect", mixed_pin_memory=True, mixed_non_blocking=True,
-                       mixed_copy_stream=True, mixed_defer_metrics=True, trajectory_io_threads=12,
-                       ddp_bucket_cap_mb=50, compile_vision_encoder=True)
+                       mixed_copy_stream=True, trajectory_io_threads=12, ddp_bucket_cap_mb=50)
         cfg = TrainConfig.from_yaml("deployment/5090/configs/v0_local_4gpu_smoke.yaml",
                                     profile_tail=False, profile_steps=0, **options)
         self.assertEqual({name: getattr(cfg, name) for name in options}, options)
@@ -191,13 +172,12 @@ class TrainTailTests(unittest.TestCase):
             rows = [json.loads(line) for line in (Path(directory) / "tail_rank0.jsonl").read_text().splitlines()]
             self.assertEqual([row["step"] for row in rows if row["event"] == "tail_step"], [1, 2])
 
-    def test_cached_ema_is_exact_across_optimizer_updates_and_restore(self):
+    def test_profiled_ema_is_exact_across_optimizer_updates_and_restore(self):
         torch.manual_seed(17)
         model = torch.nn.Sequential(torch.nn.Linear(4, 8), torch.nn.Linear(8, 2))
         optimizer = torch.optim.AdamW(model.parameters(), lr=.002)
         for decay in (.99995, .9996):
-            original, cached = copy.deepcopy(model), copy.deepcopy(model)
-            parameter_lists = (list(cached.parameters()), list(model.parameters()))
+            original, profiled = copy.deepcopy(model), copy.deepcopy(model)
             for step in range(20):
                 optimizer.zero_grad(set_to_none=True)
                 model(torch.ones(2, 4)).square().mean().backward()
@@ -206,13 +186,13 @@ class TrainTailTests(unittest.TestCase):
                 if step == 10:
                     state = {name: value + .1 for name, value in original.state_dict().items()}
                     original.load_state_dict(state)
-                    cached.load_state_dict(state)
+                    profiled.load_state_dict(state)
                 update_ema(original, model, decay)
                 profiler = None if step % 3 == 0 else StepProfiler(step % 3 == 1, torch.device("cpu"))
-                update_ema(cached, model, decay, parameter_lists=parameter_lists, profiler=profiler)
-                torch.testing.assert_close(original.state_dict(), cached.state_dict(), rtol=0, atol=0)
+                update_ema(profiled, model, decay, profiler=profiler)
+                torch.testing.assert_close(original.state_dict(), profiled.state_dict(), rtol=0, atol=0)
                 torch.testing.assert_close([parameter.grad for parameter in model.parameters()], gradients, rtol=0, atol=0)
-                self.assertTrue(all(parameter.grad is None for parameter in cached.parameters()))
+                self.assertTrue(all(parameter.grad is None for parameter in profiled.parameters()))
                 if profiler is not None and profiler.enabled:
                     self.assertEqual(set(profiler.results()), {
                         "cpu_ema_parameter_views_seconds", "cpu_ema_mul_seconds", "cpu_ema_add_seconds"})

@@ -104,3 +104,11 @@ class RoboDojoSource(TrajectorySource):
     @property
     def representations(self):
         return ()
+
+
+class PendingLeRobotSource(TrajectorySource):
+    """Registered identity whose native LeRobot conversion is not yet available."""
+
+    @property
+    def representations(self):
+        return ()

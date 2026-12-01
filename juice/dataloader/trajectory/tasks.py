@@ -20,6 +20,7 @@ from juice.dataloader.trajectory.abc130k import dataset as abc130k
 from juice.dataloader.trajectory.common import hwm
 from juice.dataloader.trajectory.common.schema import EpisodeWindow, episode_identity, episode_public_id, make_adapter
 from juice.dataloader.trajectory.common.language import require_english_text
+from juice.dataloader.trajectory.conditioning.language import build_language_conditioning
 from juice.dataloader.common.preparation import trajectory_chunks
 from juice.dataloader.common.profiling import data_phase
 from juice.utils.mosaic import MOSAIC_SIZE, SINGLE_TOP, T_MOSAIC, camera_contract, t_mosaic
@@ -129,7 +130,8 @@ class TaskRef:
 class TrajectoryTaskDataset(Dataset):
     def __init__(self, episodes, sources, rules, cameras, image_size=224, *, episode_validator=None, text_filter=None,
                  preparation=None, _allow_empty=False, _prepared_index=None, camera_layout=SINGLE_TOP,
-                 camera_lookup=None, camera_prompt=None):
+                 camera_lookup=None, camera_prompt=None, target_frame="base", conditioning_mode="raw",
+                 conditioning_formatter=None, R_cam_to_canonical_base=None):
         if type(image_size) is not int or image_size < 1:
             raise ValueError("image_size must be positive")
         if not rules or len({rule.name for rule in rules}) != len(rules):
@@ -139,6 +141,8 @@ class TrajectoryTaskDataset(Dataset):
         self.cameras = tuple(cameras)
         self.camera_layout = camera_layout
         self.camera_lookup, self.camera_prompt = camera_lookup, camera_prompt
+        self.target_frame, self.conditioning_mode = target_frame, conditioning_mode
+        self.conditioning_formatter, self.R_cam_to_canonical_base = conditioning_formatter, R_cam_to_canonical_base
         self.source_camera_layouts = {name: source["camera_layout"] for name, source in sources.items()
                                       if "camera_layout" in source}
         if camera_layout != SINGLE_TOP:
@@ -190,6 +194,10 @@ class TrajectoryTaskDataset(Dataset):
                 context = deepcopy({"reference": episode.ref, "instruction": episode.instruction,
                                     "cameras": episode.cameras, "metadata": episode.metadata,
                                     "language_segments": episode.language_segments})
+                if episode.camera is not None:
+                    context["camera"] = deepcopy(episode.camera)
+                if episode.extras:
+                    context["extras"] = deepcopy(episode.extras)
             self.episode_contexts.append(context)
             identity = episode_identity(episode.ref, sources[episode.ref.source])
             if identity in seen:
@@ -459,7 +467,12 @@ class TrajectoryTaskDataset(Dataset):
         if condition_on_state:
             condition.update(state=torch.from_numpy(state), state_mask=torch.from_numpy(state_mask))
         if rule.name not in NO_INSTRUCTION_TASKS:
-            condition["instruction"] = require_english_text(episode.instruction, "trajectory instruction")
+            instruction = require_english_text(episode.instruction, "trajectory instruction")
+            if self.conditioning_mode != "raw":
+                instruction = build_language_conditioning(
+                    instruction, camera=episode.camera, extras=episode.extras, mode=self.conditioning_mode,
+                    formatter=self.conditioning_formatter)
+            condition["instruction"] = instruction
             if self.camera_lookup is not None:
                 _, cameras = self.camera_selection(episode.ref.source)
                 camera = self.camera_lookup(episode.ref, cameras[0], reference.anchor)
@@ -484,7 +497,7 @@ class TrajectoryTaskDataset(Dataset):
                                                              available_cameras=episode.cameras, source=episode.ref.source))
         camera_layout, cameras = self.camera_selection(episode.ref.source)
         layout = {"camera_layout": camera_layout} if camera_layout == T_MOSAIC else {}
-        return {**layout, "task": rule.name, "source": episode.ref.source,
+        item = {**layout, "task": rule.name, "source": episode.ref.source,
                 "episode_id": episode_public_id(episode.ref, self.sources[episode.ref.source]),
                 "anchor_step": reference.anchor, "target_step": reference.target_step,
                 "action_steps": tuple(episode.metadata.get("action_steps", reference.action_steps)), "cameras": cameras,
@@ -493,6 +506,55 @@ class TrajectoryTaskDataset(Dataset):
                 "action_metadata": episode.metadata,
                 "state_normalization": source.get("state_normalization"),
                 "goal_kind": episode.metadata.get("goal_kind") if rule.name == "goal_prediction" else None}
+        if episode.camera is not None:
+            item["camera"] = episode.camera
+        if episode.extras:
+            item["extras"] = episode.extras
+        if self.target_frame != "base":
+            from juice.dataloader.trajectory.geometry.transforms import transform_eef_channels
+
+            if episode.metadata.get("coordinate_frame") != "base":
+                raise ValueError("camera conversion requires an explicitly base-frame episode")
+            absolute_eef = (episode.action_semantics.startswith("absolute_")
+                            or episode.action_semantics.startswith("hwm_joint_target:eef")
+                            or episode.action_semantics == "robocasa_panda_omron_base_osc_eef8_v1:command_at_destination")
+            if reference.action_steps and not absolute_eef:
+                raise ValueError("camera conversion requires absolute EEF poses, not relative controls")
+            selected_camera = cameras[0]
+            mapping = episode.metadata.get("camera_mapping", {})
+            calibration = (episode.camera or {}).get(selected_camera)
+            if calibration is None:
+                calibration = (episode.camera or {}).get(mapping.get(selected_camera))
+            if calibration is None:
+                raise ValueError(f"camera calibration is missing for {selected_camera}")
+            for group, key, representation in (
+                    (condition, "state", representations.get("state")),
+                    (condition, "action", representations.get("action")),
+                    (target, "action", representations.get("action"))):
+                if key in group:
+                    if representation not in ("eef7", "eef8"):
+                        raise ValueError("camera conversion requires an absolute eef7/eef8 representation")
+                    values = transform_eef_channels(
+                        group[key].numpy(), group[f"{key}_mask"].numpy(), representation, camera=calibration,
+                        target_frame=self.target_frame, R_cam_to_canonical_base=self.R_cam_to_canonical_base)
+                    group[key] = torch.from_numpy(values)
+            if reference.action_steps:
+                destination = condition if rule.name in WORLD_MODEL_TASKS else target
+                if eef8_actions:
+                    anchor = None
+                    if use_eef8_anchor:
+                        transformed_state = (condition["state"].numpy() if condition_on_state else
+                                             transform_eef_channels(state, state_mask, "eef8", camera=calibration,
+                                                 target_frame=self.target_frame,
+                                                 R_cam_to_canonical_base=self.R_cam_to_canonical_base))
+                        anchor = transformed_state, state_mask
+                    destination["action"] = torch.from_numpy(
+                        align_eef8_window(destination["action"].numpy(), episode.action_valid, anchor))
+                elif representations.get("rotation_branch") == "window_continuous_v1":
+                    destination["action"] = torch.from_numpy(
+                        unwrap_eef7_window(destination["action"].numpy(), episode.action_valid))
+            item["coordinate_frame"] = self.target_frame
+        return item
 
     def summary(self):
         layout = {"camera_layout": self.camera_layout} if self.camera_layout != SINGLE_TOP else {}
@@ -533,7 +595,8 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
     if not isinstance(config, dict) or config.get("version") != 1:
         raise ValueError("trajectory config requires version=1")
     unknown = set(config) - {"version", "sources", "tasks", "cameras", "image_size", "episode_config", "episode_sources",
-                             "max_episodes", "cache_episodes", "max_episodes_per_source", "camera_layout"}
+                             "max_episodes", "cache_episodes", "max_episodes_per_source", "camera_layout",
+                             "target_frame", "conditioning_mode", "R_cam_to_canonical_base"}
     if unknown:
         raise ValueError(f"unknown trajectory settings: {sorted(unknown)}")
     rules = [TaskRule(**rule) for rule in config["tasks"]]
@@ -541,6 +604,9 @@ def build_task_dataset(config_path, allowed_split="train", selected_sources=None
     if "camera_layout" in config:
         camera_contract(layout, config["cameras"])
     layout_options = {"camera_layout": layout} if layout != SINGLE_TOP else {}
+    for key in ("target_frame", "conditioning_mode", "R_cam_to_canonical_base"):
+        if key in config:
+            layout_options[key] = config[key]
     configured_sources = config.get("episode_sources")
     if "episode_sources" in config and configured_sources is None:
         raise ValueError("episode_sources must be a distinct nonempty list")

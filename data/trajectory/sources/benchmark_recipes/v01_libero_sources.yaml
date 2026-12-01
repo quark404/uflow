@@ -1,0 +1,107 @@
+version: 1
+kind: source_intake_draft
+status: metadata_registered_not_launchable
+libero_hwm_lmdb:
+  source_config: data/trajectory/sources/benchmark_recipes/libero.yaml
+  existing_registry:
+  - libero_spatial
+  - libero_object
+  - libero_goal
+  - libero_10
+  lmdb_paths:
+    libero_spatial: /horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_spatial_abs
+    libero_object: /horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_object_abs
+    libero_goal: /horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_goal_abs
+    libero_10: /horizon-bucket/robot_lab2/datasets/all_data/libero/lmdb_10_abs
+  catalog_root: /jfs-public/smartauto/users/yaoting.huang-labs/uflow-data/trajectory_catalogs/hwm_native_v1
+  task_source: catalog.sqlite:episodes.task
+  status: existing_native_reader_requires_published_split_and_train_only_normalization
+libero_original_hwm_lerobot_v3:
+  root: /horizon-bucket/robot_lab/users/lucas.ding/data/LIBERO-original-a1aaacb7/libero
+  episodes: 1693
+  tasks: 40
+  status: not_registered_as_separate_source_avoid_overlap_with_libero_lmdb
+libero_plus:
+  registry_name: libero_plus
+  root: /horizon-bucket/robot_lab/users/lucas.ding/data/LIBERO-plus/libero_plus_lerobot
+  format: lerobot_v2.1_parquet_mp4
+  episodes: 14347
+  tasks: 40
+  fps: 20
+  native_action:
+    field: action
+    dimension: 7
+    semantics: xyz_and_axis_angle_delta_command_and_gripper
+  native_state:
+    field: observation.state
+    dimension: 8
+    semantics: xyz_axis_angle_and_two_finger_positions
+  videos:
+    top: observation.images.front
+    wrist: observation.images.wrist
+  language: task_index -> meta/tasks.jsonl
+  hwm_action_format: libero_native_delta_eef10
+  hwm_state_action_normalization: separate_zscore
+  task_names:
+  - put the white mug on the left plate and put the yellow and white mug on the right
+    plate
+  - put the cream cheese in the bowl
+  - pick up the black bowl in the top drawer of the wooden cabinet and place it on
+    the plate
+  - pick up the alphabet soup and place it in the basket
+  - pick up the black bowl next to the cookie box and place it on the plate
+  - put the wine bottle on top of the cabinet
+  - pick up the black bowl from table center and place it on the plate
+  - open the middle drawer of the cabinet
+  - pick up the milk and place it in the basket
+  - put the bowl on the plate
+  - put both the cream cheese box and the butter in the basket
+  - pick up the black bowl next to the ramekin and place it on the plate
+  - pick up the ketchup and place it in the basket
+  - put the wine bottle on the rack
+  - turn on the stove and put the moka pot on it
+  - pick up the black bowl next to the plate and place it on the plate
+  - pick up the butter and place it in the basket
+  - pick up the chocolate pudding and place it in the basket
+  - put both the alphabet soup and the cream cheese box in the basket
+  - put the bowl on top of the cabinet
+  - pick up the tomato sauce and place it in the basket
+  - pick up the black bowl on the stove and place it on the plate
+  - pick up the orange juice and place it in the basket
+  - pick up the black bowl on the ramekin and place it on the plate
+  - open the top drawer and put the bowl inside
+  - put the white mug on the plate and put the chocolate pudding to the right of the
+    plate
+  - put the bowl on the stove
+  - put the black bowl in the bottom drawer of the cabinet and close it
+  - put the yellow and white mug in the microwave and close it
+  - turn on the stove
+  - pick up the cream cheese and place it in the basket
+  - pick up the bbq sauce and place it in the basket
+  - pick up the black bowl between the plate and the ramekin and place it on the plate
+  - put both moka pots on the stove
+  - pick up the black bowl on the cookie box and place it on the plate
+  - pick up the salad dressing and place it in the basket
+  - push the plate to the front of the stove
+  - put both the alphabet soup and the tomato sauce in the basket
+  - pick up the black bowl on the wooden cabinet and place it on the plate
+  - pick up the book and place it in the back compartment of the caddy
+  status: metadata_registered_local_observed_proxy_adapter_not_trainable
+  smoke_adapter: libero_plus_observed_lmdb
+  conversion_readiness:
+    status: two_real_episodes_converted_and_loader_smoked_not_trainable
+    observed_state_mapping: xyz_rotvec_fingers_to_xyz_qwxyz_qcont_unit_aperture
+    observed_target: state_eef8[t+1], final row repeated; observed proxy not native
+      command
+    contract: libero_eef8_abs_qcont_world_observed_eef_unit_aperture_v1
+    frame_provenance: source-observed frame and gripper calibration require independent
+      validation against simulator
+    observed_state_helper: juice/dataloader/trajectory/common/libero_v21.py
+    blockers:
+    - verify_coordinate_frames_camera_orientation_and_gripper_calibration_against_evaluation
+    - validate_full_source_media_split_and_train_only_normalization
+  required_before_training:
+  - verify_episode_identity_and_overlap_with_libero_original
+  - audit_observed_proxy_semantics_against_evaluation_and_source_world_frame
+  - fit_own_normalization_on_train_only
+  - materialize_split_task_indexes_and_validate_loader

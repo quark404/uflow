@@ -853,6 +853,13 @@ def prepare_trajectory_batch(items, cfg, tokenizer, tokens=None, *, defer_pixels
     zero_features = {"V": image_placeholder, "L": text_placeholder} if compact else None
     records, current_pixels, future_pixels, future_rows, goal_rows = [], [], [], [], []
     for row, item in enumerate(items):
+        frame = item.get("coordinate_frame", "base")
+        if frame != "base" and (
+                (("action" in item["condition"] or "action" in item["target"])
+                 and (item.get("normalization") or {}).get("coordinate_frame") != frame)
+                or ("state" in item["condition"]
+                    and (item.get("state_normalization") or {}).get("coordinate_frame") != frame)):
+            raise ValueError("camera-frame training requires matching action and state normalization statistics")
         name = item["task"]
         if name not in cfg.vla_tasks or cfg.vla_tasks[name] <= 0:
             raise ValueError("unconfigured explicit trajectory objective")

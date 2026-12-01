@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 import hashlib
 from pathlib import Path
+from typing import Any
 import numpy as np
 
 
@@ -57,6 +58,18 @@ class LanguageSegment:
 
 
 @dataclass
+class CameraCalibration:
+    """Extrinsics map base to camera or camera to base, as explicitly declared."""
+
+    camera_name: str
+    intrinsics: Any
+    extrinsics: Any
+    extrinsics_direction: str
+    image_size: tuple[int, int] | None = None
+    frame_convention: str = "opencv"
+
+
+@dataclass
 class Episode:
     ref: EpisodeRef
     instruction: str
@@ -70,6 +83,8 @@ class Episode:
     success: bool | None = None
     observations: dict[str, np.ndarray] = field(default_factory=dict)
     language_segments: tuple[LanguageSegment, ...] = ()
+    camera: dict[str, CameraCalibration] | None = None
+    extras: dict[str, Any] = field(default_factory=dict)
 
     def validate(self):
         length = self.ref.length
@@ -124,6 +139,8 @@ class EpisodeWindow:
     action_semantics: str
     metadata: dict
     language_segments: tuple[LanguageSegment, ...] = ()
+    camera: dict[str, CameraCalibration] | None = None
+    extras: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_episode(cls, episode, steps):
@@ -134,7 +151,8 @@ class EpisodeWindow:
         valid[present] = episode.action_valid[steps[present]]
         actions[present] = np.where(valid[present], episode.action_targets[steps[present]], 0)
         return cls(episode.ref, episode.instruction, episode.cameras, actions, valid,
-                   episode.action_fields, episode.action_semantics, episode.metadata, episode.language_segments)
+                   episode.action_fields, episode.action_semantics, episode.metadata, episode.language_segments,
+                   camera=episode.camera, extras=episode.extras)
 
 
 ADAPTERS = {}
@@ -147,6 +165,8 @@ def register_adapter(name, factory):
 
 
 def make_adapter(name, source=None):
+    if name == "libero_plus_observed_lmdb":
+        from juice.dataloader.trajectory.common import libero_v21
     if name == "hwm_representation_lmdb":
         from juice.dataloader.trajectory.common import representation
     if name in ("robotwin_clean_raw", "robotwin_clean_raw_representation"):

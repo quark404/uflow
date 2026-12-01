@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from contextlib import nullcontext
 from dataclasses import asdict
+import base64
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ import numpy as np
 
 from juice.dataloader.common.trajectory_cache_io import read_index_connection
 from juice.dataloader.trajectory.catalog import writable_output
-from juice.dataloader.trajectory.common.schema import EpisodeRef, LanguageSegment
+from juice.dataloader.trajectory.common.schema import CameraCalibration, EpisodeRef, LanguageSegment
 
 
 def _json(value):
@@ -30,6 +31,14 @@ def index_path(directory, prefix="tasks"):
 
 
 def _pack(value):
+    if isinstance(value, CameraCalibration):
+        return ["camera_calibration", _pack(asdict(value))]
+    if isinstance(value, np.ndarray):
+        if value.dtype.hasobject:
+            raise ValueError("trajectory context arrays must not have object dtype")
+        return ["ndarray", [value.dtype.str, list(value.shape), base64.b64encode(value.tobytes()).decode("ascii")]]
+    if isinstance(value, np.generic):
+        return ["numpy_scalar", _pack(np.asarray(value))]
     if isinstance(value, dict):
         if any(not isinstance(key, str) for key in value):
             raise ValueError("trajectory context keys must be strings")
@@ -52,6 +61,13 @@ def _unpack(value):
         return tuple(items) if kind == "tuple" else items
     if kind == "value" and (content is None or type(content) in (str, int, float, bool)):
         return content
+    if kind == "camera_calibration":
+        return CameraCalibration(**_unpack(content))
+    if kind == "ndarray":
+        dtype, shape, data = content
+        return np.frombuffer(base64.b64decode(data), dtype=np.dtype(dtype)).reshape(shape).copy()
+    if kind == "numpy_scalar":
+        return _unpack(content)[()]
     raise ValueError("invalid trajectory context value")
 
 

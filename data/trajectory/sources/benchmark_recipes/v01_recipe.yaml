@@ -1,0 +1,115 @@
+version: 1
+kind: v01_recipe_draft
+status: blocked_do_not_launch
+scope: 40 released single_top non_robotwin2_0 sources before canonical pack_uuid alias
+  ownership; LIBERO variants conditional
+training_overrides:
+  batch_size: 4096
+  micro_batch_size: 64
+  grad_accum_steps: 2
+  num_steps: 100000
+  mixed_training: true
+  trajectory_only_training: false
+  mixed_domain_cycle:
+  - vqa
+  - trajectory
+  vla_tasks:
+    vqa_answer: 1.0
+    caption_joint: 1.0
+    caption_t2i: 1.0
+    caption_i2t: 1.0
+    action_policy: 0.5
+    goal_prediction: 0.05
+    world_model: 0.2
+    joint_va: 0.2
+    world_model_no_language: 0.05
+  trajectory_source_weights:
+    challenge: 0.008340430685580033
+    robotwin2_clean_2500: 0.0375
+    horizon_shanghai: 0.02092020145087844
+    agilex: 0.02586165983474694
+    horizon_agilex_piper: 0.038186615122885806
+    rh20t_flexiv_v2: 0.008058168629543288
+    challenge_finetune: 0.0019918481781234796
+    challenge_self_collect: 0.0025282439643194697
+    robotwin1_0: 0.008605767702009586
+    horizon_shanghai_lowcam: 0.008090925547639656
+    rh20t_franka: 0.00515149430008817
+    rh20t_ur5: 0.0046618515255851525
+    rh20t_kuka_v2: 0.0062106778741732776
+    rh20t_kuka: 0.007285313105672385
+    rh20t_ur5_v2: 0.008199170165434819
+    rh20t_flexiv: 0.011157511013311645
+    table30v2_ur5: 0.011627647731026425
+    table30v2_arx5: 0.016582792376222098
+    table30v2_aloha: 0.021549223971818757
+    table30v2_dos_w1: 0.023021912638255905
+    horizon_shanghai_fold_clothes: 0.032501662173487905
+    horizon_giga_piper_x: 0.03422979487366674
+    horizon_beijing: 0.05376965370049917
+    horizon_wuwen_piper_x: 0.027635771912569423
+    horizon_giga_piper: 0.020563146189169258
+    droid: 0.03025089251206374
+    horizon_beijing_piper_x: 0.04692342259220068
+    horizon_pnp: 0.013788743951065649
+    horizon_shanghai_piper_x: 0.018589397334094294
+    interna1_agile_split_aloha: 0.05395993141294
+    horizon_shanghai_highcam: 0.011589673600438012
+    robomind2_franka_set2: 0.022300201004801883
+    robomind2_franka_set1: 0.04377889167971673
+    robomind2_ur01: 0.0337753868739989
+    robomind2_ur03: 0.029969060531279023
+    robocasa_pretrain: 0.023405510993887775
+    robocasa_pretrain_mg: 0.08968848006526103
+    agibot: 0.0689079038368254
+    abc130k: 0.06884101894471903
+  validation_every: 1000
+  validation_vqa_samples: 1000
+  validation_trajectory_episodes: 710
+  validation_seed: 4242
+  lambda_img: 1.0
+  lambda_txt: 0.25
+  lambda_action: 1.0
+validation_policy:
+  min_task_episodes: 10
+  cap_per_source: 20
+  max_per_task: 2
+  robotwin2_clean_2500:
+    tasks: 50
+    episodes_per_task: 2
+  missing_task_policy: 'droid and agibot: deterministic unstratified sample from existing
+    val, reserve all remaining existing val'
+  grouping:
+    robomind2_ur01: source_uuid
+    robomind2_ur03: source_uuid
+  alias_policy: resolve pack+uuid across all sources before splitting; propagate held
+    identities to all aliases
+  original_split_policy: preserve upstream validation/test membership; these exploratory
+    candidates do not enforce it
+sampling_policy:
+  source: Clean2500 fixed 0.0375; remainder proportional to sqrt(candidate_deduplicated_train_episodes)
+  within_source: current loader samples objective and then windows; semantic task
+    sqrt is not enabled
+  requires_recompute_after_manifest_task_index_and_tokenizer_acceptance: true
+  training_phases: single_stage_pretrain_only_no_separate_posttrain
+conditional_sources:
+- libero_spatial
+- libero_object
+- libero_goal
+- libero_10
+- libero_plus
+blocking_requirements:
+- candidate holdout cannot replace the logical split in an existing published catalog
+- rebuild train/val catalogs, validation task indexes and train-only normalization
+  in a new version after approval
+- preserve upstream validation/test membership, especially RoboMind2 r8, and regenerate
+  candidate splits
+- propagate alias holdouts and audit cross-source and benchmark overlap before split
+  freeze
+- publish and reference a complete deduplicated 39-source collection with all matching
+  indexes and source weights
+- validate VQA selection and train_dataset_samples; zero does not select full data
+- recompute all candidate counts and weights after preserving upstream validation
+  membership and resolving missing task metadata
+- DROID/AgiBot fallback is unstratified; retain all remaining published val outside
+  train and audit metadata

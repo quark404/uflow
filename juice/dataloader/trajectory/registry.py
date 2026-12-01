@@ -1,5 +1,7 @@
 """Declarative trajectory source registrations."""
 
+from juice.dataloader.trajectory.sources.base import PendingLeRobotSource
+
 RH20T_NAMES = (
     "rh20t_flexiv", "rh20t_flexiv_v2", "rh20t_ur5", "rh20t_ur5_v2",
     "rh20t_franka", "rh20t_kuka", "rh20t_kuka_v2",
@@ -52,7 +54,10 @@ def sources(source_type, robodojo_type):
         *[(name, "robomind2", None, {"native_semantics": "absolute_observed_joint_target_with_master_gripper"})
           for name in ("robomind2_franka_set1", "robomind2_franka_set2", "robomind2_ur01", "robomind2_ur03")],
     ]
-    return {
+    registered = {
         name: (robodojo_type if name == "robodojo_v21" else source_type)(name, family, stage, **options)
         for name, family, stage, options in declarations
     }
+    registered["libero_plus"] = PendingLeRobotSource(
+        "libero_plus", "libero_plus", native_semantics="native_delta_pose_command")
+    return registered

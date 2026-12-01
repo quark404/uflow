@@ -235,7 +235,8 @@ class ABC130KAdapter:
             fields = tuple(f"{arm}_{field}" for arm in ("left", "right")
                            for field in [*(f"joint_{number}" for number in range(1, 7)), "gripper"])
             window = EpisodeWindow(reference, header["instruction"], header["cameras"], actions, valid,
-                                   fields, "absolute_observed_joint_target_with_master_gripper", header["metadata"])
+                                   fields, "absolute_observed_joint_target_with_master_gripper", header["metadata"],
+                                   camera=header.get("camera"), extras=header.get("extras", {}))
             if context is None:
                 attach_annotations(window, self.annotations,
                                    lambda: self.read_timestamps(reference, shard_size, transaction=transaction))

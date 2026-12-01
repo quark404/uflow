@@ -14,7 +14,7 @@ from torch.utils.data import get_worker_info
 
 from juice.dataloader.common.lmdb_reader import unpack
 from juice.dataloader.common.profiling import data_phase, image_read_details
-from juice.dataloader.trajectory.common.schema import Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
+from juice.dataloader.trajectory.common.schema import CameraCalibration, Episode, EpisodeRef, EpisodeWindow, register_adapter, validate_action_steps
 from juice.dataloader.trajectory.common.storage import HWMStore
 from juice.dataloader.trajectory.piper.eef import EEF_FIELDS, HWM_TCP_FIELDS, eef_semantics, piper_cartesian_to_eef
 from juice.dataloader.trajectory.piper.fk import PiperFK, validate_conversion
@@ -99,6 +99,8 @@ def joint_fields(width, family):
 
 
 class HWMTrajectoryAdapter:
+    primary_cameras = PRIMARY_CAMERAS
+
     def __init__(self):
         self.store = HWMStore(max_open=64)
         self.headers = OrderedDict()
@@ -130,7 +132,7 @@ class HWMTrajectoryAdapter:
             if (profile is None or self.family != r8.FAMILY or self.options.get("setting_type") != profile.setting
                     or self.options.get("camera", profile.camera) != profile.camera):
                 raise ValueError("RoboMind2 requires an explicit r8 profile and its pinned camera")
-        elif self.family not in PRIMARY_CAMERAS:
+        elif self.family not in self.primary_cameras:
             raise ValueError(f"unsupported HWM family: {self.family}")
         self.action_conversion = source.get("action_conversion")
         if (self.action_conversion or {}).get("type") == "hwm_source_tcp_v1":
@@ -222,7 +224,7 @@ class HWMTrajectoryAdapter:
             raise ValueError("invalid temporal shard size")
         cameras = get("camera_names")
         if cameras is None and self.family in ("egodex", "behavior"):
-            cameras = list(PRIMARY_CAMERAS[self.family])
+            cameras = list(self.primary_cameras[self.family])
         if not isinstance(cameras, (list, tuple)) or not cameras:
             raise ValueError("missing camera names")
         if isinstance(cameras[0], (list, tuple)):
@@ -242,7 +244,7 @@ class HWMTrajectoryAdapter:
         elif self.family == r8.FAMILY:
             candidates = [self.r8_profile.camera]
         else:
-            candidates = [camera for camera in PRIMARY_CAMERAS[self.family] if camera in cameras]
+            candidates = [camera for camera in self.primary_cameras[self.family] if camera in cameras]
         if self.action_conversion is not None and self.action_conversion["type"] == "hwm_piper_ego_v1":
             from juice.dataloader.trajectory.piper.ego import CAMERAS
 
@@ -313,6 +315,12 @@ class HWMTrajectoryAdapter:
                 raise ValueError("EgoDex requires distinct transform_names at the global meta key")
             metadata["transform_names"] = list(names)
         header = {"instruction": instruction, "cameras": tuple(camera_mapping), "metadata": metadata}
+        if self.options.get("camera_metadata"):
+            if "camera_calibrations" in info:
+                header["camera"] = {name: CameraCalibration(**calibration)
+                                    for name, calibration in info["camera_calibrations"].items()}
+            if "extras" in info:
+                header["extras"] = info["extras"]
         with self.header_lock:
             self.headers[identity] = header
             while len(self.headers) > 8:
@@ -468,7 +476,8 @@ class HWMTrajectoryAdapter:
             frame_valid[:, header["cameras"].index("top")] = np.isfinite(shifts) & (np.abs(shifts) < 200)
             metadata["image_time_shift_limit_ms"] = 200
         episode = Episode(reference, header["instruction"], header["cameras"], actions, valid, frame_valid,
-                          fields, semantics, metadata, observations=observations)
+                          fields, semantics, metadata, observations=observations,
+                          camera=header.get("camera"), extras=header.get("extras", {}))
         if self.annotations is not None:
             from juice.dataloader.trajectory.abc130k.annotations import attach_annotations
 
@@ -603,7 +612,7 @@ class HWMTrajectoryAdapter:
         if self.action_conversion is not None:
             self._eef_metadata(metadata)
         return EpisodeWindow(reference, header["instruction"], header["cameras"], actions, valid, fields,
-                             semantics, metadata)
+                             semantics, metadata, camera=header.get("camera"), extras=header.get("extras", {}))
 
     def _eef_metadata(self, metadata):
         if self.action_conversion["type"] in ("hwm_piper_tcp_v1", "hwm_piper_ego_v1"):
@@ -708,7 +717,8 @@ class HWMTrajectoryAdapter:
                         static_threshold=0.0, camera_anchor=anchor, action_steps=steps.tolist(),
                         media_validation="decode_on_access_not_all_frames_verified")
         return EpisodeWindow(reference, header["instruction"], header["cameras"], values, valid,
-                             HWM_TCP_FIELDS, eef_semantics(self.action_conversion), metadata)
+                             HWM_TCP_FIELDS, eef_semantics(self.action_conversion), metadata,
+                             camera=header.get("camera"), extras=header.get("extras", {}))
 
     def read_image(self, reference, step, camera):
         if not 0 <= step < reference.length:

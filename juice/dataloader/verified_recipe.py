@@ -97,7 +97,10 @@ class VerifiedRecipe:
         dataset = combine_task_indexes(episodes, episodes.sources, rules, self.tasks["cameras"],
                                        self.tasks.get("image_size", 224), indexes,
                                        camera_layout=self.tasks.get("camera_layout", "single_top"),
-                                       camera_lookup=camera_lookup, camera_prompt=camera_prompt)
+                                       camera_lookup=camera_lookup, camera_prompt=camera_prompt,
+                                       target_frame=self.tasks.get("target_frame", "base"),
+                                       conditioning_mode=self.tasks.get("conditioning_mode", "raw"),
+                                       R_cam_to_canonical_base=self.tasks.get("R_cam_to_canonical_base"))
         episodes.set_contexts(dataset.episode_contexts)
         episodes.set_prepared_packs(dataset.prepared_packs)
         dataset.config_signature = str(self.root) + ":" + episodes.config_signature

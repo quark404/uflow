@@ -23,7 +23,8 @@ def source_task_index_path(source, cache_dir):
 
 def prepare_collection_task_index(episodes, sources, rules, cameras, image_size, cfg, tokenizer,
                                   preparation, episode_validator, text_filter, *, build=False, layouts=None,
-                                  camera_layout=SINGLE_TOP):
+                                  camera_layout=SINGLE_TOP, target_frame="base", conditioning_mode="raw",
+                                  R_cam_to_canonical_base=None):
     if cfg.action_mode != "padded":
         raise ValueError("per-source collection task indexes require padded action mode")
 
@@ -68,11 +69,13 @@ def prepare_collection_task_index(episodes, sources, rules, cameras, image_size,
 
     return combine_task_indexes(episodes, sources, rules, cameras, image_size,
                                 (load_part(part) for part in episodes.datasets if len(part)),
-                                camera_layout=camera_layout)
+                                camera_layout=camera_layout, target_frame=target_frame,
+                                conditioning_mode=conditioning_mode, R_cam_to_canonical_base=R_cam_to_canonical_base)
 
 
 def combine_task_indexes(episodes, sources, rules, cameras, image_size, indexes, *, camera_layout=SINGLE_TOP,
-                         camera_lookup=None, camera_prompt=None):
+                         camera_lookup=None, camera_prompt=None, target_frame="base", conditioning_mode="raw",
+                         R_cam_to_canonical_base=None):
     combined = {"blocks": [], "ends": [], "episode_lengths": [], "language_identities": [],
                 "episode_contexts": [], "prepared_packs": defaultdict(set), "counts": Counter(),
                 "filtered_counts": Counter(), "source_counts": Counter()}
@@ -92,6 +95,8 @@ def combine_task_indexes(episodes, sources, rules, cameras, image_size, indexes,
     if not combined["ends"]:
         raise ValueError("no eligible trajectory tasks after boundary/validity filtering")
     result = TrajectoryTaskDataset(episodes, sources, rules, cameras, image_size, _prepared_index=combined,
-                                   camera_layout=camera_layout, camera_lookup=camera_lookup, camera_prompt=camera_prompt)
+                                   camera_layout=camera_layout, camera_lookup=camera_lookup, camera_prompt=camera_prompt,
+                                   target_frame=target_frame, conditioning_mode=conditioning_mode,
+                                   R_cam_to_canonical_base=R_cam_to_canonical_base)
     result._index_generation = "loaded_per_source_task_indexes"
     return result
